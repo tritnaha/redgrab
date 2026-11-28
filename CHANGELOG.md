@@ -6,6 +6,20 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.22 (build 35) · 2026-11-28
+
+### Added
+- Online: long-press clips to pick several, then "Save n" saves them together. One message offers to sort them.
+- Online: the SFW eye is in the top bar, in the same place as on Saved.
+- Clip view: previous and next buttons at the sides, and "Try again" when a clip can't be played.
+
+### Changed
+- Clip view: Save is the main button, in red, with WhatsApp beside it. Over the grid its panel is solid, so text is readable.
+- Online: the "ONLINE" pill is gone; Filter and View moved into the menu. Only clips that are yours carry a mark.
+- Turning SFW mode off asks for the phone's unlock from everywhere: the eye, the Online tab and Settings.
+- Saved: "Filters" counts the filters that are on, and "Clear" sits beside it where it is always in view.
+- "Clear all" in the download queue asks once more. The dot on Settings goes when Settings is opened.
+
 ## 13.21 (build 34) · 2026-11-28
 
 ### Added
@@ -18,6 +32,8 @@ and a link to the code that made it.
 - Your categories are now collections with the same names and clips. Browse → Mine lists them.
 - "Always ask" and "To last used" when saving work with collections. Unsorted means: in no collection.
 - Taking clips out of a collection that is on RedGifs asks first, since it changes your account, and can be undone.
+
+[Details](https://github.com/tritnaha/redgrab/commit/2c19b37)
 
 ## 13.20 (build 33) · 2026-11-28
 

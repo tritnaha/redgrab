@@ -259,9 +259,10 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         }
                     }
                 }
+                val confirmSfwOff = LocalConfirmIdentity.current
                 SwitchRow(Icons.Default.VisibilityOff, "SFW mode",
                     "Blurs every preview, blocks playback and mutes sound. Also pauses online browsing. The eye icon on the Saved tab toggles it too.",
-                    vm.sfw, onChange = vm::changeSfw)
+                    vm.sfw, onChange = { on -> if (on) vm.changeSfw(true) else confirmSfwOff("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } })
                 SwitchRow(Icons.Default.Notifications, "Notify when done",
                     "Notifications never name a site or a clip and stay off the lock screen.",
                     vm.notifyDone, onChange = vm::changeNotifyDone)

@@ -130,6 +130,8 @@ class MainActivity : ComponentActivity() {
                 val errorCount by AppLog.errors.collectAsStateWithLifecycle()
                 var seenErrors by rememberSaveable { mutableIntStateOf(0) }
                 val hasNewErrors = errorCount > seenErrors
+                // The dot on Settings goes once Settings is opened; the log row there stays marked until the log is read.
+                var dotSeen by rememberSaveable { mutableIntStateOf(0) }
 
                 // One message at a time: a newer one takes the place of the one on screen.
                 LaunchedEffect(Unit) {
@@ -139,7 +141,7 @@ class MainActivity : ComponentActivity() {
                         if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) m.onAction?.invoke()
                     }
                 }
-                LaunchedEffect(tab, errorCount) { if (tab == 2) seenErrors = errorCount }
+                LaunchedEffect(tab, errorCount) { if (tab == 2) seenErrors = errorCount; if (tab == 2 || tab == 3) dotSeen = errorCount }
 
                 val openSignIn = {
                     // When a session existed before, open in renew mode: it closes by itself if RedGifs still knows you.
@@ -167,7 +169,7 @@ class MainActivity : ComponentActivity() {
                     NavItem(0, "Saved", Icons.Default.Smartphone),
                     NavItem(1, "Browse", Icons.Default.Explore),
                     NavItem(4, "Online", Icons.Default.Public),
-                    NavItem(3, "Settings", Icons.Default.Settings, badge = hasNewErrors),
+                    NavItem(3, "Settings", Icons.Default.Settings, badge = errorCount > dotSeen),
                 )
                 LaunchedEffect(vm.appLock) { AppLock.settingChanged(this@MainActivity, vm.appLock) }
                 CompositionLocalProvider(LocalChrome provides chrome, LocalNavPad provides navPad,

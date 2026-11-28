@@ -261,6 +261,17 @@ class ScreenshotsTest {
         tab("Online")
         await("For you")
         shot("v13-online")
+        // Picking clips (a long press does this) turns the bar into "n selected" with one button that saves them all.
+        scenario.onActivity { vm.toggleOnlinePick(feed[0].id); vm.toggleOnlinePick(feed[1].id) }
+        await("2 selected"); await("Save 2")
+        scenario.onActivity { vm.toggleOnlinePick(feed[1].id) }
+        await("Save 1")
+        scenario.onActivity { vm.onlinePicked = emptySet() }
+        await("For you")
+        // SFW from the Online bar: on in one tap; the tab then shows that browsing is paused.
+        scenario.onActivity { vm.changeSfw(true) }
+        await("Online browsing is paused in SFW mode")
+        scenario.onActivity { vm.changeSfw(false) }
     }
 
     /** Suggestions under the search box: tags and niches that exist, from the lists kept on the phone. */

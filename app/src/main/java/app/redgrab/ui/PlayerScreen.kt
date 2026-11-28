@@ -5,6 +5,9 @@ import android.app.Activity
 import android.net.Uri
 import android.webkit.WebSettings
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.ui.graphics.SolidColor
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -459,8 +462,19 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(48.dp), color = Color.White, strokeWidth = 3.dp)
         }
         error?.let {
-            Text(it, color = Color.White, modifier = Modifier.align(Alignment.Center)
-                .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(16.dp))
+            Column(Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(it, color = Color.White)
+                if (!clip.isImage) androidx.compose.material3.TextButton(onClick = { error = null; exo.prepare(); exo.playWhenReady = true }) { Text("Try again") }
+            }
+        }
+        // Previous and next as buttons too, not only as taps on the sides and swipes.
+        if (!fullscreen) {
+            if (hasPrev) IconButton(onClick = { prev() }, modifier = Modifier.align(Alignment.CenterStart).padding(start = 2.dp).size(44.dp).background(Color.Black.copy(alpha = 0.35f), CircleShape)) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous clip", tint = Color.White)
+            }
+            if (hasNext) IconButton(onClick = { next() }, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 2.dp).size(44.dp).background(Color.Black.copy(alpha = 0.35f), CircleShape)) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next clip", tint = Color.White)
+            }
         }
 
         // Brief feedback icon for taps.
@@ -499,7 +513,6 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             ) {
                 IconButton(onClick = vm::closePlayer) { Icon(Icons.Default.Close, "Close", tint = Color.White) }
                 Text("${session.index + 1} / ${session.ids.size}", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                if (currentSource == Source.Stream && error == null) OnlinePill(Modifier.padding(start = 10.dp))
                 Spacer(Modifier.weight(1f))
                 if (!clip.isImage) IconButton(onClick = { vm.changePlayMuted(!vm.playMuted) }) {
                     Icon(if (vm.playMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
@@ -515,7 +528,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             // Bottom panel: info, tags, progress, actions.
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
+                    // Over the grid the panel is solid, so what lies behind doesn't show through the text; over a clip that fills the screen it fades in.
+                    .background(if (cover) Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))) else SolidColor(Color(0xF20B0B0E)))
                     .onSizeChanged { bottomPanel = it.height }
                     // Clear of the camera cut-out when the phone is held sideways.
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
@@ -625,13 +639,13 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else "WhatsApp", RgGreen.copy(alpha = 0.9f)) {
-                        vm.shareToWhatsApp(clip)
-                    }
                     // Save → ring with the progress → "Saved". A saved video then offers Edit; pictures can't be trimmed.
                     // "Saved" stays and opens where the clip belongs; holding Save asks first, whatever the setting.
                     SaveButton(saveProgress, saved, onDone = { vm.organise(clip) }, onLong = if (online) ({ vm.saveOnline(clip, ask = true) }) else null) {
                         if (online) vm.saveOnline(clip) else vm.downloadShown(clip.id)
+                    }
+                    PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else "WhatsApp", Color.White.copy(alpha = 0.15f)) {
+                        vm.shareToWhatsApp(clip)
                     }
                     Spacer(Modifier.weight(1f))
                     if (saved && !clip.isImage && !clip.isCopy) IconButton(onClick = { vm.openEditor(clip) }, modifier = Modifier.size(42.dp)) {
@@ -693,7 +707,8 @@ private fun SaveButton(progress: Float?, done: Boolean, onDone: () -> Unit, onLo
     val busy = progress != null && !done
     val shown by androidx.compose.animation.core.animateFloatAsState((progress ?: 0f).coerceIn(0f, 1f), label = "save")
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.15f))
+        // The main button of the clip view: in the app's red until the clip is saved.
+        Modifier.clip(RoundedCornerShape(50)).background(if (done || busy) Color.White.copy(alpha = 0.15f) else RgRed)
             .combinedClickable(enabled = !busy, onLongClick = onLong.takeIf { !done }, onClick = if (done) onDone else onClick).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

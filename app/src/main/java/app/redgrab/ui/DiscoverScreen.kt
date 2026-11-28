@@ -2,6 +2,11 @@ package app.redgrab.ui
 
 import app.redgrab.*
 import androidx.activity.compose.BackHandler
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -150,7 +155,12 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
 
     val m = gridMetrics(vm.wall)
     val navPad = LocalNavPad.current
-    val bars = rememberChromeScroll(grid, pinned = false)
+    // Long press picks clips to save together; while some are picked the bar stays and Back lets go of them.
+    val picking = vm.onlinePicked.isNotEmpty()
+    BackHandler(picking) { vm.onlinePicked = emptySet() }
+    val bars = rememberChromeScroll(grid, pinned = picking)
+    val confirmIdentity = LocalConfirmIdentity.current
+    var barMenu by remember { mutableStateOf(false) }
     var showView by remember { mutableStateOf(false) }
     if (showView) ViewSheet(vm) { showView = false }
 
@@ -158,6 +168,18 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
         containerColor = MaterialTheme.colorScheme.background,
         modifier = Modifier.nestedScroll(bars.nestedScrollConnection),
         topBar = {
+            if (picking) TopAppBar(
+                expandedHeight = TopBarHeight, scrollBehavior = bars,
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    scrolledContainerColor = MaterialTheme.colorScheme.primaryContainer),
+                navigationIcon = { IconButton(onClick = { vm.onlinePicked = emptySet() }) { Icon(Icons.Default.Close, "Cancel selection") } },
+                title = { Text("%,d selected".format(vm.onlinePicked.size), style = MaterialTheme.typography.titleMedium) },
+                actions = {
+                    Button(onClick = { val ids = vm.onlinePicked; vm.saveOnlineMany(d.items.filter { it.id in ids }) }, modifier = Modifier.padding(end = 8.dp)) {
+                        Text("Save %,d".format(vm.onlinePicked.size))
+                    }
+                },
+            ) else
             TopAppBar(
                 expandedHeight = TopBarHeight, scrollBehavior = bars,
                 // Accent-coloured header: you always know this is the online side.
@@ -169,10 +191,19 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     actionIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ),
                 actions = {
-                    OnlinePill()
-                    // The content filter: applies to every site, and is the same setting as in Settings.
-                    if (!vm.sfw) IconButton(onClick = { showPrefs = true }) { Icon(Icons.Default.Tune, "Filter: what to show") }
-                    IconButton(onClick = { showView = true }) { Icon(Icons.Default.GridView, "View: grid or wall, preview size") }
+                    // SFW in the same place as on the Saved tab. Turning it off asks for the phone's unlock.
+                    IconButton(onClick = { if (vm.sfw) confirmIdentity("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } else vm.changeSfw(true) }) {
+                        Icon(if (vm.sfw) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            if (vm.sfw) "SFW mode on (tap to turn off)" else "Turn on SFW mode", tint = if (vm.sfw) RgAmber else LocalContentColor.current)
+                    }
+                    Box {
+                        IconButton(onClick = { barMenu = true }) { Icon(Icons.Default.MoreVert, "Filter and view") }
+                        DropdownMenu(barMenu, { barMenu = false }) {
+                            // The content filter: applies to every site, and is the same setting as in Settings.
+                            if (!vm.sfw) DropdownMenuItem(text = { Text("Filter: what to show") }, leadingIcon = { Icon(Icons.Default.Tune, null) }, onClick = { barMenu = false; showPrefs = true })
+                            DropdownMenuItem(text = { Text("View") }, leadingIcon = { Icon(Icons.Default.GridView, null) }, onClick = { barMenu = false; showView = true })
+                        }
+                    }
                 },
                 navigationIcon = {
                     if (vm.nicheBrowserOpen && source == OnlineSource.RedGifs) IconButton(onClick = vm::closeNicheBrowser) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
@@ -214,9 +245,10 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             // SFW mode: online browsing is paused entirely; no thumbnails are fetched.
             vm.sfw -> {
                 // A double tap anywhere asks for the phone's unlock and then turns SFW mode off.
-                val confirmIdentity = LocalConfirmIdentity.current
                 Notice(notice.pointerInput(Unit) { detectTapGestures(onDoubleTap = { confirmIdentity("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } }) },
-                    Icons.Default.VisibilityOff, "Online browsing is paused in SFW mode", "Nothing is loaded while SFW mode is on.", "Turn off SFW mode") { vm.changeSfw(false) }
+                    Icons.Default.VisibilityOff, "Online browsing is paused in SFW mode", "Nothing is loaded while SFW mode is on.", "Turn off SFW mode") {
+                    confirmIdentity("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) }
+                }
                 return@Scaffold
             }
             vm.offline -> { Notice(notice, Icons.Default.CloudOff, "You're offline", "Online browsing needs a connection. Everything on the Saved tab still works."); return@Scaffold }
@@ -433,8 +465,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 OnlineTile(c, wall = vm.wall, corner = m.corner, compact = gridColumns(vm.columns) >= 5, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
                     saved = c.id in s.saved, sfw = vm.sfw,
                     preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
-                    spot = c.id == spot,
-                ) { vm.openOnlinePlayer(d.items, i) }
+                    spot = c.id == spot, picked = c.id in vm.onlinePicked, onLong = { vm.toggleOnlinePick(c.id) },
+                ) { if (picking) vm.toggleOnlinePick(c.id) else vm.openOnlinePlayer(d.items, i) }
             }
             item(span = StaggeredGridItemSpan.FullLine) {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -504,13 +536,18 @@ fun OnlinePill(modifier: Modifier = Modifier) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, liked: Boolean, inCollection: Boolean, saved: Boolean, sfw: Boolean,
-                       preview: (@Composable () -> Unit)?, spot: Boolean = false, onClick: () -> Unit) {
+                       preview: (@Composable () -> Unit)?, spot: Boolean = false, picked: Boolean = false, onLong: () -> Unit = {}, onClick: () -> Unit) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     Box(
         Modifier.aspectRatio(tileAspect(c, wall)).clip(RoundedCornerShape(corner))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .spotlit(spot, RoundedCornerShape(corner), Color.White).clickable(onClick = onClick),
+            .spotlit(spot, RoundedCornerShape(corner), Color.White)
+            .then(if (picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(corner)) else Modifier)
+            .combinedClickable(onClick = onClick, onLongClickLabel = "Select",
+                onLongClick = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onLong() }),
     ) {
         AsyncImage(c.thumb, null, contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize().then(if (sfw) Modifier.blur(28.dp) else Modifier))
@@ -525,10 +562,13 @@ private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, lik
         }
         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(28.dp)
             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))))
-        // Every online clip shows one of three states.
-        Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+        // Only what is yours is marked: liked, in a collection or saved. A clip that is none of these carries nothing.
+        if (liked || inCollection || saved) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
             // Same icon language as the Saved tab: heart / bookmark / globe, green and filled once it's on the phone.
             SourceIcon(liked = liked, inCollection = inCollection, saved = saved, size = if (compact) 14.dp else 18.dp)
+        }
+        if (picked) Box(Modifier.align(Alignment.TopStart).padding(5.dp).size(22.dp).background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Check, "Selected", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(15.dp))
         }
     }
 }

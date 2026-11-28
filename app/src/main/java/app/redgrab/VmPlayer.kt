@@ -137,6 +137,17 @@ fun MainViewModel.saveOnline(clip: Clip, q: Quality? = null, to: Set<String>? = 
     startSave(clip, q, setOfNotNull(last?.id))
 }
 
+fun MainViewModel.toggleOnlinePick(id: String) { onlinePicked = if (id in onlinePicked) onlinePicked - id else onlinePicked + id }
+
+/** Saves several online clips at once, without a question for each; one message offers to sort them afterwards. */
+fun MainViewModel.saveOnlineMany(clips: List<Clip>) {
+    val todo = clips.filter { it.id !in state.value.saved && it.id !in saveRequested && it.id !in savingImages }
+    onlinePicked = emptySet()
+    if (todo.isEmpty()) return say("Already saved")
+    todo.forEach { startSave(it, null, emptySet()) }
+    say("Saving %,d".format(todo.size), "Add to collection") { collect(todo) }
+}
+
 private fun MainViewModel.startSave(clip: Clip, q: Quality?, to: Set<String>) {
     collecting = null
     if (OnlineSource.keepsOwnFile(clip)) { applyCollections(listOf(clip), to, emptySet(), quiet = true); return saveOnlineFile(clip) }

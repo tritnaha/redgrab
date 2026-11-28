@@ -238,6 +238,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     data class Collecting(val clips: List<Clip>, val save: Boolean = false, val quality: Quality? = null)
     var collecting by mutableStateOf<Collecting?>(null)
     var managingCollections by mutableStateOf(false)
+    /** Online clips picked by a long press, to be saved together. */
+    var onlinePicked by mutableStateOf<Set<String>>(emptySet())
         internal set
     var saveMode by mutableStateOf(prefs.saveMode ?: SaveMode.JUST)
     var sexGif by mutableStateOf(prefs.sexGif)

@@ -335,7 +335,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                     },
                     actions = {
                         if (!searching) IconButton(onClick = { searchOpen = true }) { Icon(Icons.Default.Search, "Search") }
-                        IconButton(onClick = { if (vm.sfw) confirmSfwOff = true else vm.changeSfw(true) }) {
+                        IconButton(onClick = { if (vm.sfw) unlockSfw() else vm.changeSfw(true) }) {
                             Icon(if (vm.sfw) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                 if (vm.sfw) "SFW mode on (tap to turn off)" else "Turn on SFW mode",
                                 tint = if (vm.sfw) RgAmber else LocalContentColor.current)
@@ -554,7 +554,11 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
             confirmButton = { TextButton(onClick = { confirmSaveAll = false; vm.downloadAllNew() }) { Text("Save all") } },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { confirmSaveAll = false; vm.skipPending() }) { Text("Clear all") }
+                    // Sets every waiting clip aside for good, so it asks once more.
+                    var sure by remember { mutableStateOf(false) }
+                    TextButton(onClick = { if (sure) { confirmSaveAll = false; vm.skipPending() } else sure = true }) {
+                        Text(if (sure) "Really clear?" else "Clear all", color = if (sure) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified)
+                    }
                     TextButton(onClick = { confirmSaveAll = false }) { Text("Close") }
                 }
             },
