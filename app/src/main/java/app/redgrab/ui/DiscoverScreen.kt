@@ -2,6 +2,9 @@ package app.redgrab.ui
 
 import app.redgrab.*
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Visibility
@@ -151,6 +154,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
 
     BackHandler(enabled = !home) { vm.openFeed(vm.homeFeed(source)) }
     var showPrefs by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
+    if (showHistory) HistorySheet(vm) { showHistory = false }
     if (showPrefs) ContentPrefsDialog(vm) { showPrefs = false }
 
     val m = gridMetrics(vm.wall)
@@ -314,10 +319,14 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     }
                 }
             }
-            if (shortcuts.isNotEmpty()) {
+            if (shortcuts.isNotEmpty() || vm.history.isNotEmpty()) {
                 item(span = StaggeredGridItemSpan.FullLine) {
                     CompactTouch {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(horizontal = m.head)) {
+                            // What you opened before, on every site, to go on from there.
+                            if (vm.history.isNotEmpty()) item(key = "history") {
+                                AssistChip(onClick = { showHistory = true }, label = { Text("History") }, leadingIcon = { Icon(Icons.Default.History, null, Modifier.size(16.dp)) })
+                            }
                             items(shortcuts, key = { it.title }) { f -> FilterChip(d.feed == f, { vm.openFeed(f) }, { Text(f.title, maxLines = 1) }) }
                             // Every niche on RedGifs, to look through, search and follow.
                             if (source == OnlineSource.RedGifs) item(key = "browse-niches") {
@@ -569,6 +578,31 @@ private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, lik
         }
         if (picked) Box(Modifier.align(Alignment.TopStart).padding(5.dp).size(22.dp).background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
             Icon(Icons.Default.Check, "Selected", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(15.dp))
+        }
+    }
+}
+
+/** What was opened on the Online tab, newest first: tap one to open it again, on whichever site it was. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HistorySheet(vm: MainViewModel, onClose: () -> Unit) {
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onClose, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.padding(bottom = 12.dp).navigationBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("History", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { vm.clearHistory(); onClose() }) { Text("Clear") }
+            }
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                items(vm.history, key = { it.source.name + it.key }) { e ->
+                    Row(Modifier.fillMaxWidth().clickable { onClose(); vm.openHistory(e) }.padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                            Text(e.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${e.source.label} · ${Format.ago(e.time)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { vm.forgetHistory(e) }) { Icon(Icons.Default.Close, "Remove ${e.label}", Modifier.size(18.dp)) }
+                    }
+                }
+            }
         }
     }
 }

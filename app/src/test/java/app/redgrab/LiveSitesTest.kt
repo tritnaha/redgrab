@@ -83,6 +83,19 @@ class LiveSitesTest {
         val liked2 = page("sex.com", "most liked, page 2") { SexComApi(http).popular(2) }
         if (liked != null && liked2 != null) say("sex.com · page 2 is another page: ${if (liked2.clips.none { c -> liked.clips.any { it.id == c.id } }) "ok" else "FAIL".also { failures++ }}")
         page("sex.com", "most liked, gay", min = 0) { SexComApi(http).popular(1, "gay") }
+        val cats = check("sex.com", "categories") { SexComApi(http).categories().also { c -> say("sex.com · categories: ${if (c.size >= 40) "ok" else "FAIL".also { failures++ }} · ${c.size}") } }
+        // The site's own category words (its public list), for matching them with the other sites' tags.
+        cats?.chunked(15)?.forEach { say("sex.com · category list: " + it.joinToString(" ")) }
+        cats?.firstOrNull()?.let { c -> page("sex.com", "a category, by its name") { SexComApi(http).search(SexComApi.categoryName(c), 1) } }
+        cats?.firstOrNull()?.let { c ->
+            check("sex.com", "a category's page") {
+                val html = http.getText(okhttp3.HttpUrl.Builder().scheme("https").host("www.sex.com").addPathSegments("en/categories/$c").build(), mapOf("Accept" to "text/html"))
+                say("sex.com · a category's page: ${html.length} chars, lists=${Regex("listApiPath\\\\?\":\\\\?\"([A-Za-z0-9_/:\\-]+)").findAll(html).map { it.groupValues[1] }.distinct().toList()} " +
+                    "kinds=${Regex("pinType\\\\?\":\\\\?\"([a-z]+)").findAll(html).map { it.groupValues[1] }.distinct().toList()} " +
+                    "param names=${Regex("\\\\?\"params\\\\?\":\\{([^}]{0,200})\\}").findAll(html).flatMap { m -> Regex("\\\\?\"([A-Za-z\\-]+)\\\\?\":").findAll(m.groupValues[1]).map { it.groupValues[1] } }.distinct().toList()} " +
+                    "tagId numbers=${Regex("tagId\\\\?\":\\\\?\"?\\d+").findAll(html).count()} tabs=${Regex("href=\\\\?\"/[a-z]{2}/categories/$c/([a-z]+)").findAll(html).map { it.groupValues[1] }.distinct().toList()}")
+            }
+        }
         media("sex.com", sx?.clips?.firstOrNull())
 
         // FikFap (a post and a user known from gallery-dl's own tests, then hashtags)

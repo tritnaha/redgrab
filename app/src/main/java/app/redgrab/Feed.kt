@@ -151,6 +151,33 @@ sealed interface Feed {
         /** EroMe user names go into the page address: letters, digits, dash, underscore, dot. Anything after that is dropped. */
         private val EROME_NAME = Regex("^[A-Za-z0-9_.-]+")
 
+        /**
+         * A feed as a short text ("kind", a tab, its value), so that it can be kept in the history and
+         * opened again. Null = nothing to come back to: a site's own start list, or "related to" a clip.
+         */
+        fun historyKey(f: Feed): String? = when (f) {
+            is Tags -> "tags\t" + f.tags.joinToString("\u001f")
+            is Niche -> "niche\t${f.id}\u001f${f.name}"
+            is Performer -> "creator\t${f.name}"
+            is ChanThreads -> if (f.query.isBlank() && f.board == FourChanApi.BOARD) null else "chan\t${f.board}\u001f${f.query}"
+            is Related -> null
+            else -> f.query.trim().takeIf { it.isNotEmpty() }?.let { "q\t$it" }
+        }
+
+        /** The feed a [historyKey] stands for on [s]; null when the text isn't one. */
+        fun fromHistory(s: OnlineSource, key: String): Feed? {
+            val kind = key.substringBefore('\t'); val value = key.substringAfter('\t', "")
+            val parts = value.split('\u001f')
+            return when (kind) {
+                "tags" -> parts.filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }?.let(::Tags)
+                "niche" -> if (parts.size == 2 && parts[0].isNotBlank()) Niche(parts[0], parts[1]) else null
+                "creator" -> value.takeIf { it.isNotBlank() }?.let(::Performer)
+                "chan" -> if (parts.size == 2 && parts[0].isNotBlank()) ChanThreads(parts[1], parts[0]) else null
+                "q" -> value.takeIf { it.isNotBlank() }?.let { fromQuery(s, it) }
+                else -> null
+            }
+        }
+
         /** The feed for what was typed in the search box (or tapped in "recent"). */
         fun fromQuery(s: OnlineSource, text: String): Feed {
             val t = text.trim()
@@ -206,4 +233,25 @@ data class DiscoverState(
 /** One line in the list under the Online search box: something that exists and what tapping it opens. */
 data class Suggestion(val kind: Kind, val label: String, val detail: String, val feed: Feed) {
     enum class Kind(val word: String) { Tags("Every tag"), Tag("Tag"), Niche("Niche"), Creator("Creator"), Subreddit("Subreddit") }
+}
+
+/** Something that was opened on the Online tab: a search, a tag, a niche, a creator. Kept so it can be opened again. */
+data class HistoryEntry(val time: Long, val source: OnlineSource, val label: String, val key: String) {
+    fun feed(): Feed? = Feed.fromHistory(source, key)
+    /** One line: time, site, label, then the key (which holds a tab of its own). */
+    fun line() = listOf(time.toString(), source.name, label.replace('\t', ' ').replace('\n', ' '), key.replace('\n', ' ')).joinToString("\t")
+
+    companion object {
+        const val KEEP = 60
+        fun of(f: Feed, now: Long): HistoryEntry? = Feed.historyKey(f)?.let { HistoryEntry(now, f.source, f.title, it) }
+        fun parse(line: String): HistoryEntry? {
+            val p = line.split('\t', limit = 4)
+            if (p.size < 4) return null
+            val source = OnlineSource.entries.firstOrNull { it.name == p[1] } ?: return null
+            return HistoryEntry(p[0].toLongOrNull() ?: return null, source, p[2], p[3]).takeIf { it.feed() != null }
+        }
+        /** [e] first, anything that opens the same thing dropped, the oldest beyond [KEEP] let go. */
+        fun add(list: List<HistoryEntry>, e: HistoryEntry): List<HistoryEntry> =
+            (listOf(e) + list.filter { it.source != e.source || !it.key.equals(e.key, ignoreCase = true) }).take(KEEP)
+    }
 }

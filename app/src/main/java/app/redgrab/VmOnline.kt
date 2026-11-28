@@ -23,6 +23,12 @@ fun MainViewModel.openFeed(feed: Feed, order: OnlineOrder = discover.order, star
     loadMoreDiscover()
 }
 
+fun MainViewModel.openHistory(e: HistoryEntry) { e.feed()?.let { openFeed(it) } }
+
+fun MainViewModel.clearHistory() { history = emptyList(); prefs.history = emptyList() }
+
+fun MainViewModel.forgetHistory(e: HistoryEntry) { history = history - e; prefs.history = history }
+
 /** Opens the feed on screen at page [n] (numbered feeds only). */
 fun MainViewModel.jumpToOnlinePage(n: Int) = openFeed(discover.feed, discover.order, startPage = n)
 
@@ -347,6 +353,11 @@ fun MainViewModel.loadMoreDiscover() {
                 hasMore = pg.hasMore && (pg.clips.isNotEmpty() || pg.cursor != null), loading = false)
             // A page with nothing left after filtering: go on to the next one (a few times at most).
             if (fresh.isEmpty() && pg.clips.isNotEmpty() && discover.hasMore && emptyPages++ < 6) loadMoreDiscover() else if (fresh.isNotEmpty()) emptyPages = 0
+            // Something that gave results is something to come back to.
+            if (next == d.firstPage && pg.clips.isNotEmpty()) HistoryEntry.of(d.feed, System.currentTimeMillis())?.let { e ->
+                history = HistoryEntry.add(history, e)
+                prefs.history = history
+            }
             if (source != OnlineSource.RedGifs && next == 1 && pg.clips.isNotEmpty() && d.feed.query.isNotBlank()) {
                 prefs.addRecent(source.name, d.feed.query)
                 recents = prefs.recent(source.name)

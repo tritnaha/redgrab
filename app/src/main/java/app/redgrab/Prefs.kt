@@ -164,6 +164,11 @@ class Prefs(context: Context) : RedditStore {
         sp.edit { putString("recent.$source", (listOf(q) + recent(source).filter { !it.equals(q, ignoreCase = true) }).take(12).joinToString("\n")) }
     }
 
+    /** What was opened on the Online tab, newest first (see HistoryEntry). */
+    var history: List<HistoryEntry>
+        get() = sp.getString("history", "")!!.split('\n').mapNotNull { HistoryEntry.parse(it) }
+        set(v) = sp.edit { putString("history", v.joinToString("\n") { it.line() }) }
+
     /** A move or export that hasn't finished: "kind\nfolder\nlabel" (see StorageJob); null = none. */
     var storageJob: String? by text("storageJob")
 

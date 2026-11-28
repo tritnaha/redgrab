@@ -132,6 +132,15 @@ class SexComApi(private val http: OkHttpClient) {
 
     fun search(query: String, page: Int, orientation: String = "straight") = list("gifs/search", page, orientation, query.trim())
 
+    /**
+     * The site's categories, read from its categories page: the last part of each category's address
+     * ("big-tits"), in the page's order. A category's GIFs are found by searching for its name.
+     */
+    fun categories(): List<String> {
+        val html = http.getText("https://www.sex.com/en/categories".toHttpUrl(), mapOf("Accept" to "text/html"))
+        return CATEGORY_RE.findAll(html).map { it.groupValues[1] }.distinct().toList()
+    }
+
     /** Every GIF, most liked first. */
     fun popular(page: Int, orientation: String = "straight") = list("gifs", page, orientation, null)
 
@@ -166,6 +175,9 @@ class SexComApi(private val http: OkHttpClient) {
     companion object {
         const val CDN = "https://imagex1.sx.cdn.live"
         private const val PAGE = 40
+        private val CATEGORY_RE = Regex("href=\\\\?\"/[a-z]{2}/categories/([a-z0-9][a-z0-9\\-]{0,48})\\\\?\"")
+        /** "big-tits" → "Big Tits": a category as it is shown and searched for. */
+        fun categoryName(slug: String): String = slug.split('-').filter { it.isNotEmpty() }.joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
         val ORIENTATIONS = listOf("straight", "gay", "trans")
         /** The one orientation the site is asked for: the first of its three that the content filter lets through. */
         fun orientation(allowed: Set<String>): String = ORIENTATIONS.firstOrNull { it in allowed } ?: "straight"
