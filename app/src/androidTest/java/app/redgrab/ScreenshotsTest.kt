@@ -276,15 +276,16 @@ class ScreenshotsTest {
         scenario.onActivity { vm.changeSfw(false) }
         await("For you")
         // Categories: the sites' own lists as one. What both sites have is one entry; here, on RedGifs, only what RedGifs has is offered.
-        tab("Categories")
-        await("Find a category"); await("Dancing"); await("Night Sky")
+        device.findObject(By.desc("Categories")).click()
+        await("Dancing"); await("Night Sky")
         check(vm.topics.single { it.name == "Dancing" }.sites == listOf(OnlineSource.RedGifs, OnlineSource.SexCom)) { "Dancing isn't one entry for both sites: ${vm.topics}" }
         check(vm.topics.single { it.name == "Yoga" }.redGifs == null && vm.topics.none { it.name == "Gay" }) { "categories: ${vm.topics}" }
         tab("Dancing")
         check(vm.discover.feed == Feed.Tags(listOf("Dancing"))) { "the category opened ${vm.discover.feed}" }
         // History: what was opened before is listed, and opens again.
         scenario.onActivity { vm.history = listOf(HistoryEntry.of(Feed.Tags(listOf("Night Sky")), System.currentTimeMillis())!!, HistoryEntry.of(Feed.SexSearch("yoga"), 1L)!!) }
-        tab("History")
+        Thread.sleep(1500)
+        device.findObject(By.desc("History")).click()
         await("#Night Sky"); await("yoga")
         tab("yoga")
         check(vm.discover.feed == Feed.SexSearch("yoga")) { "the history entry opened ${vm.discover.feed}" }

@@ -6,12 +6,19 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.26 (build 39) · 2026-11-28
+
+### Fixed
+- Online: History and Categories are buttons beside the search box. As chips they pushed "Browse niches" off the edge of the row.
+
 ## 13.25 (build 38) · 2026-11-28
 
 ### Added
 - Settings → sex.com: sign in on the site's own page inside the app, then tap Done. The app never sees the password.
 - After signing in, the activity log holds what your Favorites and Playlists look like (field names and counts only).
 - "Check lists" repeats that look; "Sign out" forgets the session.
+
+[Details](https://github.com/tritnaha/redgrab/commit/a43333a)
 
 ## 13.24 (build 37) · 2026-11-28
 

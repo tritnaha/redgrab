@@ -304,8 +304,13 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     OnlineSource.EroMe -> "Search, or @user"
                     OnlineSource.FourChan -> "Search /${(d.feed as? Feed.ChanThreads)?.board ?: "gif"}/ threads"
                 }
-                BarSearchField(query, { query = it; vm.suggest(it) }, hint, modifier = head, leadingIcon = true,
-                    onSearch = { keyboard?.hide(); vm.suggest(""); vm.openFeed(vm.feedFor(source, query)) })
+                // Beside the search box: what you opened before, and the categories of every site as one list.
+                Row(head, verticalAlignment = Alignment.CenterVertically) {
+                    BarSearchField(query, { query = it; vm.suggest(it) }, hint, modifier = Modifier.weight(1f), leadingIcon = true,
+                        onSearch = { keyboard?.hide(); vm.suggest(""); vm.openFeed(vm.feedFor(source, query)) })
+                    if (vm.history.isNotEmpty()) IconButton(onClick = { showHistory = true }) { Icon(Icons.Default.History, "History") }
+                    IconButton(onClick = { vm.loadTopics(); showTopics = true }) { Icon(Icons.Default.Category, "Categories") }
+                }
             }
             // While typing: things that exist and match (tags and niches from the lists kept on the phone).
             if (vm.suggestions.isNotEmpty()) {
@@ -322,18 +327,10 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     }
                 }
             }
-            run {
+            if (shortcuts.isNotEmpty()) {
                 item(span = StaggeredGridItemSpan.FullLine) {
                     CompactTouch {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(horizontal = m.head)) {
-                            // One list of categories for every site: what sites call the same thing is one entry.
-                            item(key = "categories") {
-                                AssistChip(onClick = { vm.loadTopics(); showTopics = true }, label = { Text("Categories") }, leadingIcon = { Icon(Icons.Default.Category, null, Modifier.size(16.dp)) })
-                            }
-                            // What you opened before, on every site, to go on from there.
-                            if (vm.history.isNotEmpty()) item(key = "history") {
-                                AssistChip(onClick = { showHistory = true }, label = { Text("History") }, leadingIcon = { Icon(Icons.Default.History, null, Modifier.size(16.dp)) })
-                            }
                             items(shortcuts, key = { it.title }) { f -> FilterChip(d.feed == f, { vm.openFeed(f) }, { Text(f.title, maxLines = 1) }) }
                             // Every niche on RedGifs, to look through, search and follow.
                             if (source == OnlineSource.RedGifs) item(key = "browse-niches") {
