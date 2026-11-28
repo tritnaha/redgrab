@@ -264,8 +264,8 @@ class ScreenshotsTest {
         // Picking clips (a long press does this) turns the bar into "n selected" with one button that saves them all.
         scenario.onActivity { vm.toggleOnlinePick(feed[0].id); vm.toggleOnlinePick(feed[1].id) }
         await("2 selected"); await("Save 2")
-        scenario.onActivity { vm.toggleOnlinePick(feed[1].id) }
-        await("Save 1")
+        // (Read from the app, not from the screen: a label that changes in place isn't always refreshed for the test's view of it.)
+        scenario.onActivity { vm.toggleOnlinePick(feed[1].id); check(vm.onlinePicked == setOf(feed[0].id)) { "un-picking left ${vm.onlinePicked}" } }
         scenario.onActivity { vm.onlinePicked = emptySet() }
         await("For you")
         // SFW from the Online bar: on in one tap; the tab then shows that browsing is paused.

@@ -40,6 +40,8 @@ jobs:
         env:
           REDGRAB_LIVE_SITES: '1'
           REDDIT_CLIENT_ID: ${{ vars.REDDIT_CLIENT_ID }}
+          # Optional: a signed-in sex.com session, set by the owner, for the shapes-only look at Favorites and Playlists.
+          SEXCOM_COOKIE: ${{ secrets.SEXCOM_COOKIE }}
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           set +e

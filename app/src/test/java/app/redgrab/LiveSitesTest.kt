@@ -135,4 +135,74 @@ class LiveSitesTest {
             }.onFailure { say("sxa /en/$path → ${it.javaClass.simpleName}") }
         }
     }
+
+    /**
+     * A signed-in look at sex.com's Favorites and Playlists, for building the app's reader from real answers.
+     * Runs only when the repository has a secret SEXCOM_COOKIE (the "cookie" request header of a signed-in
+     * browser session, set by the repository's owner). Prints shapes only: statuses, field names, counts and
+     * API paths. Never a title, a name, an address, an ID or the cookie. Cannot fail the run.
+     */
+    @Test fun sexComSignedIn() {
+        assumeTrue("set REDGRAB_LIVE_SITES=1 to run against the real sites", System.getenv("REDGRAB_LIVE_SITES") == "1")
+        val cookie = System.getenv("SEXCOM_COOKIE").orEmpty().trim()
+        if (cookie.isEmpty()) { say("sxs SKIPPED (no SEXCOM_COOKIE secret set)"); return }
+        say("sxs cookie: ${cookie.split(';').size} part(s), names " + cookie.split(';').map { it.substringBefore('=').trim() }.filter { it.isNotEmpty() }.sorted())
+        val plain = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
+        fun get(url: String, json: Boolean): Triple<Int, String?, String>? = runCatching {
+            Thread.sleep(800)
+            plain.newCall(Request.Builder().url(url).header("Cookie", cookie).header("Accept", if (json) "application/json" else "text/html").build()).execute().use { r ->
+                Triple(r.code, r.header("Location")?.substringBefore('?'), r.body?.byteStream()?.readNBytes(3_000_000)?.let { String(it, Charsets.UTF_8) }.orEmpty())
+            }
+        }.onFailure { say("sxs ${url.substringAfter("sex.com")} → ${it.javaClass.simpleName}") }.getOrNull()
+        /** Field names and the kind of each value, for an object or the first item of a list. Never values. */
+        fun fields(o: org.json.JSONObject?) = o?.keys()?.asSequence()?.sorted()?.map { k -> "$k:${o.opt(k)?.javaClass?.simpleName?.take(6)}" }?.toList()
+        fun jsonShape(label: String, url: String) {
+            val (code, loc, body) = get(url, json = true) ?: return
+            val line = StringBuilder("sxs $label → $code to=$loc")
+            if (code in 200..299) runCatching {
+                val t = body.trim()
+                if (t.startsWith("[")) { val a = org.json.JSONArray(t); line.append(" list of ${a.length()} first=${fields(a.optJSONObject(0))}") }
+                else { val j = org.json.JSONObject(t); line.append(" keys=${fields(j)}")
+                    j.keys().asSequence().toList().forEach { k -> (j.opt(k) as? org.json.JSONArray)?.let { a -> line.append(" $k[${a.length()}] first=${fields(a.optJSONObject(0))}") }
+                        (j.opt(k) as? org.json.JSONObject)?.let { o -> line.append(" $k{}=${fields(o)}") } } }
+            }.onFailure { line.append(" (not JSON, ${body.length} chars)") }
+            say(line.toString())
+        }
+        jsonShape("api user/current", "https://www.sex.com/portal/api/user/current")
+        val apiPaths = sortedSetOf<String>()
+        var playlistLinks = 0
+        var firstPlaylist: String? = null
+        for (path in listOf("favorites", "favorites/videos", "favorites/gifs", "playlists", "my-content", "gifs")) {
+            var (code, loc, body) = get("https://www.sex.com/en/$path", json = false) ?: continue
+            var hops = 0
+            // Follow the site's own redirects by hand (a signed-in page may move on), a few steps at most.
+            while (code in 300..399 && loc != null && hops < 3 && "login" !in loc) {
+                val next = get(if (loc.startsWith("http")) loc else "https://www.sex.com$loc", json = false) ?: break
+                say("sxs   /en/$path moved to ${loc.replace(Regex("\\d{3,}"), "#")}")
+                code = next.first; loc = next.second; body = next.third; hops++
+            }
+            val found = Regex("/portal/api/[A-Za-z0-9_/:\\-]+").findAll(body).map { it.value }.toSortedSet()
+            apiPaths += found
+            val links = Regex("href=\\\\?\"(/[a-z]{2})?/playlists/([A-Za-z0-9_\\-]+)").findAll(body).map { it.groupValues[2] }.distinct().toList()
+            if (path == "playlists") { playlistLinks = links.size; firstPlaylist = links.firstOrNull() }
+            say("sxs page /en/$path → $code to=$loc signedOut=${loc?.contains("login") == true} chars=${body.length} " +
+                "listApi=${Regex("listApiPath\\\\?\":\\\\?\"([A-Za-z0-9_/:\\-]+)").findAll(body).map { it.groupValues[1] }.distinct().toList()} " +
+                "pinTypes=${Regex("pinType\\\\?\":\\\\?\"([a-z]+)").findAll(body).map { it.groupValues[1] }.distinct().toList()} api=$found playlistLinks=${links.size}")
+            say("sxs   field names in /en/$path: " + Regex("\\\\?\"([A-Za-z]{2,28})\\\\?\":").findAll(body).map { it.groupValues[1] }.groupingBy { it }.eachCount().entries
+                .filter { it.value >= 2 }.sortedByDescending { it.value }.take(70).joinToString { "${it.key}×${it.value}" })
+        }
+        say("sxs playlists linked from /en/playlists: $playlistLinks")
+        firstPlaylist?.let { id ->
+            val (code, loc, body) = get("https://www.sex.com/en/playlists/$id", json = false) ?: return@let
+            say("sxs one playlist's page → $code to=$loc chars=${body.length} listApi=${Regex("listApiPath\\\\?\":\\\\?\"([A-Za-z0-9_/:\\-]+)").findAll(body).map { it.groupValues[1] }.distinct().toList()} " +
+                "pinTypes=${Regex("pinType\\\\?\":\\\\?\"([a-z]+)").findAll(body).map { it.groupValues[1] }.distinct().toList()} api=${Regex("/portal/api/[A-Za-z0-9_/:\\-]+").findAll(body).map { it.value }.toSortedSet()}")
+        }
+        // The lists the pages name, and a few likely ones, asked as the site's own pages would.
+        val q = "order=likeCount&sexual-orientation=straight&page=1&limit=40"
+        for (p in (apiPaths.filter { ':' !in it } + listOf("/portal/api/user/favorites", "/portal/api/favorites", "/portal/api/favorites/videos", "/portal/api/favorites/gifs",
+            "/portal/api/playlists", "/portal/api/user/playlists", "/portal/api/user/my-content/gifs", "/portal/api/user/my-content/videos")).distinct().take(24)) {
+            jsonShape("api ${p.removePrefix("/portal/api/")}", "https://www.sex.com$p")
+            jsonShape("api ${p.removePrefix("/portal/api/")} +paging", "https://www.sex.com$p?$q")
+        }
+    }
 }
