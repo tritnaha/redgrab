@@ -101,28 +101,39 @@ internal fun OkHttpClient.getText(url: HttpUrl, headers: Map<String, String> = e
 // ---- sex.com ---------------------------------------------------------------------------------
 
 /**
- * sex.com GIF search, as its own site calls it (taken from gallery-dl's sexcom.py):
- * GET /portal/api/gifs/search?search&order&sexual-orientation&page&limit → {data:[{id, uri, title, width, height}], paging:{numberOfPages}}.
- * The files are pictures (GIF/WebP) on imagex1.sx.cdn.live. No sign-in.
+ * sex.com's GIFs, as its own site asks for them (the search from gallery-dl's sexcom.py, the rest
+ * asked of the site from GitHub's runner, 2026-11). No sign-in.
+ *
+ *  - GET /portal/api/gifs?order=likeCount&sexual-orientation&page&limit=40 → {data:[…]}: every GIF, most liked first.
+ *    All four parameters are required and "likeCount" is the only order there is: the site has no "newest".
+ *  - GET /portal/api/gifs/search?search&order&sexual-orientation&page&limit → {data:[…], paging:{numberOfPages}}.
+ *    The search needs two letters or more and ignores the order.
+ *
+ * An item: id, uri, title, width, height. The orientation is straight, gay or trans. The files are
+ * pictures on imagex1.sx.cdn.live: a WebP, and usually the original GIF beside it (4 to 17 times the size).
  */
 class SexComApi(private val http: OkHttpClient) {
 
-    fun search(query: String, page: Int): OnlinePage {
-        val url = "https://www.sex.com/portal/api/gifs/search".toHttpUrl().newBuilder()
-            .addQueryParameter("search", query.trim())
+    private fun list(path: String, page: Int, orientation: String, search: String?): OnlinePage {
+        val url = "https://www.sex.com/portal/api/$path".toHttpUrl().newBuilder()
+            .apply { if (search != null) addQueryParameter("search", search) }
             .addQueryParameter("order", "likeCount")
-            .addQueryParameter("sexual-orientation", "straight")
+            .addQueryParameter("sexual-orientation", orientation.takeIf { it in ORIENTATIONS } ?: "straight")
             .addQueryParameter("page", page.toString())
-            .addQueryParameter("limit", "40")
+            .addQueryParameter("limit", PAGE.toString())
             .build()
         val j = JSONObject(http.getText(url, mapOf("Accept" to "application/json")))
         val arr = j.optJSONArray("data") ?: JSONArray()
-        if (arr.length() > 0 && logged.compareAndSet(false, true)) {
-            AppLog.i("sex.com item fields: " + arr.optJSONObject(0)?.keys()?.asSequence()?.sorted()?.joinToString(", "))
-        }
         val clips = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parse) }.distinctBy { it.id }
-        return OnlinePage(clips, page, j.optJSONObject("paging")?.optInt("numberOfPages", 0) ?: 0)
+        // The plain listing doesn't say how many pages there are: a full page means there may be another.
+        val pages = j.optJSONObject("paging")?.optInt("numberOfPages", 0) ?: 0
+        return OnlinePage(clips, page, pages, more = if (pages > 0) null else arr.length() >= PAGE)
     }
+
+    fun search(query: String, page: Int, orientation: String = "straight") = list("gifs/search", page, orientation, query.trim())
+
+    /** Every GIF, most liked first. */
+    fun popular(page: Int, orientation: String = "straight") = list("gifs", page, orientation, null)
 
     private fun parse(p: JSONObject): Clip? {
         val id = p.opt("id")?.toString()?.takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) }?.lowercase() ?: return null
@@ -154,14 +165,17 @@ class SexComApi(private val http: OkHttpClient) {
 
     companion object {
         const val CDN = "https://imagex1.sx.cdn.live"
-        private val logged = AtomicBoolean(false)
+        private const val PAGE = 40
+        val ORIENTATIONS = listOf("straight", "gay", "trans")
+        /** The one orientation the site is asked for: the first of its three that the content filter lets through. */
+        fun orientation(allowed: Set<String>): String = ORIENTATIONS.firstOrNull { it in allowed } ?: "straight"
         /** Text between two HTML tags. */
         private val TAG_RE = Regex(">([^<>]+)<")
 
-        /** Addresses to try when saving, best first: the real GIF behind a WebP, then the file as listed. */
-        fun files(c: Clip): List<String> {
+        /** Addresses to try when saving, best first: the file as listed, or with [gif] the original GIF behind a WebP and then the WebP. */
+        fun files(c: Clip, gif: Boolean): List<String> {
             val url = c.hd ?: return emptyList()
-            return if (url.endsWith(".webp", ignoreCase = true)) listOf(url.dropLast(4) + "gif", url) else listOf(url)
+            return if (gif && url.endsWith(".webp", ignoreCase = true)) listOf(url.dropLast(4) + "gif", url) else listOf(url)
         }
     }
 }

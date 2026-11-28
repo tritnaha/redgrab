@@ -10,6 +10,26 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
+/** A short message at the foot of the screen, with at most one thing to tap. */
+class Message(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null)
+
+/** What Save does with an online clip. */
+object SaveMode {
+    const val JUST = "save"; const val LAST = "last"; const val ASK = "ask"
+    /**
+     * Where "last used" puts a clip: its category and, for a RedGifs clip, the collection. [last] is
+     * "cat\nName" or "col\nID". Null when nothing is remembered, or it no longer fits this clip.
+     */
+    fun lastTarget(last: String?, collections: List<RgCollection>, canCollect: Boolean): Pair<String, RgCollection?>? {
+        val (kind, value) = last?.split('\n', limit = 2)?.takeIf { it.size == 2 && it[1].isNotBlank() } ?: return null
+        return when (kind) {
+            "cat" -> value to null
+            "col" -> collections.firstOrNull { it.id == value }?.takeIf { canCollect }?.let { "" to it }
+            else -> null
+        }
+    }
+}
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val library = app.library
@@ -18,7 +38,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val download = library.download
 
     /** One-off messages for the snackbar. */
-    internal val _messages = Channel<String>(Channel.BUFFERED)
+    internal val _messages = Channel<Message>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
 
     /** The Saved tab opens on what's actually on the phone. */
@@ -208,10 +228,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- player & sharing --------------------------------------------------------
 
     /** An online clip waiting for "which category?" before it is saved. */
-    data class SaveRequest(val clip: Clip, val quality: Quality?)
+    /** [organise]: the clip is saved (or on its way); only where it belongs is being chosen. */
+    data class SaveRequest(val clip: Clip, val quality: Quality?, val organise: Boolean = false)
     var saveRequest by mutableStateOf<SaveRequest?>(null)
         internal set
-    var askCategory by mutableStateOf(prefs.askCategory)
+    var saveMode by mutableStateOf(prefs.saveMode ?: SaveMode.JUST)
+    var sexGif by mutableStateOf(prefs.sexGif)
         internal set
     /** Clips whose save was asked for in this run and hasn't finished: their Save button shows the progress. */
     var saveRequested by mutableStateOf<Set<String>>(emptySet())

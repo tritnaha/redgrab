@@ -404,7 +404,7 @@ internal suspend fun MainViewModel.fetchPage(d: DiscoverState, next: Int): Onlin
             RedditApi(prefs, http).listing(f, d.order, d.cursor, next)
         is Feed.FikFapTag -> FikFapApi(http).tagPosts(f.tag, d.cursor, next)
         is Feed.FikFapUser -> FikFapApi(http).userPosts(f.name, d.cursor, next)
-        is Feed.SexSearch -> SexComApi(http).search(f.query, next)
+        is Feed.SexSearch -> SexComApi.orientation(contentPrefs).let { o -> if (f.query.isBlank()) SexComApi(http).popular(next, o) else SexComApi(http).search(f.query, next, o) }
         is Feed.EromeExplore -> EromeApi(http).explore(f.newest, d.cursor, next)
         is Feed.EromeSearch -> EromeApi(http).search(f.query, d.cursor, next)
         is Feed.EromeUser -> EromeApi(http).user(f.name, d.cursor, next)

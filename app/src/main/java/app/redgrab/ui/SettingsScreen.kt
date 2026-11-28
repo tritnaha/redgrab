@@ -280,9 +280,14 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
             Section("Downloads") {
                 Row_(Icons.Default.HighQuality, "HD first",
                     "Clips are saved in HD. SD is used only when a clip has no HD version, or when you pick \"Download in SD\" (selection menu) or tap the SD icon in the player.")
-                SwitchRow(Icons.Default.Category, "Ask for a category",
-                    "When saving a clip from Online.",
-                    vm.askCategory, onChange = vm::changeAskCategory)
+                Text("Save from Online", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(app.redgrab.SaveMode.JUST to "Just save", app.redgrab.SaveMode.LAST to "To last used", app.redgrab.SaveMode.ASK to "Always ask")
+                        .forEach { (value, label) -> androidx.compose.material3.FilterChip(vm.saveMode == value, { vm.changeSaveMode(value) }, { Text(label) }) }
+                }
+                SwitchRow(Icons.Default.HighQuality, "Original GIFs from sex.com",
+                    "Larger and slower. Off: WebP.",
+                    vm.sexGif, onChange = vm::changeSexGif)
                 SwitchRow(Icons.Default.CollectionsBookmark, "Include my collections",
                     "Clips in your collections are listed alongside your likes (each clip only once).",
                     vm.includeCollections, onChange = vm::changeIncludeCollections)

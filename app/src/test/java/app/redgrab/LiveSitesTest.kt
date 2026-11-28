@@ -79,6 +79,10 @@ class LiveSitesTest {
         // sex.com
         val sx = page("sex.com", "search") { SexComApi(http).search("dance", 1) }
         page("sex.com", "search, page 2") { SexComApi(http).search("dance", 2) }
+        val liked = page("sex.com", "most liked") { SexComApi(http).popular(1) }
+        val liked2 = page("sex.com", "most liked, page 2") { SexComApi(http).popular(2) }
+        if (liked != null && liked2 != null) say("sex.com · page 2 is another page: ${if (liked2.clips.none { c -> liked.clips.any { it.id == c.id } }) "ok" else "FAIL".also { failures++ }}")
+        page("sex.com", "most liked, gay", min = 0) { SexComApi(http).popular(1, "gay") }
         media("sex.com", sx?.clips?.firstOrNull())
 
         // FikFap (a post and a user known from gallery-dl's own tests, then hashtags)
@@ -109,69 +113,5 @@ class LiveSitesTest {
 
         say("summary: ${lines.count { ": ok" in it }} ok, ${lines.count { "BLOCKED" in it }} blocked, ${lines.count { "FAIL" in it }} failed")
         if (failures > 0) fail("$failures check(s) failed:\n" + lines.filter { "FAIL" in it }.joinToString("\n"))
-    }
-
-    /**
-     * Open questions about sex.com's own listings, asked without an account. Prints shapes only (status, counts,
-     * field names, API paths): never titles, names or file addresses. Nothing here can fail the run.
-     * Settled so far: the search needs two letters or more and ignores "order"; orientation is straight, gay or trans;
-     * GET /portal/api/gifs?order=likeCount&sexual-orientation=… lists GIFs with no search term.
-     */
-    @Test fun sexComListings() {
-        assumeTrue("set REDGRAB_LIVE_SITES=1 to run against the real sites", System.getenv("REDGRAB_LIVE_SITES") == "1")
-        val api = "https://www.sex.com/portal/api"
-        fun fetch(url: String, json: Boolean = true, pause: Long = 800): Pair<Int, String>? = runCatching {
-            Thread.sleep(pause)
-            http.newCall(Request.Builder().url(url).header("Accept", if (json) "application/json" else "*/*").build()).execute().use { r ->
-                r.code to String(r.body?.byteStream()?.readNBytes(6_000_000) ?: ByteArray(0), Charsets.UTF_8) }
-        }.getOrNull()
-        fun ids(body: String): List<String> = runCatching {
-            val a = org.json.JSONObject(body).optJSONArray("data") ?: return emptyList()
-            (0 until a.length()).mapNotNull { a.optJSONObject(it)?.opt("id")?.toString() }
-        }.getOrDefault(emptyList())
-        fun list(label: String, url: String): List<String> {
-            val (code, body) = fetch(url) ?: return emptyList<String>().also { say("sx3 $label → no answer") }
-            val got = ids(body)
-            say("sx3 $label → $code items=${got.size}" + (if (code in 200..299) " keys=" + runCatching { org.json.JSONObject(body).keys().asSequence().sorted().toList() }.getOrNull() else ""))
-            return got
-        }
-        val base = "order=likeCount&sexual-orientation=straight"
-        // 1. Paging of the plain listing
-        val p1 = list("gifs", "$api/gifs?$base")
-        for ((label, extra) in listOf("page=2" to "page=2", "page=2&limit=40" to "page=2&limit=40", "offset=40" to "offset=40", "limit=80" to "limit=80", "page=3&limit=40" to "page=3&limit=40")) {
-            val got = list("gifs &$extra", "$api/gifs?$base&$extra")
-            if (got.isNotEmpty()) say("sx3   …${got.count { it in p1 }} of ${got.size} are also on page 1")
-        }
-        list("gifs gay", "$api/gifs?order=likeCount&sexual-orientation=gay"); list("gifs trans", "$api/gifs?order=likeCount&sexual-orientation=trans")
-        list("pictures", "$api/pictures?$base")
-        // 2. Categories: does the page carry (id, name) pairs, and does a tag listing answer for such an id?
-        val cats = fetch("https://www.sex.com/en/categories", json = false)?.second.orEmpty()
-        val pairs = Regex("\\\\?\"id\\\\?\":(\\d+),\\\\?\"name\\\\?\":\\\\?\"([^\"\\\\]{1,40})").findAll(cats).map { it.groupValues[1] to it.groupValues[2] }.distinctBy { it.first }.toList()
-        val around = Regex("\\\\?\"id\\\\?\":\\d+,((?:\\\\?\"[A-Za-z]+\\\\?\":[^,]{0,60},){0,6})").find(cats)?.groupValues?.get(1).orEmpty()
-        say("sx3 categories: ${pairs.size} (id, name) pairs; fields after an id: " + Regex("\\\\?\"([A-Za-z]+)\\\\?\":").findAll(around).map { it.groupValues[1] }.toList())
-        say("sx3 categories: fields in the page " + Regex("\\\\?\"([A-Za-z]{2,24})\\\\?\":").findAll(cats).map { it.groupValues[1] }.groupingBy { it }.eachCount().entries.filter { it.value in 100..140 }.joinToString { "${it.key}×${it.value}" })
-        val anyId = pairs.firstOrNull()?.first ?: Regex("\\\\?\"id\\\\?\":(\\d+)").find(cats)?.groupValues?.get(1)
-        if (anyId != null) {
-            val t1 = list("tags/{id}/gifs", "$api/tags/$anyId/gifs?$base")
-            val t2 = list("tags/{id}/gifs &page=2", "$api/tags/$anyId/gifs?$base&page=2")
-            if (t2.isNotEmpty()) say("sx3   …${t2.count { it in t1 }} of ${t2.size} are also on page 1")
-            list("tags/{id}/gifs &page=2&limit=40", "$api/tags/$anyId/gifs?$base&page=2&limit=40")
-            list("tags/{id}/pictures", "$api/tags/$anyId/pictures?$base")
-        }
-        // 3. Which API paths do the site's scripts name? (favourites, playlists and other account lists)
-        val page = fetch("https://www.sex.com/en/gifs", json = false)?.second.orEmpty()
-        val scripts = Regex("(?:src|href)=\"([^\"]+\\.js)[\"?]").findAll(page).map { it.groupValues[1] }.distinct().toList()
-        val paths = sortedSetOf<String>()
-        var read = 0
-        for (src in scripts.take(140)) {
-            val url = when { src.startsWith("http") -> src; src.startsWith("//") -> "https:$src"; else -> "https://www.sex.com$src" }
-            val (code, body) = fetch(url, json = false, pause = 120) ?: continue
-            if (code != 200) continue
-            read++
-            Regex("/portal/api/[A-Za-z0-9_/\\-:\\$\\{\\}\\.]{2,80}").findAll(body).forEach { paths += it.value }
-            Regex("[\"'`](/?(?:api|user|me|my-content|favorites|playlists)/[A-Za-z0-9_/\\-:\\$\\{\\}\\.]{2,70})[\"'`]").findAll(body).forEach { paths += it.groupValues[1] }
-        }
-        say("sx3 scripts: ${scripts.size} named, $read read, ${paths.size} API-like paths")
-        paths.chunked(12).forEach { say("sx3 paths: " + it.joinToString("  ")) }
     }
 }

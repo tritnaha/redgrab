@@ -63,7 +63,6 @@ class Prefs(context: Context) : RedditStore {
     /** True when a download run was paused by a human check and should continue after it. */
     var resumeAfterVerify: Boolean by bool("resumeAfterVerify", false)
     /** Ask which category an online clip goes into when saving it. */
-    var askCategory: Boolean by bool("askCategory", true)
     /** Post a notification when a download run finishes or sync needs you. (The one shown while saving is required by Android.) */
     var notifyDone: Boolean by bool("notifyDone", true)
     /** A clip RedGifs says is deleted is also taken out of your RedGifs collections, so it stops coming back with every sync. */
@@ -124,6 +123,12 @@ class Prefs(context: Context) : RedditStore {
     var columns: Int by int("columns", 3, within = 2..6)
     /** The order of the Saved grid ([Sort] name); null = last saved first. */
     var sort: String? by text("sort")
+    /** What Save does with an online clip: see SaveMode. Unset = just save. */
+    var saveMode: String? by text("saveMode")
+    /** The category or collection chosen last when saving ("cat\nName" / "col\nID"). */
+    var lastSaveTo: String? by text("lastSaveTo")
+    /** sex.com: fetch the original GIF instead of the smaller WebP. */
+    var sexGif: Boolean by bool("sexGif", false)
     /** Selected design theme ID. */
     var theme: String? by text("theme")
     /** Where the page indicator was dragged to, in pixels from its usual place (bottom right). */

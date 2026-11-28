@@ -41,7 +41,7 @@ Taken on an emulator with made-up clips. The thumbnails are drawn by the screens
 | RedGifs | My feed (followed niches and tags), For you, search with suggestions, exact tags, niche browser, creator, related | RedGifs sign-in |
 | Reddit | front page, subreddit (with suggestions), user, your saved/upvoted | a client ID |
 | FikFap | hashtag, user; followed hashtags | nothing |
-| sex.com | GIF search; followed searches | nothing |
+| sex.com | Most liked GIFs; GIF search; followed searches | nothing |
 | EroMe | Hot, New, search, user; followed searches | nothing |
 | 4chan | boards, threads, thread search; followed searches | nothing |
 

@@ -111,10 +111,46 @@ class SourcesTest {
         assertEquals(1706659200L, c.created) // 2024-01-31 00:00 UTC
         assertTrue(c.isImage)
         assertEquals("", page.clips[1].description)
-        // Saving tries the real GIF behind a WebP first, then the WebP.
-        assertEquals(listOf("https://imagex1.sx.cdn.live/images/pinporn/2024/01/31/31415926.gif", c.hd), SexComApi.files(c))
-        assertEquals(listOf(page.clips[1].hd), SexComApi.files(page.clips[1]))
+        // Saving takes the file as listed; with "original GIFs" on, the real GIF behind a WebP first and then the WebP.
+        assertEquals(listOf(c.hd), SexComApi.files(c, gif = false))
+        assertEquals(listOf("https://imagex1.sx.cdn.live/images/pinporn/2024/01/31/31415926.gif", c.hd), SexComApi.files(c, gif = true))
+        assertEquals(listOf(page.clips[1].hd), SexComApi.files(page.clips[1], gif = true))
         assertFalse(SexComApi(Fake { 200 to """{"data":[],"paging":{"numberOfPages":3}}""" }.http).search("bed", 3).hasMore)
+    }
+
+    @Test fun sexComListsItsMostLikedWithoutASearch() {
+        val item = { n: Int -> """{"id":${1000 + n},"uri":"/images/pinporn/2020/02/0${1 + n % 9}/$n.webp","title":"t","width":4,"height":3}""" }
+        val full = Fake { 200 to """{"data":[${(0 until 40).joinToString(",", transform = item)}]}""" }
+        val page = SexComApi(full.http).popular(2, SexComApi.orientation(setOf("gay", "trans", "animated")))
+        val url = full.seen.single().url
+        // The site wants exactly these four, and no search.
+        assertEquals("/portal/api/gifs", url.encodedPath)
+        assertEquals(setOf("order", "sexual-orientation", "page", "limit"), url.queryParameterNames)
+        assertEquals("likeCount", url.queryParameter("order"))
+        assertEquals("gay", url.queryParameter("sexual-orientation"))
+        assertEquals("2", url.queryParameter("page"))
+        assertEquals(40, page.clips.size)
+        // It doesn't say how many pages there are: a full page means there may be more, a short one is the end.
+        assertTrue(page.hasMore)
+        assertFalse(SexComApi(Fake { 200 to """{"data":[${(0 until 7).joinToString(",", transform = item)}]}""" }.http).popular(3).hasMore)
+        // The site knows three orientations; anything else in the content filter means its default.
+        assertEquals("straight", SexComApi.orientation(setOf("straight", "lesbian", "gay")))
+        assertEquals("trans", SexComApi.orientation(setOf("lesbian", "trans")))
+        assertEquals("straight", SexComApi.orientation(setOf("lesbian", "bisexual")))
+        // No search: the most liked. One letter: the site refuses it, so nothing is asked.
+        assertEquals("Most liked", Feed.home(OnlineSource.SexCom).title)
+        assertTrue(Feed.SexSearch("a").needsQuery)
+        assertFalse(Feed.SexSearch("ab").needsQuery)
+    }
+
+    @Test fun saveToLastUsedOnlyWhereItStillFits() {
+        val cols = listOf(RgCollection("c1", "Loops", 3, null))
+        assertEquals("Outdoor" to null, SaveMode.lastTarget("cat\nOutdoor", cols, canCollect = false))
+        assertEquals("" to cols[0], SaveMode.lastTarget("col\nc1", cols, canCollect = true))
+        // A RedGifs collection is no place for a clip from another site, and a collection that is gone is no place at all.
+        assertNull(SaveMode.lastTarget("col\nc1", cols, canCollect = false))
+        assertNull(SaveMode.lastTarget("col\ngone", cols, canCollect = true))
+        assertNull(SaveMode.lastTarget(null, cols, true)); assertNull(SaveMode.lastTarget("cat\n ", cols, true)); assertNull(SaveMode.lastTarget("nonsense", cols, true))
     }
 
     @Test fun sexComTagsComeFromTheDetailPage() {
@@ -535,7 +571,7 @@ class SourcesTest {
         assertFalse(Feed.home(OnlineSource.EroMe).needsQuery)
         assertFalse(Feed.home(OnlineSource.FourChan).needsQuery)
         assertTrue(Feed.home(OnlineSource.FikFap).needsQuery)
-        assertTrue(Feed.home(OnlineSource.SexCom).needsQuery)
+        assertFalse(Feed.home(OnlineSource.SexCom).needsQuery)
         // 4chan: a board other than /gif/ is part of the feed and of its title.
         assertEquals("/gif/", Feed.ChanThreads("").title)
         assertEquals("/wsg/ dance", Feed.ChanThreads("dance", "wsg").title)

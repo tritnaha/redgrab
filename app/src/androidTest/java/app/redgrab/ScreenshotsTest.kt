@@ -247,6 +247,12 @@ class ScreenshotsTest {
         scenario.onActivity { vm.openOnlinePlayer(feed, 0) }
         await("WhatsApp")
         shot("v13-clip")
+        // Holding Save asks where the clip goes; the "Saved" button and the message's button only file a clip that is saved.
+        scenario.onActivity { vm.saveOnline(feed[0], ask = true) }
+        await("Save to")
+        scenario.onActivity { check(vm.saveRequest?.organise == false) { "asked as if the clip were saved" }; vm.cancelSave(); vm.organise(feed[0]) }
+        await("Add to")
+        scenario.onActivity { check(vm.saveRequest?.organise == true) { "the clip would be saved a second time" }; vm.cancelSave() }
     }
 
     /** The niche list opens (on a device without a route to RedGifs it shows its own "couldn't load" line). */

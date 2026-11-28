@@ -52,6 +52,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -130,7 +131,14 @@ class MainActivity : ComponentActivity() {
                 var seenErrors by rememberSaveable { mutableIntStateOf(0) }
                 val hasNewErrors = errorCount > seenErrors
 
-                LaunchedEffect(Unit) { vm.messages.collect { snack.showSnackbar(it) } }
+                // One message at a time: a newer one takes the place of the one on screen.
+                LaunchedEffect(Unit) {
+                    vm.messages.collectLatest { m ->
+                        val r = snack.showSnackbar(m.text, actionLabel = m.action,
+                            duration = if (m.action != null) androidx.compose.material3.SnackbarDuration.Long else androidx.compose.material3.SnackbarDuration.Short)
+                        if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) m.onAction?.invoke()
+                    }
+                }
                 LaunchedEffect(tab, errorCount) { if (tab == 2) seenErrors = errorCount }
 
                 val openSignIn = {
@@ -174,7 +182,7 @@ class MainActivity : ComponentActivity() {
                                 else -> SettingsScreen(vm, onSignIn = openSignIn, onOpenLog = { tab = 2 }, logHasErrors = hasNewErrors)
                             }
                         }
-                        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = navPad))
+                        if (vm.player == null) SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = navPad))
                         CompactNavBar(nav, selected = if (tab == 2) 3 else tab, systemInset = navInset, onSelect = { goTo(it) },
                             modifier = Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, (chrome.hidden * navPx).roundToInt()) })
                     }
@@ -183,6 +191,8 @@ class MainActivity : ComponentActivity() {
                 // Full-screen player on top of everything. Tapping a tag/performer in it jumps to Library.
                 vm.deleteRequest?.let { DeleteScreen(vm, it) }
                 vm.player?.let { PlayerScreen(vm, it) }
+                // Messages lie over the clip view, above its buttons, not underneath it.
+                if (vm.player != null) Box(Modifier.fillMaxSize()) { SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = navInset + 148.dp)) }
                 vm.editing?.let { EditorScreen(vm, it) }
                 vm.editingInfo?.let { InfoEditor(vm, it) }
                 // Locked: an opaque cover in this same window, there from the first frame. (The lock screen below is a

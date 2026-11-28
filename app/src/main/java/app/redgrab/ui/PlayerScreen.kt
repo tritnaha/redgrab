@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -628,11 +629,14 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         vm.shareToWhatsApp(clip)
                     }
                     // Save → ring with the progress → "Saved". A saved video then offers Edit; pictures can't be trimmed.
-                    if (saved && !justSaved && !clip.isImage) PillButton(Icons.Default.ContentCut, "Edit", Color.White.copy(alpha = 0.15f)) { vm.openEditor(clip) }
-                    else if (!saved || justSaved) SaveButton(saveProgress, saved) {
+                    // "Saved" stays and opens where the clip belongs; holding Save asks first, whatever the setting.
+                    SaveButton(saveProgress, saved, onDone = { vm.organise(clip) }, onLong = if (online) ({ vm.saveOnline(clip, ask = true) }) else null) {
                         if (online) vm.saveOnline(clip) else vm.downloadShown(clip.id)
                     }
                     Spacer(Modifier.weight(1f))
+                    if (saved && !clip.isImage && !clip.isCopy) IconButton(onClick = { vm.openEditor(clip) }, modifier = Modifier.size(42.dp)) {
+                        Icon(Icons.Default.ContentCut, "Edit", tint = Color.White)
+                    }
                     if (clip.isCopy) {
                         IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.DeleteOutline, "Delete edited copy", tint = Color.White) }
                     } else {
@@ -685,12 +689,13 @@ private fun QualityChip(q: Quality, saved: Boolean, available: Boolean, download
  * ring), 0..1 = how far (the ring fills). [done] = the clip is on the phone.
  */
 @Composable
-private fun SaveButton(progress: Float?, done: Boolean, onClick: () -> Unit) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun SaveButton(progress: Float?, done: Boolean, onDone: () -> Unit, onLong: (() -> Unit)?, onClick: () -> Unit) {
     val busy = progress != null && !done
     val shown by androidx.compose.animation.core.animateFloatAsState((progress ?: 0f).coerceIn(0f, 1f), label = "save")
     Row(
         Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.15f))
-            .clickable(enabled = !busy && !done, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+            .combinedClickable(enabled = !busy, onLongClick = onLong.takeIf { !done }, onClick = if (done) onDone else onClick).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         androidx.compose.animation.Crossfade(if (done) 2 else if (busy) 1 else 0, label = "save icon") { state ->
@@ -725,10 +730,11 @@ private fun CategoryDialog(vm: MainViewModel, request: MainViewModel.SaveRequest
     var new by remember { mutableStateOf("") }
     var alsoOnRedGifs by remember { mutableStateOf(canCollect) }
     fun save(category: String, collection: app.redgrab.RgCollection? = null, newCollection: String? = null) =
-        vm.saveOnline(request.clip, request.quality, category, collection, newCollection)
+        if (request.organise) vm.fileClip(request.clip, category, collection, newCollection)
+        else vm.saveOnline(request.clip, request.quality, category, collection, newCollection)
     androidx.compose.material3.AlertDialog(
         onDismissRequest = vm::cancelSave,
-        title = { Text("Save to") },
+        title = { Text(if (request.organise) "Add to" else "Save to") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Category · on this phone", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
@@ -755,7 +761,7 @@ private fun CategoryDialog(vm: MainViewModel, request: MainViewModel.SaveRequest
         },
         confirmButton = {
             androidx.compose.material3.TextButton(enabled = new.isNotBlank(),
-                onClick = { save(new, newCollection = new.takeIf { canCollect && alsoOnRedGifs }) }) { Text("Save") }
+                onClick = { save(new, newCollection = new.takeIf { canCollect && alsoOnRedGifs }) }) { Text(if (request.organise) "Add" else "Save") }
         },
         dismissButton = { androidx.compose.material3.TextButton(onClick = vm::cancelSave) { Text("Cancel") } },
     )

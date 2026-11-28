@@ -105,7 +105,28 @@ fun MainViewModel.openOnlinePlayer(list: List<Clip>, index: Int) {
     player = PlayerSession(list.map { it.id }, index.coerceIn(0, list.lastIndex), list.filter { it.id !in known }.associateBy { it.id })
 }
 
-fun MainViewModel.changeAskCategory(v: Boolean) { prefs.askCategory = v; askCategory = v }
+fun MainViewModel.changeSaveMode(v: String) { prefs.saveMode = v; saveMode = v }
+
+/** Opens "where does this clip belong" for a clip that is saved or being saved. */
+fun MainViewModel.organise(clip: Clip) {
+    if (player != null) saveRequest = MainViewModel.SaveRequest(clip, null, organise = true)
+    else if (state.value.clips.any { it.id == clip.id }) editInfo(listOf(clip.id))
+}
+
+/** The answer to [organise]: sets the category and, for a RedGifs clip, adds it to the collection. Nothing is downloaded. */
+fun MainViewModel.fileClip(clip: Clip, category: String, collection: RgCollection? = null, newCollection: String? = null) {
+    saveRequest = null
+    rememberTarget(category, collection)
+    viewModelScope.launch(Dispatchers.IO) {
+        library.setCategory(clip.id, category.trim())
+        if (collection != null || !newCollection.isNullOrBlank()) addToCollection(clip, collection, newCollection?.trim())
+        else say(if (category.isBlank()) "No category" else "In ${category.trim()}")
+    }
+}
+
+private fun MainViewModel.rememberTarget(category: String, collection: RgCollection?) {
+    prefs.lastSaveTo = when { collection != null -> "col\n${collection.id}"; category.isNotBlank() -> "cat\n${category.trim()}"; else -> return }
+}
 
 fun MainViewModel.cancelSave() { saveRequest = null }
 
@@ -126,14 +147,26 @@ fun MainViewModel.saveProgress(id: String, dl: DownloadProgress, s: LibraryState
 }
 
 /**
- * Saves an online clip. Asks for a category first when that is switched on ([category] null);
- * "" = no category. Then adds the clip to the library and saves it (HD first). Pictures and
- * 4chan's files go straight into the save folder.
+ * Saves an online clip. With no [category] given it does what Settings says: just saves (and offers
+ * to sort the clip afterwards), saves to where the last one went, or asks first. [ask] asks whatever
+ * the setting. "" = no category. Then the clip is added to the library and saved (HD first).
+ * Pictures and 4chan's files go straight into the save folder.
  */
-fun MainViewModel.saveOnline(clip: Clip, q: Quality? = null, category: String? = null, collection: RgCollection? = null, newCollection: String? = null) {
-    if (category == null && askCategory) { saveRequest = MainViewModel.SaveRequest(clip, q); return }
+fun MainViewModel.saveOnline(clip: Clip, q: Quality? = null, category: String? = null, collection: RgCollection? = null, newCollection: String? = null, ask: Boolean = false) {
+    if (category == null) {
+        if (ask || saveMode == SaveMode.ASK) { saveRequest = MainViewModel.SaveRequest(clip, q); return }
+        val last = if (saveMode == SaveMode.LAST) SaveMode.lastTarget(prefs.lastSaveTo, state.value.collections, canCollect(clip)) else null
+        if (last != null) say("Saving to ${last.second?.name ?: last.first}", "Change") { organise(clip) }
+        else say("Saving", "Add to collection") { organise(clip) }
+        return startSave(clip, q, last?.first.orEmpty(), last?.second, null)
+    }
+    rememberTarget(category, collection)
+    startSave(clip, q, category, collection, newCollection)
+}
+
+private fun MainViewModel.startSave(clip: Clip, q: Quality?, category: String, collection: RgCollection?, newCollection: String?) {
     saveRequest = null
-    val cat = category?.trim().orEmpty()
+    val cat = category.trim()
     if (OnlineSource.keepsOwnFile(clip)) return saveOnlineFile(clip, cat)
     saveRequested = saveRequested + clip.id
     viewModelScope.launch(Dispatchers.IO) {
@@ -202,7 +235,7 @@ internal fun MainViewModel.saveOnlineFile(clip: Clip, category: String) {
                 runCatching { SexComApi(http).tags(clip.id.removePrefix(OnlineSource.SexCom.prefix)) }
                     .onFailure { AppLog.w("No tags for ${clip.id}: ${it.message}") }.getOrDefault(emptyList())
             var shown = -1
-            library.addOnlineFile(clip.copy(tags = tags), http, if (sexCom) SexComApi.files(clip) else listOfNotNull(clip.hd)) { done, total ->
+            library.addOnlineFile(clip.copy(tags = tags), http, if (sexCom) SexComApi.files(clip, prefs.sexGif) else listOfNotNull(clip.hd)) { done, total ->
                 // Whole percents only, so the screen isn't redrawn for every chunk.
                 // Once every byte is here the file is still checked and listed: no "100%" that then seems to hang.
                 val pct = if (total > 0 && done < total) (done * 100 / total).toInt().coerceIn(0, 99) else -1
@@ -211,7 +244,7 @@ internal fun MainViewModel.saveOnlineFile(clip: Clip, category: String) {
             if (category.isNotEmpty()) library.setCategory(clip.id, category)
         }
         withContext(Dispatchers.Main) { savingImages = savingImages - clip.id; savingFraction = savingFraction - clip.id }
-        r.onSuccess { say("Saved") }.onFailure { e ->
+        r.onSuccess { say("Saved", "Add to collection") { organise(clip) } }.onFailure { e ->
             AppLog.e("Saving ${clip.id} failed: ${e.message}", e.takeUnless { it is HttpException })
             say("Couldn't save: ${DownloadWorker.reasonFor(e, OnlineSource.of(clip.id).label)}")
         }

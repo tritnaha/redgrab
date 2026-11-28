@@ -240,6 +240,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 OnlineSource.RedGifs -> listOf(Feed.MyNiches, Feed.ForYou, Feed.Search(""))
                 // What these sites list by themselves, then what you opened recently.
                 OnlineSource.EroMe -> listOf(Feed.EromeExplore(false), Feed.EromeExplore(true)) + vm.recents.map { Feed.fromQuery(source, it) }
+                OnlineSource.SexCom -> listOf(Feed.SexSearch("")) + vm.recents.map { Feed.fromQuery(source, it) }
                 else -> vm.recents.map { Feed.fromQuery(source, it) }
             }
             (mine + recent + d.subs.map { Feed.Subreddit(it) }).distinctBy { it.title.lowercase() }.filter { !it.needsQuery }
@@ -447,6 +448,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                         d.feed.needsQuery -> Text(when (source) {
                                 OnlineSource.FikFap -> "Enter a hashtag or @user."
                                 OnlineSource.EroMe -> "Enter a search or @user."
+                                OnlineSource.SexCom -> "Enter two letters or more."
                                 else -> "Enter a search."
                             },
                             color = MaterialTheme.colorScheme.onSurfaceVariant)

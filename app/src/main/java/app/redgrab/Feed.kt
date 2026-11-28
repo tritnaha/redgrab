@@ -6,7 +6,7 @@ sealed interface Feed {
     val source: OnlineSource
     /** What the search box holds for this feed; also what's remembered as "recent". */
     val query: String get() = ""
-    /** Nothing to load until something is typed (FikFap and sex.com have no general feed). */
+    /** Nothing to load until something is typed (FikFap has no general feed). */
     val needsQuery: Boolean get() = false
     /** Sort orders the feed offers; empty = it has just one order. */
     val orders: List<OnlineOrder> get() = emptyList()
@@ -105,11 +105,11 @@ sealed interface Feed {
         override val query get() = "@$name"
     }
 
-    // sex.com: a GIF search. An empty search is refused by the site (HTTP 400, seen from GitHub's runner 2026-11).
+    // sex.com: its GIFs, most liked first, or a search. The site's search wants two letters or more.
     data class SexSearch(override val query: String) : Feed {
-        override val title get() = query
+        override val title get() = query.ifBlank { "Most liked" }
         override val source get() = OnlineSource.SexCom
-        override val needsQuery get() = query.isBlank()
+        override val needsQuery get() = query.trim().length == 1
         override val numbered get() = true
     }
 

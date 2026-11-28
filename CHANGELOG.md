@@ -6,12 +6,27 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.19 (build 32) · 2026-11-28
+
+### Added
+- sex.com shows its most liked GIFs without a search, and is part of "All sites".
+- Settings → Downloads → "Original GIFs from sex.com". Off (the default) saves the WebP, which is 4 to 17 times smaller.
+- Settings → Downloads → "Save from Online": Just save, To last used, or Always ask.
+
+### Changed
+- Save no longer asks where a clip goes. A message offers "Add to collection" instead; hold Save to be asked first.
+- The "Saved" button stays in the clip view and opens where the clip belongs. Edit (trim) moved to the icons beside it.
+- Messages show above the clip view's buttons instead of underneath the clip, and a new one replaces the one on screen.
+- sex.com is asked for the orientation your content filter allows (straight, gay or trans).
+
 ## 13.18 (build 31) · 2026-11-28
 
 ### Fixed
 - Clips saved from sex.com, EroMe and 4chan since 13.14 showed "The file is missing from the save folder". The files were saved; they are found again.
 - The same fault listed imported files again at every start. The double entries are removed when the app opens.
 - Saving a picture no longer sits at 100% while the file is checked.
+
+[Details](https://github.com/tritnaha/redgrab/commit/dfe8f3a)
 
 ## 13.17 (build 30) · 2026-11-28
 
