@@ -6,6 +6,13 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.23 (build 36) · 2026-11-28
+
+### Changed
+- "Export all" writes folders by site and collection, for example RedGifs/Loops or sex.com/Unsorted.
+- A clip that is in several collections is copied into each of their folders. Clips in none go to "Unsorted".
+- Moving out to a visible folder is unchanged: that folder becomes the save folder and keeps the app's own layout.
+
 ## 13.22 (build 35) · 2026-11-28
 
 ### Added
@@ -19,6 +26,8 @@ and a link to the code that made it.
 - Turning SFW mode off asks for the phone's unlock from everywhere: the eye, the Online tab and Settings.
 - Saved: "Filters" counts the filters that are on, and "Clear" sits beside it where it is always in view.
 - "Clear all" in the download queue asks once more. The dot on Settings goes when Settings is opened.
+
+[Details](https://github.com/tritnaha/redgrab/commit/52c83a7)
 
 ## 13.21 (build 34) · 2026-11-28
 
