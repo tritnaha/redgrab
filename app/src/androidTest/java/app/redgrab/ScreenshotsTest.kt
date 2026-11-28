@@ -394,8 +394,9 @@ class ScreenshotsTest {
         // Typed words that are all tags open those tags; anything else is the site's text search.
         check(vm.feedFor(OnlineSource.RedGifs, "night sky sunset") == Feed.Tags(listOf("Night Sky", "Sunset")))
         check(vm.feedFor(OnlineSource.RedGifs, "night sky over water") == Feed.Search("night sky over water"))
-        // The filter button opens the same dialog as Settings.
-        device.findObject(By.desc("Filter: what to show")).click()
+        // The bar's menu holds the filter, which opens the same dialog as Settings.
+        device.findObject(By.desc("Filter and view")).click()
+        tab("Filter: what to show")
         await("No filter")
         device.pressBack()
     }
