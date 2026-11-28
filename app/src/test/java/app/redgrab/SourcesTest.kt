@@ -143,6 +143,20 @@ class SourcesTest {
         assertFalse(Feed.SexSearch("ab").needsQuery)
     }
 
+    @Test fun sexComCategoriesAreItsNumberedTags() {
+        val html = """<div><a class="x" href="/en/categories/2"><img alt="Night Sky" src="a.webp"/><span>Night Sky</span></a>
+            <a href="/en/categories/3656" data-x="1"><img alt="Sun &amp; Sea" src="b.webp"/></a><a href="/en/categories/2">Night Sky</a>
+            <a href="/en/categories/all-tags">All</a><a href="/en/categories/77"><svg></svg></a><a href="/en/gifs?search=x">x</a></div>"""
+        // Each numbered link once, named by its text or, without text, its picture's description. No number or no name: not a category.
+        assertEquals(listOf(SexCategory("2", "Night Sky"), SexCategory("3656", "Sun & Sea")), SexComApi.parseCategories(html))
+        val fake = Fake { 200 to """{"data":[{"id":5,"uri":"/images/pinporn/2020/02/01/5.webp","title":"t","width":4,"height":3}],"paging":{"numberOfPages":2}}""" }
+        val page = SexComApi(fake.http).category("3656", 1, "trans")
+        assertEquals("/portal/api/tags/3656/gifs", fake.seen.single().url.encodedPath)
+        assertEquals(setOf("order", "sexual-orientation", "page", "limit"), fake.seen.single().url.queryParameterNames)
+        assertEquals("trans", fake.seen.single().url.queryParameter("sexual-orientation"))
+        assertEquals(listOf("sx-5"), page.clips.map { it.id }); assertTrue(page.hasMore)
+    }
+
     @Test fun saveToLastUsedOnlyWhereItStillFits() {
         val shelves = Shelf.all(listOf(LocalCollection("lc-1", "Outdoor", 0, 0)), listOf(RgCollection("c1", "Loops", 3, null)))
         // One of the app's own takes a clip from any site. A choice from before collections was a category: now the collection of that name.

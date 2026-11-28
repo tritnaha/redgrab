@@ -133,13 +133,16 @@ class SexComApi(private val http: OkHttpClient) {
     fun search(query: String, page: Int, orientation: String = "straight") = list("gifs/search", page, orientation, query.trim())
 
     /**
-     * The site's categories, read from its categories page: the last part of each category's address
-     * ("big-tits"), in the page's order. A category's GIFs are found by searching for its name.
+     * The site's categories, read from its categories page, in the page's order. A category is one of
+     * the site's tags: its number is in the link, its name is the link's picture description or text.
      */
-    fun categories(): List<String> {
+    fun categories(): List<SexCategory> {
         val html = http.getText("https://www.sex.com/en/categories".toHttpUrl(), mapOf("Accept" to "text/html"))
-        return CATEGORY_RE.findAll(html).map { it.groupValues[1] }.distinct().toList()
+        return parseCategories(html)
     }
+
+    /** The GIFs of one category (a tag, by its number), most liked first. */
+    fun category(id: String, page: Int, orientation: String = "straight") = list("tags/${id.filter(Char::isDigit)}/gifs", page, orientation, null)
 
     /** Every GIF, most liked first. */
     fun popular(page: Int, orientation: String = "straight") = list("gifs", page, orientation, null)
@@ -175,9 +178,21 @@ class SexComApi(private val http: OkHttpClient) {
     companion object {
         const val CDN = "https://imagex1.sx.cdn.live"
         private const val PAGE = 40
-        private val CATEGORY_RE = Regex("href=\\\\?\"/[a-z]{2}/categories/([a-z0-9][a-z0-9\\-]{0,48})\\\\?\"")
-        /** "big-tits" → "Big Tits": a category as it is shown and searched for. */
-        fun categoryName(slug: String): String = slug.split('-').filter { it.isNotEmpty() }.joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
+        private val CATEGORY_LINK = Regex("<a\\b[^>]*href=\"/[a-z]{2}/categories/(\\d{1,9})\"[^>]*>(.*?)</a>", RegexOption.DOT_MATCHES_ALL)
+        private val ALT = Regex("\\balt=\"([^\"]{1,60})\"")
+        private val MARKUP = Regex("<[^>]*>")
+
+        /** Categories out of the categories page: each numbered link once, with the name it shows. Links without a name are left out. */
+        fun parseCategories(html: String): List<SexCategory> {
+            val out = LinkedHashMap<String, SexCategory>()
+            for (m in CATEGORY_LINK.findAll(html)) {
+                val id = m.groupValues[1]
+                val inner = m.groupValues[2]
+                val name = unescapeHtml(inner.replace(MARKUP, " ")).replace(Regex("\\s+"), " ").trim().ifEmpty { ALT.find(inner)?.groupValues?.get(1)?.let(::unescapeHtml)?.trim().orEmpty() }
+                if (name.isNotEmpty() && name.length <= 60 && id !in out) out[id] = SexCategory(id, name)
+            }
+            return out.values.toList()
+        }
         val ORIENTATIONS = listOf("straight", "gay", "trans")
         /** The one orientation the site is asked for: the first of its three that the content filter lets through. */
         fun orientation(allowed: Set<String>): String = ORIENTATIONS.firstOrNull { it in allowed } ?: "straight"
@@ -191,6 +206,9 @@ class SexComApi(private val http: OkHttpClient) {
         }
     }
 }
+
+/** One of sex.com's categories: a tag of the site, with the number its lists are asked for by. */
+data class SexCategory(val id: String, val name: String)
 
 // ---- FikFap ----------------------------------------------------------------------------------
 
