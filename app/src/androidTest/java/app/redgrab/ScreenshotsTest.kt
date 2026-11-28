@@ -216,6 +216,19 @@ class ScreenshotsTest {
 
     @Test fun saved() = withApp { _, _, _ -> shot("v13-saved") }
 
+    /** The Saved tab's title picks what is shown, the row under it names the order and carries each filter that is on. */
+    @Test fun savedTitleAndRow() = withApp { scenario, vm, _ ->
+        await("All saved"); await("Last saved"); await("Filters")
+        scenario.onActivity { vm.showScope(Origin.Unsorted) }
+        await("Unsorted")
+        scenario.onActivity { vm.adv = vm.adv.copy(length = Length.Short) }
+        await("Under 15 s"); await("Clear")
+        scenario.onActivity { vm.clearFilters(); check(vm.origin == Origin.All && vm.collection == null && vm.adv.length == Length.Any) { "filters weren't cleared" } }
+        await("All saved")
+        scenario.onActivity { vm.filter = Filter.All }
+        await("All clips")
+    }
+
     @Test fun online() = withApp { scenario, vm, mine ->
         val feed = feed(mine)
         scenario.onActivity { vm.showOnline(feed) }
@@ -291,7 +304,7 @@ class ScreenshotsTest {
 
     /** Paging through clips in the clip view moves the grid behind it; closing leaves you at the last clip seen. */
     @Test fun gridFollowsTheClipView() = withApp { scenario, vm, _ ->
-        val shown = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin)
+        val shown = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
         check(shown.size >= 16) { "only ${shown.size} sample clips" }
         scenario.onActivity { vm.openPlayer(shown, 0) }
         await("WhatsApp")

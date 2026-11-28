@@ -492,11 +492,30 @@ fun MainViewModel.changePlayerFill(v: Boolean) { prefs.playerFill = v; playerFil
 fun MainViewModel.changePillOffset(o: androidx.compose.ui.geometry.Offset) { prefs.pillX = o.x; prefs.pillY = o.y; pillOffset = o }
 
 fun MainViewModel.browse(f: Facet) {
-    facet = f
     query = ""
     filter = Filter.All
-    origin = Origin.All
     player = null
+    // A collection (or your likes) is what the Saved tab's title shows, so a tag can still be added to it.
+    if (f.kind == Facet.Kind.Collection) return showScope(if (f.value == Library.WATCH_LIKES) Origin.Liked else Origin.All, f.value.takeIf { it != Library.WATCH_LIKES })
+    facet = f
+    origin = Origin.All
+    collection = null
+}
+
+/** What the Saved tab's title picks: everything, a kind of clip, or one collection. */
+fun MainViewModel.showScope(o: Origin, col: String? = null) {
+    origin = o
+    collection = col
+    if (facet?.kind == Facet.Kind.Collection) facet = null
+}
+
+/** Every filter off, the order and the search kept. */
+fun MainViewModel.clearFilters() {
+    facet = null
+    adv = AdvFilters(sort = adv.sort)
+    origin = Origin.All
+    collection = null
+    if (filter != Filter.All) filter = Filter.Saved
 }
 
 fun MainViewModel.shareToWhatsApp(clip: Clip) = shareToWhatsApp(listOf(clip))

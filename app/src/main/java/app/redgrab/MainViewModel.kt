@@ -45,6 +45,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var filter by mutableStateOf(Filter.Saved)
     /** Where from: likes, collections, synced, imported… */
     var origin by mutableStateOf(Origin.All)
+    /** The one collection the Saved tab shows (its ID); null = not narrowed to one. Chosen from the tab's title. */
+    var collection by mutableStateOf<String?>(null)
     /** Progress text while a folder is being imported; null when idle. */
     var importStatus by mutableStateOf<String?>(null)
         internal set

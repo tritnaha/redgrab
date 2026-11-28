@@ -13,6 +13,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import kotlin.math.roundToInt
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -162,21 +165,22 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
 
-    val shown = remember(s.clips, s.qualities, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv, vm.origin) {
-        visibleClips(s, vm.filter, vm.query, vm.facet, vm.adv, vm.origin)
+    val shown = remember(s.clips, s.qualities, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection, s.savedAt) {
+        visibleClips(s, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
     }
-    // Per-origin counts for the chips, within the current state filter and search.
-    val originCounts = remember(s.clips, s.qualities, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.adv) {
-        val base = visibleClips(s, vm.filter, vm.query, null, vm.adv)
-        Origin.entries.associateWith { o -> base.count { o.matches(s, it) } }
+    // Counts for the title's menu, within the current state filter, search, tag and filters.
+    val scopeBase = remember(s.clips, s.qualities, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv) {
+        visibleClips(s, vm.filter, vm.query, vm.facet, vm.adv)
     }
+    val originCounts = remember(scopeBase) { Origin.entries.associateWith { o -> scopeBase.count { o.matches(s, it) } } }
+    val collectionCounts = remember(scopeBase) { scopeBase.flatMap { it.colIds }.groupingBy { it }.eachCount() }
+    var scopeMenu by remember { mutableStateOf(false) }
     val has = remember(s.clips, s.watched, s.collections) {
         mapOf(
             Origin.Collections to s.collections.isNotEmpty(), Origin.Synced to s.watched.isNotEmpty(),
             Origin.Imported to s.clips.any { Origin.Imported.matches(s, it) }, Origin.Online to s.clips.any { Origin.Online.matches(s, it) },
         )
     }
-    var colMenu by remember { mutableStateOf(false) }
     // Download progress updates several times a second; only these three derived values touch this screen.
     val dlState = vm.download.collectAsStateWithLifecycle()
     val dlRunning by remember { derivedStateOf { dlState.value.running } }
@@ -236,7 +240,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         modifier = Modifier.nestedScroll(bars.nestedScrollConnection),
-        topBar = {
+        topBar = { Column(Modifier.background(MaterialTheme.colorScheme.background)) {
             if (selecting) {
                 val toSave = vm.selection.count { it !in s.saved }
                 TopAppBar(
@@ -277,8 +281,16 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                         if (searching) {
                             BarSearchField(vm.query, { vm.query = it }, "Search tags, performers, IDs…",
                                 autoFocus = vm.query.isEmpty(), onClose = { vm.query = ""; searchOpen = false })
-                        } else Column {
-                            Text("Saved", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        } else Box {
+                          Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Choose what to show") { scopeMenu = true }.padding(end = 4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    vm.collection?.let { id -> s.collections.firstOrNull { it.id == id }?.name ?: "Collection" }
+                                        ?: if (vm.origin == Origin.All) (if (vm.filter == Filter.Saved) "All saved" else "All clips") else vm.origin.label,
+                                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false))
+                                Icon(Icons.Default.ArrowDropDown, null, Modifier.size(22.dp))
+                            }
                             // The three big number cards, folded into one line.
                             Text(
                                 when {
@@ -290,27 +302,31 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
+                          }
+                          // What the tab shows: everything, a kind of clip, or one collection. A tag or the filters still apply on top.
+                          DropdownMenu(scopeMenu, { scopeMenu = false }) {
+                            @Composable fun entry(label: String, count: Int, on: Boolean, pick: () -> Unit) = DropdownMenuItem(
+                                text = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, onClick = { scopeMenu = false; pick() },
+                                leadingIcon = { if (on) Icon(Icons.Default.Check, "Shown") else Spacer(Modifier.size(24.dp)) },
+                                trailingIcon = { Text("%,d".format(count), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) })
+                            val one = vm.collection != null
+                            entry(if (vm.filter == Filter.Saved) "All saved" else "All clips", originCounts[Origin.All] ?: 0, !one && vm.origin == Origin.All) { vm.showScope(Origin.All) }
+                            entry("Unsorted", originCounts[Origin.Unsorted] ?: 0, !one && vm.origin == Origin.Unsorted) { vm.showScope(Origin.Unsorted) }
+                            entry("Liked", originCounts[Origin.Liked] ?: 0, !one && vm.origin == Origin.Liked) { vm.showScope(Origin.Liked) }
+                            if (s.collections.isNotEmpty()) {
+                                androidx.compose.material3.HorizontalDivider()
+                                s.collections.forEach { c -> entry(c.name, collectionCounts[c.id] ?: 0, vm.collection == c.id) { vm.showScope(Origin.All, c.id) } }
+                            }
+                            val more = listOf(Origin.Synced, Origin.Imported, Origin.Online).filter { has[it] == true }
+                            if (more.isNotEmpty()) {
+                                androidx.compose.material3.HorizontalDivider()
+                                more.forEach { o -> entry(o.label, originCounts[o] ?: 0, !one && vm.origin == o) { vm.showScope(o) } }
+                            }
+                          }
                         }
                     },
                     actions = {
                         if (!searching) IconButton(onClick = { searchOpen = true }) { Icon(Icons.Default.Search, "Search") }
-                        // "Save all": a small icon with the number waiting, instead of a button over the previews.
-                        if (!dlRunning && s.newCount > 0 && vm.signedIn) IconButton(onClick = { confirmSaveAll = true }) {
-                            BadgedBox(badge = { androidx.compose.material3.Badge(containerColor = MaterialTheme.colorScheme.primary) { Text(shortCount(s.newCount)) } }) {
-                                Icon(Icons.Default.CloudDownload, "Save all %,d clips that aren't on this phone yet".format(s.newCount))
-                            }
-                        }
-                        // The order of the grid.
-                        Box {
-                            var sortMenu by remember { mutableStateOf(false) }
-                            IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Sort: ${vm.adv.sort.label}") }
-                            androidx.compose.material3.DropdownMenu(sortMenu, { sortMenu = false }) {
-                                Sort.entries.forEach { o ->
-                                    androidx.compose.material3.DropdownMenuItem(text = { Text(o.label) }, onClick = { sortMenu = false; vm.changeSort(o) },
-                                        trailingIcon = { if (o == vm.adv.sort) Icon(Icons.Default.Check, "Selected") })
-                                }
-                            }
-                        }
                         IconButton(onClick = { if (vm.sfw) confirmSfwOff = true else vm.changeSfw(true) }) {
                             Icon(if (vm.sfw) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                 if (vm.sfw) "SFW mode on (tap to turn off)" else "Turn on SFW mode",
@@ -319,6 +335,11 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "View and sync") }
                             DropdownMenu(menu, { menu = false }) {
+                                // Everything that isn't on the phone yet, in one go.
+                                if (!dlRunning && s.newCount > 0 && vm.signedIn) DropdownMenuItem(
+                                    text = { Text("Save all %,d not on this phone".format(s.newCount)) },
+                                    leadingIcon = { Icon(Icons.Default.CloudDownload, null) },
+                                    onClick = { menu = false; confirmSaveAll = true })
                                 DropdownMenuItem(
                                     text = { Column { Text("View"); Text(if (vm.wall) "Wall · ${vm.columns} per row" else "Grid · ${vm.columns} per row",
                                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
@@ -334,7 +355,9 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                     },
                 )
             }
-        },
+            // The order and the filters stay with the bar: they slide away with it and come back with it.
+            if (s.clips.isNotEmpty() && !searching) Box(Modifier.collapseWith { bars.state.collapsedFraction }) { SavedRow(vm, s, m.head) { showFilters = true } }
+        } },
     ) { pad ->
         PullToRefreshBox(
             isRefreshing = s.refreshing,
@@ -379,79 +402,6 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                 }
                 if (dlRunning || dlHasMessage) {
                     item(span = StaggeredGridItemSpan.FullLine) { Box(head) { DownloadCard(dlState.value, s.failed.size, vm) } }
-                }
-                if (s.clips.isNotEmpty()) {
-                    item(span = StaggeredGridItemSpan.FullLine) {
-                        // One slim row: the tag/performer you're browsing (if any), then the filters.
-                        CompactTouch {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = m.head)) {
-                                vm.facet?.let { f ->
-                                    InputChip(
-                                        selected = true,
-                                        onClick = { vm.facet = null },
-                                        label = {
-                                            val name = if (f.kind == Facet.Kind.Collection)
-                                                (if (f.value == app.redgrab.Library.WATCH_LIKES) "Likes" else s.collections.firstOrNull { it.id == f.value }?.name ?: f.value)
-                                            else f.value
-                                            Text("${f.kind.label}: $name")
-                                        },
-                                        leadingIcon = { Icon(if (f.kind == Facet.Kind.Tag) Icons.Default.Sell else Icons.Default.Person, null, Modifier.size(18.dp)) },
-                                        trailingIcon = { Icon(Icons.Default.Close, "Remove filter", Modifier.size(18.dp)) },
-                                    )
-                                }
-                                FilterChip(
-                                    selected = vm.adv.activeCount > 0,
-                                    onClick = { showFilters = true },
-                                    label = { Text(if (vm.adv.activeCount > 0) "${vm.adv.activeCount}" else "Filters") },
-                                    leadingIcon = { Icon(Icons.Default.Tune, null, Modifier.size(18.dp)) },
-                                )
-                                // On by default: only what's on the phone. Off: everything, saved or not.
-                                FilterChip(vm.filter == Filter.Saved, { vm.filter = if (vm.filter == Filter.Saved) Filter.All else Filter.Saved },
-                                    { Text("On phone") },
-                                    leadingIcon = if (vm.filter == Filter.Saved) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
-                                // A state picked in the Filters sheet shows here, so it's visible and one tap clears it.
-                                when (vm.filter) { Filter.New -> "Not saved"; Filter.HD -> "HD"; Filter.SD -> "SD"; Filter.Edited -> "Edited"; else -> null }?.let { label ->
-                                    InputChip(selected = true, onClick = { vm.filter = Filter.Saved }, label = { Text(label) },
-                                        trailingIcon = { Icon(Icons.Default.Close, "Clear", Modifier.size(16.dp)) })
-                                }
-                                // Where from. Only the kinds you actually have are offered.
-                                Origin.entries.filter { it == Origin.All || it == Origin.Liked || has[it] == true }.forEach { o ->
-                                    if (o == Origin.Collections) Box {
-                                        FilterChip(vm.origin == o, { colMenu = true }, { Text("Collections · %,d".format(originCounts[o] ?: 0)) },
-                                            trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
-                                        DropdownMenu(colMenu, { colMenu = false }) {
-                                            DropdownMenuItem(text = { Text("All collections") }, onClick = {
-                                                colMenu = false; vm.origin = o
-                                                if (vm.facet?.kind == Facet.Kind.Collection) vm.facet = null
-                                            })
-                                            s.collections.forEach { c ->
-                                                DropdownMenuItem(text = { Text("${c.name} · ${c.count}") }, onClick = {
-                                                    colMenu = false; vm.origin = o; vm.facet = Facet(Facet.Kind.Collection, c.id)
-                                                })
-                                            }
-                                        }
-                                    } else FilterChip(vm.origin == o, {
-                                        vm.origin = o
-                                        if (vm.facet?.kind == Facet.Kind.Collection) vm.facet = null
-                                    }, { Text(if (o == Origin.All) "All" else "${o.label} · %,d".format(originCounts[o] ?: 0)) })
-                                }
-                                // Shown only when there is something: new arrivals and failed downloads.
-                                if (s.unseen.isNotEmpty()) FilterChip(vm.filter == Filter.Unseen,
-                                    { vm.filter = if (vm.filter == Filter.Unseen) Filter.Saved else Filter.Unseen },
-                                    { Text("New · %,d".format(s.unseen.size)) })
-                                if (s.failed.isNotEmpty()) FilterChip(vm.filter == Filter.Failed,
-                                    { vm.filter = if (vm.filter == Filter.Failed) Filter.Saved else Filter.Failed },
-                                    { Text("Failed · %,d".format(s.failed.size)) },
-                                    leadingIcon = { Icon(Icons.Default.ErrorOutline, null, Modifier.size(16.dp), tint = RgAmber) })
-                                // Clips the site has deleted: kept in the list, never downloaded again.
-                                if (s.dead.isNotEmpty()) FilterChip(vm.filter == Filter.Dead,
-                                    { vm.filter = if (vm.filter == Filter.Dead) Filter.Saved else Filter.Dead },
-                                    { Text("Removed · %,d".format(s.dead.size)) },
-                                    leadingIcon = { Icon(Icons.Default.LinkOff, null, Modifier.size(16.dp)) })
-                            }
-                        }
-                    }
                 }
                 if (vm.filter == Filter.Unseen && s.unseen.isNotEmpty()) {
                     item(span = StaggeredGridItemSpan.FullLine) {
@@ -513,11 +463,15 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                     item(span = StaggeredGridItemSpan.FullLine) {
                         Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(when {
-                                vm.query.isNotBlank() || vm.facet != null || vm.adv.activeCount > 0 || vm.origin != Origin.All -> "No clips match."
+                                vm.query.isNotBlank() || vm.facet != null || vm.adv.activeCount > 0 || vm.origin != Origin.All || vm.collection != null -> "No clips match."
                                 vm.filter == Filter.New -> "Everything is saved."
                                 vm.filter == Filter.Saved -> "Nothing is saved on this phone yet."
                                 else -> "Nothing here."
                             }, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (vm.facet != null || vm.adv.activeCount > 0 || vm.adv.verifiedOnly || vm.origin != Origin.All || vm.collection != null) {
+                                Spacer(Modifier.height(12.dp))
+                                FilledTonalButton(onClick = vm::clearFilters) { Text("Clear filters") }
+                            }
                             // The Saved view is empty but there are liked clips waiting: point to them.
                             if (vm.filter == Filter.Saved && newHere > 0) {
                                 Spacer(Modifier.height(12.dp))
@@ -811,3 +765,60 @@ private fun EmptyHint(neverSynced: Boolean) {
 
 /** The IDs as a set, for telling a clip's tile from the grid's header items. */
 private fun shownIdSet(ids: List<String>): Set<String> = ids.toHashSet()
+
+/** Shrinks to nothing as the top bar slides away ([fraction] 0 → 1) and comes back with it. */
+private fun Modifier.collapseWith(fraction: () -> Float) = clipToBounds().layout { measurable, constraints ->
+    val p = measurable.measure(constraints)
+    val h = (p.height * (1f - fraction().coerceIn(0f, 1f))).roundToInt()
+    layout(p.width, h) { p.place(0, h - p.height) }
+}
+
+/** Under the Saved bar: the order by name, the filters, and every filter that is on as a chip that removes it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SavedRow(vm: MainViewModel, s: LibraryState, side: Dp, onFilters: () -> Unit) {
+    val a = vm.adv
+    @Composable fun on(label: String, clear: () -> Unit) = InputChip(selected = true, onClick = clear, label = { Text(label, maxLines = 1) },
+        trailingIcon = { Icon(Icons.Default.Close, "Remove", Modifier.size(16.dp)) })
+    CompactTouch {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = side + 2.dp)) {
+            Box {
+                var sortMenu by remember { mutableStateOf(false) }
+                androidx.compose.material3.AssistChip(onClick = { sortMenu = true }, label = { Text(a.sort.label) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, "Order", Modifier.size(18.dp)) },
+                    trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
+                DropdownMenu(sortMenu, { sortMenu = false }) {
+                    Sort.entries.forEach { o ->
+                        DropdownMenuItem(text = { Text(o.label) }, onClick = { sortMenu = false; vm.changeSort(o) },
+                            trailingIcon = { if (o == a.sort) Icon(Icons.Default.Check, "Selected") })
+                    }
+                }
+            }
+            androidx.compose.material3.AssistChip(onClick = onFilters, label = { Text("Filters") }, leadingIcon = { Icon(Icons.Default.Tune, null, Modifier.size(18.dp)) })
+            // On by default: only what's on the phone. Off: everything, saved or not.
+            FilterChip(vm.filter == Filter.Saved, { vm.filter = if (vm.filter == Filter.Saved) Filter.All else Filter.Saved },
+                { Text("On phone") },
+                leadingIcon = if (vm.filter == Filter.Saved) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
+            vm.facet?.let { f -> on("${f.kind.label}: ${f.value}") { vm.facet = null } }
+            when (vm.filter) { Filter.New -> "Not saved"; Filter.HD -> "HD"; Filter.SD -> "SD"; Filter.Edited -> "Edited"; else -> null }?.let { on(it) { vm.filter = Filter.Saved } }
+            if (a.length != Length.Any) on(a.length.label) { vm.adv = a.copy(length = Length.Any) }
+            a.vertical?.let { v -> on(if (v) "Vertical" else "Horizontal") { vm.adv = a.copy(vertical = null) } }
+            a.sound?.let { v -> on(if (v) "With sound" else "Silent") { vm.adv = a.copy(sound = null) } }
+            a.sexuality?.let { x -> on(x.replaceFirstChar { it.uppercase() }) { vm.adv = a.copy(sexuality = null) } }
+            // Shown only when there is something: new arrivals, failed downloads, clips the site has deleted.
+            if (s.unseen.isNotEmpty()) FilterChip(vm.filter == Filter.Unseen,
+                { vm.filter = if (vm.filter == Filter.Unseen) Filter.Saved else Filter.Unseen },
+                { Text("New · %,d".format(s.unseen.size)) })
+            if (s.failed.isNotEmpty()) FilterChip(vm.filter == Filter.Failed,
+                { vm.filter = if (vm.filter == Filter.Failed) Filter.Saved else Filter.Failed },
+                { Text("Failed · %,d".format(s.failed.size)) },
+                leadingIcon = { Icon(Icons.Default.ErrorOutline, null, Modifier.size(16.dp), tint = RgAmber) })
+            if (s.dead.isNotEmpty()) FilterChip(vm.filter == Filter.Dead,
+                { vm.filter = if (vm.filter == Filter.Dead) Filter.Saved else Filter.Dead },
+                { Text("Removed · %,d".format(s.dead.size)) },
+                leadingIcon = { Icon(Icons.Default.LinkOff, null, Modifier.size(16.dp)) })
+            if (vm.facet != null || a.activeCount > 0 || vm.filter !in setOf(Filter.Saved, Filter.All)) TextButton(onClick = vm::clearFilters) { Text("Clear") }
+        }
+    }
+}

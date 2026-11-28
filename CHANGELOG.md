@@ -6,6 +6,20 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.20 (build 33) · 2026-11-28
+
+### Added
+- Saved: tap the title to pick what is shown: All saved, Unsorted, Liked, one of your collections, Synced, Imported or From Online.
+- "Unsorted" lists the clips that are in no collection and have no category.
+- New order "Collection": A to Z by the collection (or category) a clip is in, unsorted clips last.
+- "No clips match." has a "Clear filters" button.
+
+### Changed
+- The order and the filters sit in a row that stays with the top bar. The order is shown by name and changes in one tap.
+- Each filter that is on shows as a chip you can remove, with "Clear" for all of them.
+- A collection can be combined with a tag, a creator or the filters. Picking a tag no longer drops the collection.
+- The top bar is down to search, SFW and the menu. "Save all" moved into the menu; the order left the Filters sheet.
+
 ## 13.19 (build 32) · 2026-11-28
 
 ### Added
@@ -18,6 +32,8 @@ and a link to the code that made it.
 - The "Saved" button stays in the clip view and opens where the clip belongs. Edit (trim) moved to the icons beside it.
 - Messages show above the clip view's buttons instead of underneath the clip, and a new one replaces the one on screen.
 - sex.com is asked for the orientation your content filter allows (straight, gay or trans).
+
+[Details](https://github.com/tritnaha/redgrab/commit/971148f)
 
 ## 13.18 (build 31) · 2026-11-28
 

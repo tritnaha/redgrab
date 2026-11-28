@@ -6,10 +6,12 @@ enum class Filter { All, New, Saved, HD, SD, Edited, Failed, Dead, Unseen }
 /** Where a clip comes from. */
 enum class Origin(val label: String) {
     // "From Online": where the clip was found, not where it is. Saved ones are on the phone like any other.
-    All("All"), Liked("Liked"), Collections("Collections"), Synced("Synced"), Imported("Imported"), Online("From Online");
+    All("All"), Unsorted("Unsorted"), Liked("Liked"), Collections("Collections"), Synced("Synced"), Imported("Imported"), Online("From Online");
 
     fun matches(s: LibraryState, c: Clip): Boolean = when (this) {
         All -> true
+        // In no collection and without a category: what is still to be sorted.
+        Unsorted -> c.colIds.isEmpty() && c.category.isBlank()
         Liked -> c.liked
         Collections -> c.colIds.isNotEmpty()
         Synced -> (Library.WATCH_LIKES in s.watched && c.liked) || c.colIds.any { it in s.watched }
@@ -33,7 +35,7 @@ data class Facet(val kind: Kind, val value: String) {
 
 enum class Sort(val label: String) {
     Saved("Last saved"), Liked("Liked order"), Newest("Newest upload"), Oldest("Oldest upload"), Views("Most viewed"),
-    Likes("Most liked"), Longest("Longest"), Shortest("Shortest"),
+    Likes("Most liked"), Longest("Longest"), Shortest("Shortest"), Collection("Collection"),
 }
 
 enum class Length(val label: String, val range: ClosedFloatingPointRange<Double>) {
@@ -55,7 +57,7 @@ data class AdvFilters(
 
 /** Clips shown in the Library grid (and paged through in the player). */
 fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, adv: AdvFilters = AdvFilters(),
-                 origin: Origin = Origin.All): List<Clip> {
+                 origin: Origin = Origin.All, collection: String? = null): List<Clip> {
     val words = query.lowercase().split(" ").map { it.trim() }.filter { it.isNotEmpty() }
     return s.clips.filter { c ->
         val q = s.qualities[c.id] ?: emptySet()
@@ -71,6 +73,7 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
             Filter.Unseen -> c.id in s.unseen
         } &&
             origin.matches(s, c) &&
+            (collection == null || collection in c.colIds) &&
             (facet == null || facet.matches(c)) &&
             c.duration in adv.length.range &&
             (adv.vertical == null || c.isVertical == adv.vertical) &&
@@ -89,6 +92,12 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
             Sort.Likes -> list.sortedByDescending { it.likes }
             Sort.Longest -> list.sortedByDescending { it.duration }
             Sort.Shortest -> list.sortedBy { it.duration }
+            // By the name of the collection (else the category) a clip is in, A to Z; what is in none comes last. Last saved first within each.
+            Sort.Collection -> {
+                val names = s.collections.associate { it.id to it.name.lowercase() }
+                fun key(c: Clip) = c.colIds.mapNotNull { names[it] }.minOrNull() ?: c.category.lowercase().takeIf { it.isNotBlank() }
+                list.sortedWith(compareBy<Clip> { key(it) == null }.thenBy { key(it).orEmpty() }.thenByDescending { s.savedAt[it.id] ?: 0L })
+            }
         }
     }
 }

@@ -41,11 +41,11 @@ fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
     val a = vm.adv
     fun set(f: AdvFilters) { vm.adv = f }
     val audiences = remember(s.clips) { s.clips.flatMap { it.sexuality }.map { it.lowercase() }.distinct().sorted() }
-    val matching = remember(s.clips, s.saved, s.failures, vm.filter, vm.query, vm.facet, a, vm.origin) { visibleClips(s, vm.filter, vm.query, vm.facet, a, vm.origin).size }
+    val matching = remember(s.clips, s.saved, s.failures, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection) { visibleClips(s, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection).size }
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp).navigationBarsPadding()) {
-            Text("Filters & sort", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("Filters", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
 
             Label("Show")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -55,11 +55,6 @@ fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
                 FilterChip(vm.filter == app.redgrab.Filter.HD, { vm.filter = app.redgrab.Filter.HD }, { Text("Saved in HD") })
                 FilterChip(vm.filter == app.redgrab.Filter.SD, { vm.filter = app.redgrab.Filter.SD }, { Text("Saved in SD") })
                 FilterChip(vm.filter == app.redgrab.Filter.Edited, { vm.filter = app.redgrab.Filter.Edited }, { Text("Edited") })
-            }
-
-            Label("Sort by")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Sort.entries.forEach { o -> FilterChip(a.sort == o, { vm.changeSort(o) }, { Text(o.label) }) }
             }
 
             Label("Length")
@@ -93,7 +88,7 @@ fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
 
             Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { set(AdvFilters()) }) { Text("Reset") }
+                TextButton(onClick = { set(AdvFilters(sort = a.sort)) }) { Text("Reset") }
                 Spacer(Modifier.weight(1f))
                 Button(onClick = onClose) { Text("Show %,d clips".format(matching)) }
             }
