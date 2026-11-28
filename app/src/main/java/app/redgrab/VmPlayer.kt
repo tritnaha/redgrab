@@ -17,10 +17,10 @@ fun MainViewModel.editInfo(ids: kotlin.collections.Collection<String>) {
 fun MainViewModel.closeInfoEditor() { editingInfo = null }
 
 /**
- * Applies info edits to the given clips. Null performer/category = leave as is. Tags and
+ * Applies info edits to the given clips. Null performer = leave as is. Tags and
  * niches: the "add" lists are added to every clip, the "remove" sets removed from every clip.
  */
-fun MainViewModel.saveInfo(ids: List<String>, performer: String?, category: String?, addTags: List<String>, removeTags: Set<String>,
+fun MainViewModel.saveInfo(ids: List<String>, performer: String?, addTags: List<String>, removeTags: Set<String>,
              addNiches: List<String> = emptyList(), removeNiches: Set<String> = emptySet()) {
     val byId = state.value.clips.associateBy { it.id }
     editingInfo = null
@@ -35,7 +35,7 @@ fun MainViewModel.saveInfo(ids: List<String>, performer: String?, category: Stri
             val old = library.override(id) ?: MetaOverride()
             MetaOverride(
                 user = performer?.trim() ?: old.user,
-                category = category?.trim() ?: old.category,
+                category = old.category,
                 tags = if (addTags.isEmpty() && removeTags.isEmpty()) old.tags else merge(c.tags, addTags, removeTags),
                 niches = if (addNiches.isEmpty() && removeNiches.isEmpty()) old.niches else merge(c.niches, addNiches, removeNiches),
             )
@@ -107,32 +107,8 @@ fun MainViewModel.openOnlinePlayer(list: List<Clip>, index: Int) {
 
 fun MainViewModel.changeSaveMode(v: String) { prefs.saveMode = v; saveMode = v }
 
-/** Opens "where does this clip belong" for a clip that is saved or being saved. */
-fun MainViewModel.organise(clip: Clip) {
-    if (player != null) saveRequest = MainViewModel.SaveRequest(clip, null, organise = true)
-    else if (state.value.clips.any { it.id == clip.id }) editInfo(listOf(clip.id))
-}
-
-/** The answer to [organise]: sets the category and, for a RedGifs clip, adds it to the collection. Nothing is downloaded. */
-fun MainViewModel.fileClip(clip: Clip, category: String, collection: RgCollection? = null, newCollection: String? = null) {
-    saveRequest = null
-    rememberTarget(category, collection)
-    viewModelScope.launch(Dispatchers.IO) {
-        library.setCategory(clip.id, category.trim())
-        if (collection != null || !newCollection.isNullOrBlank()) addToCollection(clip, collection, newCollection?.trim())
-        else say(if (category.isBlank()) "No category" else "In ${category.trim()}")
-    }
-}
-
-private fun MainViewModel.rememberTarget(category: String, collection: RgCollection?) {
-    prefs.lastSaveTo = when { collection != null -> "col\n${collection.id}"; category.isNotBlank() -> "cat\n${category.trim()}"; else -> return }
-}
-
-fun MainViewModel.cancelSave() { saveRequest = null }
-
-/** Your categories, most used first. */
-fun MainViewModel.categories(): List<String> = state.value.clips.filter { it.category.isNotBlank() }.groupingBy { it.category }.eachCount()
-    .entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.lowercase() }).map { it.key }
+/** Opens "which collections" for a clip that is saved or being saved. */
+fun MainViewModel.organise(clip: Clip) = collect(listOf(clip))
 
 /**
  * Where the saving of a clip stands, for its Save button: null = not being saved, -1 = being
@@ -147,27 +123,23 @@ fun MainViewModel.saveProgress(id: String, dl: DownloadProgress, s: LibraryState
 }
 
 /**
- * Saves an online clip. With no [category] given it does what Settings says: just saves (and offers
- * to sort the clip afterwards), saves to where the last one went, or asks first. [ask] asks whatever
- * the setting. "" = no category. Then the clip is added to the library and saved (HD first).
- * Pictures and 4chan's files go straight into the save folder.
+ * Saves an online clip. With no collections given ([to] null) it does what Settings says: just saves
+ * (and offers to sort the clip afterwards), saves to where the last one went, or asks first. [ask]
+ * asks whatever the setting. Then the clip is added to the library and saved (HD first). Pictures
+ * and 4chan's files go straight into the save folder.
  */
-fun MainViewModel.saveOnline(clip: Clip, q: Quality? = null, category: String? = null, collection: RgCollection? = null, newCollection: String? = null, ask: Boolean = false) {
-    if (category == null) {
-        if (ask || saveMode == SaveMode.ASK) { saveRequest = MainViewModel.SaveRequest(clip, q); return }
-        val last = if (saveMode == SaveMode.LAST) SaveMode.lastTarget(prefs.lastSaveTo, state.value.collections, canCollect(clip)) else null
-        if (last != null) say("Saving to ${last.second?.name ?: last.first}", "Change") { organise(clip) }
-        else say("Saving", "Add to collection") { organise(clip) }
-        return startSave(clip, q, last?.first.orEmpty(), last?.second, null)
-    }
-    rememberTarget(category, collection)
-    startSave(clip, q, category, collection, newCollection)
+fun MainViewModel.saveOnline(clip: Clip, q: Quality? = null, to: Set<String>? = null, ask: Boolean = false) {
+    if (to != null) return startSave(clip, q, to)
+    if (ask || saveMode == SaveMode.ASK) { collecting = MainViewModel.Collecting(listOf(clip), save = true, quality = q); return }
+    val last = if (saveMode == SaveMode.LAST) SaveMode.lastTarget(prefs.lastSaveTo, state.value.shelves, canCollect(clip)) else null
+    if (last != null) say("Saving to ${last.name}", "Change") { organise(clip) }
+    else say("Saving", "Add to collection") { organise(clip) }
+    startSave(clip, q, setOfNotNull(last?.id))
 }
 
-private fun MainViewModel.startSave(clip: Clip, q: Quality?, category: String, collection: RgCollection?, newCollection: String?) {
-    saveRequest = null
-    val cat = category.trim()
-    if (OnlineSource.keepsOwnFile(clip)) return saveOnlineFile(clip, cat)
+private fun MainViewModel.startSave(clip: Clip, q: Quality?, to: Set<String>) {
+    collecting = null
+    if (OnlineSource.keepsOwnFile(clip)) { applyCollections(listOf(clip), to, emptySet(), quiet = true); return saveOnlineFile(clip) }
     saveRequested = saveRequested + clip.id
     viewModelScope.launch(Dispatchers.IO) {
         // A RedGifs clip found on Reddit has no video addresses until RedGifs is asked for them.
@@ -177,9 +149,10 @@ private fun MainViewModel.startSave(clip: Clip, q: Quality?, category: String, c
             return@launch say("Couldn't get this clip from RedGifs.")
         }
         library.addExtra(c)
-        if (cat.isNotEmpty()) library.setCategory(c.id, cat)
-        if (collection != null || !newCollection.isNullOrBlank()) addToCollection(c, collection, newCollection?.trim())
-        withContext(Dispatchers.Main) { if (q == null) download(c.id) else downloadQuality(c.id, q) }
+        withContext(Dispatchers.Main) {
+            applyCollections(listOf(c), to, emptySet(), quiet = true)
+            if (q == null) download(c.id) else downloadQuality(c.id, q)
+        }
         settleSave(c.id)
     }
 }
@@ -201,28 +174,7 @@ internal suspend fun MainViewModel.settleSave(id: String) {
 /** Whether a clip can go into a RedGifs collection: only RedGifs' own clips, and only when signed in. */
 fun MainViewModel.canCollect(clip: Clip) = signedIn && !clip.imported && !clip.isCopy && OnlineSource.of(clip.id) == OnlineSource.RedGifs
 
-/**
- * Adds a clip to one of your RedGifs collections, creating the collection first when [newName]
- * is given. This changes your RedGifs account, exactly as "add to collection" on the site does.
- */
-internal fun MainViewModel.addToCollection(clip: Clip, existing: RgCollection?, newName: String?) {
-    if (!canCollect(clip)) return
-    viewModelScope.launch(Dispatchers.IO) {
-        runCatching {
-            val col = existing
-                ?: state.value.collections.firstOrNull { it.name.equals(newName, ignoreCase = true) }
-                ?: withRedGifs(getApplication()) { it.createCollection(newName!!) }.also { library.addCollection(it); AppLog.i("Created the RedGifs collection ${it.name}") }
-            withRedGifs(getApplication()) { it.addToCollection(col.id, clip.id) }
-            library.noteInCollection(clip.id, col)
-            col
-        }.onSuccess { say("Added to ${it.name} on RedGifs") }.onFailure { e ->
-            AppLog.w("Could not add ${clip.id} to a RedGifs collection: ${e.message}")
-            say("Not added to the RedGifs collection: ${friendly(e, OnlineSource.RedGifs).removePrefix("Sync failed: ")}")
-        }
-    }
-}
-
-internal fun MainViewModel.saveOnlineFile(clip: Clip, category: String) {
+internal fun MainViewModel.saveOnlineFile(clip: Clip) {
     if (!hasFolder || library.folder() == null) return say("Choose a save folder first (Settings → Save folder).")
     if (clip.id in savingImages) return
     savingImages = savingImages + clip.id
@@ -241,7 +193,6 @@ internal fun MainViewModel.saveOnlineFile(clip: Clip, category: String) {
                 val pct = if (total > 0 && done < total) (done * 100 / total).toInt().coerceIn(0, 99) else -1
                 if (pct != shown) { shown = pct; savingFraction = savingFraction + (clip.id to if (pct < 0) -1f else pct / 100f) }
             }
-            if (category.isNotEmpty()) library.setCategory(clip.id, category)
         }
         withContext(Dispatchers.Main) { savingImages = savingImages - clip.id; savingFraction = savingFraction - clip.id }
         r.onSuccess { say("Saved", "Add to collection") { organise(clip) } }.onFailure { e ->

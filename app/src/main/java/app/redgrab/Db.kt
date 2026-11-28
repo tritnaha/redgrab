@@ -114,6 +114,17 @@ data class PerformerRow(@PrimaryKey val key: String, val username: String, val n
 @Entity(tableName = "collection")
 data class CollectionRow(@PrimaryKey val id: String, val pos: Int, val name: String, val count: Int, val thumb: String?)
 
+/** A collection made in the app. It lives on the phone and takes clips from any site; [rgId] links it to one of your RedGifs collections. */
+@Entity(tableName = "local_collection")
+data class LocalColRow(@PrimaryKey val id: String, val name: String, val pos: Int, val created: Long, val rgId: String?) {
+    fun toLocal() = LocalCollection(id, name, pos, created, rgId)
+    companion object { fun of(c: LocalCollection) = LocalColRow(c.id, c.name, c.pos, c.created, c.rgId) }
+}
+
+/** A clip in one of those collections. Kept apart from the clip rows, which every sync rewrites. */
+@Entity(tableName = "local_member", primaryKeys = ["colId", "clipId"], indices = [Index("clipId")])
+data class LocalMemberRow(val colId: String, val clipId: String, val addedAt: Long)
+
 /** Collections (or "liked") that are kept in sync automatically. */
 @Entity(tableName = "watched")
 data class WatchedRow(@PrimaryKey val key: String)
@@ -187,6 +198,15 @@ interface Store {
     @Insert(onConflict = OnConflictStrategy.IGNORE) fun putWatched(rows: List<WatchedRow>)
     @Query("DELETE FROM watched WHERE `key` = :key") fun deleteWatched(key: String)
 
+    // collections made in the app
+    @Query("SELECT * FROM local_collection ORDER BY pos") fun localCollections(): List<LocalColRow>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun putLocalCollections(rows: List<LocalColRow>)
+    @Query("DELETE FROM local_collection WHERE id = :id") fun deleteLocalCollection(id: String)
+    @Query("SELECT * FROM local_member") fun localMembers(): List<LocalMemberRow>
+    @Insert(onConflict = OnConflictStrategy.IGNORE) fun putLocalMembers(rows: List<LocalMemberRow>)
+    @Query("DELETE FROM local_member WHERE colId = :colId AND clipId IN (:clipIds)") fun deleteLocalMembers(colId: String, clipIds: List<String>)
+    @Query("DELETE FROM local_member WHERE colId = :colId") fun clearLocalMembers(colId: String)
+
     // sync history (newest first, the last 100 are kept)
     @Query("SELECT * FROM sync_record ORDER BY time DESC") fun syncs(): List<SyncRow>
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putSyncs(rows: List<SyncRow>)
@@ -199,10 +219,10 @@ interface Store {
 }
 
 @Database(
-    version = 3, exportSchema = false,
+    version = 4, exportSchema = false,
     entities = [ClipRow::class, OverrideRow::class, CopyRow::class, HiddenRow::class, SavedRow::class, FailureRow::class,
         FileRow::class, NicheRow::class, PerformerRow::class, CollectionRow::class, WatchedRow::class, SyncRow::class, QueueRow::class,
-        UnseenRow::class],
+        UnseenRow::class, LocalColRow::class, LocalMemberRow::class],
 )
 abstract class AppDb : RoomDatabase() {
     abstract fun store(): Store
@@ -227,11 +247,43 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
+        /**
+         * Categories become collections: one collection per category name (capitals aside, the first
+         * spelling met is kept), holding the clips that had it. [rows]: clip ID → its category.
+         */
+        fun foldCategories(rows: List<Pair<String, String>>, now: Long): Pair<List<LocalColRow>, List<LocalMemberRow>> {
+            val cols = LinkedHashMap<String, LocalColRow>()
+            val members = ArrayList<LocalMemberRow>()
+            for ((clipId, category) in rows) {
+                val name = category.trim()
+                if (name.isEmpty()) continue
+                val col = cols.getOrPut(name.lowercase()) { LocalColRow("lc-${cols.size + 1}", name, cols.size, now, null) }
+                members += LocalMemberRow(col.id, clipId, now)
+            }
+            return cols.values.toList() to members
+        }
+
+        /** 13.20 to 13.21: collections made in the app. Your categories are carried over as such collections. */
+        private val V3_4 = object : androidx.room.migration.Migration(3, 4) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `local_collection` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `pos` INTEGER NOT NULL, `created` INTEGER NOT NULL, `rgId` TEXT, PRIMARY KEY(`id`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `local_member` (`colId` TEXT NOT NULL, `clipId` TEXT NOT NULL, `addedAt` INTEGER NOT NULL, PRIMARY KEY(`colId`, `clipId`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_member_clipId` ON `local_member` (`clipId`)")
+                val rows = ArrayList<Pair<String, String>>()
+                db.query("SELECT id, category FROM meta_override WHERE category IS NOT NULL AND TRIM(category) != '' ORDER BY rowid").use { c ->
+                    while (c.moveToNext()) rows += c.getString(0) to c.getString(1)
+                }
+                val (cols, members) = foldCategories(rows, System.currentTimeMillis())
+                cols.forEach { db.execSQL("INSERT OR REPLACE INTO local_collection (id, name, pos, created, rgId) VALUES (?, ?, ?, ?, NULL)", arrayOf<Any>(it.id, it.name, it.pos, it.created)) }
+                members.forEach { db.execSQL("INSERT OR IGNORE INTO local_member (colId, clipId, addedAt) VALUES (?, ?, ?)", arrayOf<Any>(it.colId, it.clipId, it.addedAt)) }
+            }
+        }
+
         fun open(ctx: Context): AppDb =
             Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "redgrab.db")
                 // The library is small and is read once at start, like the files were; writes are single rows.
                 .allowMainThreadQueries()
-                .addMigrations(V1_2, V2_3)
+                .addMigrations(V1_2, V2_3, V3_4)
                 .build()
     }
 }

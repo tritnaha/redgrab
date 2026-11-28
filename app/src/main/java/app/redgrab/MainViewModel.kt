@@ -17,14 +17,15 @@ class Message(val text: String, val action: String? = null, val onAction: (() ->
 object SaveMode {
     const val JUST = "save"; const val LAST = "last"; const val ASK = "ask"
     /**
-     * Where "last used" puts a clip: its category and, for a RedGifs clip, the collection. [last] is
-     * "cat\nName" or "col\nID". Null when nothing is remembered, or it no longer fits this clip.
+     * Where "last used" puts a clip. [last] is "col\nID" (or, from before collections, "cat\nName").
+     * Null when nothing is remembered, the collection is gone, or it is one that exists only on
+     * RedGifs and the clip can't go there ([canCollect]).
      */
-    fun lastTarget(last: String?, collections: List<RgCollection>, canCollect: Boolean): Pair<String, RgCollection?>? {
+    fun lastTarget(last: String?, shelves: List<Shelf>, canCollect: Boolean): Shelf? {
         val (kind, value) = last?.split('\n', limit = 2)?.takeIf { it.size == 2 && it[1].isNotBlank() } ?: return null
         return when (kind) {
-            "cat" -> value to null
-            "col" -> collections.firstOrNull { it.id == value }?.takeIf { canCollect }?.let { "" to it }
+            "cat" -> shelves.firstOrNull { it.local && it.name.equals(value, ignoreCase = true) }
+            "col" -> shelves.firstOrNull { it.id == value }?.takeIf { it.local || canCollect }
             else -> null
         }
     }
@@ -230,9 +231,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- player & sharing --------------------------------------------------------
 
     /** An online clip waiting for "which category?" before it is saved. */
-    /** [organise]: the clip is saved (or on its way); only where it belongs is being chosen. */
-    data class SaveRequest(val clip: Clip, val quality: Quality?, val organise: Boolean = false)
-    var saveRequest by mutableStateOf<SaveRequest?>(null)
+    /**
+     * The "which collections" sheet is open for these clips. [save]: the one clip is an online clip
+     * that is saved once the answer is in ([quality] null = the usual one).
+     */
+    data class Collecting(val clips: List<Clip>, val save: Boolean = false, val quality: Quality? = null)
+    var collecting by mutableStateOf<Collecting?>(null)
+    var managingCollections by mutableStateOf(false)
         internal set
     var saveMode by mutableStateOf(prefs.saveMode ?: SaveMode.JUST)
     var sexGif by mutableStateOf(prefs.sexGif)

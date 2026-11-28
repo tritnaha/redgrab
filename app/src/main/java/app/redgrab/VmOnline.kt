@@ -496,7 +496,9 @@ fun MainViewModel.browse(f: Facet) {
     filter = Filter.All
     player = null
     // A collection (or your likes) is what the Saved tab's title shows, so a tag can still be added to it.
-    if (f.kind == Facet.Kind.Collection) return showScope(if (f.value == Library.WATCH_LIKES) Origin.Liked else Origin.All, f.value.takeIf { it != Library.WATCH_LIKES })
+    // A RedGifs collection that one of the app's is linked to is listed as that one.
+    if (f.kind == Facet.Kind.Collection) return showScope(if (f.value == Library.WATCH_LIKES) Origin.Liked else Origin.All,
+        f.value.takeIf { it != Library.WATCH_LIKES }?.let { id -> state.value.localCollections.firstOrNull { it.rgId == id }?.id ?: id })
     facet = f
     origin = Origin.All
     collection = null

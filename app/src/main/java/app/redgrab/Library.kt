@@ -30,6 +30,9 @@ class Library(internal val ctx: Context) {
     internal var copies: List<EditCopy> = emptyList()
     internal var hidden: Set<String> = emptySet()
     internal var nicheNames: Map<String, String> = emptyMap()
+    /** Collections made in the app, and which of them each clip is in (clip ID → collection IDs). */
+    internal var localCols: List<LocalCollection> = emptyList()
+    internal var members: Map<String, Set<String>> = emptyMap()
 
     internal val _state = MutableStateFlow(LibraryState())
     val state: StateFlow<LibraryState> = _state
@@ -55,12 +58,14 @@ class Library(internal val ctx: Context) {
             }.map { it.toClip() }
             extras.forEach { if (OnlineSource.of(it.id) == OnlineSource.FikFap) SourceHeaders.learnFikFap(it.hd) }
             overrides = store.overrides().associate { it.id to it.toOverride() }
+            localCols = store.localCollections().map { it.toLocal() }
+            members = store.localMembers().groupBy({ it.clipId }, { it.colId }).mapValues { it.value.toSet() }
             copies = store.copies().map { it.toCopy() }
             hidden = store.hidden().toSet()
             nicheNames = store.niches().associate { it.id to it.name }
             fileIndex = store.files().associate { it.name to (it.size to it.sha) }
             _state.value = LibraryState(
-                clips = compose(), qualities = readHistory(), savedAt = readSavedAt(), lastSynced = prefs.lastSynced,
+                clips = compose(), qualities = readHistory(), savedAt = readSavedAt(), localCollections = localCols, lastSynced = prefs.lastSynced,
                 failures = store.failures().associate { it.id to Failure(it.reason, it.firstAt, it.lastAt, it.attempts, it.dead) },
                 history = store.syncs().map { SyncRecord(it.time, it.total, it.added, it.removed, it.saved) },
                 performers = store.performers().associate { it.key to it.toPerformer() },
@@ -96,8 +101,6 @@ class Library(internal val ctx: Context) {
 
     fun override(id: String): MetaOverride? = synchronized(lock) { overrides[id] }
 
-    /** Puts a clip in one of your categories, keeping its other edits. */
-    fun setCategory(id: String, category: String) = setOverrides(mapOf(id to (override(id) ?: MetaOverride()).copy(category = category.trim())))
 
     // ---- edited copies -------------------------------------------------------------
 

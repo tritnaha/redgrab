@@ -20,6 +20,30 @@ data class MetaOverride(val user: String? = null, val category: String? = null, 
     }
 }
 
+/** A collection made in the app: on the phone, for clips from any site. [rgId] = the RedGifs collection it is also kept in. */
+data class LocalCollection(val id: String, val name: String, val pos: Int, val created: Long, val rgId: String? = null)
+
+/**
+ * A collection as the app lists it: one made in the app ([local]), or one that exists only on your
+ * RedGifs account. [rgId] = the RedGifs collection behind it, if any; changing such a one changes the account.
+ */
+data class Shelf(val id: String, val name: String, val local: Boolean, val rgId: String?) {
+    companion object {
+        /** The app's own collections in their order, then the RedGifs ones that none of them is linked to. */
+        fun all(local: List<LocalCollection>, redGifs: List<RgCollection>): List<Shelf> {
+            val linked = local.mapNotNullTo(HashSet()) { it.rgId }
+            return local.sortedBy { it.pos }.map { Shelf(it.id, it.name, true, it.rgId) } + redGifs.filter { it.id !in linked }.map { Shelf(it.id, it.name, false, it.id) }
+        }
+
+        /**
+         * The collections a clip is in: the app's own it was put into, and its RedGifs ones, where a
+         * RedGifs collection that an app collection is linked to counts as that app collection.
+         */
+        fun of(own: Set<String>, redGifs: Set<String>, link: Map<String, String>): Set<String> =
+            if (redGifs.isEmpty()) own else own + redGifs.map { link[it] ?: it }
+    }
+}
+
 /** An edited copy made in the app, linked to its original. */
 data class EditCopy(val id: String, val originalId: String, val file: String, val note: String, val created: Long, val duration: Double, val hasAudio: Boolean) {
     fun toJson() = JSONObject().put("id", id).put("orig", originalId).put("file", file).put("note", note)
@@ -97,6 +121,8 @@ data class LibraryState(
     val partial: Set<String> = emptySet(),
     /** Your RedGifs collections (cached, so they're listed offline too). */
     val collections: List<RgCollection> = emptyList(),
+    /** Collections made in the app. */
+    val localCollections: List<LocalCollection> = emptyList(),
     /** What auto-sync watches: collection IDs, plus [Library.WATCH_LIKES] for your likes. */
     val watched: Set<String> = emptySet(),
     /** Clip IDs with a thumbnail stored on the phone (works offline). */
@@ -107,7 +133,9 @@ data class LibraryState(
     val duplicates: Map<String, String> = emptyMap(),
     /** Clips that arrived in a sync and haven't been opened yet. */
     val unseen: Set<String> = emptySet(),
-) {
+) {    /** Every collection, the app's own first. */
+    val shelves: List<Shelf> by lazy { Shelf.all(localCollections, collections) }
+
     /** Downloads that failed and may still work. */
     val failed: Set<String> by lazy { failures.filterValues { !it.dead }.keys }
     /** Clips the site no longer has (deleted there): listed, but never downloaded again. */

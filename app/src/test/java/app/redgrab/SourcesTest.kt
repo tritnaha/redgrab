@@ -144,13 +144,15 @@ class SourcesTest {
     }
 
     @Test fun saveToLastUsedOnlyWhereItStillFits() {
-        val cols = listOf(RgCollection("c1", "Loops", 3, null))
-        assertEquals("Outdoor" to null, SaveMode.lastTarget("cat\nOutdoor", cols, canCollect = false))
-        assertEquals("" to cols[0], SaveMode.lastTarget("col\nc1", cols, canCollect = true))
-        // A RedGifs collection is no place for a clip from another site, and a collection that is gone is no place at all.
-        assertNull(SaveMode.lastTarget("col\nc1", cols, canCollect = false))
-        assertNull(SaveMode.lastTarget("col\ngone", cols, canCollect = true))
-        assertNull(SaveMode.lastTarget(null, cols, true)); assertNull(SaveMode.lastTarget("cat\n ", cols, true)); assertNull(SaveMode.lastTarget("nonsense", cols, true))
+        val shelves = Shelf.all(listOf(LocalCollection("lc-1", "Outdoor", 0, 0)), listOf(RgCollection("c1", "Loops", 3, null)))
+        // One of the app's own takes a clip from any site. A choice from before collections was a category: now the collection of that name.
+        assertEquals("lc-1", SaveMode.lastTarget("col\nlc-1", shelves, canCollect = false)?.id)
+        assertEquals("lc-1", SaveMode.lastTarget("cat\noutdoor", shelves, canCollect = false)?.id)
+        assertEquals("c1", SaveMode.lastTarget("col\nc1", shelves, canCollect = true)?.id)
+        // A collection that is only on RedGifs is no place for a clip from another site, and one that is gone is no place at all.
+        assertNull(SaveMode.lastTarget("col\nc1", shelves, canCollect = false))
+        assertNull(SaveMode.lastTarget("col\ngone", shelves, canCollect = true))
+        assertNull(SaveMode.lastTarget(null, shelves, true)); assertNull(SaveMode.lastTarget("cat\n ", shelves, true)); assertNull(SaveMode.lastTarget("nonsense", shelves, true))
     }
 
     @Test fun sexComTagsComeFromTheDetailPage() {

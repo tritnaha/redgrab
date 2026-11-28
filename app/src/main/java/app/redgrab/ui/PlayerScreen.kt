@@ -551,13 +551,13 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     // Same status icon as the grids: heart / bookmark / globe, green and filled once saved.
                     if (!clip.isCopy) SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = 24.dp, imported = "Imported" in clip.sources)
                 }
-                if (clip.tags.isNotEmpty() || clip.niches.isNotEmpty() || clip.category.isNotBlank()) {
+                if (clip.tags.isNotEmpty() || clip.niches.isNotEmpty() || clip.cols.isNotEmpty()) {
                     Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        // Category (yours) and niches (RedGifs communities) first, then tags.
-                        if (clip.category.isNotBlank()) {
-                            Text(clip.category, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        // The collections it is in and its niches (RedGifs communities) first, then tags.
+                        s.shelves.filter { it.id in clip.cols }.forEach { shelf ->
+                            Text(shelf.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                                 modifier = Modifier.clip(RoundedCornerShape(50)).background(RgRed.copy(alpha = 0.55f))
-                                    .clickable { vm.browse(Facet(Facet.Kind.Category, clip.category)) }.padding(horizontal = 10.dp, vertical = 4.dp))
+                                    .clickable { vm.browse(Facet(Facet.Kind.Collection, shelf.id)) }.padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                         clip.niches.forEach { n ->
                             Text("◆ $n", color = Color.White, fontSize = 12.sp,
@@ -656,7 +656,6 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         }
     }
 
-    vm.saveRequest?.let { CategoryDialog(vm, it) }
     if (confirmDelete) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -714,57 +713,6 @@ private fun SaveButton(progress: Float?, done: Boolean, onDone: () -> Unit, onLo
         Text(when { done -> "Saved"; busy && progress != null && progress >= 0f -> "%d%%".format((shown * 100).toInt()); busy -> "Saving"; else -> "Save" },
             color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1)
     }
-}
-
-/**
- * Asked when an online clip is saved: where it goes. A category is yours and lives on the phone.
- * A RedGifs clip can also go into one of your RedGifs collections, which changes your account
- * there just as the site's own "add to collection" does. One tap on a chip saves.
- */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun CategoryDialog(vm: MainViewModel, request: MainViewModel.SaveRequest) {
-    val s by vm.state.collectAsStateWithLifecycle()
-    val categories = remember { vm.categories() }
-    val canCollect = vm.canCollect(request.clip)
-    var new by remember { mutableStateOf("") }
-    var alsoOnRedGifs by remember { mutableStateOf(canCollect) }
-    fun save(category: String, collection: app.redgrab.RgCollection? = null, newCollection: String? = null) =
-        if (request.organise) vm.fileClip(request.clip, category, collection, newCollection)
-        else vm.saveOnline(request.clip, request.quality, category, collection, newCollection)
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = vm::cancelSave,
-        title = { Text(if (request.organise) "Add to" else "Save to") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Category · on this phone", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    androidx.compose.material3.AssistChip(onClick = { save("") }, label = { Text("No category") })
-                    categories.take(24).forEach { c -> androidx.compose.material3.AssistChip(onClick = { save(c) }, label = { Text(c, maxLines = 1) }) }
-                }
-                if (canCollect && s.collections.isNotEmpty()) {
-                    Text("Collection · on RedGifs", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 10.dp))
-                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        s.collections.take(40).forEach { c ->
-                            androidx.compose.material3.AssistChip(onClick = { save("", collection = c) }, label = { Text(c.name, maxLines = 1) })
-                        }
-                    }
-                }
-                androidx.compose.material3.OutlinedTextField(new, { new = it.take(40) }, singleLine = true, label = { Text("New") },
-                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
-                if (canCollect) Row(Modifier.fillMaxWidth().clickable { alsoOnRedGifs = !alsoOnRedGifs }, verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.Checkbox(alsoOnRedGifs, { alsoOnRedGifs = it })
-                    Text("Also a collection on RedGifs", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        },
-        confirmButton = {
-            androidx.compose.material3.TextButton(enabled = new.isNotBlank(),
-                onClick = { save(new, newCollection = new.takeIf { canCollect && alsoOnRedGifs }) }) { Text(if (request.organise) "Add" else "Save") }
-        },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = vm::cancelSave) { Text("Cancel") } },
-    )
 }
 
 @Composable

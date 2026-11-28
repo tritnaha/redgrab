@@ -142,20 +142,43 @@ class SearchTest {
     }
 
     @Test fun theSavedTabShowsOneCollectionOrWhatIsUnsorted() {
-        fun clip(id: String, cols: Set<String> = emptySet(), category: String = "", tags: List<String> = emptyList()) = Clip(id = id, hd = "https://x/$id.mp4", sd = null,
-            thumb = null, duration = 1.0, width = 1, height = 1, hasAudio = false, user = "", created = 0, sources = setOf("Liked"), colIds = cols, category = category, tags = tags)
-        val clips = listOf(clip("a", setOf("c2"), tags = listOf("sky")), clip("b"), clip("c", setOf("c1", "c2")), clip("d", category = "Night"), clip("e", setOf("c1"), tags = listOf("sky")), clip("ff-1"))
-        val state = LibraryState(clips = clips, collections = listOf(RgCollection("c1", "Zebra"), RgCollection("c2", "apple")),
+        fun clip(id: String, cols: Set<String> = emptySet(), tags: List<String> = emptyList()) = Clip(id = id, hd = "https://x/$id.mp4", sd = null,
+            thumb = null, duration = 1.0, width = 1, height = 1, hasAudio = false, user = "", created = 0, sources = setOf("Liked"), cols = cols, tags = tags)
+        val clips = listOf(clip("a", setOf("c2"), tags = listOf("sky")), clip("b"), clip("c", setOf("c1", "c2")), clip("d", setOf("lc-1")), clip("e", setOf("c1"), tags = listOf("sky")), clip("ff-1", emptySet()))
+        val state = LibraryState(clips = clips, collections = listOf(RgCollection("c1", "Zebra"), RgCollection("c2", "apple")), localCollections = listOf(LocalCollection("lc-1", "Night", 0, 0)),
             savedAt = mapOf("a" to 1L, "b" to 2L, "c" to 3L, "d" to 4L, "e" to 5L, "ff-1" to 6L))
         fun ids(origin: Origin = Origin.All, collection: String? = null, facet: Facet? = null, sort: Sort = Sort.Liked) =
             visibleClips(state, Filter.All, "", facet, AdvFilters(sort = sort), origin, collection).map { it.id }
         assertEquals(listOf("c", "e"), ids(collection = "c1"))
         // A collection and a tag together: the title's choice no longer gives way to the tag.
         assertEquals(listOf("e"), ids(collection = "c1", facet = Facet(Facet.Kind.Tag, "sky")))
-        // Unsorted: in no collection and without a category, whichever site it is from.
+        // Unsorted: in no collection, whichever site it is from.
         assertEquals(listOf("b", "ff-1"), ids(Origin.Unsorted))
-        // By collection: A to Z by the first name a clip has (else its category), newest save first within one, the unsorted last.
+        // By collection: A to Z by the first name a clip has, the app's own and RedGifs' alike, newest save first within one, the unsorted last.
         assertEquals(listOf("c", "a", "d", "e", "ff-1", "b"), ids(sort = Sort.Collection))
+    }
+
+    @Test fun collectionsOfTheAppAndOfRedGifsAreOneList() {
+        val own = listOf(LocalCollection("lc-2", "Night", 1, 0), LocalCollection("lc-1", "Loops", 0, 0, rgId = "r1"))
+        val shelves = Shelf.all(own, listOf(RgCollection("r1", "Loops on the site"), RgCollection("r2", "Favourites")))
+        // The app's own in their order, then RedGifs' own; a RedGifs collection that one of the app's is linked to isn't listed twice.
+        assertEquals(listOf("lc-1", "lc-2", "r2"), shelves.map { it.id })
+        assertEquals(listOf(true, true, false), shelves.map { it.local })
+        assertEquals(listOf("r1", null, "r2"), shelves.map { it.rgId })
+        // A clip that is in the linked RedGifs collection is in the app's collection, whether or not it was put there in the app.
+        val link = mapOf("r1" to "lc-1")
+        assertEquals(setOf("lc-1", "r2"), Shelf.of(emptySet(), setOf("r1", "r2"), link))
+        assertEquals(setOf("lc-1", "lc-2"), Shelf.of(setOf("lc-2", "lc-1"), setOf("r1"), link))
+        assertEquals(setOf("lc-2"), Shelf.of(setOf("lc-2"), emptySet(), link))
+    }
+
+    @Test fun categoriesBecomeCollections() {
+        val (cols, members) = AppDb.foldCategories(listOf("a" to "Outdoor", "b" to " outdoor ", "c" to "Night", "d" to "  ", "e" to "OUTDOOR"), now = 7)
+        // One collection per name, capitals and spaces aside, in the order met and under the first spelling.
+        assertEquals(listOf("lc-1" to "Outdoor", "lc-2" to "Night"), cols.map { it.id to it.name })
+        assertEquals(listOf(0, 1), cols.map { it.pos })
+        assertEquals(listOf("lc-1" to "a", "lc-1" to "b", "lc-2" to "c", "lc-1" to "e"), members.map { it.colId to it.clipId })
+        assertTrue(AppDb.foldCategories(emptyList(), 0).first.isEmpty())
     }
 
     @Test fun wronglyRecordedSavedFilesAreFoundAgain() {

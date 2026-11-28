@@ -147,8 +147,8 @@ class ScreenshotsTest {
         mine.forEachIndexed { i, c -> if (i != 2 && i != 9) lib.markSaved(c.id, if (i % 6 == 5) Quality.SD else Quality.HD) }
         lib.markSaved("saved40", Quality.HD)
         lib.markFailed(mine[9].id, "No longer on RedGifs", dead = true)
-        lib.setCategory(mine[0].id, "Favourites")
-        lib.setCategory(mine[4].id, "Coast")
+        lib.setLocalMembers(listOf(mine[0].id), setOf(lib.localCollection("Favourites").id), emptySet())
+        lib.setLocalMembers(listOf(mine[4].id), setOf(lib.localCollection("Coast").id), emptySet())
         return mine
     }
 
@@ -216,17 +216,43 @@ class ScreenshotsTest {
 
     @Test fun saved() = withApp { _, _, _ -> shot("v13-saved") }
 
+    /** Collections made in the app: kept in the database, shown from the title, and gone without taking their clips along. */
+    @Test fun collectionsOfYourOwn() = withApp { scenario, vm, _ ->
+        val lib = vm.library
+        val clips = vm.state.value.clips.filter { !it.isCopy }.take(3)
+        val ids = clips.map { it.id }
+        val col = lib.localCollection("Loops")
+        check(lib.localCollection(" loops ").id == col.id) { "the same name made a second collection" }
+        lib.setLocalMembers(ids, setOf(col.id), emptySet())
+        check(lib.store.localMembers().count { it.colId == col.id } == 3 && lib.store.localCollections().any { it.id == col.id && it.name == "Loops" }) { "not in the database" }
+        fun shown(origin: Origin = Origin.All, c: String? = null) = visibleClips(vm.state.value, Filter.All, "", null, vm.adv, origin, c).map { it.id }
+        check(shown(c = col.id).toSet() == ids.toSet()) { "the collection shows ${shown(c = col.id)}" }
+        check(shown(Origin.Unsorted).none { it in ids }) { "clips in a collection are listed as unsorted" }
+        scenario.onActivity { vm.showScope(Origin.All, col.id) }
+        scenario.onActivity { vm.collect(vm.state.value.clips.filter { it.id in ids }) }
+        await("Add 3 clips to"); await("On this phone"); await("Loops")
+        scenario.onActivity { vm.closeCollecting() }
+        // Taking one out, then deleting the collection: the clips stay.
+        lib.setLocalMembers(ids.take(1), emptySet(), setOf(col.id))
+        check(shown(c = col.id).size == 2) { "a clip wasn't taken out" }
+        scenario.onActivity { vm.deleteCollection(col.id); check(vm.collection == null) { "the deleted collection is still what the tab shows" } }
+        Thread.sleep(1500)
+        check(vm.state.value.localCollections.none { it.id == col.id } && lib.store.localMembers().none { it.colId == col.id }) { "the collection wasn't deleted" }
+        check(vm.state.value.clips.map { it.id }.containsAll(ids)) { "deleting a collection took clips along" }
+    }
+
     /** The Saved tab's title picks what is shown, the row under it names the order and carries each filter that is on. */
     @Test fun savedTitleAndRow() = withApp { scenario, vm, _ ->
         await("All saved"); await("Last saved"); await("Filters")
-        scenario.onActivity { vm.showScope(Origin.Unsorted) }
-        await("Unsorted")
+        // Tapping the title opens the list of what can be shown; picking from it changes what the grid holds.
+        tab("All saved")
+        await("Unsorted"); await("Liked")
+        tab("Unsorted")
+        scenario.onActivity { check(vm.origin == Origin.Unsorted && vm.collection == null) { "picking Unsorted from the title's list did nothing: ${vm.origin}" } }
+        // A filter that is on shows in the row as a chip of its own, with "Clear" beside it.
         scenario.onActivity { vm.adv = vm.adv.copy(length = Length.Short) }
         await("Under 15 s"); await("Clear")
         scenario.onActivity { vm.clearFilters(); check(vm.origin == Origin.All && vm.collection == null && vm.adv.length == Length.Any) { "filters weren't cleared" } }
-        await("All saved")
-        scenario.onActivity { vm.filter = Filter.All }
-        await("All clips")
     }
 
     @Test fun online() = withApp { scenario, vm, mine ->
@@ -263,9 +289,9 @@ class ScreenshotsTest {
         // Holding Save asks where the clip goes; the "Saved" button and the message's button only file a clip that is saved.
         scenario.onActivity { vm.saveOnline(feed[0], ask = true) }
         await("Save to")
-        scenario.onActivity { check(vm.saveRequest?.organise == false) { "asked as if the clip were saved" }; vm.cancelSave(); vm.organise(feed[0]) }
-        await("Add to")
-        scenario.onActivity { check(vm.saveRequest?.organise == true) { "the clip would be saved a second time" }; vm.cancelSave() }
+        scenario.onActivity { check(vm.collecting?.save == true) { "asked as if the clip were saved" }; vm.closeCollecting(); vm.organise(feed[0]) }
+        await("Add to collection")
+        scenario.onActivity { check(vm.collecting?.save == false) { "the clip would be saved a second time" }; vm.closeCollecting() }
     }
 
     /** The niche list opens (on a device without a route to RedGifs it shows its own "couldn't load" line). */

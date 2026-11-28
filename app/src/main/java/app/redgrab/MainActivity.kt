@@ -195,6 +195,8 @@ class MainActivity : ComponentActivity() {
                 if (vm.player != null) Box(Modifier.fillMaxSize()) { SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = navInset + 148.dp)) }
                 vm.editing?.let { EditorScreen(vm, it) }
                 vm.editingInfo?.let { InfoEditor(vm, it) }
+                vm.collecting?.let { app.redgrab.ui.CollectionSheet(vm, it) }
+                if (vm.managingCollections) app.redgrab.ui.ManageCollections(vm)
                 // Locked: an opaque cover in this same window, there from the first frame. (The lock screen below is a
                 // window of its own, which also covers open dialogs but takes a moment to appear.)
                 if (AppLock.locked) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)

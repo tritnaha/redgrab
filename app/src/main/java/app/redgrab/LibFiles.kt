@@ -353,11 +353,14 @@ fun Library.addCollection(c: RgCollection) = synchronized(lock) {
  * Notes that a clip was added to one of your RedGifs collections, so it shows there before the
  * next sync confirms it.
  */
-fun Library.noteInCollection(clipId: String, col: RgCollection) = synchronized(lock) {
-    fun mark(c: Clip) = if (c.id == clipId && col.id !in c.colIds) c.copy(sources = c.sources + col.name, colIds = c.colIds + col.id) else c
+fun Library.noteInCollection(clipIds: kotlin.collections.Collection<String>, col: RgCollection) = synchronized(lock) {
+    if (clipIds.isEmpty()) return@synchronized
+    val ids = clipIds.toHashSet()
+    var added = 0
+    fun mark(c: Clip) = if (c.id in ids && col.id !in c.colIds) { added++; c.copy(sources = c.sources + col.name, colIds = c.colIds + col.id) } else c
     raw = raw.map(::mark)
-    if (extras.any { it.id == clipId }) { extras = extras.map(::mark); saveExtras() }
-    val cols = _state.value.collections.map { if (it.id == col.id) it.copy(count = it.count + 1) else it }
+    if (extras.any { it.id in ids }) { extras = extras.map(::mark); saveExtras() }
+    val cols = _state.value.collections.map { if (it.id == col.id) it.copy(count = it.count + added) else it }
     saveCollections(cols)
     val clips = compose()
     _state.update { it.copy(clips = clips, collections = cols) }

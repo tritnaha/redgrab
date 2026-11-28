@@ -10,8 +10,8 @@ enum class Origin(val label: String) {
 
     fun matches(s: LibraryState, c: Clip): Boolean = when (this) {
         All -> true
-        // In no collection and without a category: what is still to be sorted.
-        Unsorted -> c.colIds.isEmpty() && c.category.isBlank()
+        // In no collection: what is still to be sorted.
+        Unsorted -> c.cols.isEmpty()
         Liked -> c.liked
         Collections -> c.colIds.isNotEmpty()
         Synced -> (Library.WATCH_LIKES in s.watched && c.liked) || c.colIds.any { it in s.watched }
@@ -29,7 +29,7 @@ data class Facet(val kind: Kind, val value: String) {
         Kind.Category -> c.category.equals(value, ignoreCase = true)
         Kind.Niche -> c.niches.any { it.equals(value, ignoreCase = true) }
         // value = collection ID, or Library.WATCH_LIKES for your likes
-        Kind.Collection -> if (value == Library.WATCH_LIKES) c.liked else value in c.colIds
+        Kind.Collection -> if (value == Library.WATCH_LIKES) c.liked else value in c.cols
     }
 }
 
@@ -73,7 +73,7 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
             Filter.Unseen -> c.id in s.unseen
         } &&
             origin.matches(s, c) &&
-            (collection == null || collection in c.colIds) &&
+            (collection == null || collection in c.cols) &&
             (facet == null || facet.matches(c)) &&
             c.duration in adv.length.range &&
             (adv.vertical == null || c.isVertical == adv.vertical) &&
@@ -92,10 +92,10 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
             Sort.Likes -> list.sortedByDescending { it.likes }
             Sort.Longest -> list.sortedByDescending { it.duration }
             Sort.Shortest -> list.sortedBy { it.duration }
-            // By the name of the collection (else the category) a clip is in, A to Z; what is in none comes last. Last saved first within each.
+            // By the name of the collection a clip is in, A to Z; what is in none comes last. Last saved first within each.
             Sort.Collection -> {
-                val names = s.collections.associate { it.id to it.name.lowercase() }
-                fun key(c: Clip) = c.colIds.mapNotNull { names[it] }.minOrNull() ?: c.category.lowercase().takeIf { it.isNotBlank() }
+                val names = s.shelves.associate { it.id to it.name.lowercase() }
+                fun key(c: Clip) = c.cols.mapNotNull { names[it] }.minOrNull()
                 list.sortedWith(compareBy<Clip> { key(it) == null }.thenBy { key(it).orEmpty() }.thenByDescending { s.savedAt[it.id] ?: 0L })
             }
         }

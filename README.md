@@ -60,6 +60,7 @@ A content filter (straight, lesbian, gay, trans, bisexual, animated) applies to 
 - Share to WhatsApp
 - SFW mode (blurs previews, blocks playback; double-tap and unlock to turn off)
 - Sort saved clips: last saved, liked order, upload date and more
+- Collections of your own for clips from any site, optionally kept on RedGifs too; pick one from the Saved title
 - App lock using the phone's fingerprint, face, PIN, pattern or password; while on, the app can't be screenshotted or recorded
 - Updates itself from this repository's releases (Android asks once to allow it)
 - Changelog shown after each update

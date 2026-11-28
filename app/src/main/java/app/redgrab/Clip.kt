@@ -28,7 +28,9 @@ data class Clip(
     val tags: List<String> = emptyList(),
     val views: Long = 0,
     val likes: Long = 0,
-    /** User-set category (RedGifs has none of its own). */
+    /** The collections the clip is in, as the app lists them (see [Shelf.of]): the app's own and RedGifs'. */
+    val cols: Set<String> = emptySet(),
+    /** Not used since 13.21: categories became collections. */
     val category: String = "",
     /** True when performer/tags/category were edited in the app. */
     val metaEdited: Boolean = false,

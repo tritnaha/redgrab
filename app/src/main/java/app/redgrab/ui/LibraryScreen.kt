@@ -13,6 +13,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.CreateNewFolder
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clipToBounds
@@ -173,7 +175,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
         visibleClips(s, vm.filter, vm.query, vm.facet, vm.adv)
     }
     val originCounts = remember(scopeBase) { Origin.entries.associateWith { o -> scopeBase.count { o.matches(s, it) } } }
-    val collectionCounts = remember(scopeBase) { scopeBase.flatMap { it.colIds }.groupingBy { it }.eachCount() }
+    val collectionCounts = remember(scopeBase) { scopeBase.flatMap { it.cols }.groupingBy { it }.eachCount() }
     var scopeMenu by remember { mutableStateOf(false) }
     val has = remember(s.clips, s.watched, s.collections) {
         mapOf(
@@ -256,6 +258,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                                 Icon(Icons.Default.Download, "Save the $toSave selected clips that aren't on this phone")
                             }
                         }
+                        IconButton(onClick = { vm.collectSelected() }) { Icon(Icons.Default.CreateNewFolder, "Add to collection") }
                         IconButton(onClick = { vm.shareSelectedToWhatsApp() }) { Icon(Icons.AutoMirrored.Filled.Send, "Share to WhatsApp") }
                         IconButton(onClick = { vm.requestDelete(vm.selection) }) { Icon(Icons.Default.DeleteOutline, "Delete selected") }
                         Box {
@@ -285,7 +288,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                           Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Choose what to show") { scopeMenu = true }.padding(end = 4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    vm.collection?.let { id -> s.collections.firstOrNull { it.id == id }?.name ?: "Collection" }
+                                    vm.collection?.let { id -> s.shelves.firstOrNull { it.id == id }?.name ?: "Collection" }
                                         ?: if (vm.origin == Origin.All) (if (vm.filter == Filter.Saved) "All saved" else "All clips") else vm.origin.label,
                                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false))
@@ -313,14 +316,19 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                             entry(if (vm.filter == Filter.Saved) "All saved" else "All clips", originCounts[Origin.All] ?: 0, !one && vm.origin == Origin.All) { vm.showScope(Origin.All) }
                             entry("Unsorted", originCounts[Origin.Unsorted] ?: 0, !one && vm.origin == Origin.Unsorted) { vm.showScope(Origin.Unsorted) }
                             entry("Liked", originCounts[Origin.Liked] ?: 0, !one && vm.origin == Origin.Liked) { vm.showScope(Origin.Liked) }
-                            if (s.collections.isNotEmpty()) {
+                            if (s.shelves.isNotEmpty()) {
                                 androidx.compose.material3.HorizontalDivider()
-                                s.collections.forEach { c -> entry(c.name, collectionCounts[c.id] ?: 0, vm.collection == c.id) { vm.showScope(Origin.All, c.id) } }
+                                s.shelves.forEach { c -> entry(c.name, collectionCounts[c.id] ?: 0, vm.collection == c.id) { vm.showScope(Origin.All, c.id) } }
                             }
                             val more = listOf(Origin.Synced, Origin.Imported, Origin.Online).filter { has[it] == true }
                             if (more.isNotEmpty()) {
                                 androidx.compose.material3.HorizontalDivider()
                                 more.forEach { o -> entry(o.label, originCounts[o] ?: 0, !one && vm.origin == o) { vm.showScope(o) } }
+                            }
+                            if (s.localCollections.isNotEmpty()) {
+                                androidx.compose.material3.HorizontalDivider()
+                                DropdownMenuItem(text = { Text("Manage collections…") }, leadingIcon = { Icon(Icons.Default.Edit, null) },
+                                    onClick = { scopeMenu = false; vm.managingCollections = true })
                             }
                           }
                         }

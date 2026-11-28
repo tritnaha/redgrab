@@ -20,11 +20,14 @@ internal fun Library.compose(): List<Clip> {
     val out = ArrayList<Clip>(raw.size + copies.size)
     val ids = HashSet<String>()
     val rawIds = raw.mapTo(HashSet()) { it.id }
+    val link = localCols.filter { it.rgId != null }.associate { it.rgId!! to it.id }
     for (c in raw + extras.filter { it.id !in rawIds } + imports) {
         val o = overrides[c.id]
-        val base = if (c.nicheIds.isEmpty()) c else c.copy(niches = c.nicheIds.mapNotNull { nicheNames[it] })
-        val eff = if (o == null) base else base.copy(
-            user = o.user ?: c.user, category = o.category ?: c.category, tags = o.tags ?: c.tags,
+        val cols = Shelf.of(members[c.id] ?: emptySet(), c.colIds, link)
+        val base = if (c.nicheIds.isEmpty() && cols.isEmpty()) c else c.copy(niches = if (c.nicheIds.isEmpty()) c.niches else c.nicheIds.mapNotNull { nicheNames[it] }, cols = cols)
+        // A category alone is no edit any more: categories became collections.
+        val eff = if (o == null || (o.user == null && o.tags == null && o.niches == null)) base else base.copy(
+            user = o.user ?: c.user, tags = o.tags ?: c.tags,
             niches = o.niches ?: base.niches, metaEdited = true)
         if (c.id !in hidden) out += eff
         ids += c.id
@@ -44,7 +47,7 @@ internal fun Library.copyClip(e: EditCopy, orig: Clip?) = Clip(
     id = e.id, hd = null, sd = null, thumb = orig?.thumb, duration = e.duration,
     width = orig?.width ?: 0, height = orig?.height ?: 0, hasAudio = e.hasAudio,
     user = orig?.user ?: "", created = e.created, sources = setOf("Edited"),
-    tags = orig?.tags ?: emptyList(), category = orig?.category ?: "", niches = orig?.niches ?: emptyList(),
+    tags = orig?.tags ?: emptyList(), cols = orig?.cols ?: emptySet(), niches = orig?.niches ?: emptyList(),
     copyOf = e.originalId, copyFile = e.file, copyNote = e.note,
 )
 
