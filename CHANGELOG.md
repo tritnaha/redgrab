@@ -6,6 +6,13 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.25 (build 38) · 2026-11-28
+
+### Added
+- Settings → sex.com: sign in on the site's own page inside the app, then tap Done. The app never sees the password.
+- After signing in, the activity log holds what your Favorites and Playlists look like (field names and counts only).
+- "Check lists" repeats that look; "Sign out" forgets the session.
+
 ## 13.24 (build 37) · 2026-11-28
 
 ### Added
@@ -16,6 +23,8 @@ and a link to the code that made it.
 ### Changed
 - Categories that differ only in spelling ("Group Sex" / "Groupsex", "Teen" / "Teen +18") are joined; 12 reviewed pairs of different words too.
 - A category opens the way each site wants it: RedGifs by its tag, sex.com by its own word, the others by the name.
+
+[Details](https://github.com/tritnaha/redgrab/commit/c768411)
 
 ## 13.23 (build 36) · 2026-11-28
 
