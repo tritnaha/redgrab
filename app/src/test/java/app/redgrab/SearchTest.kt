@@ -181,6 +181,26 @@ class SearchTest {
         assertTrue(AppDb.foldCategories(emptyList(), 0).first.isEmpty())
     }
 
+    @Test fun exportPutsEachFileUnderItsSiteAndCollections() {
+        fun clip(id: String, cols: Set<String> = emptySet(), sources: Set<String> = emptySet(), file: String? = null, copyOf: String? = null) = Clip(id = id, hd = null, sd = null,
+            thumb = null, duration = 1.0, width = 1, height = 1, hasAudio = false, user = "", created = 0, sources = sources, cols = cols, copyFile = file, copyOf = copyOf)
+        val names = mapOf("lc-1" to "Loops", "lc-2" to "A/B: \"x\"?", "r1" to "Favourites")
+        // A clip in two collections goes into both; one in none into "Unsorted"; the site comes from where the clip is from.
+        assertEquals(listOf("RedGifs/Favourites", "RedGifs/Loops"), ExportPlan.folders(clip("brightwave", setOf("lc-1", "r1")), names))
+        assertEquals(listOf("sex.com/Unsorted"), ExportPlan.folders(clip("sx-12"), names))
+        assertEquals(listOf("EroMe/A_B_ _x__"), ExportPlan.folders(clip("er-a-1", setOf("lc-2")), names))
+        assertEquals(listOf("Imported/Loops"), ExportPlan.folders(clip("imp-holiday", setOf("lc-1"), setOf("Imported"), "imported/holiday.mp4"), names))
+        // An edited copy belongs to its original's site; a collection that is gone doesn't make a folder; a file without a clip goes to "Other".
+        assertEquals(listOf("FikFap/Unsorted"), ExportPlan.folders(clip("ff-9-edit-1", setOf("gone"), setOf("Edited"), "ff-9-edit-1.mp4", copyOf = "ff-9"), names))
+        assertEquals(listOf("Other"), ExportPlan.folders(null, names))
+        // No name can climb out of the export folder or be empty.
+        assertEquals("_.._x", ExportPlan.folder("/../x")); assertEquals("Collection", ExportPlan.folder(" .. ")); assertEquals(60, ExportPlan.folder("x".repeat(90)).length)
+        // Which file is whose: both qualities of a clip, and the file an imported clip or a copy names.
+        val owners = ExportPlan.fileOwners(LibraryState(clips = listOf(clip("abc"), clip("imp-h", file = "imported/h.gif"))))
+        assertEquals("abc", owners["abc-hd.mp4"]?.id); assertEquals("abc", owners["abc-sd.mp4"]?.id); assertEquals("imp-h", owners["imported/h.gif"]?.id)
+        assertNull(owners["imp-h-hd.mp4"])
+    }
+
     @Test fun wronglyRecordedSavedFilesAreFoundAgain() {
         fun row(id: String, file: String?, pos: Int) = ClipRow.of(Clip(id = id, hd = null, sd = null, thumb = null, duration = 0.0, width = 1, height = 1,
             hasAudio = false, user = "", created = 0, sources = emptySet(), copyFile = file), ClipRow.IMPORTED, pos)

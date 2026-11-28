@@ -479,6 +479,21 @@ class ScreenshotsTest {
 
             // The same move as background work, the way the app runs it: it finishes by itself and the app then uses its own storage.
             File(store, "out").deleteRecursively()
+
+            // Export as the app does it: each file under its site, in a folder for every collection its clip is in.
+            val imp = lib.state.value.clips.single { it.imported }
+            val trips = lib.localCollection("Trips"); val odd = lib.localCollection("A/B?")
+            lib.setLocalMembers(listOf(imp.id), setOf(trips.id, odd.id), emptySet())
+            File(store, "sorted").mkdirs()
+            val sortedTree = android.provider.DocumentsContract.buildTreeDocumentUri(PrivateDocs.AUTHORITY, "clips/sorted")
+            val (sc, sb) = kotlinx.coroutines.runBlocking { lib.exportTo(sortedTree, sorted = true) { } }
+            check(sb == 0 && sc == 4) { "sorted export: $sc copied, $sb failed" }
+            check(File(store, "sorted/Imported/Trips/c.gif").length() == 900L && File(store, "sorted/Imported/A_B_/c.gif").length() == 900L) { "a clip in two collections isn't in both folders: ${File(store, "sorted").walkTopDown().map { it.relativeTo(store).path }.toList()}" }
+            check(File(store, "sorted/Other/a-hd.mp4").length() == 4000L && !File(store, "sorted/imported").exists()) { "a file no clip accounts for isn't under Other" }
+            check(kotlinx.coroutines.runBlocking { lib.exportTo(sortedTree, sorted = true) { } } == (0 to 0)) { "a second sorted export copied again" }
+            File(store, "sorted").deleteRecursively()
+            lib.deleteLocalCollection(trips.id); lib.deleteLocalCollection(odd.id)
+
             val later = File(store, "later").apply { mkdirs() }
             File(later, "d-hd.mp4").writeBytes(ByteArray(3000) { 4 }); File(later, "e-hd.mp4").writeBytes(ByteArray(1200) { 6 })
             val laterFolder = android.provider.DocumentsContract.buildDocumentUriUsingTree(PrivateDocs.TREE, "clips/later")

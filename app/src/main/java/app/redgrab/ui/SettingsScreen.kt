@@ -165,7 +165,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 if (confirmExport) AlertDialog(
                     onDismissRequest = { confirmExport = false },
                     title = { Text("Export all clips?") },
-                    text = { Text("Plain copies are written to the folder you pick. File browsers and other apps can open them there. The clips in RedGrab stay.") },
+                    text = { Text("Plain copies are written to the folder you pick, in folders by site and collection. File browsers and other apps can open them there. The clips in RedGrab stay.") },
                     confirmButton = { TextButton(onClick = { confirmExport = false; pickExport.launch(null) }) { Text("Pick folder") } },
                     dismissButton = { TextButton(onClick = { confirmExport = false }) { Text("Cancel") } },
                 )

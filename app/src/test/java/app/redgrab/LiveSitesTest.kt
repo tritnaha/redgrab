@@ -114,4 +114,25 @@ class LiveSitesTest {
         say("summary: ${lines.count { ": ok" in it }} ok, ${lines.count { "BLOCKED" in it }} blocked, ${lines.count { "FAIL" in it }} failed")
         if (failures > 0) fail("$failures check(s) failed:\n" + lines.filter { "FAIL" in it }.joinToString("\n"))
     }
+
+    /**
+     * Which of sex.com's account pages exist, asked signed out and without following a redirect: a page that
+     * exists sends a visitor to the sign-in page, one that doesn't answers "not found". Prints the status and
+     * where it points, nothing else. Cannot fail the run.
+     */
+    @Test fun sexComAccountPages() {
+        assumeTrue("set REDGRAB_LIVE_SITES=1 to run against the real sites", System.getenv("REDGRAB_LIVE_SITES") == "1")
+        val plain = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
+        for (path in listOf("favorites", "favorites/gifs", "favorites/pics", "favorites/pictures", "favorites/videos", "playlists", "playlists/gifs", "my-content", "my-content/gifs",
+            "likes", "likes/gifs", "collections", "boards", "saved", "library", "profile", "account", "login", "no-such-page-xyz")) {
+            runCatching {
+                Thread.sleep(700)
+                plain.newCall(Request.Builder().url("https://www.sex.com/en/$path").header("Accept", "text/html").build()).execute().use { r ->
+                    val body = r.body?.byteStream()?.readNBytes(600_000)?.let { String(it, Charsets.UTF_8) }.orEmpty()
+                    say("sxa /en/$path → ${r.code} to=${r.header("Location")?.substringBefore('?')} notFound=${"__next_error__" in body || "NEXT_NOT_FOUND" in body} " +
+                        "listApi=${Regex("listApiPath\\\\?\":\\\\?\"([A-Za-z0-9_/:\\-]+)").find(body)?.groupValues?.get(1)} pinType=${Regex("pinType\\\\?\":\\\\?\"([a-z]+)").find(body)?.groupValues?.get(1)}")
+                }
+            }.onFailure { say("sxa /en/$path → ${it.javaClass.simpleName}") }
+        }
+    }
 }

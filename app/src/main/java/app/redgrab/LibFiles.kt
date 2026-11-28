@@ -472,13 +472,47 @@ internal suspend fun Library.tidyMovedFolder(from: Uri): Boolean = withContext(D
     }.getOrDefault(false)
 }
 
+/** Where an export puts a file: under its site, in a folder for each collection it is in. */
+object ExportPlan {
+    private val BAD = Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]")
+
+    /** A collection's name as a folder name. */
+    fun folder(name: String): String = name.replace(BAD, "_").trim().trim('.').take(60).trim().ifEmpty { "Collection" }
+
+    /**
+     * The folders (below the export folder) a file goes into: "Site/Collection" for every collection
+     * its clip is in, "Site/Unsorted" when it is in none. [clip] null = a file no clip accounts for: "Other".
+     */
+    fun folders(clip: Clip?, shelfNames: Map<String, String>): List<String> {
+        if (clip == null) return listOf("Other")
+        val site = when {
+            "Imported" in clip.sources || clip.id.startsWith("imp-") -> "Imported"
+            else -> OnlineSource.of(clip.copyOf ?: clip.id).label
+        }
+        val cols = clip.cols.mapNotNull { shelfNames[it] }.map(::folder).distinct().sorted()
+        return (cols.ifEmpty { listOf("Unsorted") }).map { "${folder(site)}/$it" }
+    }
+
+    /** Each saved file of the library → its clip (file path relative to the save folder). */
+    fun fileOwners(s: LibraryState): Map<String, Clip> {
+        val out = HashMap<String, Clip>()
+        for (c in s.clips) {
+            c.copyFile?.let { out[it] = c }
+            if (c.copyFile == null) Quality.entries.forEach { q -> out[q.fileName(c.id)] = c }
+        }
+        return out
+    }
+}
+
 /**
- * Copies every finished file of the save folder into [to] as ordinary files (sub-folders kept), for
- * a backup or to take them elsewhere. Nothing is removed from the app. A ".nomedia" marker is put
- * in [to] first, so galleries don't pick the copies up. A file already there under the same name is
+ * Copies every finished file of the save folder into [to] as ordinary files, for a backup or to
+ * take them elsewhere. Nothing is removed from the app. With [sorted] each file goes under its
+ * site, into a folder for every collection its clip is in (so a clip in two collections is there
+ * twice); otherwise the folders are kept as they are in the app. A ".nomedia" marker is put in [to]
+ * first, so galleries don't pick the copies up. A file already there under the same name is
  * replaced only once the new copy is complete. Returns (copied, failed).
  */
-suspend fun Library.exportTo(to: Uri, onProgress: (String) -> Unit): Pair<Int, Int> = withContext(Dispatchers.IO) {
+suspend fun Library.exportTo(to: Uri, sorted: Boolean = false, onProgress: (String) -> Unit): Pair<Int, Int> = withContext(Dispatchers.IO) {
     val from = prefs.folderUri ?: return@withContext 0 to 0
     val resolver = ctx.contentResolver
     val root = DocumentFile.fromTreeUri(ctx, to) ?: error("Can't write to that folder")
@@ -489,12 +523,18 @@ suspend fun Library.exportTo(to: Uri, onProgress: (String) -> Unit): Pair<Int, I
     if (root.findFile(".nomedia") == null) root.createFile("application/octet-stream", ".nomedia")
     var copied = 0; var failed = 0
     val dirs = HashMap<String, DocumentFile>()
-    files.forEachIndexed { i, (doc, path) ->
-        onProgress("%,d of %,d".format(i + 1, files.size))
+    val state = _state.value
+    val owners = if (sorted) ExportPlan.fileOwners(state) else emptyMap()
+    val shelfNames = state.shelves.associate { it.id to it.name }
+    // One entry per place a file goes: the folder below [to], and the file.
+    val jobs = files.flatMap { (doc, path) ->
+        if (sorted) ExportPlan.folders(owners[path], shelfNames).map { it to doc } else listOf(path.substringBeforeLast('/', "") to doc)
+    }
+    jobs.forEachIndexed { i, (sub, doc) ->
+        onProgress("%,d of %,d".format(i + 1, jobs.size))
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         var tmp: DocumentFile? = null
         try {
-            val sub = path.substringBeforeLast('/', "")
             val dir = if (sub.isEmpty()) root else dirs.getOrPut(sub) {
                 sub.split('/').fold(root) { d, name -> d.findFile(name)?.takeIf { it.isDirectory } ?: d.createDirectory(name) ?: error("Could not create $name") }
             }

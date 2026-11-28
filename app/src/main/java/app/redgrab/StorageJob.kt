@@ -97,8 +97,8 @@ class StorageWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                     !PrivateDocs.isPrivate(prefs.folderUri) -> "The save folder changed meanwhile. Nothing was moved."
                     else -> {
                         // Checked copies first (as an export). What arrives while that runs is taken along in a second pass.
-                        val (c1, f1) = lib.exportTo(folder, progress)
-                        val (c2, f2) = if (f1 == 0) lib.exportTo(folder, progress) else 0 to 0
+                        val (c1, f1) = lib.exportTo(folder, onProgress = progress)
+                        val (c2, f2) = if (f1 == 0) lib.exportTo(folder, onProgress = progress) else 0 to 0
                         if (f1 + f2 > 0) "%,d copied, %,d couldn't be (see the log). Nothing was removed; run it again.".format(c1 + c2, f1 + f2)
                         else {
                             // The folder becomes the save folder; then only files whose copy there is identical are removed from the app.
@@ -108,7 +108,7 @@ class StorageWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                     }
                 }
                 else -> {
-                    val (copied, failed) = lib.exportTo(folder, progress)
+                    val (copied, failed) = lib.exportTo(folder, sorted = true, onProgress = progress)
                     prefs.lastExport = "$label · ${java.time.LocalDate.now()}"
                     "%,d file(s) exported".format(copied) + if (failed > 0) ", %,d failed (see the log).".format(failed) else ". They are ordinary files now: other apps can open them."
                 }
