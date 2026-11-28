@@ -803,7 +803,9 @@ private fun SavedRow(vm: MainViewModel, s: LibraryState, side: Dp, onFilters: ()
                     }
                 }
             }
-            androidx.compose.material3.AssistChip(onClick = onFilters, label = { Text("Filters") }, leadingIcon = { Icon(Icons.Default.Tune, null, Modifier.size(18.dp)) })
+            // How many are on shows here, since their own chips may be further along the row than the screen is wide.
+            androidx.compose.material3.AssistChip(onClick = onFilters, label = { Text(if (a.activeCount > 0) "Filters · ${a.activeCount}" else "Filters") },
+                leadingIcon = { Icon(Icons.Default.Tune, null, Modifier.size(18.dp)) })
             // Right beside "Filters", so it is in view however many chips follow.
             if (vm.facet != null || a.activeCount > 0 || vm.filter !in setOf(Filter.Saved, Filter.All)) TextButton(onClick = vm::clearFilters) { Text("Clear") }
             // On by default: only what's on the phone. Off: everything, saved or not.

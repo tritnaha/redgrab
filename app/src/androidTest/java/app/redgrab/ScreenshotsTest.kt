@@ -249,9 +249,9 @@ class ScreenshotsTest {
         await("Unsorted"); await("Liked")
         tab("Unsorted")
         scenario.onActivity { check(vm.origin == Origin.Unsorted && vm.collection == null) { "picking Unsorted from the title's list did nothing: ${vm.origin}" } }
-        // A filter that is on shows in the row as a chip of its own, with "Clear" beside it.
+        // A filter that is on is counted on "Filters", with "Clear" beside it (its own chip may be off the screen's edge).
         scenario.onActivity { vm.adv = vm.adv.copy(length = Length.Short) }
-        await("Under 15 s"); await("Clear")
+        await("Filters · 1"); await("Clear")
         scenario.onActivity { vm.clearFilters(); check(vm.origin == Origin.All && vm.collection == null && vm.adv.length == Length.Any) { "filters weren't cleared" } }
     }
 
