@@ -23,6 +23,28 @@ fun MainViewModel.openFeed(feed: Feed, order: OnlineOrder = discover.order, star
     loadMoreDiscover()
 }
 
+/**
+ * Fills [MainViewModel.topics]: RedGifs' tags (the list kept on the phone) and sex.com's categories
+ * (read from the site once a week, kept in between), as one list, without what the content filter hides.
+ */
+fun MainViewModel.loadTopics() {
+    if (topicsLoading || sfw) return
+    topicsLoading = true
+    viewModelScope.launch(Dispatchers.IO) {
+        searchIndex.load()
+        val stale = System.currentTimeMillis() - prefs.sexCategoriesAt !in 0..SearchIndex.MAX_AGE_MS
+        if (stale || prefs.sexCategories.isNullOrBlank()) runCatching { SexComApi(RedGifsApi.clientFor(getApplication<Application>().userAgent)).categories() }
+            .onSuccess { c -> if (c.isNotEmpty()) { prefs.sexCategories = c.joinToString("\n") { "${it.id}=${it.name}" }; prefs.sexCategoriesAt = System.currentTimeMillis() } }
+            .onFailure { AppLog.w("sex.com's categories couldn't be read: ${it.message}") }
+        val sex = prefs.sexCategories.orEmpty().split('\n').mapNotNull { l -> l.split('=', limit = 2).takeIf { it.size == 2 && it[1].isNotBlank() }?.let { SexCategory(it[0], it[1]) } }
+        fun ok(name: String, labels: List<String> = emptyList()) = ContentPrefs.allows(contentPrefs, labels, listOf(name))
+        val list = Topics.merge(searchIndex.tags.filter { ok(it.name, it.labels) }, sex.filter { ok(it.name) })
+        withContext(Dispatchers.Main) { topics = list; topicsLoading = false }
+    }
+}
+
+fun MainViewModel.openTopic(t: Topic) = openFeed(Topics.feed(t, discover.feed.source))
+
 fun MainViewModel.openHistory(e: HistoryEntry) { e.feed()?.let { openFeed(it) } }
 
 fun MainViewModel.clearHistory() { history = emptyList(); prefs.history = emptyList() }

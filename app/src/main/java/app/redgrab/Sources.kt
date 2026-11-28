@@ -135,14 +135,13 @@ class SexComApi(private val http: OkHttpClient) {
     /**
      * The site's categories, read from its categories page, in the page's order. A category is one of
      * the site's tags: its number is in the link, its name is the link's picture description or text.
+     * Its GIFs are found by searching for the name: the site's own list by tag number holds videos and
+     * next to no GIFs (one, for a category tried from GitHub's runner).
      */
     fun categories(): List<SexCategory> {
         val html = http.getText("https://www.sex.com/en/categories".toHttpUrl(), mapOf("Accept" to "text/html"))
         return parseCategories(html)
     }
-
-    /** The GIFs of one category (a tag, by its number), most liked first. */
-    fun category(id: String, page: Int, orientation: String = "straight") = list("tags/${id.filter(Char::isDigit)}/gifs", page, orientation, null)
 
     /** Every GIF, most liked first. */
     fun popular(page: Int, orientation: String = "straight") = list("gifs", page, orientation, null)

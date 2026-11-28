@@ -164,6 +164,10 @@ class Prefs(context: Context) : RedditStore {
         sp.edit { putString("recent.$source", (listOf(q) + recent(source).filter { !it.equals(q, ignoreCase = true) }).take(12).joinToString("\n")) }
     }
 
+    /** sex.com's categories as last read ("number=name" a line) and when, so the list is there without asking each time. */
+    var sexCategories: String? by text("sexCategories")
+    var sexCategoriesAt: Long by long("sexCategoriesAt")
+
     /** What was opened on the Online tab, newest first (see HistoryEntry). */
     var history: List<HistoryEntry>
         get() = sp.getString("history", "")!!.split('\n').mapNotNull { HistoryEntry.parse(it) }

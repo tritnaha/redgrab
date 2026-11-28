@@ -2,6 +2,7 @@ package app.redgrab.ui
 
 import app.redgrab.*
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.filled.History
@@ -154,6 +155,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
 
     BackHandler(enabled = !home) { vm.openFeed(vm.homeFeed(source)) }
     var showPrefs by remember { mutableStateOf(false) }
+    var showTopics by remember { mutableStateOf(false) }
+    if (showTopics) TopicsSheet(vm, source) { showTopics = false }
     var showHistory by remember { mutableStateOf(false) }
     if (showHistory) HistorySheet(vm) { showHistory = false }
     if (showPrefs) ContentPrefsDialog(vm) { showPrefs = false }
@@ -319,10 +322,14 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     }
                 }
             }
-            if (shortcuts.isNotEmpty() || vm.history.isNotEmpty()) {
+            run {
                 item(span = StaggeredGridItemSpan.FullLine) {
                     CompactTouch {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(horizontal = m.head)) {
+                            // One list of categories for every site: what sites call the same thing is one entry.
+                            item(key = "categories") {
+                                AssistChip(onClick = { vm.loadTopics(); showTopics = true }, label = { Text("Categories") }, leadingIcon = { Icon(Icons.Default.Category, null, Modifier.size(16.dp)) })
+                            }
                             // What you opened before, on every site, to go on from there.
                             if (vm.history.isNotEmpty()) item(key = "history") {
                                 AssistChip(onClick = { showHistory = true }, label = { Text("History") }, leadingIcon = { Icon(Icons.Default.History, null, Modifier.size(16.dp)) })
@@ -600,6 +607,34 @@ private fun HistorySheet(vm: MainViewModel, onClose: () -> Unit) {
                             Text("${e.source.label} · ${Format.ago(e.time)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick = { vm.forgetHistory(e) }) { Icon(Icons.Default.Close, "Remove ${e.label}", Modifier.size(18.dp)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Every category, as one list across the sites. Tapping one opens it on the site being browsed (on "All sites": on each). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TopicsSheet(vm: MainViewModel, source: OnlineSource, onClose: () -> Unit) {
+    var filter by remember { mutableStateOf("") }
+    val shown = remember(vm.topics, filter, source) {
+        val f = Topics.key(filter)
+        // On one site only what that site has; on the others everything, since they are searched by the name.
+        vm.topics.filter { t -> (source != OnlineSource.RedGifs || t.redGifs != null) && (source != OnlineSource.SexCom || t.sexCom != null) && (f.isEmpty() || f in Topics.key(t.name)) }
+    }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onClose, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.padding(bottom = 12.dp).navigationBarsPadding()) {
+            Text("Categories", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 20.dp))
+            BarSearchField(filter, { filter = it }, "Find a category", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), leadingIcon = true)
+            if (shown.isEmpty()) Text(if (vm.topicsLoading) "Loading…" else "Nothing found.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp))
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                items(shown, key = { Topics.key(it.name) }) { t ->
+                    Row(Modifier.fillMaxWidth().clickable { onClose(); vm.openTopic(t) }.padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(t.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(listOfNotNull(t.sites.joinToString(" · ") { it.label }.takeIf { it.isNotEmpty() }, Format.count(t.count).takeIf { t.count > 0 }).joinToString("  "),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
                 }
             }

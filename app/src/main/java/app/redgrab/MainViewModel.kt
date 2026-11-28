@@ -57,6 +57,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         internal set
     /** Recently opened subreddits / hashtags / searches of the source on screen. */
     var recents by mutableStateOf(prefs.recent(discover.feed.source.name))
+    /** The categories of the sites, as one list (see Topics); empty until asked for. */
+    var topics by mutableStateOf<List<Topic>>(emptyList())
+    var topicsLoading by mutableStateOf(false)
     /** What was opened on the Online tab, newest first, across every site. */
     var history by mutableStateOf(prefs.history)
         internal set

@@ -84,13 +84,8 @@ class LiveSitesTest {
         if (liked != null && liked2 != null) say("sex.com · page 2 is another page: ${if (liked2.clips.none { c -> liked.clips.any { it.id == c.id } }) "ok" else "FAIL".also { failures++ }}")
         page("sex.com", "most liked, gay", min = 0) { SexComApi(http).popular(1, "gay") }
         val cats = check("sex.com", "categories") { SexComApi(http).categories().also { c -> say("sex.com · categories: ${if (c.size >= 40) "ok" else "FAIL".also { failures++ }} · ${c.size} with a name") } }
-        // The site's own category words (its public list), for matching them with the other sites' tags.
-        cats?.chunked(10)?.forEach { say("sex.com · category list: " + it.joinToString(" | ") { c -> "${c.id}=${c.name}" }) }
-        // A category's GIFs are asked for by its number. One well down the list, so it isn't a special first entry.
-        cats?.getOrNull(cats.size / 2)?.let { c ->
-            val first = page("sex.com", "a category's GIFs") { SexComApi(http).category(c.id, 1) }
-            if (first?.hasMore == true) page("sex.com", "a category's GIFs, page 2", min = 0) { SexComApi(http).category(c.id, 2) }
-        }
+        // A category's GIFs are found by searching for its name.
+        cats?.getOrNull(cats.size / 2)?.let { c -> page("sex.com", "a category, by its name") { SexComApi(http).search(Topics.clean(c.name), 1) } }
 
         // FikFap (a post and a user known from gallery-dl's own tests, then hashtags)
         check("FikFap", "one post") { val p = FikFapApi(http).post("1429486"); say("FikFap · one post: ${if (p != null) "ok" else "FAIL (no playable post)"}"); if (p == null) failures++ }

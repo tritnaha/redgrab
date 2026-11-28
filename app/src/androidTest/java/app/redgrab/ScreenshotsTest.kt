@@ -133,6 +133,8 @@ class ScreenshotsTest {
             lastSeenBuild = BuildConfig.VERSION_CODE
             contentPrefsAsked = true                                // the first-run question isn't part of these pictures
             searchIndexAt = System.currentTimeMillis()              // the lists below count as fresh: nothing is fetched
+            sexCategories = "3=Dancing\n9=Night Sky\n31=Yoga"          // sex.com's categories, as kept from the last read
+            sexCategoriesAt = System.currentTimeMillis()
         }
         // What the search box suggests from: a few tags and niches, in the form the app stores RedGifs' lists.
         File(app.filesDir, "search-index.tsv").writeText(
@@ -272,6 +274,21 @@ class ScreenshotsTest {
         scenario.onActivity { vm.changeSfw(true) }
         await("Online browsing is paused in SFW mode")
         scenario.onActivity { vm.changeSfw(false) }
+        await("For you")
+        // Categories: the sites' own lists as one. What both sites have is one entry; here, on RedGifs, only what RedGifs has is offered.
+        tab("Categories")
+        await("Find a category"); await("Dancing"); await("Night Sky")
+        check(vm.topics.single { it.name == "Dancing" }.sites == listOf(OnlineSource.RedGifs, OnlineSource.SexCom)) { "Dancing isn't one entry for both sites: ${vm.topics}" }
+        check(vm.topics.single { it.name == "Yoga" }.redGifs == null && vm.topics.none { it.name == "Gay" }) { "categories: ${vm.topics}" }
+        tab("Dancing")
+        check(vm.discover.feed == Feed.Tags(listOf("Dancing"))) { "the category opened ${vm.discover.feed}" }
+        // History: what was opened before is listed, and opens again.
+        scenario.onActivity { vm.history = listOf(HistoryEntry.of(Feed.Tags(listOf("Night Sky")), System.currentTimeMillis())!!, HistoryEntry.of(Feed.SexSearch("yoga"), 1L)!!) }
+        tab("History")
+        await("#Night Sky"); await("yoga")
+        tab("yoga")
+        check(vm.discover.feed == Feed.SexSearch("yoga")) { "the history entry opened ${vm.discover.feed}" }
+        scenario.onActivity { vm.changeSource(OnlineSource.RedGifs) }
     }
 
     /** Suggestions under the search box: tags and niches that exist, from the lists kept on the phone. */

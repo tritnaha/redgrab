@@ -6,12 +6,25 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.24 (build 37) · 2026-11-28
+
+### Added
+- Online: "History" lists what you opened before on any site, newest first. Tap one to go on from there; remove one or clear all.
+- Online: "Categories" is one list for every site. What RedGifs and sex.com call the same thing is one entry.
+- sex.com: all 119 of its categories, each opened as a GIF search for it.
+
+### Changed
+- Categories that differ only in spelling ("Group Sex" / "Groupsex", "Teen" / "Teen +18") are joined; 12 reviewed pairs of different words too.
+- A category opens the way each site wants it: RedGifs by its tag, sex.com by its own word, the others by the name.
+
 ## 13.23 (build 36) · 2026-11-28
 
 ### Changed
 - "Export all" writes folders by site and collection, for example RedGifs/Loops or sex.com/Unsorted.
 - A clip that is in several collections is copied into each of their folders. Clips in none go to "Unsorted".
 - Moving out to a visible folder is unchanged: that folder becomes the save folder and keeps the app's own layout.
+
+[Details](https://github.com/tritnaha/redgrab/commit/371f8d3)
 
 ## 13.22 (build 35) · 2026-11-28
 

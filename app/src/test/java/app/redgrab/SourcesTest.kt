@@ -149,12 +149,61 @@ class SourcesTest {
             <a href="/en/categories/all-tags">All</a><a href="/en/categories/77"><svg></svg></a><a href="/en/gifs?search=x">x</a></div>"""
         // Each numbered link once, named by its text or, without text, its picture's description. No number or no name: not a category.
         assertEquals(listOf(SexCategory("2", "Night Sky"), SexCategory("3656", "Sun & Sea")), SexComApi.parseCategories(html))
-        val fake = Fake { 200 to """{"data":[{"id":5,"uri":"/images/pinporn/2020/02/01/5.webp","title":"t","width":4,"height":3}],"paging":{"numberOfPages":2}}""" }
-        val page = SexComApi(fake.http).category("3656", 1, "trans")
-        assertEquals("/portal/api/tags/3656/gifs", fake.seen.single().url.encodedPath)
-        assertEquals(setOf("order", "sexual-orientation", "page", "limit"), fake.seen.single().url.queryParameterNames)
-        assertEquals("trans", fake.seen.single().url.queryParameter("sexual-orientation"))
-        assertEquals(listOf("sx-5"), page.clips.map { it.id }); assertTrue(page.hasMore)
+    }
+
+    @Test fun categoriesOfTheSitesAreOneList() {
+        // Same name whatever the spelling: capitals, spaces, hyphens, "&", a plural, an age mark.
+        assertEquals(Topics.key("Group Sex"), Topics.key("Groupsex")); assertEquals(Topics.key("Redhead"), Topics.key("Red Head"))
+        assertEquals(Topics.key("Step-Mom"), Topics.key("step mom")); assertEquals(Topics.key("Toys"), Topics.key("Toy")); assertEquals(Topics.key("Teen"), Topics.key("Teen +18"))
+        assertFalse(Topics.key("Ass") == Topics.key("As")); assertFalse(Topics.key("Glass") == Topics.key("Glas"))
+        // Different words for one thing only where the reviewed list says so; words that merely overlap stay apart.
+        assertEquals(Topics.canon("Masturbating"), Topics.canon("Masturbation")); assertEquals(Topics.canon("Foot Fetish"), Topics.canon("Feet Fetish"))
+        assertFalse(Topics.canon("Orgasm") == Topics.canon("Female Orgasm")); assertFalse(Topics.canon("Trans") == Topics.canon("Transgender"))
+        // No entry of that list points at a word that is itself pointed elsewhere.
+        assertTrue(Topics.ALIASES.values.none { it in Topics.ALIASES.keys })
+
+        val rg = listOf(Known("Amateur", 900), Known("Teen", 800), Known("Teens", 20), Known("Masturbating", 700), Known("Redhead", 50), Known("Titty Fuck", 40), Known("Tit Fuck", 10),
+            Known("OnlyFans", 600), Known("Cute", 500), Known("Rare Tag", 1))
+        val sx = listOf(SexCategory("4", "Amateur"), SexCategory("9", "Teen +18"), SexCategory("12", "Masturbation"), SexCategory("15", "Red Head"), SexCategory("20", "Titty Fucking"), SexCategory("31", "Interactive"))
+        val topics = Topics.merge(rg, sx, extra = 2)
+        // Every sex.com category, joined with the RedGifs tag of the same meaning and listed under RedGifs' spelling; then RedGifs' most used others; sex.com's own last.
+        assertEquals(listOf("Amateur", "Teen", "Masturbating", "OnlyFans", "Cute", "Redhead", "Titty Fuck", "Interactive"), topics.map { it.name })
+        val teen = topics.single { it.name == "Teen" }
+        assertEquals("Teen", teen.redGifs); assertEquals("Teen", teen.sexCom); assertEquals(800L, teen.count)
+        assertEquals("Masturbation", topics.single { it.name == "Masturbating" }.sexCom)
+        assertEquals(listOf(OnlineSource.SexCom), topics.single { it.name == "Interactive" }.sites)
+        assertNull(topics.single { it.name == "OnlyFans" }.sexCom)
+        // A category opens as each site wants it: RedGifs by its tag, sex.com by its own word, the others by the name.
+        val m = topics.single { it.name == "Masturbating" }
+        assertEquals(Feed.Tags(listOf("Masturbating")), Topics.feed(m, OnlineSource.RedGifs))
+        assertEquals(Feed.SexSearch("Masturbation"), Topics.feed(m, OnlineSource.SexCom))
+        assertEquals(Feed.AllSites("Masturbating"), Topics.feed(m, OnlineSource.All))
+        assertEquals(Feed.SexSearch("Cute"), Topics.feed(topics.single { it.name == "Cute" }, OnlineSource.SexCom))
+    }
+
+    @Test fun whatWasOpenedCanBeOpenedAgain() {
+        val feeds = listOf(Feed.Tags(listOf("Night Sky", "Sunset")), Feed.Niche("slow-dance", "Slow Dance"), Feed.Performer("northlight"), Feed.Search("night sky over water"),
+            Feed.Subreddit("gifs"), Feed.FikFapUser("someone"), Feed.FikFapTag("dance"), Feed.SexSearch("yoga"), Feed.EromeSearch("cute girl"), Feed.EromeUser("Some.One"),
+            Feed.ChanThreads("dance", "wsg"), Feed.ChanThreads("", "wsg"), Feed.AllSites("night sky"))
+        // Each comes back as the same feed after being written as a line and read again.
+        for (f in feeds) {
+            val e = HistoryEntry.of(f, 42L) ?: error("nothing kept for $f")
+            assertEquals(f, HistoryEntry.parse(e.line())?.feed())
+            assertEquals(f.title, HistoryEntry.parse(e.line())?.label)
+        }
+        // A site's own start list is nothing to come back to.
+        for (f in listOf(Feed.MyNiches, Feed.ForYou, Feed.Search(""), Feed.SexSearch(""), Feed.EromeExplore(false), Feed.ChanThreads(""), Feed.AllSites(""), Feed.Related("abc", "x")))
+            assertNull(HistoryEntry.of(f, 1L))
+        // The newest first; opening the same thing again moves it up instead of listing it twice; old entries fall off the end.
+        var list = emptyList<HistoryEntry>()
+        list = HistoryEntry.add(list, HistoryEntry.of(Feed.SexSearch("yoga"), 1L)!!)
+        list = HistoryEntry.add(list, HistoryEntry.of(Feed.Tags(listOf("Sunset")), 2L)!!)
+        list = HistoryEntry.add(list, HistoryEntry.of(Feed.SexSearch("Yoga"), 3L)!!)
+        assertEquals(listOf("Yoga", "#Sunset"), list.map { it.label })
+        repeat(HistoryEntry.KEEP + 5) { list = HistoryEntry.add(list, HistoryEntry.of(Feed.Search("q$it"), 10L + it)!!) }
+        assertEquals(HistoryEntry.KEEP, list.size)
+        // Lines that aren't entries are skipped.
+        assertNull(HistoryEntry.parse("")); assertNull(HistoryEntry.parse("1\tNoSuchSite\tx\tq\tx")); assertNull(HistoryEntry.parse("x\tRedGifs\tx\tq\tx"))
     }
 
     @Test fun saveToLastUsedOnlyWhereItStillFits() {
