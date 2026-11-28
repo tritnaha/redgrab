@@ -64,7 +64,7 @@ object AppLock {
         if (prefs.appLock && available(app)) locked = true
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(a: Activity) {
-                val signIn = a is LoginActivity || a is RedditLoginActivity || a is VerifyActivity
+                val signIn = a is LoginActivity || a is RedditLoginActivity || a is SexLoginActivity || a is VerifyActivity
                 // A lock that was due while a sign-in page was open applies now that the app itself is back.
                 if (deferred && !signIn) { deferred = false; if (!locked) { locked = true; autoAsked = false; AppLog.i("App locked") } }
                 if (visible++ > 0) return

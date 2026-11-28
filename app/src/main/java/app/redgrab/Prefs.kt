@@ -222,6 +222,8 @@ class Prefs(context: Context) : RedditStore {
 
     /** A GitHub token: needed for updates only while the repository is private, and to file reports from the app. */
     var githubToken: String? by secret("githubToken")
+    /** sex.com's session cookie, as its sign-in page in the app left it; null = not signed in there. */
+    var sexCookie: String? by secret("sexCookie")
     /** Look for new releases in the background and install them when the app isn't in use. */
     var autoUpdate: Boolean by bool("autoUpdate", true)
     /** When GitHub was last asked for the latest release, epoch millis. */

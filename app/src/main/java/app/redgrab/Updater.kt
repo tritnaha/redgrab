@@ -352,7 +352,11 @@ object BugReport {
     }
 
     /** The stored sign-ins and account names, for [redact]. */
-    fun secrets(ctx: Context): List<String?> = ctx.library.prefs.let { listOf(it.token, it.redditAccess, it.redditRefresh, it.githubToken, it.redditUser) }
+    fun secrets(ctx: Context): List<String?> = ctx.library.prefs.let {
+        // sex.com's session: the cookie line as a whole and each cookie's value on its own.
+        listOf(it.token, it.redditAccess, it.redditRefresh, it.githubToken, it.redditUser, it.sexCookie) +
+            it.sexCookie.orEmpty().split(';').map { c -> c.substringAfter('=', "").trim() }.filter { v -> v.length >= 8 }
+    }
 
     /** The app, phone and state details as "name: value" lines. */
     fun details(ctx: Context): String {

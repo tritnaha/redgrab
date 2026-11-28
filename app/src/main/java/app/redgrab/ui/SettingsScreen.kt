@@ -105,6 +105,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
     }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val redditSignIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { vm.onResume() }
+    val sexSignIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> if (r.resultCode == android.app.Activity.RESULT_OK) vm.sexAccountCheck() }
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = { TopAppBar(title = { Text("Settings") }, expandedHeight = TopBarHeight) }) { pad ->
         Column(
@@ -137,6 +138,19 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     }
                     Text(when (val u = vm.redditUser) { null -> "Not signed in"; "" -> "Signed in"; else -> "u/$u" },
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            Section("sex.com") {
+                // Browsing sex.com needs no account. Signing in is for your Favorites and Playlists there, which are being built.
+                Row_(Icons.Default.AccountCircle, if (vm.sexSignedIn) "Signed in to sex.com" else "Not signed in",
+                    "For your Favorites and Playlists. Sign in on the site's page, then tap Done. Signing in through Google doesn't work here.")
+                Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!vm.sexSignedIn) Button(onClick = { sexSignIn.launch(android.content.Intent(ctx, app.redgrab.SexLoginActivity::class.java)) }) { Text("Sign in") }
+                    else {
+                        Button(enabled = !vm.sexChecking, onClick = vm::sexAccountCheck) { Text(if (vm.sexChecking) "Checking…" else "Check lists") }
+                        OutlinedButton(onClick = vm::sexSignOut) { Text("Sign out") }
+                    }
                 }
             }
 

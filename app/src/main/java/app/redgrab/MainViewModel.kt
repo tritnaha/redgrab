@@ -57,6 +57,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         internal set
     /** Recently opened subreddits / hashtags / searches of the source on screen. */
     var recents by mutableStateOf(prefs.recent(discover.feed.source.name))
+    /** Signed in to sex.com (its session cookie is kept). */
+    var sexSignedIn by mutableStateOf(prefs.sexCookie != null)
+    var sexChecking by mutableStateOf(false)
     /** The categories of the sites, as one list (see Topics); empty until asked for. */
     var topics by mutableStateOf<List<Topic>>(emptyList())
     var topicsLoading by mutableStateOf(false)

@@ -43,6 +43,39 @@ fun MainViewModel.loadTopics() {
     }
 }
 
+/**
+ * After sex.com's sign-in page: checks that the kept session is a signed-in one, then writes what the
+ * account's pages and lists look like into the activity log (shapes only: no titles, names or addresses).
+ */
+fun MainViewModel.sexAccountCheck() {
+    val cookie = prefs.sexCookie ?: run { sexSignedIn = false; return }
+    if (sexChecking) return
+    sexChecking = true
+    viewModelScope.launch(Dispatchers.IO) {
+        val http = RedGifsApi.clientFor(getApplication<Application>().userAgent)
+        val ok = SexAccount.signedIn(http, cookie)
+        if (ok == false) {
+            prefs.sexCookie = null
+            withContext(Dispatchers.Main) { sexSignedIn = false; sexChecking = false }
+            return@launch say("sex.com didn't take that as signed in. Sign in on its page, then tap Done.")
+        }
+        withContext(Dispatchers.Main) { sexSignedIn = true }
+        if (ok == true) {
+            AppLog.i("sex.com account: what its pages and lists look like (no titles, names or addresses)")
+            runCatching { SexAccount.shapes(http, cookie).forEach { AppLog.i("sex.com shape · $it") } }.onFailure { AppLog.w("sex.com account look failed: ${it.message}") }
+            say("sex.com: signed in. The log now holds what your lists look like.")
+        } else say("sex.com couldn't be reached. Try \"Check lists\" again later.")
+        withContext(Dispatchers.Main) { sexChecking = false }
+    }
+}
+
+fun MainViewModel.sexSignOut() {
+    prefs.sexCookie = null
+    sexSignedIn = false
+    SexLoginActivity.forgetCookies()
+    say("Signed out of sex.com")
+}
+
 fun MainViewModel.openTopic(t: Topic) = openFeed(Topics.feed(t, discover.feed.source))
 
 fun MainViewModel.openHistory(e: HistoryEntry) { e.feed()?.let { openFeed(it) } }
