@@ -21,10 +21,12 @@ internal fun Library.compose(): List<Clip> {
     val ids = HashSet<String>()
     val rawIds = raw.mapTo(HashSet()) { it.id }
     val link = localCols.filter { it.rgId != null }.associate { it.rgId!! to it.id }
+    val names = localCols.associate { it.id to it.name }
     for (c in raw + extras.filter { it.id !in rawIds } + imports) {
         val o = overrides[c.id]
         val cols = Shelf.of(members[c.id] ?: emptySet(), c.colIds, link)
-        val base = if (c.nicheIds.isEmpty() && cols.isEmpty()) c else c.copy(niches = if (c.nicheIds.isEmpty()) c.niches else c.nicheIds.mapNotNull { nicheNames[it] }, cols = cols)
+        val base = if (c.nicheIds.isEmpty() && cols.isEmpty()) c else c.copy(niches = if (c.nicheIds.isEmpty()) c.niches else c.nicheIds.mapNotNull { nicheNames[it] },
+            cols = cols, colNames = cols.mapNotNull { names[it] })
         // A category alone is no edit any more: categories became collections.
         val eff = if (o == null || (o.user == null && o.tags == null && o.niches == null)) base else base.copy(
             user = o.user ?: c.user, tags = o.tags ?: c.tags,
@@ -34,7 +36,10 @@ internal fun Library.compose(): List<Clip> {
         byOrig[c.id]?.forEach { out += copyClip(it, eff) }
     }
     // Copies whose original is no longer liked are kept too (they're your files).
-    copies.filter { it.originalId !in ids }.forEach { out += copyClip(it, null) }
+    copies.filter { it.originalId !in ids }.forEach { e ->
+        val cols = members[e.originalId] ?: emptySet()
+        out += copyClip(e, null).let { if (cols.isEmpty()) it else it.copy(cols = cols, colNames = cols.mapNotNull { id -> names[id] }) }
+    }
     return out
 }
 
@@ -47,7 +52,7 @@ internal fun Library.copyClip(e: EditCopy, orig: Clip?) = Clip(
     id = e.id, hd = null, sd = null, thumb = orig?.thumb, duration = e.duration,
     width = orig?.width ?: 0, height = orig?.height ?: 0, hasAudio = e.hasAudio,
     user = orig?.user ?: "", created = e.created, sources = setOf("Edited"),
-    tags = orig?.tags ?: emptyList(), cols = orig?.cols ?: emptySet(), niches = orig?.niches ?: emptyList(),
+    tags = orig?.tags ?: emptyList(), cols = orig?.cols ?: emptySet(), colNames = orig?.colNames ?: emptyList(), niches = orig?.niches ?: emptyList(),
     copyOf = e.originalId, copyFile = e.file, copyNote = e.note,
 )
 

@@ -66,6 +66,8 @@ fun CollectionSheet(vm: MainViewModel, c: MainViewModel.Collecting) {
     var naming by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var alsoRedGifs by remember { mutableStateOf(false) }
+    // A collection is being made (with "Also on RedGifs" that takes a request): the answer waits for it.
+    var creating by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<Pair<Set<String>, Set<String>>?>(null) }
 
     fun stateOf(id: String): ToggleableState = picked[id]?.let { if (it) ToggleableState.On else ToggleableState.Off }
@@ -98,7 +100,8 @@ fun CollectionSheet(vm: MainViewModel, c: MainViewModel.Collecting) {
                         }
                         Spacer(Modifier.weight(1f))
                         TextButton(enabled = name.isNotBlank(), onClick = {
-                            vm.newCollection(name, alsoRedGifs) { id -> picked[id] = true }
+                            creating = true
+                            vm.newCollection(name, alsoRedGifs) { id -> picked[id] = true; creating = false }
                             name = ""; naming = false; alsoRedGifs = false
                         }) { Text("Create") }
                     }
@@ -115,7 +118,7 @@ fun CollectionSheet(vm: MainViewModel, c: MainViewModel.Collecting) {
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = vm::closeCollecting) { Text("Cancel") }
                 Spacer(Modifier.width(8.dp))
-                Button(onClick = ::finish) { Text(if (c.save) "Save" else "Done") }
+                Button(onClick = ::finish, enabled = !creating) { Text(if (creating) "Creating…" else if (c.save) "Save" else "Done") }
             }
         }
     }

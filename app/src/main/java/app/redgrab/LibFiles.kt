@@ -359,6 +359,7 @@ fun Library.noteInCollection(clipIds: kotlin.collections.Collection<String>, col
     var added = 0
     fun mark(c: Clip) = if (c.id in ids && col.id !in c.colIds) { added++; c.copy(sources = c.sources + col.name, colIds = c.colIds + col.id) } else c
     raw = raw.map(::mark)
+    if (added > 0) saveLibrary()
     if (extras.any { it.id in ids }) { extras = extras.map(::mark); saveExtras() }
     val cols = _state.value.collections.map { if (it.id == col.id) it.copy(count = it.count + added) else it }
     saveCollections(cols)

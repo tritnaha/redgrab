@@ -16,19 +16,31 @@ fun Library.localCollection(name: String, rgId: String? = null): LocalCollection
     val clean = name.trim().take(60)
     require(clean.isNotEmpty()) { "A collection needs a name" }
     localCols.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let { return@synchronized it }
-    var n = localCols.size + 1
-    while (localCols.any { it.id == "lc-$n" }) n++
-    val col = LocalCollection("lc-$n", clean, (localCols.maxOfOrNull { it.pos } ?: -1) + 1, System.currentTimeMillis(), rgId)
+    // An ID is never handed out twice, so nothing that remembers a deleted collection can end up pointing at a new one.
+    val created = System.currentTimeMillis()
+    var id = "lc-" + created.toString(36)
+    var n = 1
+    while (localCols.any { it.id == id }) id = "lc-" + created.toString(36) + "-" + n++
+    val col = LocalCollection(id, clean, (localCols.maxOfOrNull { it.pos } ?: -1) + 1, created, rgId.takeIf { rg -> rg != null && localCols.none { it.rgId == rg } })
     store.putLocalCollections(listOf(LocalColRow.of(col)))
     localCols = localCols + col
     publishCollections()
     col
 }
 
-fun Library.renameLocalCollection(id: String, name: String) = changeLocal(id) { it.copy(name = name.trim().take(60).ifEmpty { it.name }) }
+/** Renames a collection. A name another collection has (capitals aside) is not taken. */
+fun Library.renameLocalCollection(id: String, name: String) = changeLocal(id) { old ->
+    val clean = name.trim().take(60)
+    if (clean.isEmpty() || localCols.any { it.id != id && it.name.equals(clean, ignoreCase = true) }) old else old.copy(name = clean)
+}
 
-/** Links a collection to one of your RedGifs collections (null = no longer linked). */
-fun Library.linkLocalCollection(id: String, rgId: String?) = changeLocal(id) { it.copy(rgId = rgId) }
+/** Links a collection to one of your RedGifs collections (null = no longer linked). One RedGifs collection is linked to one collection only. */
+fun Library.linkLocalCollection(id: String, rgId: String?) = changeLocal(id) { old ->
+    if (rgId != null && localCols.any { it.id != id && it.rgId == rgId }) old else old.copy(rgId = rgId)
+}
+
+/** The app collection a RedGifs collection is linked to, if any. */
+fun Library.linkedTo(rgId: String): String? = synchronized(lock) { localCols.firstOrNull { it.rgId == rgId }?.id }
 
 private fun Library.changeLocal(id: String, f: (LocalCollection) -> LocalCollection) = synchronized(lock) {
     val old = localCols.firstOrNull { it.id == id } ?: return@synchronized
@@ -71,6 +83,8 @@ fun Library.noteOutOfCollection(clipIds: kotlin.collections.Collection<String>, 
     var gone = 0
     fun unmark(c: Clip) = if (c.id in ids && col.id in c.colIds) { gone++; c.copy(sources = c.sources - col.name, colIds = c.colIds - col.id) } else c
     raw = raw.map(::unmark)
+    // Stored too: otherwise the clips would be back in the collection at the next start, until a sync read it again.
+    if (gone > 0) saveLibrary()
     if (extras.any { it.id in ids }) { extras = extras.map(::unmark); saveExtras() }
     val cols = _state.value.collections.map { if (it.id == col.id) it.copy(count = (it.count - gone).coerceAtLeast(0)) else it }
     saveCollections(cols)

@@ -6,6 +6,19 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.21 (build 34) · 2026-11-28
+
+### Added
+- Collections of your own, kept on the phone, for clips from any site. A clip can be in several.
+- "Add to collection" for a selection (folder icon) and from the clip view: tick the collections, make a new one, done.
+- A new collection can be made on RedGifs as well. RedGifs clips you put in it are then added there too.
+- The Saved title lists your collections first, with "Manage collections…" to rename or delete them.
+
+### Changed
+- Your categories are now collections with the same names and clips. Browse → Mine lists them.
+- "Always ask" and "To last used" when saving work with collections. Unsorted means: in no collection.
+- Taking clips out of a collection that is on RedGifs asks first, since it changes your account, and can be undone.
+
 ## 13.20 (build 33) · 2026-11-28
 
 ### Added
@@ -19,6 +32,8 @@ and a link to the code that made it.
 - Each filter that is on shows as a chip you can remove, with "Clear" for all of them.
 - A collection can be combined with a tag, a creator or the filters. Picking a tag no longer drops the collection.
 - The top bar is down to search, SFW and the menu. "Save all" moved into the menu; the order left the Filters sheet.
+
+[Details](https://github.com/tritnaha/redgrab/commit/ef6f01f)
 
 ## 13.19 (build 32) · 2026-11-28
 

@@ -33,13 +33,14 @@ fun MainViewModel.removalReachesRedGifs(shelf: Shelf, clips: List<Clip>): Boolea
  * Puts [clips] into the collections [add] and takes them out of [remove] (collection IDs as the app
  * lists them). The app's own collections change at once. For a RedGifs collection, or an app
  * collection linked to one, RedGifs clips are added or removed on your account too, one request a
- * clip; what RedGifs refuses stays as it was there and is counted in the message.
+ * clip; what RedGifs refuses stays as it was there and is counted in the message. [remember]: the
+ * first collection added to becomes the "last used" one.
  */
-fun MainViewModel.applyCollections(clips: List<Clip>, add: Set<String>, remove: Set<String>, quiet: Boolean = false) {
+fun MainViewModel.applyCollections(clips: List<Clip>, add: Set<String>, remove: Set<String>, quiet: Boolean = false, remember: Boolean = true) {
     collecting = null
     if (clips.isEmpty() || (add.isEmpty() && remove.isEmpty())) return
     val shelves = state.value.shelves.associateBy { it.id }
-    add.firstOrNull()?.let { prefs.lastSaveTo = "col\n$it" }
+    if (remember) add.firstOrNull()?.let { prefs.lastSaveTo = "col\n$it" }
     selection = emptySet()
     viewModelScope.launch(Dispatchers.IO) {
         // An edited copy belongs where its original does.
@@ -54,6 +55,8 @@ fun MainViewModel.applyCollections(clips: List<Clip>, add: Set<String>, remove: 
             val shelf = shelves[id] ?: continue
             val rg = shelf.rgId ?: continue
             refused += removeOnRedGifs(rg, shelf.name, clips.filter { canCollect(it) && rg in it.colIds })
+            // In it on RedGifs, and not something this can take out there (signed out, or an edited copy): it stays.
+            refused += clips.count { rg in it.colIds && !canCollect(it) }
         }
         if (quiet && refused == 0) return@launch
         fun name(ids: Set<String>) = ids.singleOrNull()?.let { shelves[it]?.name }
@@ -62,8 +65,12 @@ fun MainViewModel.applyCollections(clips: List<Clip>, add: Set<String>, remove: 
             add.isEmpty() -> "Removed from ${name(remove) ?: "${remove.size} collections"}"
             else -> "Collections updated"
         } + if (refused > 0) " · $refused not changed on RedGifs" else ""
-        // Taking clips out can be undone: they go back where they were, on RedGifs too.
-        if (remove.isNotEmpty() && add.isEmpty()) say(text, "Undo") { applyCollections(clips, remove, emptySet(), quiet = true) } else say(text)
+        // Taking clips out can be undone: each goes back into what it was in, and only that, on RedGifs too.
+        // [clips] are as they were before; the ones put back are read again, so that what RedGifs no longer has is added there.
+        if (remove.isNotEmpty() && add.isEmpty()) say(text, "Undo") {
+            val now = state.value.clips.associateBy { it.id }
+            remove.forEach { id -> applyCollections(clips.filter { id in it.cols }.map { now[it.id] ?: it }, setOf(id), emptySet(), quiet = true, remember = false) }
+        } else say(text)
     }
 }
 
@@ -111,7 +118,14 @@ fun MainViewModel.newCollection(name: String, onRedGifs: Boolean, done: (String)
         }.getOrNull()
         val col = library.localCollection(clean, rg?.id)
         if (rg != null && col.rgId == null) library.linkLocalCollection(col.id, rg.id)
-        withContext(Dispatchers.Main) { done(col.id) }
+        withContext(Dispatchers.Main) {
+            // The RedGifs collection is now listed as this one: what pointed at it points here.
+            if (rg != null && library.linkedTo(rg.id) == col.id) {
+                if (collection == rg.id) collection = col.id
+                if (prefs.lastSaveTo == "col\n${rg.id}") prefs.lastSaveTo = "col\n${col.id}"
+            }
+            done(col.id)
+        }
     }
 }
 
@@ -120,5 +134,6 @@ fun MainViewModel.renameCollection(id: String, name: String) { viewModelScope.la
 /** Deletes a collection made in the app. Its clips stay; a RedGifs collection it was linked to isn't touched. */
 fun MainViewModel.deleteCollection(id: String) {
     if (collection == id) collection = null
+    if (prefs.lastSaveTo == "col\n$id") prefs.lastSaveTo = null
     viewModelScope.launch(Dispatchers.IO) { library.deleteLocalCollection(id) }
 }
