@@ -6,10 +6,22 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.27 (build 40) · 2026-11-30
+
+### Added
+- Online: a size filter on every site. Pick 360p, 480p, 720p or 1080p and smaller clips are left out.
+- Online: "Largest first" puts the biggest clips of each loaded page at the top.
+
+### Changed
+- The sites aren't asked for this (sex.com has only "most liked"), so "Largest first" orders page by page, not the whole site.
+- Clips whose size a site doesn't give are kept. The count of hidden clips includes those the size filter left out.
+
 ## 13.26 (build 39) · 2026-11-28
 
 ### Fixed
 - Online: History and Categories are buttons beside the search box. As chips they pushed "Browse niches" off the edge of the row.
+
+[Details](https://github.com/tritnaha/redgrab/commit/fe078ff)
 
 ## 13.25 (build 38) · 2026-11-28
 

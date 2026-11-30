@@ -262,6 +262,8 @@ class ScreenshotsTest {
         scenario.onActivity { vm.showOnline(feed) }
         tab("Online")
         await("For you")
+        // Picture size: a filter and "largest first", offered on every site.
+        await("Any size"); await("Largest first")
         shot("v13-online")
         // Picking clips (a long press does this) turns the bar into "n selected" with one button that saves them all.
         scenario.onActivity { vm.toggleOnlinePick(feed[0].id); vm.toggleOnlinePick(feed[1].id) }
@@ -290,6 +292,10 @@ class ScreenshotsTest {
         tab("yoga")
         check(vm.discover.feed == Feed.SexSearch("yoga")) { "the history entry opened ${vm.discover.feed}" }
         scenario.onActivity { vm.changeSource(OnlineSource.RedGifs) }
+        // The size filter is kept, and can be set back.
+        scenario.onActivity { vm.changeMinSide(720); vm.changeLargestFirst(true) }
+        check(vm.minSide == 720 && vm.largestFirst && vm.library.prefs.minSide == 720) { "the size filter wasn't kept" }
+        scenario.onActivity { vm.changeMinSide(0); vm.changeLargestFirst(false) }
     }
 
     /** Suggestions under the search box: tags and niches that exist, from the lists kept on the phone. */

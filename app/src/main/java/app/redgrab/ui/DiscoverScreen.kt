@@ -424,7 +424,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             if (d.hidden > 0) {
                 item(span = StaggeredGridItemSpan.FullLine) {
                     Row(head, verticalAlignment = Alignment.CenterVertically) {
-                        Text("%,d hidden by your filter".format(d.hidden), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Text("%,d hidden by your filters".format(d.hidden), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f))
                         TextButton(onClick = { showPrefs = true }) { Text("Filter") }
                     }
@@ -464,12 +464,24 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     }
                 }
             }
-            if (d.feed.orders.isNotEmpty()) {
-                item(span = StaggeredGridItemSpan.FullLine) {
-                    CompactTouch {
-                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = m.head), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            d.feed.orders.forEach { o -> FilterChip(d.order == o, { vm.changeDiscoverOrder(o) }, { Text(o.label) }) }
+            item(span = StaggeredGridItemSpan.FullLine) {
+                CompactTouch {
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = m.head), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // Picture size: what is smaller is left out, and each page can show its largest first. Done in the app, on every site.
+                        Box {
+                            var sizeMenu by remember { mutableStateOf(false) }
+                            FilterChip(vm.minSide > 0, { sizeMenu = true }, { Text(SizeFilter.label(vm.minSide)) },
+                                trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
+                            DropdownMenu(sizeMenu, { sizeMenu = false }) {
+                                SizeFilter.STEPS.forEach { step ->
+                                    DropdownMenuItem(text = { Text(SizeFilter.label(step)) }, onClick = { sizeMenu = false; vm.changeMinSide(step) },
+                                        trailingIcon = { if (step == vm.minSide) Icon(Icons.Default.Check, "Selected") })
+                                }
+                            }
                         }
+                        FilterChip(vm.largestFirst, { vm.changeLargestFirst(!vm.largestFirst) }, { Text("Largest first") },
+                            leadingIcon = if (vm.largestFirst) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
+                        d.feed.orders.forEach { o -> FilterChip(d.order == o, { vm.changeDiscoverOrder(o) }, { Text(o.label) }) }
                     }
                 }
             }

@@ -181,6 +181,19 @@ class SourcesTest {
         assertEquals(Feed.SexSearch("Cute"), Topics.feed(topics.single { it.name == "Cute" }, OnlineSource.SexCom))
     }
 
+    @Test fun smallPicturesCanBeLeftOutAndTheLargestPutFirst() {
+        fun clip(id: String, w: Int, h: Int) = Clip(id = id, hd = "https://x/$id.webp", sd = null, thumb = null, duration = 0.0, width = w, height = h, hasAudio = false, user = "", created = 0, sources = emptySet())
+        val clips = listOf(clip("small", 428, 338), clip("tall", 720, 1280), clip("unknown", 0, 0), clip("wide", 1920, 1080), clip("mid", 640, 480))
+        // The shorter side counts, so a tall and a wide clip are judged alike. What the site gives no size for is kept.
+        assertEquals(listOf("tall", "unknown", "wide", "mid"), clips.filter { SizeFilter.ok(it, 480) }.map { it.id })
+        assertEquals(listOf("tall", "unknown", "wide"), clips.filter { SizeFilter.ok(it, 720) }.map { it.id })
+        assertEquals(listOf("unknown", "wide"), clips.filter { SizeFilter.ok(it, 1080) }.map { it.id })
+        assertEquals(clips, clips.filter { SizeFilter.ok(it, 0) })
+        // Most pixels first; the unknown one last.
+        assertEquals(listOf("wide", "tall", "mid", "small", "unknown"), SizeFilter.largestFirst(clips).map { it.id })
+        assertEquals("Any size", SizeFilter.label(0)); assertEquals("720p or more", SizeFilter.label(720))
+    }
+
     @Test fun whatWasOpenedCanBeOpenedAgain() {
         val feeds = listOf(Feed.Tags(listOf("Night Sky", "Sunset")), Feed.Niche("slow-dance", "Slow Dance"), Feed.Performer("northlight"), Feed.Search("night sky over water"),
             Feed.Subreddit("gifs"), Feed.FikFapUser("someone"), Feed.FikFapTag("dance"), Feed.SexSearch("yoga"), Feed.EromeSearch("cute girl"), Feed.EromeUser("Some.One"),

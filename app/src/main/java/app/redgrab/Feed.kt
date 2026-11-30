@@ -255,3 +255,21 @@ data class HistoryEntry(val time: Long, val source: OnlineSource, val label: Str
             (listOf(e) + list.filter { it.source != e.source || !it.key.equals(e.key, ignoreCase = true) }).take(KEEP)
     }
 }
+
+/**
+ * Picture size, for the Online tab: leave out what is smaller than you want, and put the largest
+ * first. A site is never asked for this (none of them offers it; sex.com has one order only), so
+ * it works on the clips of each page as it arrives: "largest first" orders a page, not the whole site.
+ */
+object SizeFilter {
+    /** The shorter side a clip must have at least; 0 = any. */
+    val STEPS = listOf(0, 360, 480, 720, 1080)
+
+    fun label(minSide: Int) = if (minSide <= 0) "Any size" else "${minSide}p or more"
+
+    /** A clip whose size the site doesn't give can't be judged and is kept. */
+    fun ok(c: Clip, minSide: Int): Boolean = minSide <= 0 || c.width <= 0 || c.height <= 0 || minOf(c.width, c.height) >= minSide
+
+    /** Most pixels first; clips of unknown size keep their place at the end, in the site's order. */
+    fun largestFirst(clips: List<Clip>): List<Clip> = clips.sortedByDescending { it.width.toLong() * it.height }
+}

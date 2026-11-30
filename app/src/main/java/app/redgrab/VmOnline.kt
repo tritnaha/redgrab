@@ -89,6 +89,11 @@ fun MainViewModel.jumpToOnlinePage(n: Int) = openFeed(discover.feed, discover.or
 
 fun MainViewModel.changeDiscoverOrder(order: OnlineOrder) = openFeed(discover.feed, order)
 
+/** The smallest picture size shown on the Online tab; the feed on screen is read again with it. */
+fun MainViewModel.changeMinSide(v: Int) { if (v == minSide) return; prefs.minSide = v; minSide = v; openFeed(discover.feed) }
+
+fun MainViewModel.changeLargestFirst(v: Boolean) { if (v == largestFirst) return; prefs.largestFirst = v; largestFirst = v; openFeed(discover.feed) }
+
 /** Switches the Online tab to another site. */
 fun MainViewModel.changeSource(s: OnlineSource) { if (s != discover.feed.source) openFeed(homeFeed(s)) }
 
@@ -398,8 +403,8 @@ fun MainViewModel.loadMoreDiscover() {
         result.onSuccess { pg ->
             val seen = discover.items.mapTo(HashSet()) { it.id }
             // The content filter: clips labelled or tagged for an audience you switched off are left out, on every site.
-            val wanted = pg.clips.filter(::allowed)
-            val fresh = wanted.filter { it.id !in seen }
+            val wanted = pg.clips.filter(::allowed).filter { SizeFilter.ok(it, minSide) }
+            val fresh = wanted.filter { it.id !in seen }.let { if (largestFirst) SizeFilter.largestFirst(it) else it }
             discover = discover.copy(items = discover.items + fresh, page = next, cursor = pg.cursor, hidden = discover.hidden + pg.clips.size - wanted.size,
                 // A page that added nothing isn't a place you can be.
                 pageStarts = if (fresh.isEmpty()) discover.pageStarts else discover.pageStarts + discover.items.size,
