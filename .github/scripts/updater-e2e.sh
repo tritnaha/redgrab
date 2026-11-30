@@ -65,6 +65,9 @@ adb install -g "$(ls e2e/old/*.apk | head -1)" > /dev/null
 # Android asks once whether this app may install apps ("Install unknown apps"); on a phone you
 # answer that the first time. Here it is answered beforehand.
 adb shell appops set "$PKG" REQUEST_INSTALL_PACKAGES allow
+# "Appear on top" is what lets the app bring itself back to the front once it is updated; on a phone you
+# allow that in Settings (About > Reopen after updating).
+adb shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 echo "Installed build $(build); installer of record: $(adb shell pm list packages -i "$PKG" | tr -d '\r')"
 adb logcat -c
 adb shell am start -W -n "$PKG/.MainActivity" > /dev/null
@@ -74,6 +77,10 @@ adb shell am start -W -n "$PKG/.MainActivity" > /dev/null
 done_check() {
   if [ "$(build)" = "$want" ]; then
     echo "ok: the app updated itself to build $want"
+    # Does it come back by itself? (Only a version that noted "updated while in use" can ask the next one to: from 13.31 on.)
+    sleep 10
+    front=$(adb shell dumpsys activity activities 2> /dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | tr -d '\r')
+    case "$front" in *"$PKG"*) echo "It opened itself again after the update: yes";; *) echo "It opened itself again after the update: no (in front: ${front:-nothing})";; esac
     adb logcat -c
     adb shell am start -W -S -n "$PKG/.MainActivity" > /dev/null
     sleep 15

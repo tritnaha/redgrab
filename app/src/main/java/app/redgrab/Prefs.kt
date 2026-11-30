@@ -178,6 +178,9 @@ class Prefs(context: Context) : RedditStore {
     var sexCategories: String? by text("sexCategories")
     var sexCategoriesAt: Long by long("sexCategoriesAt")
 
+    /** When an update was handed to Android while the app was in front (epoch ms; 0 = not): the new version opens itself again then. */
+    var reopenAfterUpdate: Long by long("reopenAfterUpdate")
+
     /** What was opened on the Online tab, newest first (see HistoryEntry). */
     var history: List<HistoryEntry>
         get() = sp.getString("history", "")!!.split('\n').mapNotNull { HistoryEntry.parse(it) }

@@ -223,6 +223,8 @@ object Updater {
                 }
                 val result = Intent(ctx, UpdateReceiver::class.java).setAction(UpdateReceiver.ACTION).putExtra(UpdateReceiver.VERSION, r.version)
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                // You were using the app: once it is replaced it should come back by itself (see ReopenReceiver).
+                ctx.library.prefs.reopenAfterUpdate = if (RedGrabApp.inFront) System.currentTimeMillis() else 0
                 session.commit(PendingIntent.getBroadcast(ctx, id, result, flags).intentSender)
             }
             AppLog.i("Installing update ${r.version} (build ${r.build})")
@@ -335,6 +337,41 @@ class UpdateReceiver : BroadcastReceiver() {
         val n = Notices.builder(ctx, RedGrabApp.CH_DONE)
             .setContentTitle(title).setContentText(text).setContentIntent(tap).setAutoCancel(true).build()
         ctx.getSystemService(NotificationManager::class.java).notify(NOTIFICATION, n)
+    }
+}
+
+/**
+ * Android tells the new version that it has replaced the old one. If the update was started while
+ * you were using the app, the app is opened again. Android only lets an app open itself from the
+ * background when it may "appear on top" (Settings → About offers that); otherwise the start is
+ * silently dropped, so a notification that opens the app is put up as well and is taken away again
+ * as soon as the app is in front. An update installed while you weren't using the app opens nothing.
+ */
+class ReopenReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val prefs = ctx.library.prefs
+        val asked = prefs.reopenAfterUpdate
+        prefs.reopenAfterUpdate = 0
+        if (System.currentTimeMillis() - asked !in 0..WINDOW_MS) return
+        val open = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        runCatching {
+            val tap = PendingIntent.getActivity(ctx, NOTIFICATION, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val n = Notices.builder(ctx, RedGrabApp.CH_DONE).setContentTitle("RedGrab ${BuildConfig.VERSION_NAME} is installed").setContentText("Tap to open.")
+                .setContentIntent(tap).setAutoCancel(true).build()
+            ctx.getSystemService(NotificationManager::class.java).notify(NOTIFICATION, n)
+        }
+        val direct = runCatching { ctx.startActivity(open) }.isSuccess
+        AppLog.i("Updated to ${BuildConfig.VERSION_NAME}; reopening" + if (canOpenItself(ctx)) "" else " (Android may not allow it without \"appear on top\"; a notification is up)" + if (direct) "" else " (start refused)")
+    }
+
+    companion object {
+        const val NOTIFICATION = 8
+        /** An update that takes longer than this to install no longer counts as "you were just using the app". */
+        private const val WINDOW_MS = 10 * 60_000L
+        /** Whether Android lets the app bring itself to the front: only with the "appear on top" permission. */
+        fun canOpenItself(ctx: Context): Boolean = android.provider.Settings.canDrawOverlays(ctx)
+        fun clearNotice(ctx: Context) = runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION) }
     }
 }
 

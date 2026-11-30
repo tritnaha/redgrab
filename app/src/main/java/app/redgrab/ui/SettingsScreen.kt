@@ -507,6 +507,17 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 SwitchRow(Icons.Default.Sync, "Update automatically",
                     "Checks when the app opens and twice a day. Installs when the app isn't in use; asks first when it is.",
                     vm.autoUpdate, onChange = vm::changeAutoUpdate)
+                // After an update the app opens again by itself only if Android lets it bring itself to the front.
+                var canReopen by remember { mutableStateOf(app.redgrab.ReopenReceiver.canOpenItself(ctx)) }
+                androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { canReopen = app.redgrab.ReopenReceiver.canOpenItself(ctx); onPauseOrDispose { } }
+                Row_(Icons.Default.Sync, "Reopen after updating",
+                    if (canReopen) "On. After updating while you use it, the app opens again."
+                    else "Needs \"Appear on top\". Without it, a notification opens the app.")
+                if (!canReopen) Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                    OutlinedButton(onClick = {
+                        runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${ctx.packageName}"))) }
+                    }) { Text("Allow") }
+                }
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable { vm.showChangelog() },

@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Updating itself from the releases on GitHub; on Android 12+ without asking each time. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Only so that the app may open itself again after it has updated itself (Android allows nothing else for that). Nothing is drawn over other apps. Off until you allow it. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <!-- Only WhatsApp is looked up, so shares can never go anywhere else. -->
@@ -79,6 +81,10 @@
 
         <!-- Android's installer reports back here about an update. -->
         <receiver android:name=".UpdateReceiver" android:exported="false" />
+        <!-- Told by Android that this version has replaced the previous one: opens the app again if you were using it. -->
+        <receiver android:name=".ReopenReceiver" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
+        </receiver>
 
         <!-- Clips kept inside the app (see PrivateDocs). Android wants this kind of provider exported under
              MANAGE_DOCUMENTS, which only the system's Files app holds; it offers no roots and doesn't announce itself, so nothing lists it. -->

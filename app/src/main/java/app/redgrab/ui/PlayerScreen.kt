@@ -372,9 +372,9 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         (if (cover) Modifier.fillMaxSize()
         else {
             // Between the bar above and the panel below (neither passes taps on), and clear of both sides,
-            // so there is always background left to tap: at least a tenth of the width on each side.
+            // so there is always background left to tap: a good seventh of the width on each side, wide enough for a thumb.
             val d = LocalDensity.current
-            val side = with(d) { maxOf(40.dp, (boxSize.width * (if (boxSize.width > boxSize.height) 0.14f else 0.10f)).toDp()) }
+            val side = with(d) { maxOf(56.dp, (boxSize.width * (if (boxSize.width > boxSize.height) 0.16f else 0.15f)).toDp()) }
             val gap = 16.dp
             val room = with(d) { (boxSize.height * 0.42f).toDp() } // the panel never takes more than this from the clip
             // Sideways there isn't the height to stack bar, clip and panel: the clip takes the height and the
@@ -469,16 +469,6 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 if (!clip.isImage) androidx.compose.material3.TextButton(onClick = { error = null; exo.prepare(); exo.playWhenReady = true }) { Text("Try again") }
             }
         }
-        // Previous and next as buttons too, not only as taps on the sides and swipes.
-        if (!fullscreen) {
-            if (hasPrev) IconButton(onClick = { prev() }, modifier = Modifier.align(Alignment.CenterStart).padding(start = 2.dp).size(44.dp).background(Color.Black.copy(alpha = 0.35f), CircleShape)) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous clip", tint = Color.White)
-            }
-            if (hasNext) IconButton(onClick = { next() }, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 2.dp).size(44.dp).background(Color.Black.copy(alpha = 0.35f), CircleShape)) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next clip", tint = Color.White)
-            }
-        }
-
         // Brief feedback icon for taps.
         LaunchedEffect(flashKey) { if (flash != null) { delay(550); flash = null } }
         AnimatedVisibility(flash != null, Modifier.align(Alignment.Center), enter = fadeIn(), exit = fadeOut()) {
@@ -514,7 +504,14 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = vm::closePlayer) { Icon(Icons.Default.Close, "Close", tint = Color.White) }
+                // Previous and next sit beside the count, so the sides of the screen are free: a tap there only goes back.
+                IconButton(onClick = { prev() }, enabled = hasPrev, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous clip", tint = Color.White.copy(alpha = if (hasPrev) 1f else 0.3f))
+                }
                 Text("${session.index + 1} / ${session.ids.size}", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                IconButton(onClick = { next() }, enabled = hasNext, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next clip", tint = Color.White.copy(alpha = if (hasNext) 1f else 0.3f))
+                }
                 Spacer(Modifier.weight(1f))
                 if (!clip.isImage) IconButton(onClick = { vm.changePlayMuted(!vm.playMuted) }) {
                     Icon(if (vm.playMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
@@ -716,7 +713,7 @@ private fun SaveButton(progress: Float?, done: Boolean, onDone: () -> Unit, onLo
     Row(
         // The main button of the clip view: in the app's red until the clip is saved.
         Modifier.clip(RoundedCornerShape(50)).background(if (done || busy) Color.White.copy(alpha = 0.15f) else RgRed)
-            .combinedClickable(enabled = !busy, onLongClick = onLong.takeIf { !done }, onClick = if (done) onDone else onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+            .combinedClickable(enabled = !busy, onLongClick = onLong.takeIf { !done }, onClick = if (done) onDone else onClick).padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         androidx.compose.animation.Crossfade(if (done) 2 else if (busy) 1 else 0, label = "save icon") { state ->
@@ -731,20 +728,20 @@ private fun SaveButton(progress: Float?, done: Boolean, onDone: () -> Unit, onLo
                 }
             }
         }
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(5.dp))
         Text(when { done -> "Saved"; busy && progress != null && progress >= 0f -> "%d%%".format((shown * 100).toInt()); busy -> "Saving"; else -> "Save" },
-            color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1)
+            color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1)
     }
 }
 
 @Composable
 private fun PillButton(icon: ImageVector, label: String, bg: Color, onClick: () -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        Modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick).padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(label, color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(5.dp))
+        Text(label, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

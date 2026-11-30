@@ -6,12 +6,24 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.31 (build 44) · 2026-11-30
+
+### Added
+- After updating itself while you use it, the app opens again. Android only allows this with "Appear on top": Settings → About → Allow.
+- Without that permission a notification says the update is installed and opens the app when tapped.
+
+### Changed
+- Clip view: Save and WhatsApp are smaller.
+- Clip view: previous and next moved up beside the clip count. The sides of the screen are wider and only go back.
+
 ## 13.30 (build 43) · 2026-11-30
 
 ### Changed
 - 4chan previews are sharp. The site's own thumbnails are 125 pixels wide, so the picture is now taken from the clip itself.
 - For a video only the part holding one frame is read, not the whole file. Each picture is kept, so a clip is read once.
 - Settings → Previews → "Full-size 4chan previews": On Wi-Fi (the default), Always, or Off. The small thumbnail shows until the sharp one is ready.
+
+[Details](https://github.com/tritnaha/redgrab/commit/d2705ba)
 
 ## 13.29 (build 42) · 2026-11-30
 

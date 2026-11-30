@@ -283,7 +283,7 @@ class MainActivity : ComponentActivity() {
         vm.onResume()
     }
 
-    override fun onStart() { super.onStart(); RedGrabApp.inFront = true }
+    override fun onStart() { super.onStart(); RedGrabApp.inFront = true; ReopenReceiver.clearNotice(this) }
     override fun onStop() {
         RedGrabApp.inFront = false
         // When the app was left: "start in SFW mode" applies only after a real absence.
