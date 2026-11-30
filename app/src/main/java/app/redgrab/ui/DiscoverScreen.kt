@@ -496,7 +496,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 OnlineTile(c, wall = vm.wall, corner = m.corner, compact = gridColumns(vm.columns) >= 5, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
                     saved = c.id in s.saved, sfw = vm.sfw,
                     preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
-                    spot = c.id == spot, picked = c.id in vm.onlinePicked, onLong = { vm.toggleOnlinePick(c.id) },
+                    spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
                 ) {
                     when {
                         picking -> vm.toggleOnlinePick(c.id)
@@ -590,8 +590,15 @@ fun OnlinePill(modifier: Modifier = Modifier) {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, liked: Boolean, inCollection: Boolean, saved: Boolean, sfw: Boolean,
-                       preview: (@Composable () -> Unit)?, spot: Boolean = false, picked: Boolean = false, onLong: () -> Unit = {}, onClick: () -> Unit) {
+                       preview: (@Composable () -> Unit)?, spot: Boolean = false, picked: Boolean = false, sharpMode: String = app.redgrab.ChanFrames.OFF,
+                       onLong: () -> Unit = {}, onClick: () -> Unit) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    // 4chan's own thumbnails are tiny: a full-size picture is taken from the file and shown once it is there.
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val sharp by androidx.compose.runtime.produceState<java.io.File?>(null, c.id, sharpMode) {
+        value = if (sfw || OnlineSource.of(c.id) != OnlineSource.FourChan || !app.redgrab.ChanFrames.allowed(ctx, sharpMode)) null
+            else app.redgrab.ChanFrames.get(ctx.applicationContext, c)
+    }
     Box(
         Modifier.aspectRatio(tileAspect(c, wall)).clip(RoundedCornerShape(corner))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
@@ -600,7 +607,7 @@ private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, lik
             .combinedClickable(onClick = onClick, onLongClickLabel = "Select",
                 onLongClick = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onLong() }),
     ) {
-        AsyncImage(c.thumb, null, contentScale = ContentScale.Crop,
+        AsyncImage(sharp ?: c.thumb, null, contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize().then(if (sfw) Modifier.blur(28.dp) else Modifier))
         if (!sfw) preview?.invoke()
         if (!wall && !compact) {

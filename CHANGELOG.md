@@ -6,6 +6,13 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.30 (build 43) · 2026-11-30
+
+### Changed
+- 4chan previews are sharp. The site's own thumbnails are 125 pixels wide, so the picture is now taken from the clip itself.
+- For a video only the part holding one frame is read, not the whole file. Each picture is kept, so a clip is read once.
+- Settings → Previews → "Full-size 4chan previews": On Wi-Fi (the default), Always, or Off. The small thumbnail shows until the sharp one is ready.
+
 ## 13.29 (build 42) · 2026-11-30
 
 ### Added
@@ -16,6 +23,8 @@ and a link to the code that made it.
 - Clip view: compact by default. Only the name, tags, the bar and the buttons; size, views, description, site and the HD/SD choice are behind "i".
 - The page and back-to-top pill shows while you scroll and fades about two seconds after you stop. It is larger and easier to hit.
 - With triple-tap on, a single tap on an Online preview opens it about a quarter of a second later, once no further tap follows.
+
+[Details](https://github.com/tritnaha/redgrab/commit/1b8d07b)
 
 ## 13.28 (build 41) · 2026-11-30
 

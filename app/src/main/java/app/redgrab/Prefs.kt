@@ -108,6 +108,8 @@ class Prefs(context: Context) : RedditStore {
     var previews: Boolean by bool("previews", true)
     /** Also animate clips that aren't saved, by streaming them (uses data). */
     var previewUnsaved: Boolean by bool("previewUnsaved", false)
+    /** Full-size preview pictures for 4chan, taken from the files themselves: on Wi-Fi only, always, or never (see ChanFrames). */
+    var chanSharp: String? by text("chanSharp")
     /** Make and play small preview copies of saved clips (see PreviewMaker). */
     var previewCopies: Boolean by bool("previewCopies", true)
     /** How many previews may play at the same time: 2, 4 or 6, or 0 for everything on screen. */

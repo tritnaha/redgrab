@@ -314,6 +314,12 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
             }
 
             Section("Previews") {
+                // 4chan's own thumbnails are 125 pixels; a full-size picture is read from each file instead.
+                Text("Full-size 4chan previews", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(app.redgrab.ChanFrames.WIFI to "On Wi-Fi", app.redgrab.ChanFrames.ALWAYS to "Always", app.redgrab.ChanFrames.OFF to "Off")
+                        .forEach { (value, label) -> androidx.compose.material3.FilterChip(vm.chanSharp == value, { vm.changeChanSharp(value) }, { Text(label) }) }
+                }
                 SwitchRow(Icons.Default.Animation, "Moving previews",
                     "Previews on screen play silently in a loop. Saved clips play from the phone. Paused in SFW mode and battery saver.",
                     vm.previews, onChange = vm::changePreviews)

@@ -194,6 +194,12 @@ class SourcesTest {
         assertEquals("Any size", SizeFilter.label(0)); assertEquals("720p or more", SizeFilter.label(720))
     }
 
+    @Test fun fullSizePreviewsAreScaledNotEnlarged() {
+        // The longer side comes down to the limit, the shape is kept, and a small picture is left as it is.
+        assertEquals(720 to 405, ChanFrames.fit(1920, 1080)); assertEquals(405 to 720, ChanFrames.fit(1080, 1920))
+        assertEquals(480 to 360, ChanFrames.fit(480, 360)); assertEquals(720 to 720, ChanFrames.fit(0, 0)); assertEquals(720 to 1, ChanFrames.fit(4000, 2))
+    }
+
     @Test fun whatWasOpenedCanBeOpenedAgain() {
         val feeds = listOf(Feed.Tags(listOf("Night Sky", "Sunset")), Feed.Niche("slow-dance", "Slow Dance"), Feed.Performer("northlight"), Feed.Search("night sky over water"),
             Feed.Subreddit("gifs"), Feed.FikFapUser("someone"), Feed.FikFapTag("dance"), Feed.SexSearch("yoga"), Feed.EromeSearch("cute girl"), Feed.EromeUser("Some.One"),

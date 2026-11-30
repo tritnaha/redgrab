@@ -97,6 +97,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val previewLimit: Int get() = if (previewCount == 0) app.redgrab.ui.maxPreviews else previewCount
     var playerFill by mutableStateOf(prefs.playerFill)
     var playerInfo by mutableStateOf(prefs.playerInfo)
+    var chanSharp by mutableStateOf(prefs.chanSharp ?: ChanFrames.WIFI)
     var tripleTapSave by mutableStateOf(prefs.tripleTapSave)
         internal set
     /**

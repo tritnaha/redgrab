@@ -218,6 +218,32 @@ class ScreenshotsTest {
 
     @Test fun saved() = withApp { _, _, _ -> shot("v13-saved") }
 
+    /**
+     * 4chan's thumbnails are tiny, so previews are taken from the files themselves. Tried here against
+     * real files: a video's frame is read over the network, a GIF's first frame from the file. Left
+     * out when the site can't be reached from where the test runs.
+     */
+    @Test fun chanPreviewsAreTakenFromTheFile() {
+        val http = RedGifsApi.clientFor(app.userAgent)
+        val clips = runCatching { FourChanApi(http).threads("", null, 1).clips }.getOrNull()
+        if (clips.isNullOrEmpty()) { android.util.Log.i("RedGrabTest", "4chan couldn't be reached: full-size previews not tried"); return }
+        val tried = clips.filter { it.fileExt in setOf("webm", "mp4") }.take(4) + clips.filter { it.fileExt == "gif" }.take(1)
+        val sizes = ArrayList<String>()
+        for (c in tried) {
+            ChanFrames.file(app, c.id).delete()
+            val f = kotlinx.coroutines.runBlocking { ChanFrames.get(app, c) } ?: continue
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(f.path, o)
+            check(maxOf(o.outWidth, o.outHeight) in 126..ChanFrames.SIDE) { "a full-size preview of ${o.outWidth}x${o.outHeight} for a ${c.width}x${c.height} ${c.fileExt}" }
+            sizes += "${c.fileExt} ${c.width}x${c.height} -> ${o.outWidth}x${o.outHeight}, ${f.length() / 1024} KB"
+            // The second time it comes from the cache: the same file, nothing fetched.
+            check(kotlinx.coroutines.runBlocking { ChanFrames.get(app, c) } == f)
+        }
+        android.util.Log.i("RedGrabTest", "full-size 4chan previews: ${sizes.size} of ${tried.size} made: $sizes")
+        check(tried.isEmpty() || sizes.isNotEmpty()) { "no full-size preview could be made from ${tried.size} 4chan files" }
+        check(!ChanFrames.allowed(app, ChanFrames.OFF) && ChanFrames.allowed(app, ChanFrames.ALWAYS))
+    }
+
     /** Collections made in the app: kept in the database, shown from the title, and gone without taking their clips along. */
     @Test fun collectionsOfYourOwn() = withApp { scenario, vm, _ ->
         val lib = vm.library

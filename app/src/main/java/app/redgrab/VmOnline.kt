@@ -562,6 +562,8 @@ fun MainViewModel.changePlayerFill(v: Boolean) { prefs.playerFill = v; playerFil
 
 fun MainViewModel.changePlayerInfo(v: Boolean) { prefs.playerInfo = v; playerInfo = v }
 
+fun MainViewModel.changeChanSharp(v: String) { prefs.chanSharp = v; chanSharp = v }
+
 fun MainViewModel.changeTripleTapSave(v: Boolean) { prefs.tripleTapSave = v; tripleTapSave = v }
 
 fun MainViewModel.changePillOffset(o: androidx.compose.ui.geometry.Offset) { prefs.pillX = o.x; prefs.pillY = o.y; pillOffset = o }
