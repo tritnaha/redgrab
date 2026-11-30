@@ -350,12 +350,9 @@ class ScreenshotsTest {
         // (The sheet's title is the only text "Categories"; the button carries it as a description.)
         if (!device.wait(Until.hasObject(By.text("Categories")), 15_000)) device.findObject(By.desc("Categories"))?.click()
         await("Categories")
-        check(device.wait(Until.hasObject(By.text("Night Sky")), 60_000) && device.hasObject(By.text("Dancing"))) {
-            val expected = listOf("Dancing", "Sunset", "Sunrise", "Night Sky", "Yoga")
-            "the categories aren't listed. Loading: ${vm.topicsLoading}; kept: ${vm.topics.size} ${vm.topics.take(8).map { it.name }}; " +
-                "on screen: ${expected.filter { device.hasObject(By.text(it)) }}, as part of a longer text: ${expected.filter { device.hasObject(By.textContains(it)) }}; " +
-                "\"Nothing found.\": ${device.hasObject(By.text("Nothing found."))}; \"Loading…\": ${device.hasObject(By.text("Loading…"))}"
-        }
+        // (The list is read from the app: with the keyboard left up by an earlier test only its first rows are on screen.)
+        await("Dancing")
+        check((1..40).any { Thread.sleep(250); vm.topics.map { it.name }.containsAll(listOf("Dancing", "Sunset", "Sunrise", "Night Sky", "Yoga")) }) { "the categories kept: ${vm.topics.map { it.name }}" }
         check(vm.topics.single { it.name == "Dancing" }.sites == listOf(OnlineSource.RedGifs, OnlineSource.SexCom)) { "Dancing isn't one entry for both sites: ${vm.topics}" }
         check(vm.topics.single { it.name == "Yoga" }.redGifs == null && vm.topics.none { it.name == "Gay" }) { "categories: ${vm.topics}" }
         tab("Dancing")
