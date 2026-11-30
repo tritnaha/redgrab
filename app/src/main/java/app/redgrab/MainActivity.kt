@@ -11,6 +11,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -228,14 +231,26 @@ class MainActivity : ComponentActivity() {
 
                 // Nothing below is shown while the app is locked: a dialog opened later would lie over the lock screen.
                 val unlocked = !AppLock.locked
-                vm.shareChoice?.takeIf { unlocked }?.let { (clips, apps, blur) ->
+                // Asked before every send: the blur switch, kept as it is left, and which WhatsApp when there are two.
+                vm.shareChoice?.takeIf { unlocked }?.let { (clips, apps) ->
+                    val videos = clips.count { !it.isImage }
                     AlertDialog(
                         onDismissRequest = vm::cancelShareChoice,
-                        title = { Text("Share to") },
-                        text = { Text("Only WhatsApp apps are offered.") },
+                        title = { Text(if (clips.size == 1) "Send to WhatsApp" else "Send %,d to WhatsApp".format(clips.size)) },
+                        text = {
+                            Column {
+                                Row(Modifier.fillMaxWidth().toggleable(vm.blurShare, enabled = videos > 0, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = vm::changeBlurShare),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Blur preview", Modifier.weight(1f))
+                                    androidx.compose.material3.Switch(vm.blurShare && videos > 0, onCheckedChange = null, enabled = videos > 0)
+                                }
+                                if (videos < clips.size) Text(if (videos == 0) "Pictures can't be blurred." else "Pictures are sent as they are.",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        },
                         confirmButton = {
                             Row {
-                                apps.forEach { (pkg, label) -> TextButton(onClick = { vm.shareTo(clips, pkg, blur) }) { Text(label) } }
+                                apps.forEach { (pkg, label) -> TextButton(onClick = { vm.shareTo(clips, pkg) }) { Text(if (apps.size == 1) "Send" else label) } }
                             }
                         },
                         dismissButton = { TextButton(onClick = vm::cancelShareChoice) { Text("Cancel") } },

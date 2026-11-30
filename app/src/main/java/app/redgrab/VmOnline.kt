@@ -636,8 +636,7 @@ fun MainViewModel.clearFilters() {
     if (filter != Filter.All) filter = Filter.Saved
 }
 
-/** [blur]: the clip's opening is blurred in the copy sent, so the chat shows a blurred picture. Default: the setting. */
-fun MainViewModel.shareToWhatsApp(clip: Clip, blur: Boolean = blurShare) = shareToWhatsApp(listOf(clip), blur)
+fun MainViewModel.shareToWhatsApp(clip: Clip) = shareToWhatsApp(listOf(clip))
 
 /** Shares the selected clips (up to 30 at once) to WhatsApp. */
 fun MainViewModel.shareSelectedToWhatsApp() {
@@ -647,20 +646,16 @@ fun MainViewModel.shareSelectedToWhatsApp() {
     shareToWhatsApp(clips)
 }
 
-fun MainViewModel.shareToWhatsApp(clips: List<Clip>, blur: Boolean = blurShare) {
+/** Asks before sending: the blur switch (kept as you leave it), and which WhatsApp when there are two. */
+fun MainViewModel.shareToWhatsApp(clips: List<Clip>) {
     if (clips.isEmpty()) return
     if (clips.size > WhatsAppShare.MAX_CLIPS) return say("WhatsApp takes up to ${WhatsAppShare.MAX_CLIPS} clips at a time. Select fewer.")
-    // A picture has no opening to blur: it is never sent in the clear when blur was asked for.
-    if (blur && clips.any { it.isImage }) return say("Pictures can't be blurred. Turn Blur off to send.")
     val apps = WhatsAppShare.installed(getApplication())
-    when (apps.size) {
-        0 -> say("WhatsApp isn't installed in this profile. Inside Secure Folder, add WhatsApp to Secure Folder too.")
-        1 -> shareTo(clips, apps.keys.first(), blur)
-        else -> shareChoice = MainViewModel.ShareChoice(clips, apps, blur)
-    }
+    if (apps.isEmpty()) return say("WhatsApp isn't installed in this profile. Inside Secure Folder, add WhatsApp to Secure Folder too.")
+    shareChoice = MainViewModel.ShareChoice(clips, apps)
 }
 
-fun MainViewModel.shareTo(clips: List<Clip>, pkg: String, blur: Boolean = false) {
+fun MainViewModel.shareTo(clips: List<Clip>, pkg: String, blur: Boolean = blurShare) {
     shareChoice = null
     if (sharing) return
     sharing = true

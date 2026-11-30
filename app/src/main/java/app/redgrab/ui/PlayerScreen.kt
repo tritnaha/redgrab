@@ -91,9 +91,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -655,11 +653,6 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else "WhatsApp", Color.White.copy(alpha = 0.15f)) {
                         vm.shareToWhatsApp(clip)
                     }
-                    // Beside the button it belongs to, and kept: on, every clip goes to WhatsApp with a blurred opening.
-                    PillButton(if (vm.blurShare) Icons.Default.Check else Icons.Default.BlurOn, "Blur", Color.White.copy(alpha = if (vm.blurShare) 0.38f else 0.15f),
-                        description = if (vm.blurShare) "Blur WhatsApp preview: on" else "Blur WhatsApp preview: off") {
-                        vm.changeBlurShare(!vm.blurShare)
-                    }
                     Spacer(Modifier.weight(1f))
                     if (saved && !clip.isImage && !clip.isCopy) IconButton(onClick = { vm.openEditor(clip) }, modifier = Modifier.size(42.dp)) {
                         Icon(Icons.Default.ContentCut, "Edit", tint = Color.White)
@@ -744,10 +737,9 @@ private fun SaveButton(progress: Float?, done: Boolean, onDone: () -> Unit, onLo
 }
 
 @Composable
-private fun PillButton(icon: ImageVector, label: String, bg: Color, description: String? = null, onClick: () -> Unit) {
+private fun PillButton(icon: ImageVector, label: String, bg: Color, onClick: () -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClickLabel = description, onClick = onClick)
-            .then(if (description != null) Modifier.semantics { stateDescription = description } else Modifier).padding(horizontal = 11.dp, vertical = 6.dp),
+        Modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick).padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))

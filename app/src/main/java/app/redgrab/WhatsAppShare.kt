@@ -40,7 +40,7 @@ object WhatsAppShare {
     /**
      * Makes a shareable copy of each clip: from the saved file when there is one, otherwise a
      * temporary download. Returns content URIs WhatsApp is allowed to read.
-     * With [blur], each copy's opening is blurred (videos only; the caller leaves pictures out).
+     * With [blur], each video's copy opens on a blurred placeholder; pictures are copied as they are.
      */
     suspend fun prepare(ctx: Context, clips: List<Clip>, blur: Boolean = false): List<Uri> = withContext(Dispatchers.IO) {
         cleanUp(ctx)
@@ -76,9 +76,9 @@ object WhatsAppShare {
                     }
                 }
             }
-            // Blurred: the chat's picture of a clip is its first frame, so the copy sent has a blurred opening.
-            val sent = if (!blur) out else File(dir, out.nameWithoutExtension + "-b.mp4").also { b ->
-                try { ClipExporter.blurOpening(ctx, out, b) }
+            // Blurred: the chat's picture of a clip is its first frame, so the copy sent opens on a placeholder. Pictures go as they are.
+            val sent = if (!blur || ext in Clip.IMAGE_EXT) out else File(dir, out.nameWithoutExtension + "-b.mp4").also { b ->
+                try { ClipExporter.hideOpening(ctx, out, b) }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { out.delete(); b.delete(); throw BlurFailed(e) }
                 out.delete()

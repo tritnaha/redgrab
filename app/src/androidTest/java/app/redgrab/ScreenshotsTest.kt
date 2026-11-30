@@ -227,7 +227,7 @@ class ScreenshotsTest {
         InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { input -> src.outputStream().use { input.copyTo(it) } }
         val out = File(app.cacheDir, "samples/detail-blurred.mp4").apply { delete() }
         val began = System.currentTimeMillis()
-        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8 * 60_000L) { ClipExporter.blurOpening(app, src, out) } }
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8 * 60_000L) { ClipExporter.hideOpening(app, src, out) } }
         val took = System.currentTimeMillis() - began
         // How much fine detail a frame has: the mean difference between neighbouring pixels of a small copy.
         fun detail(f: File, atMs: Long): Double {
@@ -250,14 +250,13 @@ class ScreenshotsTest {
         val first = detail(src, 0) to detail(out, 0)
         val later = detail(src, 1000) to detail(out, 1000)
         val fmt = { d: Double -> "%.2f".format(d) }
-        android.util.Log.i("RedGrabTest", "blurred opening: detail of the first frame ${fmt(first.first)} -> ${fmt(first.second)}, one second in ${fmt(later.first)} -> ${fmt(later.second)}; " +
+        android.util.Log.i("RedGrabTest", "hidden opening: detail of the first frame ${fmt(first.first)} -> ${fmt(first.second)}, one second in ${fmt(later.first)} -> ${fmt(later.second)}; " +
             "length ${lengthMs(src)} -> ${lengthMs(out)} ms; ${src.length() / 1024} -> ${out.length() / 1024} KB; tracks ${tracks(out)}; made in ${took / 1000} s")
-        check(first.second < first.first * 0.7) { "the first frame isn't blurred: ${fmt(first.first)} -> ${fmt(first.second)}" }
+        // The placeholder has no detail at all: anything of the clip showing through would leave far more than this.
+        check(first.second < first.first * 0.25) { "the first frame isn't covered: ${fmt(first.first)} -> ${fmt(first.second)}" }
         check(later.second > later.first * 0.8) { "the clip isn't sharp after its opening: ${fmt(later.first)} -> ${fmt(later.second)}" }
         check(kotlin.math.abs(lengthMs(out) - lengthMs(src)) < 300) { "the length changed: ${lengthMs(src)} -> ${lengthMs(out)} ms" }
         check(tracks(out).sorted() == listOf("audio", "video")) { "tracks of the copy: ${tracks(out)}" }
-        // The blur grows with the picture, within limits.
-        check(ClipExporter.openingBlurSigma(1920) == 96f && ClipExporter.openingBlurSigma(100) == 8f && ClipExporter.openingBlurSigma(8000) == 120f)
     }
 
     /**
@@ -401,12 +400,17 @@ class ScreenshotsTest {
         await("For you")
         scenario.onActivity { vm.openOnlinePlayer(feed, 0) }
         await("WhatsApp")
-        // Blur, beside WhatsApp: one press turns it on and it stays on (it is the setting itself); another turns it off.
+        // WhatsApp asks first: a "Blur preview" switch, kept as it is left, then Send. (No WhatsApp here: the question is put up directly.)
         check(!vm.blurShare) { "blur is on before anything was pressed" }
-        device.findObject(By.text("Blur")).click()
-        check((1..20).any { Thread.sleep(250); vm.blurShare } && vm.library.prefs.blurShare) { "the Blur button didn't turn blur on, or it wasn't kept" }
-        device.findObject(By.text("Blur")).click()
-        check((1..20).any { Thread.sleep(250); !vm.blurShare } && !vm.library.prefs.blurShare) { "the Blur button didn't turn blur off" }
+        scenario.onActivity { vm.shareChoice = MainViewModel.ShareChoice(listOf(feed[0]), mapOf("com.whatsapp" to "WhatsApp")) }
+        await("Send to WhatsApp"); await("Send")
+        device.findObject(By.text("Blur preview")).click()
+        check((1..20).any { Thread.sleep(250); vm.blurShare } && vm.library.prefs.blurShare) { "the switch didn't turn blur on, or it wasn't kept" }
+        shot("v13-whatsapp")
+        device.findObject(By.text("Blur preview")).click()
+        check((1..20).any { Thread.sleep(250); !vm.blurShare } && !vm.library.prefs.blurShare) { "the switch didn't turn blur off" }
+        tab("Cancel")
+        check(vm.shareChoice == null) { "Cancel left the question up" }
         // Compact by default: name, tags and buttons. Size, views and where it plays from are behind the "i".
         check(!vm.playerInfo && device.findObject(By.textContains("views")) == null) { "the details are showing without being asked for" }
         shot("v13-clip")

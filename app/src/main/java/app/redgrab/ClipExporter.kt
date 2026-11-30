@@ -88,20 +88,39 @@ object ClipExporter {
         out
     }
 
-    /** How much of a clip's opening [blurOpening] blurs. A chat shows a clip's first frame as its picture; this covers a few frames past it. */
-    const val OPENING_BLUR_MS = 200L
+    /** How much of a clip's opening [hideOpening] covers. A chat shows a clip's first frame as its picture; this covers a few frames past it. */
+    const val OPENING_MS = 200L
+    private const val PLACEHOLDER_PX = 256
 
-    /** How strong the blur is for a picture whose longer side is [longSide] pixels (the spread of the blur, in pixels). */
-    fun openingBlurSigma(longSide: Int): Float = (longSide / 20f).coerceIn(8f, 120f)
+    /** A soft picture with nothing in it, the same for every clip: what stands in for a clip's opening. */
+    fun placeholder(): android.graphics.Bitmap {
+        val n = PLACEHOLDER_PX
+        val b = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(b)
+        c.drawColor(0xFF2A2630.toInt())
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        fun blob(x: Float, y: Float, r: Float, color: Int) {
+            paint.shader = android.graphics.RadialGradient(x * n, y * n, r * n, color, color and 0x00FFFFFF, android.graphics.Shader.TileMode.CLAMP)
+            c.drawRect(0f, 0f, n.toFloat(), n.toFloat(), paint)
+        }
+        blob(0.28f, 0.3f, 0.6f, 0xFF6B5B73.toInt()); blob(0.78f, 0.58f, 0.55f, 0xFF4A5568.toInt()); blob(0.4f, 0.9f, 0.5f, 0xFF7A6A62.toInt())
+        return b
+    }
 
     /**
-     * A copy of [src] in [out] whose opening is blurred and the rest untouched, so the picture a chat
-     * shows for the clip (its first frame) gives nothing away while the clip plays as it is. Sound is kept.
+     * A copy of [src] in [out] whose opening shows [placeholder] instead of the clip, and the rest untouched: the
+     * picture a chat shows for the clip (its first frame) gives nothing away while the clip plays as it is.
+     * Sound is kept. Drawing a ready-made picture over a few frames costs next to nothing; the time goes into
+     * writing the clip out again, which a different first frame can't be had without.
      */
-    suspend fun blurOpening(ctx: Context, src: File, out: File, onProgress: (Int) -> Unit = {}) {
+    suspend fun hideOpening(ctx: Context, src: File, out: File, onProgress: (Int) -> Unit = {}) {
         val (firstUs, longSide) = withContext(Dispatchers.IO) { videoStart(src) }
-        val blur = androidx.media3.effect.TimestampWrapper(androidx.media3.effect.GaussianBlur(openingBlurSigma(longSide), 1.5f), 0, firstUs + OPENING_BLUR_MS * 1000)
-        val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(src))).setEffects(Effects(emptyList(), listOf(blur))).build()
+        // The small picture is stretched over the whole frame (a square as wide as the frame's longer side, centred), which also makes it soft.
+        val scale = longSide * 1.05f / PLACEHOLDER_PX
+        val cover = androidx.media3.effect.OverlayEffect(listOf<androidx.media3.effect.TextureOverlay>(
+            androidx.media3.effect.BitmapOverlay.createStaticBitmapOverlay(placeholder(), androidx.media3.effect.StaticOverlaySettings.Builder().setScale(scale, scale).build())))
+        val opening = androidx.media3.effect.TimestampWrapper(cover, 0, firstUs + OPENING_MS * 1000)
+        val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(src))).setEffects(Effects(emptyList(), listOf(opening))).build()
         coroutineScope { run(ctx, edited, out, onProgress) }
     }
 

@@ -34,7 +34,6 @@ import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material3.Slider
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.History
@@ -361,9 +360,6 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 SwitchRow(Icons.Default.Fullscreen, "Fill the screen",
                     "Off: a clip opens as a larger view over the grid; tap beside it to go back. On: upright clips cover the whole screen, edges cropped.",
                     vm.playerFill, onChange = vm::changePlayerFill)
-                SwitchRow(Icons.Default.BlurOn, "Blur WhatsApp previews",
-                    "Blurs each clip's first moment, so the chat shows a blurred picture. Also the Blur button beside WhatsApp.",
-                    vm.blurShare, onChange = vm::changeBlurShare)
             }
 
             Section("Auto-sync") {

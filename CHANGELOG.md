@@ -6,12 +6,22 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.37 (build 50) · 2026-11-30
+
+### Changed
+- Pressing WhatsApp asks before sending: a "Blur preview" switch, then Send. The switch stays as you leave it.
+- A blurred clip opens on a ready-made blurry picture, the same for every clip, instead of a blur worked out from the clip.
+- With the switch on, pictures in a selection are sent as they are; the question says so.
+- The Blur buttons of 13.36 and the row in Settings are gone: the switch is in the question.
+
 ## 13.36 (build 49) · 2026-11-30
 
 ### Changed
 - "Blur" is a button beside WhatsApp in the clip view. Press it once and it stays on for every clip you send; press again for off.
 - The same switch is in the bar of a selection on the Saved tab, and under Settings → Player.
 - Holding WhatsApp no longer does anything: the Blur button replaces it.
+
+[Details](https://github.com/tritnaha/redgrab/commit/0be005f)
 
 ## 13.35 (build 48) · 2026-11-30
 
