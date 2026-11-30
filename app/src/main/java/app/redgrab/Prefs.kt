@@ -117,6 +117,10 @@ class Prefs(context: Context) : RedditStore {
      * clip opens as a larger view over the grid, which stays visible around it.
      */
     var playerFill: Boolean by bool("playerFill", false)
+    /** Clip view: the details (size, site, description, qualities) are shown. Off = only name, tags and buttons. */
+    var playerInfo: Boolean by bool("playerInfo", false)
+    /** Online: three quick taps on a preview save it. A single tap then opens a moment later, once it is clear no more follow. */
+    var tripleTapSave: Boolean by bool("tripleTapSave", true)
     /** Library layout: false = even grid, true = wall (each preview keeps its own shape). */
     var wall: Boolean by bool("wall", false)
     /** Previews per row (2..6). */

@@ -5,6 +5,8 @@ import android.app.Activity
 import android.net.Uri
 import android.webkit.WebSettings
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.ui.graphics.SolidColor
@@ -522,6 +524,10 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     Icon(if (vm.playerFill) Icons.Default.FitScreen else Icons.Default.ZoomOutMap,
                         if (vm.playerFill) "Show the whole clip" else "Fill the screen", tint = Color.White)
                 }
+                // Details (size, site, description, which qualities are saved) are a tap away, not always in the way.
+                IconButton(onClick = { vm.changePlayerInfo(!vm.playerInfo) }) {
+                    Icon(if (vm.playerInfo) Icons.Default.Info else Icons.Outlined.Info, if (vm.playerInfo) "Hide details" else "Show details", tint = if (vm.playerInfo) RgRed else Color.White)
+                }
                 IconButton(onClick = { fullscreen = true }) { Icon(Icons.Default.Fullscreen, "Hide controls", tint = Color.White) }
             }
 
@@ -533,9 +539,10 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     .onSizeChanged { bottomPanel = it.height }
                     // Clear of the camera cut-out when the phone is held sideways.
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                    .navigationBarsPadding().pointerInput(Unit) { detectTapGestures { } }.padding(horizontal = 16.dp, vertical = 8.dp),
+                    .navigationBarsPadding().pointerInput(Unit) { detectTapGestures { } }.padding(horizontal = 16.dp, vertical = 6.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                val info = vm.playerInfo
+                if (clip.user.isNotEmpty() || info) Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         if (clip.user.isNotEmpty()) {
                             Row(verticalAlignment = Alignment.CenterVertically,
@@ -545,11 +552,11 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                                 Text(clip.user, color = Color.White, fontWeight = FontWeight.SemiBold)
                             }
                         }
-                        if (clip.description.isNotBlank()) {
-                            Text(clip.description, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 2,
+                        if (info && clip.description.isNotBlank()) {
+                            Text(clip.description, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 3,
                                 overflow = TextOverflow.Ellipsis)
                         }
-                        Text(
+                        if (info) Text(
                             buildString {
                                 // Some sites don't say how long a clip is; the length is left out then.
                                 listOfNotNull(
@@ -566,7 +573,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     if (!clip.isCopy) SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = 24.dp, imported = "Imported" in clip.sources)
                 }
                 if (clip.tags.isNotEmpty() || clip.niches.isNotEmpty() || clip.cols.isNotEmpty()) {
-                    Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         // The collections it is in and its niches (RedGifs communities) first, then tags.
                         s.shelves.filter { it.id in clip.cols }.forEach { shelf ->
                             Text(shelf.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
@@ -607,9 +614,9 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         androidx.compose.material3.TextButton(onClick = { vm.retryFailed(listOf(clip.id)) }) { Text(if (f.dead) "Check again" else "Retry") }
                     }
                 }
-                // Where it's playing from and which qualities are saved (tap a missing one to save it).
+                // Where it's playing from and which qualities are saved (tap a missing one to save it). Part of the details.
                 val have = s.qualities[clip.id] ?: emptySet()
-                Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (info) Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (clip.isCopy) {
                         Text("Edited copy · ${clip.copyNote}", color = RgPurple.copy(alpha = 0.95f), fontSize = 12.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))

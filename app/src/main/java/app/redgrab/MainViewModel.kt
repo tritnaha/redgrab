@@ -96,6 +96,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** How many previews may really play at once: the chosen number, or as many as the phone can decode. */
     val previewLimit: Int get() = if (previewCount == 0) app.redgrab.ui.maxPreviews else previewCount
     var playerFill by mutableStateOf(prefs.playerFill)
+    var playerInfo by mutableStateOf(prefs.playerInfo)
+    var tripleTapSave by mutableStateOf(prefs.tripleTapSave)
         internal set
     /**
      * Whether tiles may animate right now: switched on, not in SFW mode, nothing covering the

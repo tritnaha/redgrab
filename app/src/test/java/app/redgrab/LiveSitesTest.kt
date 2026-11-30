@@ -83,9 +83,14 @@ class LiveSitesTest {
         val liked2 = page("sex.com", "most liked, page 2") { SexComApi(http).popular(2) }
         if (liked != null && liked2 != null) say("sex.com · page 2 is another page: ${if (liked2.clips.none { c -> liked.clips.any { it.id == c.id } }) "ok" else "FAIL".also { failures++ }}")
         page("sex.com", "most liked, gay", min = 0) { SexComApi(http).popular(1, "gay") }
-        // How far the site goes: it reports 25 pages for a search. Is there a page after the last it reports, and how deep does the plain list go?
-        sx?.let { first -> page("sex.com", "search, the page after the last one reported (${first.pages + 1})", min = 0) { SexComApi(http).search("dance", first.pages + 1) } }
-        for (n in listOf(26, 60, 200)) page("sex.com", "most liked, page $n", min = 0) { SexComApi(http).popular(n) }
+        // How far the site goes. A search ends where the site says it does (25 pages of 40): the page after is refused, not empty.
+        sx?.let { first ->
+            val after = runCatching { SexComApi(http).search("dance", first.pages + 1) }.exceptionOrNull()
+            say("sex.com · search ends at the last page it reports (${first.pages}): ${if ((after as? HttpException)?.code == 404) "ok" else "FAIL (${after?.javaClass?.simpleName ?: "the page after exists"})".also { failures++ }}")
+        }
+        // The plain list has no such end: it goes on until a page comes back empty.
+        page("sex.com", "most liked, page 60", min = 1) { SexComApi(http).popular(60) }
+
         val cats = check("sex.com", "categories") { SexComApi(http).categories().also { c -> say("sex.com · categories: ${if (c.size >= 40) "ok" else "FAIL".also { failures++ }} · ${c.size} with a name") } }
         // A category's GIFs are found by searching for its name.
         cats?.getOrNull(cats.size / 2)?.let { c -> page("sex.com", "a category, by its name") { SexComApi(http).search(Topics.clean(c.name), 1) } }

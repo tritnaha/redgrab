@@ -560,6 +560,10 @@ fun MainViewModel.changePlayMuted(v: Boolean) { prefs.playMuted = v; playMuted =
 
 fun MainViewModel.changePlayerFill(v: Boolean) { prefs.playerFill = v; playerFill = v }
 
+fun MainViewModel.changePlayerInfo(v: Boolean) { prefs.playerInfo = v; playerInfo = v }
+
+fun MainViewModel.changeTripleTapSave(v: Boolean) { prefs.tripleTapSave = v; tripleTapSave = v }
+
 fun MainViewModel.changePillOffset(o: androidx.compose.ui.geometry.Offset) { prefs.pillX = o.x; prefs.pillY = o.y; pillOffset = o }
 
 fun MainViewModel.browse(f: Facet) {

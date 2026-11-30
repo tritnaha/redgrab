@@ -300,6 +300,9 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     listOf(app.redgrab.SaveMode.JUST to "Just save", app.redgrab.SaveMode.LAST to "To last used", app.redgrab.SaveMode.ASK to "Always ask")
                         .forEach { (value, label) -> androidx.compose.material3.FilterChip(vm.saveMode == value, { vm.changeSaveMode(value) }, { Text(label) }) }
                 }
+                SwitchRow(Icons.Default.Downloading, "Triple-tap to save",
+                    "On Online previews. A single tap opens a moment later.",
+                    vm.tripleTapSave, onChange = vm::changeTripleTapSave)
                 SwitchRow(Icons.Default.HighQuality, "Original GIFs from sex.com",
                     "Larger and slower. Off: WebP.",
                     vm.sexGif, onChange = vm::changeSexGif)

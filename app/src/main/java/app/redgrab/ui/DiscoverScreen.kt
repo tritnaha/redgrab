@@ -163,6 +163,12 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
 
     val m = gridMetrics(vm.wall)
     val navPad = LocalNavPad.current
+    // Counting taps on a preview: which clip, how many so far, and the wait for a further one.
+    val tapScope = rememberCoroutineScope()
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    var tapId by remember { mutableStateOf<String?>(null) }
+    var tapCount by remember { mutableStateOf(0) }
+    var tapJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     // Long press picks clips to save together; while some are picked the bar stays and Back lets go of them.
     val picking = vm.onlinePicked.isNotEmpty()
     BackHandler(picking) { vm.onlinePicked = emptySet() }
@@ -491,7 +497,27 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     saved = c.id in s.saved, sfw = vm.sfw,
                     preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                     spot = c.id == spot, picked = c.id in vm.onlinePicked, onLong = { vm.toggleOnlinePick(c.id) },
-                ) { if (picking) vm.toggleOnlinePick(c.id) else vm.openOnlinePlayer(d.items, i) }
+                ) {
+                    when {
+                        picking -> vm.toggleOnlinePick(c.id)
+                        !vm.tripleTapSave -> vm.openOnlinePlayer(d.items, i)
+                        // Three quick taps save the clip; fewer open it, once it is clear that no more are coming.
+                        else -> {
+                            if (tapId != c.id) { tapId = c.id; tapCount = 0 }
+                            tapCount++
+                            tapJob?.cancel()
+                            if (tapCount >= 3) {
+                                tapCount = 0
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                if (c.id in s.saved) vm.organise(c) else vm.saveOnline(c)
+                            } else tapJob = tapScope.launch {
+                                kotlinx.coroutines.delay(TRIPLE_TAP_MS)
+                                tapCount = 0
+                                vm.openOnlinePlayer(d.items, d.items.indexOfFirst { it.id == c.id }.coerceAtLeast(0))
+                            }
+                        }
+                    }
+                }
             }
             item(span = StaggeredGridItemSpan.FullLine) {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -531,7 +557,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
         if (d.items.isNotEmpty() && (lastLoaded > 1 || known || !atTop)) {
             val jumps = rememberCoroutineScope()
             PositionPill(page, if (known) d.pages else lastLoaded, more = !known && d.hasMore,
-                reach = if (known) d.pages else lastLoaded, atTop = atTop && d.firstPage == 1,
+                reach = if (known) d.pages else lastLoaded, atTop = atTop && d.firstPage == 1, scrolling = grid.isScrollInProgress,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = navPad + 8.dp),
                 offset = vm.pillOffset, onMoved = vm::changePillOffset,
                 onTop = { if (d.firstPage > 1) vm.jumpToOnlinePage(1) else jumps.launch { grid.scrollToItem(0) } },
@@ -650,3 +676,6 @@ private fun TopicsSheet(vm: MainViewModel, source: OnlineSource, onClose: () -> 
         }
     }
 }
+
+/** The longest pause between taps that still counts them together. */
+const val TRIPLE_TAP_MS = 280L

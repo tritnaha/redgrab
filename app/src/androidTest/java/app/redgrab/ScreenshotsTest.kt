@@ -320,7 +320,13 @@ class ScreenshotsTest {
         await("For you")
         scenario.onActivity { vm.openOnlinePlayer(feed, 0) }
         await("WhatsApp")
+        // Compact by default: name, tags and buttons. Size, views and where it plays from are behind the "i".
+        check(!vm.playerInfo && device.findObject(By.textContains("views")) == null) { "the details are showing without being asked for" }
         shot("v13-clip")
+        device.findObject(By.desc("Show details")).click()
+        check(device.wait(Until.hasObject(By.textContains("views")), 20_000) && vm.playerInfo) { "the details didn't open" }
+        shot("v13-clip-details")
+        scenario.onActivity { vm.changePlayerInfo(false) }
         // Holding Save asks where the clip goes; the "Saved" button and the message's button only file a clip that is saved.
         scenario.onActivity { vm.saveOnline(feed[0], ask = true) }
         await("Save to")

@@ -6,6 +6,17 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.29 (build 42) · 2026-11-30
+
+### Added
+- Online: three quick taps on a preview save it. Settings → Downloads → "Triple-tap to save" turns this off.
+- Clip view: an "i" button in the top bar shows or hides the details. Your choice is kept.
+
+### Changed
+- Clip view: compact by default. Only the name, tags, the bar and the buttons; size, views, description, site and the HD/SD choice are behind "i".
+- The page and back-to-top pill shows while you scroll and fades about two seconds after you stop. It is larger and easier to hit.
+- With triple-tap on, a single tap on an Online preview opens it about a quarter of a second later, once no further tap follows.
+
 ## 13.28 (build 41) · 2026-11-30
 
 ### Fixed
@@ -15,6 +26,8 @@ and a link to the code that made it.
 ### Changed
 - In the clip view, messages show under the top bar, clear of the clip's buttons.
 - A plain message stays 2.5 seconds.
+
+[Details](https://github.com/tritnaha/redgrab/commit/579050c)
 
 ## 13.27 (build 40) · 2026-11-30
 
