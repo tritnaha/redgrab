@@ -6,6 +6,16 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.28 (build 41) · 2026-11-30
+
+### Fixed
+- The "Add to collection" message stayed for about ten seconds, and longer if you left the clip view meanwhile. It now goes after 4.5 seconds.
+- Leaving the clip view left that message part-way up the screen. It now moves to the bottom, above the navigation bar.
+
+### Changed
+- In the clip view, messages show under the top bar, clear of the clip's buttons.
+- A plain message stays 2.5 seconds.
+
 ## 13.27 (build 40) · 2026-11-30
 
 ### Added
@@ -15,6 +25,8 @@ and a link to the code that made it.
 ### Changed
 - The sites aren't asked for this (sex.com has only "most liked"), so "Largest first" orders page by page, not the whole site.
 - Clips whose size a site doesn't give are kept. The count of hidden clips includes those the size filter left out.
+
+[Details](https://github.com/tritnaha/redgrab/commit/493ea17)
 
 ## 13.26 (build 39) · 2026-11-28
 

@@ -52,6 +52,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.foundation.layout.statusBars
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -93,6 +94,12 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Android's unlock prompt (fingerprint, face, PIN, pattern or password, whatever the phone has). */
+    private companion object {
+        /** How long a message stays: plain, and with something to tap. */
+        const val MESSAGE_MS = 2_500L
+        const val MESSAGE_WITH_ACTION_MS = 4_500L
+    }
+
     private fun askIdentity(title: String, onResult: (Boolean) -> Unit = {}) =
         AppLock.ask(this, title, onResult = onResult)
 
@@ -136,8 +143,10 @@ class MainActivity : ComponentActivity() {
                 // One message at a time: a newer one takes the place of the one on screen.
                 LaunchedEffect(Unit) {
                     vm.messages.collectLatest { m ->
-                        val r = snack.showSnackbar(m.text, actionLabel = m.action,
-                            duration = if (m.action != null) androidx.compose.material3.SnackbarDuration.Long else androidx.compose.material3.SnackbarDuration.Short)
+                        // Timed here, not by the bar: a message with something to tap stays a little longer than a plain one, and no longer than that.
+                        val r = kotlinx.coroutines.withTimeoutOrNull(if (m.action != null) MESSAGE_WITH_ACTION_MS else MESSAGE_MS) {
+                            snack.showSnackbar(m.text, actionLabel = m.action, duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+                        }
                         if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) m.onAction?.invoke()
                     }
                 }
@@ -184,7 +193,6 @@ class MainActivity : ComponentActivity() {
                                 else -> SettingsScreen(vm, onSignIn = openSignIn, onOpenLog = { tab = 2 }, logHasErrors = hasNewErrors)
                             }
                         }
-                        if (vm.player == null) SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = navPad))
                         CompactNavBar(nav, selected = if (tab == 2) 3 else tab, systemInset = navInset, onSelect = { goTo(it) },
                             modifier = Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, (chrome.hidden * navPx).roundToInt()) })
                     }
@@ -193,8 +201,13 @@ class MainActivity : ComponentActivity() {
                 // Full-screen player on top of everything. Tapping a tag/performer in it jumps to Library.
                 vm.deleteRequest?.let { DeleteScreen(vm, it) }
                 vm.player?.let { PlayerScreen(vm, it) }
-                // Messages lie over the clip view, above its buttons, not underneath it.
-                if (vm.player != null) Box(Modifier.fillMaxSize()) { SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = navInset + 148.dp)) }
+                // One place for messages, whatever is open, so a message moves with you instead of staying where it first appeared:
+                // above the navigation bar, and in the clip view under its top bar, clear of the clip's buttons.
+                val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                Box(Modifier.fillMaxSize()) {
+                    SnackbarHost(snack, if (vm.player != null) Modifier.align(Alignment.TopCenter).padding(top = statusInset + 56.dp)
+                        else Modifier.align(Alignment.BottomCenter).padding(bottom = navPad))
+                }
                 vm.editing?.let { EditorScreen(vm, it) }
                 vm.editingInfo?.let { InfoEditor(vm, it) }
                 vm.collecting?.let { app.redgrab.ui.CollectionSheet(vm, it) }
