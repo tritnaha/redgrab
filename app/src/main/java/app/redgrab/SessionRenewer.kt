@@ -49,7 +49,10 @@ object SessionRenewer {
         // After a failure, don't load the site again for every request that follows.
         if (now - failedAt < 120_000) return@withLock false
         AppLog.i("Renewing the RedGifs session in the background")
+        val had = prefs.token
         val fresh = withTimeoutOrNull(35_000) { capture(app, ua) }
+        // Signed out (or signed in afresh) while this ran: what it found is not put in place of that.
+        if (prefs.token != had) { AppLog.i("The sign-in changed meanwhile; the renewed session is not kept"); return@withLock false }
         if (fresh == null) {
             failedAt = System.currentTimeMillis()
             AppLog.w("The RedGifs session couldn't be renewed in the background; signing in again is needed")

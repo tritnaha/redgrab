@@ -20,6 +20,9 @@ fun MainViewModel.changeSfw(v: Boolean) {
     prefs.sfw = v; sfw = v
     if (v) {
         player = null
+        // Nothing to go back to either: a remembered clip view would open again without the unlock that turning SFW off asks for.
+        returnStack = emptyList()
+        onlinePicked = emptySet()
         // Drop what was loaded online so no thumbnails stay in memory or on screen.
         discoverJob?.cancel()
         discover = DiscoverState(feed = discover.feed, order = discover.order)

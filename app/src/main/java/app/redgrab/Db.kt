@@ -206,6 +206,7 @@ interface Store {
     @Insert(onConflict = OnConflictStrategy.IGNORE) fun putLocalMembers(rows: List<LocalMemberRow>)
     @Query("DELETE FROM local_member WHERE colId = :colId AND clipId IN (:clipIds)") fun deleteLocalMembers(colId: String, clipIds: List<String>)
     @Query("DELETE FROM local_member WHERE colId = :colId") fun clearLocalMembers(colId: String)
+    @Query("DELETE FROM local_member WHERE clipId IN (:clipIds)") fun deleteMembersOf(clipIds: List<String>)
 
     // sync history (newest first, the last 100 are kept)
     @Query("SELECT * FROM sync_record ORDER BY time DESC") fun syncs(): List<SyncRow>

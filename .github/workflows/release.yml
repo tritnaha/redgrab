@@ -177,7 +177,8 @@ jobs:
 
   publish:
     needs: [build, test]
-    if: needs.build.outputs.published == 'false'
+    # Only from the two release branches: a manual run started on any other branch builds and tests, and publishes nothing.
+    if: needs.build.outputs.published == 'false' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/online-sources')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

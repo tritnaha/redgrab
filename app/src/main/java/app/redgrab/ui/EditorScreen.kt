@@ -142,13 +142,16 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
         onDispose { exo.removeListener(l); exo.release() }
     }
     LaunchedEffect(mute) { exo.volume = if (mute || vm.playMuted) 0f else 1f }
+    val lifecycleNow = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(app.redgrab.AppLock.locked) { if (app.redgrab.AppLock.locked) exo.pause() else if (playing && lifecycleNow.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) exo.play() }
     // Never keep playing (and sounding) once the app is in the background.
     val wantPlaying by rememberUpdatedState(playing)
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val lifecycle = lifecycleNow
     DisposableEffect(exo, lifecycle) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, ev ->
             if (ev == androidx.lifecycle.Lifecycle.Event.ON_STOP) exo.pause()
-            else if (ev == androidx.lifecycle.Lifecycle.Event.ON_START && wantPlaying) exo.play()
+            // Not behind the lock screen: there it starts again once unlocked.
+            else if (ev == androidx.lifecycle.Lifecycle.Event.ON_START && wantPlaying && !app.redgrab.AppLock.locked) exo.play()
         }
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs) }
@@ -390,6 +393,8 @@ private fun saveResult(vm: MainViewModel, clip: Clip, out: File, p: EditParams, 
                 out.inputStream().use { i -> val buf = ByteArray(64 * 1024); while (true) { val n = i.read(buf); if (n < 0) break; md.update(buf, 0, n) } }
                 lib.recordFile(targetName, out.length(), md.digest().joinToString("") { "%02x".format(it) })
             }
+            // The small preview copy still shows the old content: it is dropped, and made again from the new file when next on screen.
+            lib.dropPreview(clip.id)
             if (clip.isCopy) lib.updateCopy(clip.id) {
                 it.copy(duration = p.lengthMs / 1000.0, hasAudio = it.hasAudio && !p.mute, note = p.describe(sourceMs))
             }
@@ -398,7 +403,9 @@ private fun saveResult(vm: MainViewModel, clip: Clip, out: File, p: EditParams, 
         val originalId = clip.copyOf ?: clip.id
         val (copyId, name) = lib.nextCopyName(originalId)
         val doc = folder.createFile("video/mp4", name) ?: error("Could not create $name")
-        ctx.contentResolver.openOutputStream(doc.uri, "wt")!!.use { o -> out.inputStream().use { it.copyTo(o) } }
+        // A copy that could not be written whole is not left behind.
+        try { ctx.contentResolver.openOutputStream(doc.uri, "wt")!!.use { o -> out.inputStream().use { it.copyTo(o) } } }
+        catch (e: Exception) { runCatching { doc.delete() }; throw e }
         // The provider may append its own extension; record the real name.
         val realName = doc.name ?: name
         lib.makeThumb(copyId, doc.uri)

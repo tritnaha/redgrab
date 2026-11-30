@@ -6,6 +6,31 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.38 (build 51) · 2026-11-30
+
+### Changed
+- The blurred picture for WhatsApp is grainy, and each blurred copy is checked before it is sent: no blur, no send.
+- A clip saved while a download is running is queued behind it. Clips waiting for Wi-Fi keep waiting when one clip is saved now.
+- A paused download queue is no longer replaced by the next save or background sync.
+- "Bring in a folder" understands an export: clips go back where the library shows them, other files stay in the folder.
+- A sync keeps clips you unliked or that left RedGifs when their file is saved here or they are in a collection of yours.
+- Clips made ready for WhatsApp while the app was locked or left are sent only after you press Send.
+- "Start in SFW mode" also applies when the app was only left for more than five minutes.
+
+### Fixed
+- SFW mode: Back could reopen a clip you had stepped out of, without the unlock.
+- The app could close when a preview copy took longer than two minutes.
+- Sound could start behind the lock screen, in the clip view and in the editor.
+- The content filter skipped RedGifs clips found on Reddit.
+- My feed and All sites showed "That's everything." when every request had failed. They show the error now.
+- A list of niches or subreddits that failed to load was taken as empty until the app was restarted.
+- The same clip twice on one page could close the Online tab.
+- Importing a folder that holds the save folder moved your own clips into "imported". A failed copy left a broken file.
+- An edited clip kept its old moving preview. Deleting a clip left its collections for the next clip of that name.
+- Back with clips selected on the Saved tab left the app. The page pill stopped following a second drag.
+- The Reddit account name is no longer written to the log; copied reports and crash texts are marked private.
+- An update file that fails its check is not downloaded again and again. Downloads that never end are stopped.
+
 ## 13.37 (build 50) · 2026-11-30
 
 ### Changed
@@ -13,6 +38,8 @@ and a link to the code that made it.
 - A blurred clip opens on a ready-made blurry picture, the same for every clip, instead of a blur worked out from the clip.
 - With the switch on, pictures in a selection are sent as they are; the question says so.
 - The Blur buttons of 13.36 and the row in Settings are gone: the switch is in the question.
+
+[Details](https://github.com/tritnaha/redgrab/commit/228020f)
 
 ## 13.36 (build 49) · 2026-11-30
 

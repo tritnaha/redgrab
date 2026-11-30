@@ -247,13 +247,30 @@ class ScreenshotsTest {
         fun tracks(f: File): List<String> = android.media.MediaExtractor().let { ex ->
             try { ex.setDataSource(f.path); (0 until ex.trackCount).map { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME).orEmpty().substringBefore('/') } } finally { ex.release() }
         }
-        val first = detail(src, 0) to detail(out, 0)
+        fun frame(f: File, atMs: Long): android.graphics.Bitmap = android.media.MediaMetadataRetriever().let { r ->
+            try { r.setDataSource(f.path); r.getFrameAtTime(atMs * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: error("no frame at $atMs ms in ${f.name}") } finally { r.release() }
+        }
+        // The part of the placeholder the frame shows: the picture is a square a little wider than the frame's longer side, centred.
+        val ph = ClipExporter.placeholder()
+        val shown = frame(out, 0)
+        val side = maxOf(shown.width, shown.height) * 1.05f
+        val cw = (ph.width * shown.width / side).toInt(); val ch = (ph.height * shown.height / side).toInt()
+        val expected = android.graphics.Bitmap.createBitmap(ph, (ph.width - cw) / 2, (ph.height - ch) / 2, cw, ch)
+        val flipped = android.graphics.Bitmap.createBitmap(expected, 0, 0, cw, ch, android.graphics.Matrix().apply { postScale(1f, -1f) }, false)
+        val toPlaceholder = minOf(ClipExporter.pictureDistance(shown, expected), ClipExporter.pictureDistance(shown, flipped))
+        val toClip = ClipExporter.pictureDistance(shown, frame(src, 0))
         val later = detail(src, 1000) to detail(out, 1000)
         val fmt = { d: Double -> "%.2f".format(d) }
-        android.util.Log.i("RedGrabTest", "hidden opening: detail of the first frame ${fmt(first.first)} -> ${fmt(first.second)}, one second in ${fmt(later.first)} -> ${fmt(later.second)}; " +
-            "length ${lengthMs(src)} -> ${lengthMs(out)} ms; ${src.length() / 1024} -> ${out.length() / 1024} KB; tracks ${tracks(out)}; made in ${took / 1000} s")
-        // The placeholder has no detail at all: anything of the clip showing through would leave far more than this.
-        check(first.second < first.first * 0.25) { "the first frame isn't covered: ${fmt(first.first)} -> ${fmt(first.second)}" }
+        val keys = ClipExporter.keyFrameSizes(out)
+        // The same copy with one key frame only: what is sent when a later key frame comes out heavier than the opening.
+        val one = File(app.cacheDir, "samples/detail-blurred-1.mp4").apply { delete() }
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8 * 60_000L) { ClipExporter.hideOpening(app, src, one, oneKeyFrame = true) } }
+        android.util.Log.i("RedGrabTest", "hidden opening: first frame is $toPlaceholder from the placeholder and $toClip from the clip's own (0..255); one second in, detail ${fmt(later.first)} -> ${fmt(later.second)}; " +
+            "key frames in bytes $keys; with one key frame ${ClipExporter.keyFrameSizes(one)}; length ${lengthMs(src)} -> ${lengthMs(out)} ms; ${src.length() / 1024} -> ${out.length() / 1024} KB; tracks ${tracks(out)}; made in ${took / 1000} s")
+        check(toPlaceholder < 14 && toClip > 25) { "the first frame isn't the placeholder: $toPlaceholder from it, $toClip from the clip's own" }
+        // Both ways a chat picture can be picked give the placeholder: the frame at the start, and Android's "representative" frame.
+        check(ClipExporter.opensOnPlaceholder(out)) { "the copy doesn't open on the placeholder by both rules: key frames $keys" }
+        check(ClipExporter.opensOnPlaceholder(one) && ClipExporter.keyFrameSizes(one).size == 1) { "the one-key-frame copy has key frames ${ClipExporter.keyFrameSizes(one)}" }
         check(later.second > later.first * 0.8) { "the clip isn't sharp after its opening: ${fmt(later.first)} -> ${fmt(later.second)}" }
         check(kotlin.math.abs(lengthMs(out) - lengthMs(src)) < 300) { "the length changed: ${lengthMs(src)} -> ${lengthMs(out)} ms" }
         check(tracks(out).sorted() == listOf("audio", "video")) { "tracks of the copy: ${tracks(out)}" }
@@ -452,6 +469,12 @@ class ScreenshotsTest {
         scenario.onActivity { check(vm.collecting?.save == true) { "asked as if the clip were saved" }; vm.closeCollecting(); vm.organise(feed[0]) }
         await("Add to collection")
         scenario.onActivity { check(vm.collecting?.save == false) { "the clip would be saved a second time" }; vm.closeCollecting() }
+        // SFW mode on after stepping out of a clip: there is nothing left to go back to, so Back can't open the clip again.
+        scenario.onActivity { vm.showOnline(feed); vm.openOnlinePlayer(feed, 0); vm.fromPlayer { vm.searchOnline("sunset", OnlineSource.RedGifs) } }
+        check(vm.returnStack.size == 1) { "no clip to return to before SFW mode" }
+        scenario.onActivity { vm.changeSfw(true) }
+        check(vm.returnStack.isEmpty() && vm.player == null && vm.onlinePicked.isEmpty()) { "SFW mode left ${vm.returnStack.size} clip view(s) to go back to" }
+        scenario.onActivity { check(vm.backToClip() == null && vm.player == null) { "a clip opened in SFW mode" }; vm.changeSfw(false) }
     }
 
     /** The niche list opens (on a device without a route to RedGifs it shows its own "couldn't load" line). */
@@ -486,6 +509,14 @@ class ScreenshotsTest {
         awaitSaved()
         check(vm.savedGrid.firstVisibleItemIndex == before) { "place lost after Back: was at $before, now at ${vm.savedGrid.firstVisibleItemIndex}" }
         check(device.currentPackageName == app.packageName) { "Back left the app" }
+        // Back with a clip picked puts the picking away: it doesn't leave the app or change tab.
+        scenario.onActivity { vm.toggle(vm.state.value.clips.first().id) }
+        check((1..20).any { Thread.sleep(250); vm.selection.isNotEmpty() }) { "nothing was picked" }
+        Thread.sleep(1000)
+        device.pressBack()
+        check((1..20).any { Thread.sleep(250); vm.selection.isEmpty() }) { "Back left the clip picked" }
+        awaitSaved()
+        check(device.currentPackageName == app.packageName) { "Back with a clip picked left the app" }
     }
 
     /** Paging through clips in the clip view moves the grid behind it; closing leaves you at the last clip seen. */
@@ -597,7 +628,7 @@ class ScreenshotsTest {
             File(store, "b-sd.mp4").writeBytes(ByteArray(2500) { 8 })
             val oldFolder = android.provider.DocumentsContract.buildDocumentUriUsingTree(PrivateDocs.TREE, "clips/old")
             check(kotlinx.coroutines.runBlocking { lib.prefs.folderUri = PrivateDocs.TREE; lib.moveIntoApp { } } == (0 to 0)) { "a folder already inside was moved" }
-            val (moved, failed) = kotlinx.coroutines.runBlocking { lib.moveTreeIntoApp(oldFolder) { } }
+            val (moved, failed) = kotlinx.coroutines.runBlocking { lib.moveTreeIntoApp(oldFolder, onProgress = { }) }
             check(moved == 2 && failed == 1) { "moved $moved, failed $failed" }
             check(File(store, "a-hd.mp4").readBytes().let { it.size == 4000 && it.all { b -> b == 1.toByte() } } && File(store, "imported/c.gif").length() == 900L) { "the moved files aren't in place" }
             check(File(store, "b-sd.mp4").readBytes().all { it == 8.toByte() } && File(old, "b-sd.mp4").readBytes().all { it == 2.toByte() }) { "a different file of the same name was overwritten or its original deleted" }

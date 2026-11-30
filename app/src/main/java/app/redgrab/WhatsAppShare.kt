@@ -76,7 +76,7 @@ object WhatsAppShare {
                     }
                 }
             }
-            // Blurred: the chat's picture of a clip is its first frame, so the copy sent opens on a placeholder. Pictures go as they are.
+            // Blurred: the chat's picture of a clip is made from its opening, so the copy sent opens on a placeholder (and is checked to). Pictures go as they are.
             val sent = if (!blur || ext in Clip.IMAGE_EXT) out else File(dir, out.nameWithoutExtension + "-b.mp4").also { b ->
                 try { ClipExporter.hideOpening(ctx, out, b) }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }

@@ -315,6 +315,7 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
         private const val API = "https://oauth.reddit.com"
         /** Reddit asks API clients to name themselves like this rather than pose as a browser. */
         val USER_AGENT = "android:app.redgrab:v${BuildConfig.VERSION_NAME}"
+        private val USER_PATH = Regex("/user/[^/]+/")
         private val NAME_RE = Regex("[A-Za-z0-9_+-]{1,100}")
         private val tokenLock = Any()
 
@@ -392,7 +393,8 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
                 when {
                     r.code == 401 && attempt == 0 -> prefs.redditAccess = null // token no longer valid: get a new one once
                     r.code == 401 -> throw RedditAuthException("Reddit sign-in expired. Sign in again in Settings.")
-                    !r.isSuccessful -> throw HttpException(r.code, "HTTP ${r.code} for reddit $path: ${body.take(200)}")
+                    // The account name is part of some paths; it stays out of messages, which are logged.
+                    !r.isSuccessful -> throw HttpException(r.code, "HTTP ${r.code} for reddit ${path.replace(USER_PATH, "/user/#/")}: ${body.take(200)}")
                     else -> return JSONObject(body)
                 }
             }
@@ -489,7 +491,8 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
         // 1. A link to a RedGifs video: the clip itself, under its RedGifs ID. Its video is looked up when opened.
         redgifsId(media.text("url"))?.let { rg ->
             return Clip(id = rg, hd = null, sd = null, thumb = thumb, duration = 0.0, width = source?.optInt("width") ?: 0,
-                height = source?.optInt("height") ?: 0, hasAudio = false, user = "", created = created, sources = label, description = title)
+                height = source?.optInt("height") ?: 0, hasAudio = false, user = "", created = created, sources = label, description = title,
+                tags = listOf(d.text("subreddit")).filter { it.isNotBlank() })
         }
         // 2. Reddit-hosted video, 3. a GIF (Reddit's MP4 copy), 4. Reddit's MP4 preview of an embedded video.
         val video = (media.optJSONObject("secure_media") ?: media.optJSONObject("media"))?.optJSONObject("reddit_video")

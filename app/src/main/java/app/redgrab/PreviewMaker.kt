@@ -56,7 +56,8 @@ object PreviewMaker {
     private const val URGENT_MAX = 40
     private const val GIVE_UP_AFTER = 6
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default +
+        kotlinx.coroutines.CoroutineExceptionHandler { _, e -> AppLog.e("Preview copies stopped", e) })
     private class Job(val clip: Clip, val source: Uri)
     private val lock = Any()
     /** Clips that came up on screen: the newest is made first, since that is what you are looking at. */
@@ -210,7 +211,8 @@ object PreviewMaker {
                     override fun onCompleted(composition: Composition, result: ExportResult) { cont.resume(Unit) }
                     override fun onError(composition: Composition, result: ExportResult, e: ExportException) { cont.resumeWithException(e) }
                 })
-                cont.invokeOnCancellation { transformer.cancel() }
+                // The time limit fires on a timer thread; Transformer only takes calls on the thread it was built on.
+                cont.invokeOnCancellation { ClipExporter.onMain { runCatching { transformer.cancel() } } }
                 transformer.start(edited, tmp.path)
             }
         }

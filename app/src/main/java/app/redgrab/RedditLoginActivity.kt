@@ -170,7 +170,7 @@ class RedditLoginActivity : ComponentActivity() {
             }
             busy = false
             r.onSuccess { name ->
-                AppLog.i("Signed in to Reddit" + if (name.isNotEmpty()) " as $name" else "")
+                AppLog.i("Signed in to Reddit")
                 // The token is all the app needs from here on; Reddit's web sign-in isn't kept.
                 forgetCookies("reddit.com", listOf("https://www.reddit.com/", "https://reddit.com/", "https://old.reddit.com/", "https://accounts.reddit.com/"))
                 setResult(RESULT_OK)

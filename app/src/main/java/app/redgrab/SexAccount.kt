@@ -22,9 +22,36 @@ object SexAccount {
         }
     }.getOrNull()
 
-    /** Whether the site takes [cookie] for a signed-in session. Null = the site couldn't be asked. */
+    /**
+     * Whether the site takes [cookie] for a signed-in session. Only a refusal (401, 403, or being sent elsewhere) says no;
+     * null = it couldn't be told (no answer, or an answer that says nothing about the sign-in, such as an error of the site's).
+     */
     fun signedIn(http: OkHttpClient, cookie: String): Boolean? =
-        get(http.newBuilder().followRedirects(false).build(), cookie, "$SITE/portal/api/user/current", json = true)?.let { it.code in 200..299 }
+        get(http.newBuilder().followRedirects(false).build(), cookie, "$SITE/portal/api/user/current", json = true)?.let {
+            when (it.code) { in 200..299 -> true; 401, 403, in 300..399 -> false; else -> null }
+        }
+
+    private val WORDS = setOf("en", "portal", "api", "user", "users", "current", "favorites", "playlists", "gifs", "videos", "pins", "pictures", "images",
+        "my-content", "login", "search", "feed", "popular", "liked", "likes", "boards", "tags", "categories", "pornstars", "creators", "collections",
+        "list", "lists", "me", "account", "settings", "clips", "content", "following", "followers", "history", "saved", "v1", "v2")
+
+    /**
+     * An address from a signed-in answer, reduced to its shape: the site's own words stay, anything else (a name, an ID)
+     * becomes "*", and another site's address is only said to be one.
+     */
+    internal fun shape(address: String?): String? {
+        if (address == null) return null
+        val path = if (address.startsWith("http")) {
+            val u = runCatching { java.net.URI(address) }.getOrNull() ?: return "(unreadable)"
+            if (!ours(u.host)) return "(another site)"
+            u.path.orEmpty()
+        } else address
+        return path.substringBefore('?').split('/').joinToString("/") { s ->
+            if (s.isEmpty() || s.lowercase() in WORDS || s.startsWith(":") || Regex("[a-z]{2}").matches(s)) s else "*"
+        }
+    }
+
+    private fun ours(host: String?) = host != null && (host == "sex.com" || host.endsWith(".sex.com"))
 
     /** Field names and the kind of each value. Never a value. */
     private fun fields(o: JSONObject?) = o?.keys()?.asSequence()?.sorted()?.map { k -> "$k:${o.opt(k)?.javaClass?.simpleName?.take(6)}" }?.toList()
@@ -46,7 +73,7 @@ object SexAccount {
         out += "cookie: ${cookie.split(';').size} part(s), names " + cookie.split(';').map { it.substringBefore('=').trim() }.filter { it.isNotEmpty() }.sorted()
         fun api(label: String, url: String) {
             val g = get(http, cookie, url, json = true) ?: run { out += "$label → no answer"; return }
-            val line = StringBuilder("$label → ${g.code} to=${g.location}")
+            val line = StringBuilder("$label → ${g.code} to=${shape(g.location)}")
             if (g.code in 200..299) runCatching {
                 val t = g.body.trim()
                 if (t.startsWith("[")) { val a = JSONArray(t); line.append(" list of ${a.length()} first=${fields(a.optJSONObject(0))}") }
@@ -70,7 +97,9 @@ object SexAccount {
             // The site's own redirects are followed by hand, a few steps at most, and never to the sign-in page.
             while (g.code in 300..399 && g.location != null && hops < 3 && "login" !in g.location!!) {
                 val loc = g.location!!
-                out += "  /en/$path moved to ${loc.replace(Regex("\\d{3,}"), "#")}"
+                out += "  /en/$path moved to ${shape(loc)}"
+                // The session cookie goes to the site itself only, wherever a redirect points.
+                if (loc.startsWith("http") && !ours(runCatching { java.net.URI(loc).host }.getOrNull())) break
                 g = get(http, cookie, if (loc.startsWith("http")) loc else SITE + loc, json = false) ?: break
                 hops++
             }
@@ -78,23 +107,24 @@ object SexAccount {
             apiPaths += found
             val links = PLAYLIST.findAll(g.body).map { it.groupValues[2] }.distinct().toList()
             if (path == "playlists") firstPlaylist = links.firstOrNull()
-            out += "page /en/$path → ${g.code} to=${g.location} signedOut=${g.location?.contains("login") == true} chars=${g.body.length} " +
-                "lists=${LIST_API.findAll(g.body).map { it.groupValues[1] }.distinct().toList()} kinds=${PIN_TYPE.findAll(g.body).map { it.groupValues[1] }.distinct().toList()} " +
-                "api=$found playlistLinks=${links.size}"
+            out += "page /en/$path → ${g.code} to=${shape(g.location)} signedOut=${g.location?.contains("login") == true} chars=${g.body.length} " +
+                "lists=${LIST_API.findAll(g.body).map { shape(it.groupValues[1]) }.distinct().toList()} kinds=${PIN_TYPE.findAll(g.body).map { it.groupValues[1] }.distinct().toList()} " +
+                "api=${found.map(::shape).distinct()} playlistLinks=${links.size}"
             out += "  field names in /en/$path: " + FIELD.findAll(g.body).map { it.groupValues[1] }.groupingBy { it }.eachCount().entries
                 .filter { it.value >= 2 }.sortedByDescending { it.value }.take(70).joinToString { "${it.key}×${it.value}" }
         }
         firstPlaylist?.let { id ->
             val g = get(http, cookie, "$SITE/en/playlists/$id", json = false) ?: return@let
-            out += "one playlist's page → ${g.code} to=${g.location} chars=${g.body.length} lists=${LIST_API.findAll(g.body).map { it.groupValues[1] }.distinct().toList()} " +
-                "kinds=${PIN_TYPE.findAll(g.body).map { it.groupValues[1] }.distinct().toList()} api=${API_PATH.findAll(g.body).map { it.value }.toSortedSet()}"
+            out += "one playlist's page → ${g.code} to=${shape(g.location)} chars=${g.body.length} lists=${LIST_API.findAll(g.body).map { shape(it.groupValues[1]) }.distinct().toList()} " +
+                "kinds=${PIN_TYPE.findAll(g.body).map { it.groupValues[1] }.distinct().toList()} api=${API_PATH.findAll(g.body).map { shape(it.value) }.distinct().toList()}"
         }
         // The lists the pages name, and a few likely ones, asked the way the site's own pages ask.
         val q = "order=likeCount&sexual-orientation=straight&page=1&limit=40"
         for (p in (apiPaths.filter { ':' !in it } + listOf("/portal/api/user/favorites", "/portal/api/favorites", "/portal/api/favorites/videos", "/portal/api/favorites/gifs",
             "/portal/api/playlists", "/portal/api/user/playlists", "/portal/api/user/my-content/gifs", "/portal/api/user/my-content/videos")).distinct().take(20)) {
-            api("api ${p.removePrefix("/portal/api/")}", SITE + p)
-            api("api ${p.removePrefix("/portal/api/")} +paging", "$SITE$p?$q")
+            val label = shape(p)!!.removePrefix("/portal/api/")
+            api("api $label", SITE + p)
+            api("api $label +paging", "$SITE$p?$q")
         }
         return out
     }

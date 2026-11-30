@@ -157,15 +157,21 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
             synchronized(lock) {
                 nicheNames = names
                 val before = raw.mapTo(HashSet()) { it.id }
+                val qualities = mergeQ(readHistory(), scan.first)
+                // A clip that left your likes and collections (unliked, or removed from the site) stays in the library
+                // while its file is on the phone or it is in a collection of yours: keeping it is what saving is for.
+                val kept = raw.filter { it.id !in merged && it.id !in hidden && (!qualities[it.id].isNullOrEmpty() || !members[it.id].isNullOrEmpty()) }
+                    .map { it.copy(sources = setOf("Discover"), colIds = emptySet()) }
                 raw = merged.values.toList()
                 saveLibrary()
                 // A Discover clip you've since liked is now a normal library clip.
-                if (this@sync.extras.any { it.id in merged }) {
-                    this@sync.extras = this@sync.extras.filter { it.id !in merged }
+                if (kept.isNotEmpty() || this@sync.extras.any { it.id in merged }) {
+                    val keptIds = kept.mapTo(HashSet()) { it.id }
+                    this@sync.extras = this@sync.extras.filter { it.id !in merged && it.id !in keptIds } + kept
                     saveExtras()
+                    if (kept.isNotEmpty()) AppLog.i("Sync: ${kept.size} clip(s) no longer liked or collected on RedGifs are kept, since they are saved here")
                 }
                 prefs.lastSynced = now
-                val qualities = mergeQ(readHistory(), scan.first)
                 val after = merged.keys
                 savedCount = after.count { !qualities[it].isNullOrEmpty() }
                 // "New" = arrived in this sync. The very first sync doesn't count: everything would be new.

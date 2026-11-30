@@ -121,6 +121,24 @@ class SecurityTest {
         assertFalse(syncIsFresh(now + hour, 6, now))    // the clock was set back
     }
 
+    /** What the sex.com report prints of an address from a signed-in answer: its shape, never a name or an ID in it. */
+    @Test fun signedInAddressesAreReducedToTheirShape() {
+        assertEquals("/portal/api/user/current", SexAccount.shape("/portal/api/user/current"))
+        assertEquals("/en/users/*/playlists/*", SexAccount.shape("/en/users/some_name/playlists/88213-evening?page=2"))
+        assertEquals("/portal/api/users/*/favorites", SexAccount.shape("https://www.sex.com/portal/api/users/Some.Name/favorites"))
+        assertEquals("/portal/api/playlists/:id/pins", SexAccount.shape("/portal/api/playlists/:id/pins"))
+        assertEquals("(another site)", SexAccount.shape("https://elsewhere.example/u/some_name"))
+        assertNull(SexAccount.shape(null))
+    }
+
+    /** Account names are taken out of a report by their place in a line too: short ones, and ones the app no longer has stored. */
+    @Test fun accountNamesLeaveAReportWhateverTheirLength() {
+        assertEquals("Signed in to Reddit as #", BugReport.redact("Signed in to Reddit as abc"))
+        assertEquals("HTTP 403 for reddit /user/#/saved: no", BugReport.redact("HTTP 403 for reddit /user/Some_Name/saved: no"))
+        assertEquals("posts of u/# were opened", BugReport.redact("posts of u/abcd were opened"))
+        assertEquals("menu/abcd stays", BugReport.redact("menu/abcd stays"))
+    }
+
     @Test fun deletedClipsAreNotRetriedOrCountedAsFailed() {
         val gone = Failure(DownloadWorker.reasonFor(GoneException("RedGifs")), 1, 1, 1, dead = true)
         assertEquals("No longer on RedGifs", gone.reason)

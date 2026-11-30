@@ -168,6 +168,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** What is about to go to WhatsApp, and the WhatsApp apps installed (package to name). */
     data class ShareChoice(val clips: List<Clip>, val apps: Map<String, String>)
     var shareChoice by mutableStateOf<ShareChoice?>(null)
+    /** Clips made ready for WhatsApp while the app was left or locked: sent when you say so. */
+    class ShareReady(val pkg: String, val uris: List<android.net.Uri>)
+    var shareReady by mutableStateOf<ShareReady?>(null)
     /** The switch asked before sending, kept: clips go to WhatsApp opening on a blurred placeholder, which is the picture the chat shows. */
     var blurShare by mutableStateOf(prefs.blurShare)
         internal set
@@ -376,7 +379,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // When a download run ends, no Save button is left showing progress.
         viewModelScope.launch {
             var was = false
-            library.download.collect { p -> if (was && !p.running && !p.waiting) saveRequested = emptySet(); was = p.running }
+            library.download.collect { p ->
+                // (Clips asked for during the run are saved right after it: theirs stay.)
+                if (was && !p.running && !p.waiting) saveRequested = (prefs.downloadNext + prefs.downloadNextWifi).mapTo(HashSet()) { it.substringBefore(' ') }.let { n -> saveRequested.filterTo(HashSet()) { it in n } }
+                was = p.running
+            }
         }
         // Re-check the save folder on every launch so files added, moved or deleted outside
         // the app (or saved by older versions) are reflected without a sync.

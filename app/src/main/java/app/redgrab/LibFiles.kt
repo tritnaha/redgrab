@@ -135,9 +135,12 @@ fun Library.importFolder(source: Uri, progress: (String) -> Unit): Pair<Int, Int
     val found = ArrayList<Pair<Library.Doc, Uri>>() // file, its parent folder
     val todo = ArrayDeque(listOf(DocumentsContract.buildDocumentUriUsingTree(source, DocumentsContract.getTreeDocumentId(source))))
     val destId = DocumentsContract.getDocumentId(dest.uri)
+    // The save folder is not something to import: its files are the library's clips already.
+    val saveId = prefs.folderUri?.takeIf { it.authority == source.authority }?.let { runCatching { folderDocId(it) }.getOrNull() }
+    if (saveId != null && DocumentsContract.getTreeDocumentId(source) == saveId) error("That is the save folder itself")
     while (todo.isNotEmpty() && found.size < 50_000) {
         val dir = todo.removeFirst()
-        if (DocumentsContract.getDocumentId(dir) == destId) continue // never import from our own folder
+        if (DocumentsContract.getDocumentId(dir).let { it == destId || it == saveId }) continue // never import from our own folder
         for (d in children(source, DocumentsContract.getDocumentId(dir))) {
             if (d.isDir) todo += d.uri
             else if (d.name.substringAfterLast('.', "").lowercase() in wanted) found += d to dir
@@ -153,7 +156,9 @@ fun Library.importFolder(source: Uri, progress: (String) -> Unit): Pair<Int, Int
             runCatching { DocumentsContract.moveDocument(resolver, doc.uri, parent, dest.uri) }.getOrNull() != null || run {
                 val mime = if (doc.name.endsWith(".gif", true)) "image/gif" else "application/octet-stream"
                 val copy = dest.createFile(mime, doc.name) ?: error("Could not create ${doc.name}")
-                resolver.openInputStream(doc.uri)!!.use { input -> resolver.openOutputStream(copy.uri, "wt")!!.use { input.copyTo(it) } }
+                // A copy that was cut short is not left behind: it would be listed as a clip.
+                try { resolver.openInputStream(doc.uri)!!.use { input -> resolver.openOutputStream(copy.uri, "wt")!!.use { input.copyTo(it) } } }
+                catch (e: Exception) { runCatching { copy.delete() }; throw e }
                 DocumentsContract.deleteDocument(resolver, doc.uri)
                 true
             }
@@ -251,6 +256,8 @@ fun Library.addOnlineFile(c: Clip, http: okhttp3.OkHttpClient, urls: List<String
                         if (n < 0) break
                         out.write(buf, 0, n)
                         done += n
+                        // A picture or small file: one that goes on and on is not written out to the end.
+                        if (done > 1L shl 30) throw java.io.IOException("The file is larger than 1 GB")
                         onProgress(done, total)
                     }
                 }
@@ -409,17 +416,43 @@ private fun sha256(input: java.io.InputStream, also: java.io.OutputStream? = nul
 suspend fun Library.moveIntoApp(onProgress: (String) -> Unit): Pair<Int, Int> {
     val from = prefs.folderUri ?: return 0 to 0
     if (PrivateDocs.isPrivate(from)) return 0 to 0 // already inside
-    return moveTreeIntoApp(from, onProgress)
+    return moveTreeIntoApp(from, onProgress = onProgress)
 }
 
-/** The move itself, from the folder [from]. */
-internal suspend fun Library.moveTreeIntoApp(from: Uri, onProgress: (String) -> Unit): Pair<Int, Int> = withContext(Dispatchers.IO) {
+/**
+ * Where a file of a folder that is brought in goes (path below the save folder), wherever in that
+ * folder it is: an export's Site/Collection folders hold the same files as a save folder does.
+ * A file of a clip the library knows goes back under that clip; any other picture or video goes to
+ * "imported", where it is listed as a clip of its own. null = not a clip file: it is left where it is.
+ */
+object BringIn {
+    fun place(path: String, knownIds: Set<String>, knownCopies: Set<String>): String? {
+        val name = path.substringAfterLast('/')
+        val ext = name.substringAfterLast('.', "").lowercase()
+        if (ext !in Clip.IMAGE_EXT + Clip.VIDEO_EXT) return null
+        val base = name.substringBeforeLast('.')
+        val id = if (ext != "mp4") null else when {
+            base.endsWith("-hd") || base.endsWith("-sd") -> base.dropLast(3)
+            else -> base
+        }
+        return if (name in knownCopies || (id != null && id in knownIds)) name else "${Library.IMPORT_DIR}/$name"
+    }
+}
+
+/**
+ * The move itself, from the folder [from]. [foreign]: not the save folder but one that is brought in,
+ * so each file goes where the library looks for it (see [BringIn]); [onSkipped] gets how many files were left there.
+ */
+internal suspend fun Library.moveTreeIntoApp(from: Uri, foreign: Boolean = false, onSkipped: (Int) -> Unit = {}, onProgress: (String) -> Unit): Pair<Int, Int> = withContext(Dispatchers.IO) {
     val resolver = ctx.contentResolver
     val dest = PrivateDocs.dir(ctx)
     val root = dest.canonicalPath + java.io.File.separator
     // Half-written copies of an earlier, interrupted run.
     dest.walkTopDown().filter { it.isFile && it.name.endsWith(".moving") }.toList().forEach { it.delete() }
-    val files = walk(from).filter { (d, _) -> d.name != ".nomedia" }
+    val (knownIds, knownCopies) = synchronized(lock) { (raw + extras).mapTo(HashSet()) { it.id } to copies.mapTo(HashSet()) { it.file } }
+    val all = walk(from).filter { (d, _) -> d.name != ".nomedia" }
+    val files = if (!foreign) all else all.mapNotNull { (doc, path) -> BringIn.place(path, knownIds, knownCopies)?.let { doc to it } }
+    if (foreign) onSkipped(all.size - files.size)
     var moved = 0; var failed = 0
     files.forEachIndexed { i, (doc, path) ->
         onProgress("%,d of %,d".format(i + 1, files.size))

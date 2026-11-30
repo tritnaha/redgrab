@@ -76,8 +76,9 @@ class StorageWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         val message = try {
             when (kind) {
                 StorageJob.IN -> {
-                    val (moved, failed) = lib.moveTreeIntoApp(folder, progress)
                     val wasSaveFolder = prefs.folderUri == folder
+                    var skipped = 0
+                    val (moved, failed) = lib.moveTreeIntoApp(folder, foreign = !wasSaveFolder, onSkipped = { skipped = it }, onProgress = progress)
                     when {
                         failed > 0 -> "%,d moved, %,d couldn't be (see the log). Nothing is lost; run it again.".format(moved, failed)
                         // Nothing found although clips are known as saved: this isn't the folder they are in.
@@ -87,7 +88,11 @@ class StorageWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                             // From here on the app uses its own storage; only then is the old folder tidied.
                             prefs.folderUri = PrivateDocs.TREE; prefs.folderLabel = "Inside the app"
                             val empty = lib.tidyMovedFolder(folder)
-                            "%,d file(s) moved into the app.".format(moved) + if (empty) "" else " Some files are still in the old folder."
+                            "%,d file(s) moved into the app.".format(moved) + when {
+                                skipped > 0 -> " %,d other file(s) left in the folder.".format(skipped)
+                                empty -> ""
+                                else -> " Some files are still in the old folder."
+                            }
                         }
                     }
                 }
@@ -109,7 +114,8 @@ class StorageWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                 }
                 else -> {
                     val (copied, failed) = lib.exportTo(folder, sorted = true, onProgress = progress)
-                    prefs.lastExport = "$label · ${java.time.LocalDate.now()}"
+                    // Only a complete export is recorded as one.
+                    if (failed == 0) prefs.lastExport = "$label · ${java.time.LocalDate.now()}"
                     "%,d file(s) exported".format(copied) + if (failed > 0) ", %,d failed (see the log).".format(failed) else ". They are ordinary files now: other apps can open them."
                 }
             }

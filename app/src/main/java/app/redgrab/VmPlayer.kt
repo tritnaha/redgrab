@@ -74,7 +74,8 @@ fun MainViewModel.deleteCopy(c: Clip) {
     player = null
 }
 
-internal fun MainViewModel.startDownload(ids: List<String>) {
+/** [batch]: one of several asked for together, so it follows the mobile-data setting as many at once do. */
+internal fun MainViewModel.startDownload(ids: List<String>, batch: Boolean = false) {
     if (storageStatus != null) return say("Wait for the move or export to finish.")
     when {
         ids.isEmpty() -> say("Nothing new to download.")
@@ -82,7 +83,7 @@ internal fun MainViewModel.startDownload(ids: List<String>) {
         // Only RedGifs clips need the RedGifs sign-in.
         !prefs.signedIn && ids.any { OnlineSource.of(it.substringBefore(' ')) == OnlineSource.RedGifs } -> say("Sign in first.")
         // One clip you asked for is fetched on whatever connection there is; many at once follow the mobile-data setting.
-        !DownloadWorker.start(getApplication(), ids, wifiOnly = ids.size > 1 && !mobileData) -> say("A download is already running. It will finish first.")
+        !DownloadWorker.start(getApplication(), ids, wifiOnly = (batch || ids.size > 1) && !mobileData) -> if (!batch) say("Queued behind the running download.")
         else -> {}
     }
 }
@@ -146,11 +147,11 @@ fun MainViewModel.saveOnlineMany(clips: List<Clip>) {
     val todo = clips.filter { it.id !in state.value.saved && it.id !in saveRequested && it.id !in savingImages }
     onlinePicked = emptySet()
     if (todo.isEmpty()) return say("Already saved")
-    todo.forEach { startSave(it, null, emptySet()) }
+    todo.forEach { startSave(it, null, emptySet(), batch = todo.size > 1) }
     say("Saving %,d".format(todo.size), "Add to collection") { collect(todo) }
 }
 
-private fun MainViewModel.startSave(clip: Clip, q: Quality?, to: Set<String>) {
+private fun MainViewModel.startSave(clip: Clip, q: Quality?, to: Set<String>, batch: Boolean = false) {
     collecting = null
     if (OnlineSource.keepsOwnFile(clip)) { applyCollections(listOf(clip), to, emptySet(), quiet = true); return saveOnlineFile(clip) }
     saveRequested = saveRequested + clip.id
@@ -164,7 +165,7 @@ private fun MainViewModel.startSave(clip: Clip, q: Quality?, to: Set<String>) {
         library.addExtra(c)
         withContext(Dispatchers.Main) {
             applyCollections(listOf(c), to, emptySet(), quiet = true)
-            if (q == null) download(c.id) else downloadQuality(c.id, q)
+            if (q == null) startDownload(listOf(c.id), batch) else downloadQuality(c.id, q)
         }
         settleSave(c.id)
     }

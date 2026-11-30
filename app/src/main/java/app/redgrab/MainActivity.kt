@@ -204,7 +204,7 @@ class MainActivity : ComponentActivity() {
                 // A tag, creator or niche was opened from the clip view: Back returns to that clip, on the list it was opened from.
                 // (The screens' own Back handlers stand down while there is a clip to return to; the clip view's Back comes before this one.)
                 LaunchedEffect(tab) { vm.tabShown = tab }
-                BackHandler(vm.returnStack.isNotEmpty() && vm.player == null && vm.onlinePicked.isEmpty() && vm.selection.isEmpty()) {
+                BackHandler(vm.returnStack.isNotEmpty() && !vm.sfw && vm.player == null && vm.onlinePicked.isEmpty() && vm.selection.isEmpty()) {
                     vm.backToClip()?.let { tab = it }
                 }
 
@@ -231,6 +231,14 @@ class MainActivity : ComponentActivity() {
 
                 // Nothing below is shown while the app is locked: a dialog opened later would lie over the lock screen.
                 val unlocked = !AppLock.locked
+                vm.shareReady?.takeIf { unlocked }?.let { r ->
+                    AlertDialog(
+                        onDismissRequest = vm::dropReady,
+                        title = { Text(if (r.uris.size == 1) "Ready for WhatsApp" else "%,d ready for WhatsApp".format(r.uris.size)) },
+                        confirmButton = { TextButton(onClick = vm::sendReady) { Text("Send") } },
+                        dismissButton = { TextButton(onClick = vm::dropReady) { Text("Cancel") } },
+                    )
+                }
                 // Asked before every send: the blur switch, kept as it is left, and which WhatsApp when there are two.
                 vm.shareChoice?.takeIf { unlocked }?.let { (clips, apps) ->
                     val videos = clips.count { !it.isImage }
@@ -305,7 +313,12 @@ class MainActivity : ComponentActivity() {
         vm.onResume()
     }
 
-    override fun onStart() { super.onStart(); RedGrabApp.inFront = true; ReopenReceiver.clearNotice(this) }
+    override fun onStart() {
+        super.onStart(); RedGrabApp.inFront = true; ReopenReceiver.clearNotice(this)
+        // "Start in SFW mode" also applies when the app was only left, not closed.
+        val p = vm.library.prefs
+        if (p.sfwOnStart && !vm.sfw && awayLongEnough(p.lastLeftAt)) vm.changeSfw(true)
+    }
     override fun onStop() {
         RedGrabApp.inFront = false
         // When the app was left: "start in SFW mode" applies only after a real absence.

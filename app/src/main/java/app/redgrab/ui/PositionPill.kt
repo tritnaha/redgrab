@@ -95,7 +95,10 @@ fun PositionPill(page: Int, pages: Int, more: Boolean, reach: Int, atTop: Boolea
     LaunchedEffect(scrolling, dragging) { if (scrolling || dragging) shown = true else { kotlinx.coroutines.delay(PILL_LINGER_MS); shown = false } }
     val alpha by androidx.compose.animation.core.animateFloatAsState(if (shown || asking) 1f else 0f, label = "pill")
 
-    var moved by remember(offset) { mutableStateOf(offset) }
+    // One state for as long as the pill lives (the drag handler holds on to it); a newly stored place is taken over into it.
+    var moved by remember { mutableStateOf(offset) }
+    LaunchedEffect(offset) { moved = offset }
+    val stored by androidx.compose.runtime.rememberUpdatedState(onMoved)
     // Where it sits when not moved, its size and the grid's size: what a drag is kept within.
     var base by remember { mutableStateOf(Offset.Zero) }
     var own by remember { mutableStateOf(IntSize.Zero) }
@@ -114,7 +117,7 @@ fun PositionPill(page: Int, pages: Int, more: Boolean, reach: Int, atTop: Boolea
                 if (room != IntSize.Zero && inside != moved) moved = inside
             }
             .pointerInput(Unit) {
-                detectDragGestures(onDragStart = { dragging = true }, onDragEnd = { dragging = false; onMoved(moved) }, onDragCancel = { dragging = false; onMoved(moved) }) { change, drag ->
+                detectDragGestures(onDragStart = { dragging = true }, onDragEnd = { dragging = false; stored(moved) }, onDragCancel = { dragging = false; stored(moved) }) { change, drag ->
                     change.consume()
                     moved = clampOffset(moved + drag, base, own, room)
                 }

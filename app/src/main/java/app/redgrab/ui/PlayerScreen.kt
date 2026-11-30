@@ -211,6 +211,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
 
     fun show(icon: ImageVector) { flash = icon; flashKey = System.nanoTime() }
 
+    val life = LocalLifecycleOwner.current.lifecycle
     fun load(c: Clip, source: Source, url: Uri) {
         currentSource = source
         firstFrame = false
@@ -218,8 +219,10 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         val item = MediaItem.fromUri(url)
         exo.setMediaSource((if (source == Source.Saved) localFactory else streamFactory).createMediaSource(item))
         exo.prepare()
-        exo.playWhenReady = true
+        // Never started out of sight: a clip that is loaded while the app is locked or not in front waits.
+        exo.playWhenReady = !app.redgrab.AppLock.locked && life.currentState.isAtLeast(Lifecycle.State.RESUMED)
     }
+    LaunchedEffect(app.redgrab.AppLock.locked) { if (app.redgrab.AppLock.locked) exo.pause() }
 
     // Saved file first (HD, then SD); stream only clips that aren't on the phone.
     LaunchedEffect(clip.id, s.qualities[clip.id], clip.copyFile) {
@@ -250,12 +253,14 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             }
         }
         val stream = c.url(vm.library.prefs.hd)?.let(Uri::parse)
+        // Nothing to play: the clip before it doesn't go on playing underneath.
+        fun none(why: String) { exo.stop(); exo.clearMediaItems(); firstFrame = false; error = why }
         when {
             local != null -> load(c, Source.Saved, local.first)
-            c.isCopy -> error = "The edited file is missing from the save folder."
-            c.imported -> error = "The file is missing from the save folder."
+            c.isCopy -> none("The edited file is missing from the save folder.")
+            c.imported -> none("The file is missing from the save folder.")
             stream != null -> load(c, Source.Stream, stream)
-            else -> error = "No video available for this clip."
+            else -> none("No video available for this clip.")
         }
     }
 
@@ -478,7 +483,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 flash?.let { Icon(it, null, tint = Color.White, modifier = Modifier.size(48.dp)) }
             }
         }
-        if (!playing && flash == null && error == null && !buffering) {
+        if (!playing && flash == null && error == null && !buffering && imageUri == null) {
             Icon(Icons.Default.PlayArrow, "Paused", tint = Color.White.copy(alpha = 0.8f),
                 modifier = Modifier.align(Alignment.Center).size(72.dp))
         }

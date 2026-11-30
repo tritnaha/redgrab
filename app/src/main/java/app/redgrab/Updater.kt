@@ -149,6 +149,9 @@ object Updater {
         lock.withLock {
             val out = file(ctx, r)
             if (out.exists() && out.length() == r.size) { _state.value = State.Ready(r); return@withLock true }
+            // A file that was fetched and found unusable is not fetched again and again; a new release (or a replaced file) is.
+            val mark = "${r.build}/${r.size}"
+            if (ctx.library.prefs.updateRejected == mark) { _state.value = State.Failed("This build's file isn't usable."); return@withLock false }
             try {
                 out.parentFile?.let { dir -> dir.mkdirs(); dir.listFiles()?.forEach { it.delete() } } // older downloads
                 _state.value = State.Downloading(r, 0)
@@ -167,6 +170,7 @@ object Updater {
                             if (n < 0) break
                             o.write(buf, 0, n)
                             done += n
+                            if (done > (if (r.size > 0) r.size else 500_000_000L)) throw java.io.IOException("The file is larger than announced")
                             val pct = if (r.size > 0) (done * 100 / r.size).toInt().coerceIn(0, 100) else 0
                             if (pct != shown) { shown = pct; _state.value = State.Downloading(r, pct) }
                         }
@@ -174,10 +178,14 @@ object Updater {
                     if (r.size > 0 && part.length() != r.size) throw java.io.IOException("The download was cut short")
                     // It must be this app, and a newer build, before it is offered to the installer.
                     val info = ctx.packageManager.getPackageArchiveInfo(part.path, 0)
-                    if (info == null || info.packageName != ctx.packageName) throw java.io.IOException("The file isn't a RedGrab build")
-                    // Android's installer refuses an older build or another signer anyway; checking here avoids handing it one again and again.
-                    if (androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info) <= BuildConfig.VERSION_CODE) throw java.io.IOException("The file isn't newer than this build")
-                    if (signedDifferently(ctx, part.path)) throw java.io.IOException("The file is signed with a different key")
+                    val wrong = when {
+                        info == null || info.packageName != ctx.packageName -> "The file isn't a RedGrab build"
+                        // Android's installer refuses an older build or another signer anyway; checking here avoids handing it one again and again.
+                        androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info) <= BuildConfig.VERSION_CODE -> "The file isn't newer than this build"
+                        signedDifferently(ctx, part.path) -> "The file is signed with a different key"
+                        else -> null
+                    }
+                    if (wrong != null) { ctx.library.prefs.updateRejected = mark; throw java.io.IOException(wrong) }
                     if (!part.renameTo(out)) throw java.io.IOException("Couldn't store the update")
                 }
                 AppLog.i("Update ${r.version} downloaded (${Format.size(out.length())})")
@@ -185,6 +193,7 @@ object Updater {
                 true
             } catch (e: Exception) {
                 AppLog.w("Update download failed: ${e.message}")
+                File(out.path + ".part").delete()
                 _state.value = State.Failed(if (e is HttpException) e.message ?: "GitHub returned an error." else "Download failed: ${e.message}")
                 false
             }
@@ -381,10 +390,14 @@ object BugReport {
     /** Things that must never leave the phone: anything that looks like a sign-in token. */
     private val TOKEN = Regex("(eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{5,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")
 
+    private val ACCOUNT = Regex("(Signed in to Reddit as |/user/|\\bu/)[A-Za-z0-9_-]{3,20}")
+
     /** Removes anything shaped like a token, and the exact values in [known] (the stored sign-ins, whatever they look like). */
     fun redact(text: String, known: List<String?> = emptyList()): String {
         var out = text
         for (k in known) if (k != null && k.length >= 6) out = out.replace(k, "[removed]")
+        // Account names in older lines, whatever the account was and however short its name.
+        out = ACCOUNT.replace(out) { "${it.groupValues[1]}#" }
         return TOKEN.replace(out, "[token removed]")
     }
 

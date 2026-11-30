@@ -20,8 +20,10 @@ fun MainViewModel.openFeed(feed: Feed, order: OnlineOrder = discover.order, star
         prefs.onlineSource = feed.source.name
         recents = prefs.recent(feed.source.name)
     }
-    // An order the feed doesn't offer becomes its first one.
-    val o = order.takeIf { feed.orders.isEmpty() || it in feed.orders } ?: feed.orders.first()
+    // Clips picked on the list that is left can't be saved from the next one.
+    if (feed != discover.feed) onlinePicked = emptySet()
+    // An order the feed doesn't offer becomes its first one. All sites has no choice of order, so none is carried into it.
+    val o = if (feed is Feed.AllSites) OnlineOrder.Trending else order.takeIf { feed.orders.isEmpty() || it in feed.orders } ?: feed.orders.first()
     discover = discover.copy(feed = feed, order = o, items = emptyList(), page = first - 1, cursor = null, firstPage = first,
         pageStarts = emptyList(), pages = 0, hasMore = true, loading = false, error = null, hidden = 0)
     loadMoreDiscover()
@@ -115,8 +117,9 @@ fun MainViewModel.changePruneCollections(v: Boolean) { prefs.pruneCollections = 
 
 /** Whether [clip] passes the content filter: its RedGifs labels, and what its tags, niches and title say. */
 fun MainViewModel.allowed(clip: Clip): Boolean = ContentPrefs.allows(contentPrefs, clip.sexuality,
-    // A RedGifs clip has no title of its own; elsewhere the title is often all there is.
-    if (OnlineSource.of(clip.id) == OnlineSource.RedGifs) clip.tags + clip.niches + clip.nicheIds else clip.tags + clip.sources + clip.description)
+    // A RedGifs clip has no title of its own; elsewhere (and for a RedGifs clip found on Reddit) the title is often all there is.
+    if (OnlineSource.of(clip.id) == OnlineSource.RedGifs && OnlineSource.Reddit.label !in clip.sources) clip.tags + clip.niches + clip.nicheIds
+    else clip.tags + clip.niches + clip.nicheIds + clip.sources + clip.description)
 
 /**
  * Sets which kinds of content the Online tab shows (the same setting in Settings and behind the
@@ -330,7 +333,7 @@ fun MainViewModel.loadSubreddits(force: Boolean = false) {
             runCatching { RedditApi(prefs, RedGifsApi.clientFor(getApplication<Application>().userAgent)).mySubreddits() }
                 .onFailure { AppLog.w("Could not read your subreddits: ${it.message}") }.getOrNull()
         }
-        discover = discover.copy(subs = list ?: discover.subs, subsLoaded = true)
+        if (list != null) discover = discover.copy(subs = list, subsLoaded = true)
     }
 }
 
@@ -410,7 +413,7 @@ fun MainViewModel.loadMoreDiscover() {
             // RedGifs lists still pictures among its videos; they are left out unless asked for. Other sites' pictures are what those sites are for.
             val wanted = pg.clips.filter(::allowed).filter { SizeFilter.ok(it, minSide) }
                 .filter { SizeFilter.kind(it, redGifsPictures) }
-            val fresh = wanted.filter { it.id !in seen }.let { if (largestFirst) SizeFilter.largestFirst(it) else it }
+            val fresh = wanted.filter { it.id !in seen }.distinctBy { it.id }.let { if (largestFirst) SizeFilter.largestFirst(it) else it }
             discover = discover.copy(items = discover.items + fresh, page = next, cursor = pg.cursor, hidden = discover.hidden + pg.clips.size - wanted.size,
                 // A page that added nothing isn't a place you can be.
                 pageStarts = if (fresh.isEmpty()) discover.pageStarts else discover.pageStarts + discover.items.size,
@@ -461,14 +464,17 @@ internal suspend fun MainViewModel.fetchPage(d: DiscoverState, next: Int): Onlin
             val order = d.order.takeIf { it in f.orders } ?: OnlineOrder.Trending
             redgifs { api, x ->
                 // A few clips from each in turn. One of them failing doesn't spoil the page; a lapsed sign-in still does.
+                var failed: HttpException? = null
                 val parts = NicheMix.plan(next, followed.map { "n:" + it.id } + tags.map { "t:$it" }).map { (key, p) ->
                     try {
                         if (key.startsWith("n:")) api.nicheClips(key.drop(2), order, p, x, count = NicheMix.PER_NICHE)
                         // A followed tag that exists is asked for exactly; followed words go through the text search.
                         else searchIndex.tagNames[Suggest.norm(key.drop(2))]?.let { api.tagClips(listOf(it), order, p, x, count = NicheMix.PER_NICHE) }
                             ?: api.searchClips(key.drop(2), order, p, x, count = NicheMix.PER_NICHE)
-                    } catch (e: HttpException) { AppLog.w("My feed: $key page $p: ${e.message}"); null }
+                    } catch (e: HttpException) { AppLog.w("My feed: $key page $p: ${e.message}"); failed = failed ?: e; null }
                 }
+                // All of them failing is an error to show (and to try again), not the end of the feed.
+                failed?.let { if (parts.all { p -> p == null }) throw it }
                 OnlinePage(NicheMix.mix(parts.map { it?.clips ?: emptyList() }, order), next, 0, more = parts.any { it != null && it.hasMore })
             }
         }
@@ -494,6 +500,8 @@ internal suspend fun MainViewModel.fetchPage(d: DiscoverState, next: Int): Onlin
             val subs = subsFor(next).filter { it.key !in place.done }
             val cursors = HashMap(place.cursors)
             val done = HashSet(place.done)
+            var failed: Exception? = null
+            var answered = 0
             val parts = subs.map { (key, sub) ->
                 try {
                     val sd = d.copy(feed = sub, order = if (d.order in sub.orders) d.order else OnlineOrder.Trending, cursor = place.cursors[key])
@@ -502,18 +510,22 @@ internal suspend fun MainViewModel.fetchPage(d: DiscoverState, next: Int): Onlin
                     val pg = try { fetchPage(sd, turn) } catch (e: NoNichesException) { fetchPage(sd.copy(feed = Feed.Search("")), next) }
                     if (pg.cursor != null) cursors[key] = pg.cursor else cursors.remove(key)
                     if (!pg.hasMore || (pg.clips.isEmpty() && pg.cursor == null)) done += key
+                    answered++
                     pg.clips
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) {
                     // One list failing (site not set up, down, blocked) doesn't stop the others; it sits out the rest of this feed.
                     AppLog.w("All sites: ${sub.source.label} (${sub.title}) left out: ${e.message}")
                     done += key
+                    failed = failed ?: e
                     emptyList()
                 }
             }
+            // Every list failing is an error to show (and to try again), not the end of the feed.
+            failed?.let { if (answered == 0) throw it }
             // More to come while any list of this page or the next (other follows take their turn there) hasn't run out.
             val more = (subs + subsFor(next + 1)).any { it.key !in done }
-            OnlinePage(NicheMix.interleave(parts), next, 0, cursor = AllSites.encode(AllSites.Place(cursors, done)), more = more)
+            OnlinePage(NicheMix.interleave(parts).distinctBy { it.id }, next, 0, cursor = AllSites.encode(AllSites.Place(cursors, done)), more = more)
         }
     }
 }
@@ -550,7 +562,7 @@ fun MainViewModel.loadFollowedNiches(force: Boolean = false) {
             runCatching { withRedGifs(getApplication()) { it.followedNiches() } }
                 .onFailure { AppLog.w("Could not read followed niches: ${it.message}") }.getOrNull()
         }
-        discover = discover.copy(niches = list ?: discover.niches, nichesLoaded = true)
+        if (list != null) discover = discover.copy(niches = list, nichesLoaded = true)
         if (list != null) withContext(Dispatchers.IO) { library.learnNiches(list.associate { it.id to it.name }) }
     }
 }
@@ -579,6 +591,7 @@ fun MainViewModel.fromPlayer(go: () -> Unit) {
 
 /** Back, after such a step: the list as it was, and the clip open on it again. Returns the tab to show; null = nothing to go back to. */
 fun MainViewModel.backToClip(): Int? {
+    if (sfw) { returnStack = emptyList(); return null }
     val r = returnStack.lastOrNull() ?: return null
     returnStack = returnStack.dropLast(1)
     discoverJob?.cancel()
@@ -662,7 +675,9 @@ fun MainViewModel.shareTo(clips: List<Clip>, pkg: String, blur: Boolean = blurSh
     viewModelScope.launch {
         runCatching {
             val uris = WhatsAppShare.prepare(getApplication(), clips, blur)
-            WhatsAppShare.send(getApplication(), pkg, uris)
+            // Left or locked while the clips were made ready: WhatsApp is not opened over that; the send waits for you.
+            if (RedGrabApp.inFront && !AppLock.locked) WhatsAppShare.send(getApplication(), pkg, uris)
+            else shareReady = MainViewModel.ShareReady(pkg, uris)
         }.onFailure { e ->
             AppLog.e("Share to WhatsApp failed: ${e.message}", e.takeUnless { it is HttpException })
             // Nothing is sent when the blur can't be made.
@@ -675,3 +690,12 @@ fun MainViewModel.shareTo(clips: List<Clip>, pkg: String, blur: Boolean = blurSh
 fun MainViewModel.changeBlurShare(v: Boolean) { prefs.blurShare = v; blurShare = v }
 
 fun MainViewModel.cancelShareChoice() { shareChoice = null }
+
+/** Sends what was made ready while the app was out of sight. */
+fun MainViewModel.sendReady() {
+    val r = shareReady ?: return
+    shareReady = null
+    runCatching { WhatsAppShare.send(getApplication(), r.pkg, r.uris) }.onFailure { AppLog.e("Share to WhatsApp failed: ${it.message}"); say("Share failed") }
+}
+
+fun MainViewModel.dropReady() { shareReady = null }

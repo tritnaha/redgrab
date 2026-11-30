@@ -32,6 +32,7 @@ class Prefs(context: Context) : RedditStore {
         stored({ sp.getInt(key, default) }) { v -> sp.edit { putInt(key, if (within != null) v.coerceIn(within) else v) } }
     private fun long(key: String) = stored({ sp.getLong(key, 0) }) { v -> sp.edit { putLong(key, v) } }
     private fun float(key: String) = stored({ sp.getFloat(key, 0f) }) { v -> sp.edit { putFloat(key, v) } }
+    private fun lines(key: String) = stored({ (sp.getString(key, "") ?: "").split('\n').filter { it.isNotBlank() } }) { v: List<String> -> sp.edit { putString(key, v.joinToString("\n")) } }
     private fun text(key: String) = stored<String?>({ sp.getString(key, null) }) { v -> sp.edit { putString(key, v) } }
     private fun secret(key: String) = stored<String?>({ secrets[key] }) { v -> secrets[key] = v }
 
@@ -60,6 +61,13 @@ class Prefs(context: Context) : RedditStore {
     var includeCollections: Boolean by bool("collections", true)
     /** A download run lost its connection and is waiting to continue with the saved queue. */
     var downloadWaiting: Boolean by bool("downloadWaiting", false)
+    /** An update file that was downloaded and found unusable ("build/size"): not fetched again. */
+    var updateRejected: String? by text("updateRejected")
+    /** The stored download queue waits for Wi-Fi. */
+    var downloadWifiOnly: Boolean by bool("downloadWifiOnly", false)
+    /** Asked for while a download run was working: saved next, on any connection ([downloadNextWifi]: on Wi-Fi only). */
+    var downloadNext: List<String> by lines("downloadNext")
+    var downloadNextWifi: List<String> by lines("downloadNextWifi")
     /** True when a download run was paused by a human check and should continue after it. */
     var resumeAfterVerify: Boolean by bool("resumeAfterVerify", false)
     /** Ask which category an online clip goes into when saving it. */

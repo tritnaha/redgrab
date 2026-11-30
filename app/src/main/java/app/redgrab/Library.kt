@@ -78,6 +78,8 @@ class Library(internal val ctx: Context) {
                 unseen = store.unseen().toSet(),
             )
             // A queue left over from a stopped or interrupted run: offer to resume it.
+            // (With what was asked for during a run that never got to finish.)
+            (prefs.downloadNext + prefs.downloadNextWifi).let { n -> if (n.isNotEmpty() && !DownloadWorker.active) { setQueue((readQueue() + n).distinct()); prefs.downloadNext = emptyList(); prefs.downloadNextWifi = emptyList() } }
             readQueue().size.let { n -> if (n > 0) _download.value = DownloadProgress(paused = true, left = n, message = "$n clip(s) waiting from last time.") }
         } catch (e: Exception) {
             AppLog.e("Could not read the library database", e)

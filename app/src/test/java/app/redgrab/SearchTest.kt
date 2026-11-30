@@ -181,6 +181,28 @@ class SearchTest {
         assertTrue(AppDb.foldCategories(emptyList(), 0).first.isEmpty())
     }
 
+    /** A folder that is brought in, an export included: every clip file ends up where the library looks for it. */
+    @Test fun broughtInFilesGoWhereTheLibraryLooks() {
+        val ids = setOf("brightwave", "sx-12")
+        val copies = setOf("ff-9-edit-1.mp4")
+        // A save folder as it is: known clips at the top, the rest among the imported files.
+        assertEquals("brightwave-hd.mp4", BringIn.place("brightwave-hd.mp4", ids, copies))
+        assertEquals("imported/holiday.gif", BringIn.place("imported/holiday.gif", ids, copies))
+        // An export's Site/Collection folders: back to the same two places, whichever collection folder a copy was in.
+        assertEquals("brightwave-hd.mp4", BringIn.place("RedGifs/Loops/brightwave-hd.mp4", ids, copies))
+        assertEquals("brightwave-hd.mp4", BringIn.place("RedGifs/Favourites/brightwave-hd.mp4", ids, copies))
+        assertEquals("sx-12-sd.mp4", BringIn.place("sex.com/Unsorted/sx-12-sd.mp4", ids, copies))
+        assertEquals("ff-9-edit-1.mp4", BringIn.place("FikFap/Unsorted/ff-9-edit-1.mp4", ids, copies))
+        assertEquals("imported/holiday.mp4", BringIn.place("Imported/Loops/holiday.mp4", ids, copies))
+        // A clip the library doesn't know (a new phone, say) is listed as an imported file rather than left where nothing shows it.
+        assertEquals("imported/stranger-hd.mp4", BringIn.place("RedGifs/Unsorted/stranger-hd.mp4", ids, copies))
+        assertEquals("imported/stranger-hd.mp4", BringIn.place("stranger-hd.mp4", ids, copies))
+        assertEquals("imported/x-edit-2.mp4", BringIn.place("Other/x-edit-2.mp4", ids, copies))
+        // What isn't a picture or video stays where it is.
+        assertNull(BringIn.place("notes.txt", ids, copies))
+        assertNull(BringIn.place("RedGifs/Loops/brightwave-hd.mp4.part", ids, copies))
+    }
+
     @Test fun exportPutsEachFileUnderItsSiteAndCollections() {
         fun clip(id: String, cols: Set<String> = emptySet(), sources: Set<String> = emptySet(), file: String? = null, copyOf: String? = null) = Clip(id = id, hd = null, sd = null,
             thumb = null, duration = 1.0, width = 1, height = 1, hasAudio = false, user = "", created = 0, sources = sources, cols = cols, copyFile = file, copyOf = copyOf)

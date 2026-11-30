@@ -30,10 +30,17 @@ fun Library.delete(originals: kotlin.collections.Collection<String>, copyIds: ko
         if (goneImports.isNotEmpty()) imports = imports - goneImports.toSet()
         // Imported files are simply removed; "hide" only means something for RedGifs clips.
         if (hide) hidden = hidden + (origSet - goneImports.mapTo(HashSet()) { it.id })
+        // Clips that leave the library altogether (imported files, and online clips deleted without hiding) take their
+        // collections and edited details along, so a later clip under the same ID doesn't inherit them. (Not while an
+        // edited copy of one stays: it is listed under its original's collections.)
+        val leaving = (goneImports.map { it.id } + if (hadExtras) extras.filter { it.id in origSet }.map { it.id } else emptyList())
+            .filter { id -> copies.none { it.originalId == id } }
+        if (leaving.isNotEmpty()) { members = members - leaving.toSet(); overrides = overrides - leaving.toSet() }
         // A Discover clip that's deleted (not hidden) has no reason to stay listed.
         if (hadExtras) extras = extras.filter { it.id !in origSet }
         val goneIds = gone.map { it.id }
         tx {
+            AppDb.sliced(leaving) { store.deleteMembersOf(it); store.deleteOverrides(it) }
             store.deleteCopies(goneIds)
             // Forget download history for deleted originals so their status is accurate.
             AppDb.sliced(origSet) { store.deleteSaved(it) }
