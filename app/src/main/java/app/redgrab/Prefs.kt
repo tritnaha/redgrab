@@ -123,6 +123,8 @@ class Prefs(context: Context) : RedditStore {
     var playerInfo: Boolean by bool("playerInfo", false)
     /** Online: three quick taps on a preview save it. A single tap then opens a moment later, once it is clear no more follow. */
     var tripleTapSave: Boolean by bool("tripleTapSave", true)
+    /** Clips go to WhatsApp with a blurred opening (the chat's picture of a clip is its first frame). */
+    var blurShare: Boolean by bool("blurShare", false)
     /** Library layout: false = even grid, true = wall (each preview keeps its own shape). */
     var wall: Boolean by bool("wall", false)
     /** Previews per row (2..6). */

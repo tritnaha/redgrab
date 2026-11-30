@@ -648,7 +648,9 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     SaveButton(saveProgress, saved, onDone = { vm.organise(clip) }, onLong = if (online) ({ vm.saveOnline(clip, ask = true) }) else null) {
                         if (online) vm.saveOnline(clip) else vm.downloadShown(clip.id)
                     }
-                    PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else "WhatsApp", Color.White.copy(alpha = 0.15f)) {
+                    // Holding sends it the other way than the setting says, once: blurred, or as it is.
+                    PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else "WhatsApp", Color.White.copy(alpha = 0.15f),
+                        longLabel = if (vm.blurShare) "Send without blur" else "Send blurred", onLong = { vm.shareToWhatsApp(clip, !vm.blurShare) }) {
                         vm.shareToWhatsApp(clip)
                     }
                     Spacer(Modifier.weight(1f))
@@ -735,9 +737,9 @@ private fun SaveButton(progress: Float?, done: Boolean, onDone: () -> Unit, onLo
 }
 
 @Composable
-private fun PillButton(icon: ImageVector, label: String, bg: Color, onClick: () -> Unit) {
+private fun PillButton(icon: ImageVector, label: String, bg: Color, longLabel: String? = null, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick).padding(horizontal = 11.dp, vertical = 6.dp),
+        Modifier.clip(RoundedCornerShape(50)).background(bg).combinedClickable(onLongClickLabel = longLabel, onLongClick = onLong, onClick = onClick).padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))

@@ -84,6 +84,45 @@ object ClipExporter {
             .setEffects(Effects(audio, video))
             .build()
 
+        run(ctx, edited, out, onProgress)
+        out
+    }
+
+    /** How much of a clip's opening [blurOpening] blurs. A chat shows a clip's first frame as its picture; this covers a few frames past it. */
+    const val OPENING_BLUR_MS = 200L
+
+    /** How strong the blur is for a picture whose longer side is [longSide] pixels (the spread of the blur, in pixels). */
+    fun openingBlurSigma(longSide: Int): Float = (longSide / 20f).coerceIn(8f, 120f)
+
+    /**
+     * A copy of [src] in [out] whose opening is blurred and the rest untouched, so the picture a chat
+     * shows for the clip (its first frame) gives nothing away while the clip plays as it is. Sound is kept.
+     */
+    suspend fun blurOpening(ctx: Context, src: File, out: File, onProgress: (Int) -> Unit = {}) {
+        val (firstUs, longSide) = withContext(Dispatchers.IO) { videoStart(src) }
+        val blur = androidx.media3.effect.TimestampWrapper(androidx.media3.effect.GaussianBlur(openingBlurSigma(longSide), 1.5f), 0, firstUs + OPENING_BLUR_MS * 1000)
+        val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(src))).setEffects(Effects(emptyList(), listOf(blur))).build()
+        coroutineScope { run(ctx, edited, out, onProgress) }
+    }
+
+    /** When the video's first frame is shown (microseconds; files cut from a stream don't always start at 0) and its longer side in pixels. */
+    private fun videoStart(src: File): Pair<Long, Int> {
+        val ex = android.media.MediaExtractor()
+        try {
+            ex.setDataSource(src.path)
+            for (i in 0 until ex.trackCount) {
+                val f = ex.getTrackFormat(i)
+                if (f.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") != true) continue
+                ex.selectTrack(i)
+                val w = if (f.containsKey(android.media.MediaFormat.KEY_WIDTH)) f.getInteger(android.media.MediaFormat.KEY_WIDTH) else 0
+                val h = if (f.containsKey(android.media.MediaFormat.KEY_HEIGHT)) f.getInteger(android.media.MediaFormat.KEY_HEIGHT) else 0
+                return ex.sampleTime.coerceIn(0, 60_000_000) to maxOf(w, h, 320)
+            }
+            error("No video in the file")
+        } finally { ex.release() }
+    }
+
+    private suspend fun run(ctx: Context, edited: EditedMediaItem, out: File, onProgress: (Int) -> Unit) = coroutineScope {
         withContext(Dispatchers.Main) {
             val transformer = Transformer.Builder(ctx)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
@@ -112,7 +151,6 @@ object ClipExporter {
             }
         }
         onProgress(100)
-        out
     }
 
     /** Video effects for a look + adjustments; also used for the live preview in the editor. */

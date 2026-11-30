@@ -165,7 +165,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var playMuted by mutableStateOf(prefs.playMuted)
         internal set
     /** Set when both WhatsApp and WhatsApp Business are installed and the user must pick. */
-    var shareChoice by mutableStateOf<Pair<List<Clip>, Map<String, String>>?>(null)
+    /** [blur]: send with the opening blurred. */
+    data class ShareChoice(val clips: List<Clip>, val apps: Map<String, String>, val blur: Boolean)
+    var shareChoice by mutableStateOf<ShareChoice?>(null)
+    /** The setting: clips go to WhatsApp with a blurred opening, so the chat shows a blurred picture. */
+    var blurShare by mutableStateOf(prefs.blurShare)
         internal set
     var sharing by mutableStateOf(false)
         internal set

@@ -228,14 +228,14 @@ class MainActivity : ComponentActivity() {
 
                 // Nothing below is shown while the app is locked: a dialog opened later would lie over the lock screen.
                 val unlocked = !AppLock.locked
-                vm.shareChoice?.takeIf { unlocked }?.let { (clips, apps) ->
+                vm.shareChoice?.takeIf { unlocked }?.let { (clips, apps, blur) ->
                     AlertDialog(
                         onDismissRequest = vm::cancelShareChoice,
                         title = { Text("Share to") },
                         text = { Text("Only WhatsApp apps are offered.") },
                         confirmButton = {
                             Row {
-                                apps.forEach { (pkg, label) -> TextButton(onClick = { vm.shareTo(clips, pkg) }) { Text(label) } }
+                                apps.forEach { (pkg, label) -> TextButton(onClick = { vm.shareTo(clips, pkg, blur) }) { Text(label) } }
                             }
                         },
                         dismissButton = { TextButton(onClick = vm::cancelShareChoice) { Text("Cancel") } },

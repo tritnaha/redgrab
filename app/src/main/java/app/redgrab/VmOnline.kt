@@ -636,7 +636,8 @@ fun MainViewModel.clearFilters() {
     if (filter != Filter.All) filter = Filter.Saved
 }
 
-fun MainViewModel.shareToWhatsApp(clip: Clip) = shareToWhatsApp(listOf(clip))
+/** [blur]: the clip's opening is blurred in the copy sent, so the chat shows a blurred picture. Default: the setting. */
+fun MainViewModel.shareToWhatsApp(clip: Clip, blur: Boolean = blurShare) = shareToWhatsApp(listOf(clip), blur)
 
 /** Shares the selected clips (up to 30 at once) to WhatsApp. */
 fun MainViewModel.shareSelectedToWhatsApp() {
@@ -646,31 +647,36 @@ fun MainViewModel.shareSelectedToWhatsApp() {
     shareToWhatsApp(clips)
 }
 
-fun MainViewModel.shareToWhatsApp(clips: List<Clip>) {
+fun MainViewModel.shareToWhatsApp(clips: List<Clip>, blur: Boolean = blurShare) {
     if (clips.isEmpty()) return
     if (clips.size > WhatsAppShare.MAX_CLIPS) return say("WhatsApp takes up to ${WhatsAppShare.MAX_CLIPS} clips at a time. Select fewer.")
+    // A picture has no opening to blur: it is never sent in the clear when blur was asked for.
+    if (blur && clips.any { it.isImage }) return say("Pictures can't be sent blurred.")
     val apps = WhatsAppShare.installed(getApplication())
     when (apps.size) {
         0 -> say("WhatsApp isn't installed in this profile. Inside Secure Folder, add WhatsApp to Secure Folder too.")
-        1 -> shareTo(clips, apps.keys.first())
-        else -> shareChoice = clips to apps
+        1 -> shareTo(clips, apps.keys.first(), blur)
+        else -> shareChoice = MainViewModel.ShareChoice(clips, apps, blur)
     }
 }
 
-fun MainViewModel.shareTo(clips: List<Clip>, pkg: String) {
+fun MainViewModel.shareTo(clips: List<Clip>, pkg: String, blur: Boolean = false) {
     shareChoice = null
     if (sharing) return
     sharing = true
     viewModelScope.launch {
         runCatching {
-            val uris = WhatsAppShare.prepare(getApplication(), clips)
+            val uris = WhatsAppShare.prepare(getApplication(), clips, blur)
             WhatsAppShare.send(getApplication(), pkg, uris)
         }.onFailure { e ->
             AppLog.e("Share to WhatsApp failed: ${e.message}", e.takeUnless { it is HttpException })
-            say(friendly(e).replace("Sync failed", "Share failed"))
+            // Nothing is sent when the blur can't be made.
+            say(if (e is BlurFailed) "Couldn't blur the clip. Not sent." else friendly(e).replace("Sync failed", "Share failed"))
         }
         sharing = false
     }
 }
+
+fun MainViewModel.changeBlurShare(v: Boolean) { prefs.blurShare = v; blurShare = v }
 
 fun MainViewModel.cancelShareChoice() { shareChoice = null }

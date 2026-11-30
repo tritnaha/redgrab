@@ -219,6 +219,48 @@ class ScreenshotsTest {
     @Test fun saved() = withApp { _, _, _ -> shot("v13-saved") }
 
     /**
+     * WhatsApp with a blurred preview: the copy that is sent has a blurred opening (the chat's picture of a
+     * clip is its first frame) and is the clip itself after that, with its sound. Measured on a real export.
+     */
+    @Test fun blurredOpeningForWhatsApp() {
+        val src = File(app.cacheDir, "samples/detail.mp4").apply { parentFile!!.mkdirs() }
+        InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { input -> src.outputStream().use { input.copyTo(it) } }
+        val out = File(app.cacheDir, "samples/detail-blurred.mp4").apply { delete() }
+        val began = System.currentTimeMillis()
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8 * 60_000L) { ClipExporter.blurOpening(app, src, out) } }
+        val took = System.currentTimeMillis() - began
+        // How much fine detail a frame has: the mean difference between neighbouring pixels of a small copy.
+        fun detail(f: File, atMs: Long): Double {
+            val r = android.media.MediaMetadataRetriever()
+            try {
+                r.setDataSource(f.path)
+                val frame = r.getFrameAtTime(atMs * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: error("no frame at $atMs ms in ${f.name}")
+                val b = android.graphics.Bitmap.createScaledBitmap(frame, 160, 284, true)
+                var sum = 0L
+                for (y in 0 until b.height) for (x in 0 until b.width - 1) sum += kotlin.math.abs(((b.getPixel(x, y) shr 8) and 0xff) - ((b.getPixel(x + 1, y) shr 8) and 0xff))
+                return sum.toDouble() / (b.height * (b.width - 1))
+            } finally { r.release() }
+        }
+        fun lengthMs(f: File): Long = android.media.MediaMetadataRetriever().let { r ->
+            try { r.setDataSource(f.path); r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong() } finally { r.release() }
+        }
+        fun tracks(f: File): List<String> = android.media.MediaExtractor().let { ex ->
+            try { ex.setDataSource(f.path); (0 until ex.trackCount).map { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME).orEmpty().substringBefore('/') } } finally { ex.release() }
+        }
+        val first = detail(src, 0) to detail(out, 0)
+        val later = detail(src, 1000) to detail(out, 1000)
+        val fmt = { d: Double -> "%.2f".format(d) }
+        android.util.Log.i("RedGrabTest", "blurred opening: detail of the first frame ${fmt(first.first)} -> ${fmt(first.second)}, one second in ${fmt(later.first)} -> ${fmt(later.second)}; " +
+            "length ${lengthMs(src)} -> ${lengthMs(out)} ms; ${src.length() / 1024} -> ${out.length() / 1024} KB; tracks ${tracks(out)}; made in ${took / 1000} s")
+        check(first.second < first.first * 0.7) { "the first frame isn't blurred: ${fmt(first.first)} -> ${fmt(first.second)}" }
+        check(later.second > later.first * 0.8) { "the clip isn't sharp after its opening: ${fmt(later.first)} -> ${fmt(later.second)}" }
+        check(kotlin.math.abs(lengthMs(out) - lengthMs(src)) < 300) { "the length changed: ${lengthMs(src)} -> ${lengthMs(out)} ms" }
+        check(tracks(out).sorted() == listOf("audio", "video")) { "tracks of the copy: ${tracks(out)}" }
+        // The blur grows with the picture, within limits.
+        check(ClipExporter.openingBlurSigma(1920) == 96f && ClipExporter.openingBlurSigma(100) == 8f && ClipExporter.openingBlurSigma(8000) == 120f)
+    }
+
+    /**
      * 4chan's thumbnails are tiny, so previews are taken from the files themselves. Tried here against
      * real files: a video's frame is read over the network, a GIF's first frame from the file. Left
      * out when the site can't be reached from where the test runs.
