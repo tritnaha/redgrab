@@ -6,6 +6,13 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.32 (build 45) · 2026-11-30
+
+### Changed
+- RedGifs lists videos only. Its still pictures, which the site mixes into every feed, show when you turn on "Pictures" under the search box.
+- Back after opening a tag, creator, niche or collection from a clip returns to that clip, on the list you opened it from.
+- Back once more closes the clip as before. Opening something else yourself forgets the clip you left.
+
 ## 13.31 (build 44) · 2026-11-30
 
 ### Added
@@ -15,6 +22,8 @@ and a link to the code that made it.
 ### Changed
 - Clip view: Save and WhatsApp are smaller.
 - Clip view: previous and next moved up beside the clip count. The sides of the screen are wider and only go back.
+
+[Details](https://github.com/tritnaha/redgrab/commit/7f6b36e)
 
 ## 13.30 (build 43) · 2026-11-30
 

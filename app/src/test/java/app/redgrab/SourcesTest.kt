@@ -200,6 +200,14 @@ class SourcesTest {
         assertEquals(480 to 360, ChanFrames.fit(480, 360)); assertEquals(720 to 720, ChanFrames.fit(0, 0)); assertEquals(720 to 1, ChanFrames.fit(4000, 2))
     }
 
+    @Test fun redGifsPicturesAreLeftOutUnlessAskedFor() {
+        fun clip(id: String, file: String) = Clip(id = id, hd = "https://x/$file", sd = null, thumb = null, duration = 0.0, width = 10, height = 10, hasAudio = false, user = "", created = 0, sources = emptySet())
+        val clips = listOf(clip("brightwave", "brightwave.mp4"), clip("stillone", "stillone.jpg"), clip("sx-12", "12.webp"), clip("4c-gif-9", "9.gif"), clip("ff-3", "3.mp4"))
+        // Videos only on RedGifs by default; other sites' pictures stay, since that is what those sites hold.
+        assertEquals(listOf("brightwave", "sx-12", "4c-gif-9", "ff-3"), clips.filter { SizeFilter.kind(it, redGifsPictures = false) }.map { it.id })
+        assertEquals(clips, clips.filter { SizeFilter.kind(it, redGifsPictures = true) })
+    }
+
     @Test fun whatWasOpenedCanBeOpenedAgain() {
         val feeds = listOf(Feed.Tags(listOf("Night Sky", "Sunset")), Feed.Niche("slow-dance", "Slow Dance"), Feed.Performer("northlight"), Feed.Search("night sky over water"),
             Feed.Subreddit("gifs"), Feed.FikFapUser("someone"), Feed.FikFapTag("dance"), Feed.SexSearch("yoga"), Feed.EromeSearch("cute girl"), Feed.EromeUser("Some.One"),

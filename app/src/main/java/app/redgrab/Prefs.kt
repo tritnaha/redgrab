@@ -170,6 +170,9 @@ class Prefs(context: Context) : RedditStore {
         sp.edit { putString("recent.$source", (listOf(q) + recent(source).filter { !it.equals(q, ignoreCase = true) }).take(12).joinToString("\n")) }
     }
 
+    /** RedGifs: its still pictures are listed too. Off = videos only (the site's feeds mix both). */
+    var redGifsPictures: Boolean by bool("redGifsPictures", false)
+
     /** Online: the shorter side a clip must have at least (0 = any), and whether each page shows its largest first. */
     var minSide: Int by int("minSide", 0)
     var largestFirst: Boolean by bool("largestFirst", false)

@@ -14,6 +14,8 @@ import kotlinx.coroutines.withContext
 fun MainViewModel.openFeed(feed: Feed, order: OnlineOrder = discover.order, startPage: Int = 1) {
     val first = if (feed.numbered) startPage.coerceAtLeast(1) else 1
     discoverJob?.cancel()
+    // Going somewhere else by yourself: Back no longer leads to a clip you left earlier.
+    if (!leavingPlayer && feed != discover.feed) returnStack = emptyList()
     if (feed.source != discover.feed.source) {
         prefs.onlineSource = feed.source.name
         recents = prefs.recent(feed.source.name)
@@ -403,7 +405,9 @@ fun MainViewModel.loadMoreDiscover() {
         result.onSuccess { pg ->
             val seen = discover.items.mapTo(HashSet()) { it.id }
             // The content filter: clips labelled or tagged for an audience you switched off are left out, on every site.
+            // RedGifs lists still pictures among its videos; they are left out unless asked for. Other sites' pictures are what those sites are for.
             val wanted = pg.clips.filter(::allowed).filter { SizeFilter.ok(it, minSide) }
+                .filter { SizeFilter.kind(it, redGifsPictures) }
             val fresh = wanted.filter { it.id !in seen }.let { if (largestFirst) SizeFilter.largestFirst(it) else it }
             discover = discover.copy(items = discover.items + fresh, page = next, cursor = pg.cursor, hidden = discover.hidden + pg.clips.size - wanted.size,
                 // A page that added nothing isn't a place you can be.
@@ -556,6 +560,33 @@ fun MainViewModel.movePlayer(delta: Int) {
 
 fun MainViewModel.closePlayer() { player = null }
 
+/**
+ * A step out of the clip view to something of the clip's: its tags, creator, niche, collection or
+ * related clips. The clip and the list behind it are remembered, so that Back from there returns to
+ * the clip instead of to the list it was opened from.
+ */
+fun MainViewModel.fromPlayer(go: () -> Unit) {
+    val p = player
+    if (p != null) returnStack = (returnStack + MainViewModel.ReturnPoint(tabShown, discover, facet, query, filter, origin, collection, p)).takeLast(8)
+    leavingPlayer = true
+    try { go() } finally { leavingPlayer = false }
+    // Nothing was opened after all (a niche of your own has no feed, say): nothing to come back from.
+    if (p != null && player != null) returnStack = returnStack.dropLast(1)
+}
+
+/** Back, after such a step: the list as it was, and the clip open on it again. Returns the tab to show; null = nothing to go back to. */
+fun MainViewModel.backToClip(): Int? {
+    val r = returnStack.lastOrNull() ?: return null
+    returnStack = returnStack.dropLast(1)
+    discoverJob?.cancel()
+    discover = r.discover.copy(loading = false)
+    facet = r.facet; query = r.query; filter = r.filter; origin = r.origin; collection = r.collection
+    player = r.player
+    return r.tab
+}
+
+fun MainViewModel.changeRedGifsPictures(v: Boolean) { if (v == redGifsPictures) return; prefs.redGifsPictures = v; redGifsPictures = v; openFeed(discover.feed) }
+
 fun MainViewModel.changePlayMuted(v: Boolean) { prefs.playMuted = v; playMuted = v }
 
 fun MainViewModel.changePlayerFill(v: Boolean) { prefs.playerFill = v; playerFill = v }
@@ -569,6 +600,7 @@ fun MainViewModel.changeTripleTapSave(v: Boolean) { prefs.tripleTapSave = v; tri
 fun MainViewModel.changePillOffset(o: androidx.compose.ui.geometry.Offset) { prefs.pillX = o.x; prefs.pillY = o.y; pillOffset = o }
 
 fun MainViewModel.browse(f: Facet) {
+    if (!leavingPlayer) returnStack = emptyList()
     query = ""
     filter = Filter.All
     player = null

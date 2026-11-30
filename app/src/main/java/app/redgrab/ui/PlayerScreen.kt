@@ -544,7 +544,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         if (clip.user.isNotEmpty()) {
                             Row(verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.clickable {
-                                    if (online) vm.openPerformerOnline(clip.user, OnlineSource.of(clip.id)) else vm.browse(Facet(Facet.Kind.Performer, clip.user))
+                                    vm.fromPlayer { if (online) vm.openPerformerOnline(clip.user, OnlineSource.of(clip.id)) else vm.browse(Facet(Facet.Kind.Performer, clip.user)) }
                                 }) {
                                 Text(clip.user, color = Color.White, fontWeight = FontWeight.SemiBold)
                             }
@@ -575,18 +575,18 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         s.shelves.filter { it.id in clip.cols }.forEach { shelf ->
                             Text(shelf.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                                 modifier = Modifier.clip(RoundedCornerShape(50)).background(RgRed.copy(alpha = 0.55f))
-                                    .clickable { vm.browse(Facet(Facet.Kind.Collection, shelf.id)) }.padding(horizontal = 10.dp, vertical = 4.dp))
+                                    .clickable { vm.fromPlayer { vm.browse(Facet(Facet.Kind.Collection, shelf.id)) } }.padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                         clip.niches.forEach { n ->
                             Text("◆ $n", color = Color.White, fontSize = 12.sp,
                                 modifier = Modifier.clip(RoundedCornerShape(50)).background(RgPurple.copy(alpha = 0.45f))
-                                    .clickable { if (online) vm.openNicheOnline(n) else vm.browse(Facet(Facet.Kind.Niche, n)) }
+                                    .clickable { vm.fromPlayer { if (online) vm.openNicheOnline(n) else vm.browse(Facet(Facet.Kind.Niche, n)) } }
                                     .padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                         clip.tags.forEach { t ->
                             Text(t, color = Color.White, fontSize = 12.sp,
                                 modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.15f))
-                                    .clickable { if (online) vm.searchOnline(t, OnlineSource.of(clip.id)) else vm.browse(Facet(Facet.Kind.Tag, t)) }
+                                    .clickable { vm.fromPlayer { if (online) vm.searchOnline(t, OnlineSource.of(clip.id)) else vm.browse(Facet(Facet.Kind.Tag, t)) } }
                                     .padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                     }
@@ -659,7 +659,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.DeleteOutline, "Delete edited copy", tint = Color.White) }
                     } else {
                         // Related: RedGifs' own "more like this" list for the clip, shown in Discover.
-                        if (!clip.imported && !clip.isImage && OnlineSource.of(clip.id) == OnlineSource.RedGifs) IconButton(onClick = { vm.openRelated(clip) }, modifier = Modifier.size(42.dp)) {
+                        if (!clip.imported && !clip.isImage && OnlineSource.of(clip.id) == OnlineSource.RedGifs) IconButton(onClick = { vm.fromPlayer { vm.openRelated(clip) } }, modifier = Modifier.size(42.dp)) {
                             Icon(Icons.Default.DynamicFeed, "Related clips", tint = Color.White)
                         }
                         if (!online) IconButton(onClick = { vm.editInfo(listOf(clip.id)) }, modifier = Modifier.size(42.dp)) {

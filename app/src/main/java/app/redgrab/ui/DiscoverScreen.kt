@@ -487,6 +487,9 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                         }
                         FilterChip(vm.largestFirst, { vm.changeLargestFirst(!vm.largestFirst) }, { Text("Largest first") },
                             leadingIcon = if (vm.largestFirst) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
+                        // RedGifs mixes still pictures into its feeds; they are left out unless this is on.
+                        if (source == OnlineSource.RedGifs || source == OnlineSource.All) FilterChip(vm.redGifsPictures, { vm.changeRedGifsPictures(!vm.redGifsPictures) }, { Text("Pictures") },
+                            leadingIcon = if (vm.redGifsPictures) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
                         d.feed.orders.forEach { o -> FilterChip(d.order == o, { vm.changeDiscoverOrder(o) }, { Text(o.label) }) }
                     }
                 }

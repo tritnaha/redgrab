@@ -353,6 +353,25 @@ class ScreenshotsTest {
         check(device.wait(Until.hasObject(By.textContains("views")), 20_000) && vm.playerInfo) { "the details didn't open" }
         shot("v13-clip-details")
         scenario.onActivity { vm.changePlayerInfo(false) }
+        // From the clip to one of its tags, then Back: the clip again on the list it was opened from, not that list alone.
+        val clipBefore = vm.player!!; val feedBefore = vm.discover.feed; val listBefore = vm.discover.items.map { it.id }
+        scenario.onActivity { vm.fromPlayer { vm.searchOnline("sunset", OnlineSource.RedGifs) } }
+        check(vm.player == null && vm.returnStack.size == 1 && vm.discover.feed != feedBefore) { "the tag didn't open: ${vm.discover.feed}, ${vm.returnStack.size} to go back to" }
+        Thread.sleep(1500)
+        device.pressBack()
+        check((1..20).any { Thread.sleep(250); vm.player != null }) { "Back didn't return to the clip" }
+        check(vm.player!!.ids == clipBefore.ids && vm.player!!.index == clipBefore.index && vm.discover.feed == feedBefore && vm.discover.items.map { it.id } == listBefore && vm.returnStack.isEmpty()) {
+            "Back returned to ${vm.player?.index} of ${vm.discover.feed}"
+        }
+        // Back once more closes the clip and leaves the list it was opened from.
+        Thread.sleep(1000)
+        device.pressBack()
+        check((1..20).any { Thread.sleep(250); vm.player == null } && vm.discover.feed == feedBefore) { "the second Back didn't close the clip" }
+        // Going somewhere else by yourself forgets the clip you left.
+        scenario.onActivity { vm.openOnlinePlayer(feed, 0); vm.fromPlayer { vm.searchOnline("sunset", OnlineSource.RedGifs) } }
+        check(vm.returnStack.size == 1)
+        scenario.onActivity { vm.openFeed(Feed.Search("something else")) }
+        check(vm.returnStack.isEmpty()) { "an old clip is still where Back leads" }
         // Holding Save asks where the clip goes; the "Saved" button and the message's button only file a clip that is saved.
         scenario.onActivity { vm.saveOnline(feed[0], ask = true) }
         await("Save to")

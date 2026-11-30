@@ -57,6 +57,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         internal set
     /** Recently opened subreddits / hashtags / searches of the source on screen. */
     var recents by mutableStateOf(prefs.recent(discover.feed.source.name))
+    /** RedGifs' still pictures are listed among its videos. */
+    var redGifsPictures by mutableStateOf(prefs.redGifsPictures)
+    /**
+     * Where Back leads after a tag, creator or niche was opened from the clip view: the clip that was
+     * on screen, with the list it came from as it was. One entry for each such step, oldest first.
+     */
+    data class ReturnPoint(val tab: Int, val discover: DiscoverState, val facet: Facet?, val query: String, val filter: Filter,
+                           val origin: Origin, val collection: String?, val player: PlayerSession)
+    var returnStack by mutableStateOf<List<ReturnPoint>>(emptyList())
+    /** Set while a step out of the clip view is being taken, so that step doesn't count as "going somewhere else". */
+    internal var leavingPlayer = false
+    /** The tab on screen (0 Saved, 4 Online…), noted by the main screen. */
+    var tabShown = 0
     /** Online: the smallest picture size shown (see SizeFilter) and whether each page puts its largest first. */
     var minSide by mutableStateOf(prefs.minSide)
     var largestFirst by mutableStateOf(prefs.largestFirst)

@@ -198,6 +198,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // A tag, creator or niche was opened from the clip view: Back returns to that clip, on the list it was opened from.
+                // (Composed after the screens, so it comes before their own Back; the clip view's Back comes before this one.)
+                LaunchedEffect(tab) { vm.tabShown = tab }
+                BackHandler(vm.returnStack.isNotEmpty() && vm.player == null && vm.onlinePicked.isEmpty() && vm.selection.isEmpty()) {
+                    vm.backToClip()?.let { tab = it }
+                }
+
                 // Full-screen player on top of everything. Tapping a tag/performer in it jumps to Library.
                 vm.deleteRequest?.let { DeleteScreen(vm, it) }
                 vm.player?.let { PlayerScreen(vm, it) }

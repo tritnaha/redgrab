@@ -270,6 +270,12 @@ object SizeFilter {
     /** A clip whose size the site doesn't give can't be judged and is kept. */
     fun ok(c: Clip, minSide: Int): Boolean = minSide <= 0 || c.width <= 0 || c.height <= 0 || minOf(c.width, c.height) >= minSide
 
+    /**
+     * Videos and pictures: RedGifs' still pictures are shown only when [redGifsPictures] is on. Pictures
+     * from the other sites always are (sex.com has nothing else; 4chan's GIFs are what was posted).
+     */
+    fun kind(c: Clip, redGifsPictures: Boolean): Boolean = redGifsPictures || !c.isImage || OnlineSource.of(c.id) != OnlineSource.RedGifs
+
     /** Most pixels first; clips of unknown size keep their place at the end, in the site's order. */
     fun largestFirst(clips: List<Clip>): List<Clip> = clips.sortedByDescending { it.width.toLong() * it.height }
 }
