@@ -6,12 +6,19 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.34 (build 47) · 2026-11-30
+
+### Fixed
+- Back after opening a tag, creator or niche from a clip returns to that clip. In 13.32 and 13.33 it went to the site's first list instead.
+
 ## 13.33 (build 46) · 2026-11-30
 
 ### Changed
 - Online: the order (Trending, Newest, Top) is the first chip under the search box. It sat at the end of the row, off the screen.
 - My feed on RedGifs can be ordered too: Trending, Newest or Top all time. Newest lists each page's clips by upload date.
 - Clip view: the sound button applies to the view that is open, from clip to clip in it. The next view starts as "Start clips muted" says.
+
+[Details](https://github.com/tritnaha/redgrab/commit/4b53e46)
 
 ## 13.32 (build 45) · 2026-11-30
 

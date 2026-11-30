@@ -182,7 +182,10 @@ class Prefs(context: Context) : RedditStore {
     var sexCategoriesAt: Long by long("sexCategoriesAt")
 
     /** When an update was handed to Android while the app was in front (epoch ms; 0 = not): the new version opens itself again then. */
-    var reopenAfterUpdate: Long by long("reopenAfterUpdate")
+    var reopenAfterUpdate: Long
+        get() = sp.getLong("reopenAfterUpdate", 0)
+        // Written at once: the app is closed by the update moments later.
+        set(v) { sp.edit(commit = true) { putLong("reopenAfterUpdate", v) } }
 
     /** What was opened on the Online tab, newest first (see HistoryEntry). */
     var history: List<HistoryEntry>

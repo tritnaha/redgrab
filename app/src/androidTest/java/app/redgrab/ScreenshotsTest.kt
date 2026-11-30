@@ -305,7 +305,15 @@ class ScreenshotsTest {
         await("For you")
         // Categories: the sites' own lists as one. What both sites have is one entry; here, on RedGifs, only what RedGifs has is offered.
         device.findObject(By.desc("Categories")).click()
-        await("Dancing"); await("Night Sky")
+        // (The sheet's title is the only text "Categories"; the button carries it as a description.)
+        if (!device.wait(Until.hasObject(By.text("Categories")), 15_000)) device.findObject(By.desc("Categories"))?.click()
+        await("Categories")
+        check(device.wait(Until.hasObject(By.text("Night Sky")), 60_000) && device.hasObject(By.text("Dancing"))) {
+            val expected = listOf("Dancing", "Sunset", "Sunrise", "Night Sky", "Yoga")
+            "the categories aren't listed. Loading: ${vm.topicsLoading}; kept: ${vm.topics.size} ${vm.topics.take(8).map { it.name }}; " +
+                "on screen: ${expected.filter { device.hasObject(By.text(it)) }}, as part of a longer text: ${expected.filter { device.hasObject(By.textContains(it)) }}; " +
+                "\"Nothing found.\": ${device.hasObject(By.text("Nothing found."))}; \"Loading…\": ${device.hasObject(By.text("Loading…"))}"
+        }
         check(vm.topics.single { it.name == "Dancing" }.sites == listOf(OnlineSource.RedGifs, OnlineSource.SexCom)) { "Dancing isn't one entry for both sites: ${vm.topics}" }
         check(vm.topics.single { it.name == "Yoga" }.redGifs == null && vm.topics.none { it.name == "Gay" }) { "categories: ${vm.topics}" }
         tab("Dancing")

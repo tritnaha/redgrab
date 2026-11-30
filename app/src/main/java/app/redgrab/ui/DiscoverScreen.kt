@@ -154,7 +154,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     }
     val spot = followClipView(vm, grid, remember(d.items) { d.items.map { it.id } })
 
-    BackHandler(enabled = !home) { vm.openFeed(vm.homeFeed(source)) }
+    // Not while Back leads to a clip you left (see MainActivity): that comes first, whichever handler was set up last.
+    BackHandler(enabled = !home && vm.returnStack.isEmpty()) { vm.openFeed(vm.homeFeed(source)) }
     var showPrefs by remember { mutableStateOf(false) }
     var showTopics by remember { mutableStateOf(false) }
     if (showTopics) TopicsSheet(vm, source) { showTopics = false }

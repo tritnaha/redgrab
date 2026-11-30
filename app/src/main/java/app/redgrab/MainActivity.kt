@@ -199,7 +199,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 // A tag, creator or niche was opened from the clip view: Back returns to that clip, on the list it was opened from.
-                // (Composed after the screens, so it comes before their own Back; the clip view's Back comes before this one.)
+                // (The screens' own Back handlers stand down while there is a clip to return to; the clip view's Back comes before this one.)
                 LaunchedEffect(tab) { vm.tabShown = tab }
                 BackHandler(vm.returnStack.isNotEmpty() && vm.player == null && vm.onlinePicked.isEmpty() && vm.selection.isEmpty()) {
                     vm.backToClip()?.let { tab = it }

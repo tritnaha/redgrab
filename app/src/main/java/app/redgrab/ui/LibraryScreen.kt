@@ -199,7 +199,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     // Search lives in the top bar: closed it's an icon, open it replaces the title.
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     val searching = searchOpen || vm.query.isNotEmpty()
-    BackHandler(searching && !selecting) { vm.query = ""; searchOpen = false }
+    BackHandler(searching && !selecting && vm.returnStack.isEmpty()) { vm.query = ""; searchOpen = false }
     // Chip counts follow the current search/tag/performer filter.
     val narrowed = remember(s.clips, s.qualities, vm.query, vm.facet, vm.adv) { visibleClips(s, Filter.All, vm.query, vm.facet, vm.adv) }
     val counts = remember(narrowed, s.qualities) {
