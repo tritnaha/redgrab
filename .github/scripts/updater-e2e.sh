@@ -18,6 +18,14 @@ if [ "$code" = 404 ]; then
   exit 1
 fi
 echo "Latest release without a token: HTTP $code"
+# GitHub allows 60 requests an hour without a token, counted per address, and runners share theirs. Refused here,
+# the app on the emulator (same address, no token) is refused too: that says nothing about the app.
+limited() { case "$1" in 403|429) return 0;; *) return 1;; esac; }
+ask() { curl -s -o /dev/null -w '%{http_code}' -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/latest"; }
+if limited "$code"; then
+  echo "::warning::GitHub is refusing this runner's requests without a token (HTTP $code, its hourly limit). The app's update check would be refused too: not tested."
+  exit 0
+fi
 
 tags=$(gh release list --limit 2 --json tagName --jq '.[].tagName')
 new=$(echo "$tags" | sed -n 1p)
@@ -121,6 +129,11 @@ for round in 1 2 3; do
   run_jobs
   for i in $(seq 1 12); do sleep 5; done_check; done
 done
+code=$(ask)
+if limited "$code"; then
+  echo "::warning::GitHub began refusing this runner's requests without a token during the test (HTTP $code, its hourly limit), so the app could not ask for the release: not tested."
+  exit 0
+fi
 report
-echo "::error::The app (build $(build)) did not update itself to build $want"
+echo "::error::The app (build $(build)) did not update itself to build $want (GitHub answers this runner HTTP $code)"
 exit 1
