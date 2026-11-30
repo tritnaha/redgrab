@@ -310,6 +310,14 @@ class ScreenshotsTest {
         check(vm.topics.single { it.name == "Yoga" }.redGifs == null && vm.topics.none { it.name == "Gay" }) { "categories: ${vm.topics}" }
         tab("Dancing")
         check(vm.discover.feed == Feed.Tags(listOf("Dancing"))) { "the category opened ${vm.discover.feed}" }
+        // The order is the first chip of the row, a menu of what the feed offers. "Newest" is the site's latest uploads.
+        device.wait(Until.findObject(By.desc("Order")), 20_000).click()
+        await("Newest"); await("Top all time")
+        tab("Newest")
+        check((1..20).any { Thread.sleep(250); vm.discover.order == OnlineOrder.New }) { "the order is ${vm.discover.order}" }
+        // My feed has the three orders a niche has; one it doesn't offer becomes its first.
+        scenario.onActivity { vm.openFeed(Feed.MyNiches, OnlineOrder.TopWeek) }
+        check(vm.discover.order == OnlineOrder.Trending && OnlineOrder.New in vm.discover.feed.orders) { "My feed opened by ${vm.discover.order}" }
         // History: what was opened before is listed, and opens again.
         scenario.onActivity { vm.history = listOf(HistoryEntry.of(Feed.Tags(listOf("Night Sky")), System.currentTimeMillis())!!, HistoryEntry.of(Feed.SexSearch("yoga"), 1L)!!) }
         Thread.sleep(1500)
@@ -353,6 +361,15 @@ class ScreenshotsTest {
         check(device.wait(Until.hasObject(By.textContains("views")), 20_000) && vm.playerInfo) { "the details didn't open" }
         shot("v13-clip-details")
         scenario.onActivity { vm.changePlayerInfo(false) }
+        // Sound: the button is for the view that is open, kept from clip to clip in it. The next view opened starts as the setting says.
+        val startMuted = vm.startMuted
+        device.findObject(By.desc(if (startMuted) "Unmute" else "Mute")).click()
+        check((1..20).any { Thread.sleep(250); vm.playMuted != startMuted }) { "the sound button did nothing" }
+        scenario.onActivity { vm.movePlayer(1) }
+        check(vm.playMuted != startMuted && vm.library.prefs.playMuted == startMuted && vm.startMuted == startMuted) { "the sound button changed the setting, or the next clip lost it" }
+        scenario.onActivity { vm.closePlayer(); vm.openOnlinePlayer(feed, 0) }
+        check(vm.playMuted == startMuted) { "a clip opened later kept the sound of the last view" }
+        await("WhatsApp")
         // From the clip to one of its tags, then Back: the clip again on the list it was opened from, not that list alone.
         val clipBefore = vm.player!!; val feedBefore = vm.discover.feed; val listBefore = vm.discover.items.map { it.id }
         scenario.onActivity { vm.fromPlayer { vm.searchOnline("sunset", OnlineSource.RedGifs) } }

@@ -159,6 +159,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var facet by mutableStateOf<Facet?>(null)
     var player by mutableStateOf<PlayerSession?>(null)
         internal set
+    /** The setting "Start clips muted". */
+    var startMuted by mutableStateOf(prefs.playMuted)
+    /** Sound off in the clip view that is open; starts as [startMuted] each time a view opens. */
     var playMuted by mutableStateOf(prefs.playMuted)
         internal set
     /** Set when both WhatsApp and WhatsApp Business are installed and the user must pick. */

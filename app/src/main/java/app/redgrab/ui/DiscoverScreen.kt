@@ -42,6 +42,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -473,6 +474,20 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             item(span = StaggeredGridItemSpan.FullLine) {
                 CompactTouch {
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = m.head), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // The site's own order, first in the row so it is seen without scrolling.
+                        if (d.feed.orders.isNotEmpty()) Box {
+                            var orderMenu by remember { mutableStateOf(false) }
+                            val order = d.order.takeIf { it in d.feed.orders } ?: d.feed.orders.first()
+                            FilterChip(true, { orderMenu = true }, { Text(order.label) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, "Order", Modifier.size(16.dp)) },
+                                trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
+                            DropdownMenu(orderMenu, { orderMenu = false }) {
+                                d.feed.orders.forEach { o ->
+                                    DropdownMenuItem(text = { Text(o.label) }, onClick = { orderMenu = false; vm.changeDiscoverOrder(o) },
+                                        trailingIcon = { if (o == order) Icon(Icons.Default.Check, "Selected") })
+                                }
+                            }
+                        }
                         // Picture size: what is smaller is left out, and each page can show its largest first. Done in the app, on every site.
                         Box {
                             var sizeMenu by remember { mutableStateOf(false) }
@@ -490,7 +505,6 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                         // RedGifs mixes still pictures into its feeds; they are left out unless this is on.
                         if (source == OnlineSource.RedGifs || source == OnlineSource.All) FilterChip(vm.redGifsPictures, { vm.changeRedGifsPictures(!vm.redGifsPictures) }, { Text("Pictures") },
                             leadingIcon = if (vm.redGifsPictures) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
-                        d.feed.orders.forEach { o -> FilterChip(d.order == o, { vm.changeDiscoverOrder(o) }, { Text(o.label) }) }
                     }
                 }
             }

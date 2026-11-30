@@ -513,7 +513,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next clip", tint = Color.White.copy(alpha = if (hasNext) 1f else 0.3f))
                 }
                 Spacer(Modifier.weight(1f))
-                if (!clip.isImage) IconButton(onClick = { vm.changePlayMuted(!vm.playMuted) }) {
+                if (!clip.isImage) IconButton(onClick = { vm.muteThisView(!vm.playMuted) }) {
                     Icon(if (vm.playMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                         if (vm.playMuted) "Unmute" else "Mute", tint = Color.White)
                 }

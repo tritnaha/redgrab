@@ -94,6 +94,7 @@ fun MainViewModel.dismissDownloadMessage() = library.updateDownload { DownloadPr
 fun MainViewModel.openPlayer(list: List<Clip>, index: Int) {
     if (list.isEmpty()) return
     if (sfw) return say("SFW mode is on. Turn it off (eye icon) to play clips.")
+    if (player == null) playMuted = prefs.playMuted
     player = PlayerSession(list.map { it.id }, index.coerceIn(0, list.lastIndex))
 }
 
@@ -102,6 +103,7 @@ fun MainViewModel.openOnlinePlayer(list: List<Clip>, index: Int) {
     if (list.isEmpty()) return
     if (sfw) return say("SFW mode is on. Turn it off (eye icon) to play clips.")
     val known = state.value.clips.mapTo(HashSet()) { it.id }
+    if (player == null) playMuted = prefs.playMuted
     player = PlayerSession(list.map { it.id }, index.coerceIn(0, list.lastIndex), list.filter { it.id !in known }.associateBy { it.id })
 }
 

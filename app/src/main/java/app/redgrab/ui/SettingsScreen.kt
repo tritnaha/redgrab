@@ -355,8 +355,8 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
 
             Section("Player") {
                 SwitchRow(Icons.AutoMirrored.Filled.VolumeOff, "Start clips muted",
-                    "You can also toggle sound in the player; the choice is remembered.",
-                    vm.playMuted, onChange = vm::changePlayMuted)
+                    "The sound button in a clip view applies to that view only.",
+                    vm.startMuted, onChange = vm::changePlayMuted)
                 SwitchRow(Icons.Default.Fullscreen, "Fill the screen",
                     "Off: a clip opens as a larger view over the grid; tap beside it to go back. On: upright clips cover the whole screen, edges cropped.",
                     vm.playerFill, onChange = vm::changePlayerFill)

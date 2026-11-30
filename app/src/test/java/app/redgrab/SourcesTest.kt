@@ -724,7 +724,9 @@ class SourcesTest {
     @Test fun redGifsOpensOnYourNichesWithForYouBehindIt() {
         // The home is the mix of followed niches; "For you" is what takes over when you follow none.
         assertEquals(Feed.MyNiches, Feed.home(OnlineSource.RedGifs))
-        assertTrue(Feed.MyNiches.orders.isEmpty() && !Feed.MyNiches.numbered && !Feed.MyNiches.needsQuery)
+        // It takes the three orders a niche has.
+        assertEquals(listOf(OnlineOrder.Trending, OnlineOrder.New, OnlineOrder.TopAll), Feed.MyNiches.orders)
+        assertTrue(!Feed.MyNiches.numbered && !Feed.MyNiches.needsQuery)
         assertEquals(OnlineSource.RedGifs, Feed.ForYou.source)
         // One order only, pages numbered, nothing to type first.
         assertTrue(Feed.ForYou.orders.isEmpty() && Feed.ForYou.numbered && !Feed.ForYou.needsQuery)

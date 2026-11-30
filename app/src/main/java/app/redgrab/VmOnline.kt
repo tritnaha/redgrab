@@ -20,7 +20,9 @@ fun MainViewModel.openFeed(feed: Feed, order: OnlineOrder = discover.order, star
         prefs.onlineSource = feed.source.name
         recents = prefs.recent(feed.source.name)
     }
-    discover = discover.copy(feed = feed, order = order, items = emptyList(), page = first - 1, cursor = null, firstPage = first,
+    // An order the feed doesn't offer becomes its first one.
+    val o = order.takeIf { feed.orders.isEmpty() || it in feed.orders } ?: feed.orders.first()
+    discover = discover.copy(feed = feed, order = o, items = emptyList(), page = first - 1, cursor = null, firstPage = first,
         pageStarts = emptyList(), pages = 0, hasMore = true, loading = false, error = null, hidden = 0)
     loadMoreDiscover()
 }
@@ -456,17 +458,18 @@ internal suspend fun MainViewModel.fetchPage(d: DiscoverState, next: Int): Onlin
             // Niches (followed on RedGifs) and tags (followed in the app) take turns alike.
             val tags = followedTags
             if (followed.isEmpty() && tags.isEmpty()) throw NoNichesException()
+            val order = d.order.takeIf { it in f.orders } ?: OnlineOrder.Trending
             redgifs { api, x ->
                 // A few clips from each in turn. One of them failing doesn't spoil the page; a lapsed sign-in still does.
                 val parts = NicheMix.plan(next, followed.map { "n:" + it.id } + tags.map { "t:$it" }).map { (key, p) ->
                     try {
-                        if (key.startsWith("n:")) api.nicheClips(key.drop(2), OnlineOrder.Trending, p, x, count = NicheMix.PER_NICHE)
+                        if (key.startsWith("n:")) api.nicheClips(key.drop(2), order, p, x, count = NicheMix.PER_NICHE)
                         // A followed tag that exists is asked for exactly; followed words go through the text search.
-                        else searchIndex.tagNames[Suggest.norm(key.drop(2))]?.let { api.tagClips(listOf(it), OnlineOrder.Trending, p, x, count = NicheMix.PER_NICHE) }
-                            ?: api.searchClips(key.drop(2), OnlineOrder.Trending, p, x, count = NicheMix.PER_NICHE)
+                        else searchIndex.tagNames[Suggest.norm(key.drop(2))]?.let { api.tagClips(listOf(it), order, p, x, count = NicheMix.PER_NICHE) }
+                            ?: api.searchClips(key.drop(2), order, p, x, count = NicheMix.PER_NICHE)
                     } catch (e: HttpException) { AppLog.w("My feed: $key page $p: ${e.message}"); null }
                 }
-                OnlinePage(NicheMix.interleave(parts.map { it?.clips ?: emptyList() }), next, 0, more = parts.any { it != null && it.hasMore })
+                OnlinePage(NicheMix.mix(parts.map { it?.clips ?: emptyList() }, order), next, 0, more = parts.any { it != null && it.hasMore })
             }
         }
         is Feed.ForYou -> redgifs { api, x -> api.forYou(next, x) }
@@ -581,13 +584,17 @@ fun MainViewModel.backToClip(): Int? {
     discoverJob?.cancel()
     discover = r.discover.copy(loading = false)
     facet = r.facet; query = r.query; filter = r.filter; origin = r.origin; collection = r.collection
+    playMuted = prefs.playMuted
     player = r.player
     return r.tab
 }
 
 fun MainViewModel.changeRedGifsPictures(v: Boolean) { if (v == redGifsPictures) return; prefs.redGifsPictures = v; redGifsPictures = v; openFeed(discover.feed) }
 
-fun MainViewModel.changePlayMuted(v: Boolean) { prefs.playMuted = v; playMuted = v }
+/** The setting: whether a clip view starts without sound. */
+fun MainViewModel.changePlayMuted(v: Boolean) { prefs.playMuted = v; startMuted = v; playMuted = v }
+/** The sound button of the clip view: for the clips of that view only; the next view opened starts as the setting says. */
+fun MainViewModel.muteThisView(v: Boolean) { playMuted = v }
 
 fun MainViewModel.changePlayerFill(v: Boolean) { prefs.playerFill = v; playerFill = v }
 

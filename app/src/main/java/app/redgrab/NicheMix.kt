@@ -22,6 +22,10 @@ object NicheMix {
         return (0 until k).map { i -> val n = start + i; ids[n % ids.size] to n / ids.size + 1 }
     }
 
+    /** The page made of these lists: newest first when that is the order asked for, otherwise one from each in turn. No clip twice. */
+    fun mix(lists: List<List<Clip>>, order: OnlineOrder): List<Clip> =
+        (if (order == OnlineOrder.New) lists.flatten().sortedByDescending { it.created } else interleave(lists)).distinctBy { it.id }
+
     /** One from each list in turn, until all are used up. */
     fun <T> interleave(lists: List<List<T>>): List<T> {
         val out = ArrayList<T>(lists.sumOf { it.size })

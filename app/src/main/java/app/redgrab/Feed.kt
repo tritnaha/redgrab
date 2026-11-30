@@ -24,6 +24,8 @@ sealed interface Feed {
     data object MyNiches : Feed {
         override val title get() = "My feed"
         override val source get() = OnlineSource.RedGifs
+        // What a niche can be ordered by; tags take the same three.
+        override val orders get() = listOf(OnlineOrder.Trending, OnlineOrder.New, OnlineOrder.TopAll)
     }
     /** What the site's home page shows you when signed in. */
     data object ForYou : Feed {
