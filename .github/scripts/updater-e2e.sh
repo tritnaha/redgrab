@@ -78,9 +78,20 @@ done_check() {
   if [ "$(build)" = "$want" ]; then
     echo "ok: the app updated itself to build $want"
     # Does it come back by itself? (Only a version that noted "updated while in use" can ask the next one to: from 13.31 on.)
-    sleep 10
-    front=$(adb shell dumpsys activity activities 2> /dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | tr -d '\r')
-    case "$front" in *"$PKG"*) echo "It opened itself again after the update: yes";; *) echo "It opened itself again after the update: no (in front: ${front:-nothing})";; esac
+    opened=no
+    for w in $(seq 1 15); do
+      sleep 2
+      front=$(adb shell dumpsys activity activities 2> /dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | tr -d '\r')
+      case "$front" in *"$PKG"*) opened="yes (after about $((w * 2)) s)"; break;; esac
+    done
+    echo "It opened itself again after the update: $opened"
+    if [ "$opened" = no ]; then
+      # Why not: what the app noted, and what Android said about the start it asked for.
+      echo "In front: $(echo "${front:-nothing}" | sed 's/^ *//')"
+      echo "Appear on top: $(adb shell appops get "$PKG" SYSTEM_ALERT_WINDOW | tr -d '\r' | tr '\n' ' ')"
+      echo "The app's log: $(adb logcat -d -s RedGrab:V | grep -iE "Updated to|reopen|Installing update" | tail -4 | cut -c1-260 | tr '\n' '|')"
+      echo "Android's log: $(adb logcat -d | grep -iE "Background activity (start|launch)|MY_PACKAGE_REPLACED|ReopenReceiver" | tail -6 | cut -c1-420 | tr '\n' '|')"
+    fi
     adb logcat -c
     adb shell am start -W -S -n "$PKG/.MainActivity" > /dev/null
     sleep 15
