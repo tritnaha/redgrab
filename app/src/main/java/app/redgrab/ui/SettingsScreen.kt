@@ -362,7 +362,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     "Off: a clip opens as a larger view over the grid; tap beside it to go back. On: upright clips cover the whole screen, edges cropped.",
                     vm.playerFill, onChange = vm::changePlayerFill)
                 SwitchRow(Icons.Default.BlurOn, "Blur WhatsApp previews",
-                    "Blurs each clip's first moment, so the chat shows a blurred picture. Hold WhatsApp to send the other way once.",
+                    "Blurs each clip's first moment, so the chat shows a blurred picture. Also the Blur button beside WhatsApp.",
                     vm.blurShare, onChange = vm::changeBlurShare)
             }
 

@@ -133,6 +133,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.foundation.clickable
 import kotlinx.coroutines.flow.first
 import androidx.compose.material3.BadgedBox
@@ -260,6 +261,11 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                         }
                         IconButton(onClick = { vm.collectSelected() }) { Icon(Icons.Default.CreateNewFolder, "Add to collection") }
                         IconButton(onClick = { vm.shareSelectedToWhatsApp() }) { Icon(Icons.AutoMirrored.Filled.Send, "Share to WhatsApp") }
+                        // Kept, and the same switch as the Blur button in the clip view.
+                        IconButton(onClick = { vm.changeBlurShare(!vm.blurShare) }) {
+                            Icon(Icons.Default.BlurOn, if (vm.blurShare) "Blur WhatsApp preview: on" else "Blur WhatsApp preview: off",
+                                tint = if (vm.blurShare) MaterialTheme.colorScheme.primary else LocalContentColor.current.copy(alpha = 0.5f))
+                        }
                         IconButton(onClick = { vm.requestDelete(vm.selection) }) { Icon(Icons.Default.DeleteOutline, "Delete selected") }
                         Box {
                             IconButton(onClick = { selMenu = true }) { Icon(Icons.Default.MoreVert, "More") }

@@ -6,6 +6,13 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.36 (build 49) · 2026-11-30
+
+### Changed
+- "Blur" is a button beside WhatsApp in the clip view. Press it once and it stays on for every clip you send; press again for off.
+- The same switch is in the bar of a selection on the Saved tab, and under Settings → Player.
+- Holding WhatsApp no longer does anything: the Blur button replaces it.
+
 ## 13.35 (build 48) · 2026-11-30
 
 ### Added
@@ -13,6 +20,8 @@ and a link to the code that made it.
 - After that moment the clip plays as it is, with its sound. Making the copy takes a few seconds per clip.
 - Settings → Player → "Blur WhatsApp previews" turns it on. Holding WhatsApp on a clip sends it the other way once.
 - Videos only: with blur asked for, pictures are not sent.
+
+[Details](https://github.com/tritnaha/redgrab/commit/e0be46a)
 
 ## 13.34 (build 47) · 2026-11-30
 

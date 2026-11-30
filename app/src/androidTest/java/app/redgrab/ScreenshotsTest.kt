@@ -404,6 +404,12 @@ class ScreenshotsTest {
         await("For you")
         scenario.onActivity { vm.openOnlinePlayer(feed, 0) }
         await("WhatsApp")
+        // Blur, beside WhatsApp: one press turns it on and it stays on (it is the setting itself); another turns it off.
+        check(!vm.blurShare) { "blur is on before anything was pressed" }
+        device.findObject(By.text("Blur")).click()
+        check((1..20).any { Thread.sleep(250); vm.blurShare } && vm.library.prefs.blurShare) { "the Blur button didn't turn blur on, or it wasn't kept" }
+        device.findObject(By.text("Blur")).click()
+        check((1..20).any { Thread.sleep(250); !vm.blurShare } && !vm.library.prefs.blurShare) { "the Blur button didn't turn blur off" }
         // Compact by default: name, tags and buttons. Size, views and where it plays from are behind the "i".
         check(!vm.playerInfo && device.findObject(By.textContains("views")) == null) { "the details are showing without being asked for" }
         shot("v13-clip")

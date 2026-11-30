@@ -651,7 +651,7 @@ fun MainViewModel.shareToWhatsApp(clips: List<Clip>, blur: Boolean = blurShare) 
     if (clips.isEmpty()) return
     if (clips.size > WhatsAppShare.MAX_CLIPS) return say("WhatsApp takes up to ${WhatsAppShare.MAX_CLIPS} clips at a time. Select fewer.")
     // A picture has no opening to blur: it is never sent in the clear when blur was asked for.
-    if (blur && clips.any { it.isImage }) return say("Pictures can't be sent blurred.")
+    if (blur && clips.any { it.isImage }) return say("Pictures can't be blurred. Turn Blur off to send.")
     val apps = WhatsAppShare.installed(getApplication())
     when (apps.size) {
         0 -> say("WhatsApp isn't installed in this profile. Inside Secure Folder, add WhatsApp to Secure Folder too.")
