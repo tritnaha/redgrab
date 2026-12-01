@@ -6,6 +6,13 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.47 (build 60) · 2026-12-01
+
+### Changed
+- The GitHub token is gone: its field under Troubleshooting, "Send to GitHub" in "Report a problem", and the code behind both.
+- "Report a problem" still gathers the details and the log, with sign-ins removed, and copies them.
+- A token that was stored is deleted from the phone.
+
 ## 13.44 (build 57) · 2026-12-01
 
 ### Changed
@@ -13,6 +20,8 @@ and a link to the code that made it.
 - Reddit: sharper previews (640 pixels wide instead of 320).
 - A page loaded in the last ten minutes is shown again without asking the site: after a filter chip, a return to a feed, or reopening the app.
 - "Refresh" in the online view's menu asks the site again.
+
+[Details](https://github.com/tritnaha/redgrab/commit/4e886af)
 
 ## 13.42 (build 55) · 2026-12-01
 
