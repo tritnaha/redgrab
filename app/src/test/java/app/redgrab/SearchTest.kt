@@ -209,16 +209,16 @@ class SearchTest {
         assertEquals(listOf("b"), Unified.saved(s, Unified.scope(Feed.Search("coast"))!!).map { it.id })
     }
 
-    /** The test build takes its updates from its own releases only: pre-releases tagged "test-…". */
-    @Test fun testBuildsUpdateFromTheirOwnReleases() {
-        fun release(tag: String, asset: String) = """{"tag_name":"$tag","body":"notes","assets":[{"name":"$asset","size":7,"url":"https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases/assets/1"}]}"""
-        val list = "[" + listOf(release("v13.40", "RedGrab-13.40-60.apk"), release("test-13.39-52", "RedGrab-test-13.39-52.apk"),
-            release("test-13.39-53", "RedGrab-test-13.39-53.apk"), release("v13.38", "RedGrab-13.38-51.apk")).joinToString(",") + "]"
-        val r = Updater.parseTestRelease(list)
-        assertEquals(53, r?.build); assertEquals("test-13.39-53", r?.version)
-        // None of its own: nothing, however new the app's releases are.
-        assertNull(Updater.parseTestRelease("[" + release("v13.40", "RedGrab-13.40-60.apk") + "]"))
-        assertTrue(Unified.isTestTag("test-13.39-52")); assertFalse(Unified.isTestTag("v13.39"))
+    /** Each build asks one repository for its updates, and takes a file only from that repository's own releases. */
+    @Test fun aBuildTakesUpdatesFromItsOwnRepositoryOnly() {
+        fun release(asset: String, url: String) = """{"tag_name":"v9.9","body":"notes","assets":[{"name":"$asset","size":7,"url":"$url"}]}"""
+        val own = "https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/assets/1"
+        assertEquals(99, Updater.parseRelease(release("RedGrab-9.9-99.apk", own))?.build)
+        // The same answer naming a file of another repository (the other build's, say) is no update.
+        assertNull(Updater.parseRelease(release("RedGrab-9.9-99.apk", "https://api.github.com/repos/someone/else/releases/assets/1")))
+        assertNull(Updater.parseRelease(release("RedGrab-9.9-99.apk", "https://api.github.com/repos/${BuildConfig.UPDATE_REPO}-dev/releases/assets/1")))
+        // This build (not the side-by-side one) updates from where its code is.
+        assertEquals(BuildConfig.GITHUB_REPO, BuildConfig.UPDATE_REPO)
     }
 
     /** A folder that is brought in, an export included: every clip file ends up where the library looks for it. */

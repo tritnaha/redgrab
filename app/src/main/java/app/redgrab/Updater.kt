@@ -65,22 +65,16 @@ object Updater {
     @Volatile private var tokenRefused = false
     private fun tokenFor(ctx: Context): String? = ctx.library.prefs.githubToken.takeUnless { tokenRefused }
 
-    private const val API = "https://api.github.com/repos/${BuildConfig.GITHUB_REPO}"
-    const val PAGE = "https://github.com/${BuildConfig.GITHUB_REPO}"
+    // The repository this build takes its updates from: the app's own, or for the side-by-side build a private one
+    // of its own (see app/build.gradle.kts). Each build only ever asks its own.
+    private const val API = "https://api.github.com/repos/${BuildConfig.UPDATE_REPO}"
+    const val PAGE = "https://github.com/${BuildConfig.UPDATE_REPO}"
+    /** Where the code is, whichever repository the updates come from. */
+    const val SOURCE = "https://github.com/${BuildConfig.GITHUB_REPO}"
     private val ASSET_BUILD = Regex("-(\\d+)\\.apk$", RegexOption.IGNORE_CASE)
 
     /** The build number in an APK's file name ("RedGrab-13.1-14.apk" → 14), or null. */
     fun buildOf(assetName: String): Int? = ASSET_BUILD.find(assetName)?.groupValues?.get(1)?.toIntOrNull()
-
-    /**
-     * The newest of the test build's own releases in GitHub's list of releases. They are pre-releases tagged
-     * "test-…": "latest release" never returns one, so the app itself doesn't see them, and the test build sees nothing else.
-     */
-    fun parseTestRelease(json: String): Release? {
-        val all = org.json.JSONArray(json)
-        return (0 until all.length()).mapNotNull { all.optJSONObject(it) }.filter { Unified.isTestTag(it.optString("tag_name")) }
-            .mapNotNull { parseRelease(it.toString()) }.maxByOrNull { it.build }
-    }
 
     /** Reads GitHub's "latest release" answer. Null when it has no APK with a build number. */
     fun parseRelease(json: String): Release? {
@@ -125,8 +119,7 @@ object Updater {
                 if (refused) { AppLog.w("GitHub didn't accept the stored token; checking for updates without it"); token = null }
             }
             tokenRefused = token == null && !prefs.githubToken.isNullOrBlank()
-            val from = if (BuildConfig.TEST_CHANNEL) "$API/releases?per_page=30" else "$API/releases/latest"
-            http.newCall(request(from, token, "application/vnd.github+json").build()).execute().use { r ->
+            http.newCall(request("$API/releases/latest", token, "application/vnd.github+json").build()).execute().use { r ->
                 val body = r.text()
                 if (r.code == 404 && repoIsPublic(ctx) == true) {
                     // The repository can be read, so "not found" means nothing has been published yet.
@@ -137,7 +130,7 @@ object Updater {
                 }
                 if (!r.isSuccessful) throw HttpException(r.code, explain(r.code, !token.isNullOrBlank()))
                 prefs.lastUpdateCheck = System.currentTimeMillis()
-                val release = if (BuildConfig.TEST_CHANNEL) parseTestRelease(body) else parseRelease(body)
+                val release = parseRelease(body)
                 if (release == null || release.build <= BuildConfig.VERSION_CODE) {
                     _state.value = State.UpToDate
                     return@withContext null

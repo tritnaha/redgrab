@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run on an emulator before a test build is published: the side-by-side build ("RedGrab test",
+# Run on an emulator before a dev build is published: the side-by-side build ("RedGrab test",
 # app.redgrab.test) has to install and start, twice, without crashing. A build that doesn't is not published.
 #
 # Usage: test-smoke.sh <test.apk>

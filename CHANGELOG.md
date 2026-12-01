@@ -6,6 +6,14 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.40 (build 53) · 2026-12-01
+
+### Changed
+- The test build takes its updates from a private place of its own. It needs a GitHub token: Settings → Troubleshooting.
+- It never updates from the app's releases, and the app never from the test build's.
+- Test builds are no longer published where anyone can download them.
+- Reports sent from the test build go to that private place too.
+
 ## 13.39 (build 52) · 2026-12-01
 
 ### Changed
@@ -17,6 +25,8 @@ and a link to the code that made it.
 - Without a connection or in SFW mode the tab shows your library, whatever the switch is set to.
 - A tag, creator or niche opens the same way from a saved clip and from an online one. A collection always opens in the library.
 - Turning the switch on or off keeps the tag, creator, niche or search that was open.
+
+[Details](https://github.com/tritnaha/redgrab/commit/00f29b7)
 
 ## 13.38 (build 51) · 2026-11-30
 

@@ -112,8 +112,9 @@ Needs JDK 17 or later and the Android SDK (platform 37).
 - The APK lands in `app/build/outputs/apk/`.
 - A release build is signed with `signing/release.keystore` if that file exists, otherwise with the local debug key. The key is not in the repository.
 - `-PsideBySide` builds a separate "RedGrab test" app that installs next to the normal one.
-  It updates itself only from pre-releases tagged `test-…` (the "Test build" workflow publishes them from the test branch);
-  the normal app only ever sees full releases.
+  It is the dev build: it updates itself only from the releases of a private repository (the "Dev build" workflow
+  publishes them there from the dev branch), read with a token typed into it. The normal app only ever asks this
+  repository. See `CLAUDE.md` for how the two are kept apart.
 - Release builds leave out unused code and resources (about 6.5 MB instead of 18 MB); names are not obfuscated. `-PnoShrink` builds it whole.
 
 ### Tests

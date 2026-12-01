@@ -1,0 +1,155 @@
+# The dev build: "RedGrab test" (app.redgrab.test, -PsideBySide), which installs next to the app with
+# its own data. Built from the dev branch, tried on an emulator, and published to the releases of a
+# PRIVATE repository of its own.
+#
+# This repository is public, so nothing runnable of the dev build is left on it: no release, no
+# pre-release and no APK artifact. That is why this is one job: the build never leaves the runner
+# except to the private repository.
+#
+# The two builds never meet. The app asks this repository for its updates; the dev build asks only
+# the private one, with a token typed into it (see BuildConfig.UPDATE_REPO in app/build.gradle.kts).
+#
+# Needs, set by the repository's owner:
+#   secret   DEV_RELEASES_TOKEN   a token that can write releases (Contents: read and write) to the private repository
+#   variable DEV_RELEASES_REPO    optional: its name, when it isn't <owner>/redgrab-dev
+# Without the token everything is built and tested, and the run ends by saying it wasn't published.
+name: Dev build
+
+on:
+  push:
+    branches: ['claude/nice-sagan-1655ln']
+    paths: ['app/build.gradle.kts', '.github/workflows/dev-build.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-build
+  cancel-in-progress: false
+
+jobs:
+  dev:
+    runs-on: ${{ vars.EMULATOR_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    env:
+      DEV_REPO: ${{ vars.DEV_RELEASES_REPO || format('{0}/redgrab-dev', github.repository_owner) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Read the version
+        id: version
+        run: |
+          name=$(sed -n 's/^ *versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
+          build=$(sed -n 's/^ *versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts | head -1)
+          test -n "$name" && test -n "$build"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "Dev build $name (build $build), for $DEV_REPO"
+
+      - name: Signing key
+        env:
+          KEY: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::The repository secret SIGNING_KEYSTORE_B64 is not set. Without the signing key a dev build could not update the one before it, so none is made."
+            exit 1
+          fi
+          mkdir -p signing
+          echo "$KEY" | base64 -d > signing/release.keystore
+          chmod 600 signing/release.keystore
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ github.sha }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Build
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          REDDIT_CLIENT_ID: ${{ vars.REDDIT_CLIENT_ID }}
+          DEV_RELEASES_REPO: ${{ env.DEV_REPO }}
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          # The on-device tests run against the ordinary debug build (the same code under the app's own name).
+          ./gradlew --no-daemon --build-cache testDebugUnitTest assembleDebug assembleDebugAndroidTest
+          # What is published: the release build under its own name, so it installs next to the app.
+          ./gradlew --no-daemon --build-cache -PsideBySide assembleRelease
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -rf signing
+
+      # Read from the finished file, not from the build script: the one GitHub repository the dev build
+      # asks for updates has to be the private one, and nothing else.
+      - name: The dev build asks only its own repository for updates
+        run: |
+          asked=$(unzip -p app/build/outputs/apk/release/app-release.apk 'classes*.dex' | grep -a -o 'api\.github\.com/repos/[A-Za-z0-9_.-]*/[A-Za-z0-9_.-]*' | sort -u)
+          echo "Repositories the dev build asks: $asked"
+          if [ "$asked" != "api.github.com/repos/$DEV_REPO" ]; then
+            echo "::error::The dev build would ask something other than $DEV_REPO for its updates. Not published."
+            exit 1
+          fi
+
+      - name: Allow the emulator to use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # The dev build has to install and start; a build that doesn't is not published. The on-device tests
+      # are reported but, as for the app's releases, can't hold a build up.
+      - name: Start-up check and on-device tests on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            bash .github/scripts/test-smoke.sh app/build/outputs/apk/release/app-release.apk
+            bash .github/scripts/behaviour-tests.sh || echo "::warning::The on-device tests did not all pass (see the log above). The dev build is published all the same."
+
+      # Pictures only (the sample library the tests draw): nothing that can be installed.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: screenshots
+          retention-days: 7
+          if-no-files-found: ignore
+          path: shots/
+
+      - name: Publish to the private repository
+        if: github.ref == 'refs/heads/claude/nice-sagan-1655ln'
+        env:
+          DEV_TOKEN: ${{ secrets.DEV_RELEASES_TOKEN }}
+          NAME: ${{ steps.version.outputs.name }}
+          BUILD: ${{ steps.version.outputs.build }}
+        run: |
+          if [ -z "$DEV_TOKEN" ]; then
+            echo "::error::The repository secret DEV_RELEASES_TOKEN is not set (a token that can write releases to $DEV_REPO). The dev build was built and tested, and is not published."
+            exit 1
+          fi
+          export GH_TOKEN="$DEV_TOKEN"
+          tag="dev-$NAME-$BUILD"
+          if gh release view "$tag" --repo "$DEV_REPO" > /dev/null 2>&1; then echo "Already published: $tag"; exit 0; fi
+          apk="RedGrab-dev-$NAME-$BUILD.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          awk -v v="$NAME" '/^## /{on = ($2 == v)} on && !/^## / && !/^\[Details\]/' CHANGELOG.md | sed -e '/./,$!d' > notes.md
+          if [ ! -s notes.md ]; then echo "::error::CHANGELOG.md has no entry for version $NAME"; exit 1; fi
+          gh release create "$tag" "$apk" --repo "$DEV_REPO" --title "RedGrab dev $NAME (build $BUILD)" --notes-file notes.md
+          echo "Published $tag to $DEV_REPO"

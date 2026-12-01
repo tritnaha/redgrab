@@ -36,9 +36,6 @@ object Unified {
 
     /** The clips on the phone that belong to [scope], last saved first. */
     fun saved(s: LibraryState, scope: Scope): List<Clip> = visibleClips(s, Filter.Saved, scope.query, scope.facet)
-
-    /** Whether the test build's own releases are what [tag] names (see Updater): they are kept apart from the app's. */
-    fun isTestTag(tag: String): Boolean = tag.startsWith("test-")
 }
 
 /** Online is switched on and can be used right now: there is a connection and SFW mode is off. */

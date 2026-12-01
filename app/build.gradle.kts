@@ -45,8 +45,8 @@ android {
         minSdk = 36 // Android 16; nothing older is supported or tested
         targetSdk = 36
         // The build number has to go up with every release: the updater compares it.
-        versionCode = 52
-        versionName = "13.39"
+        versionCode = 53
+        versionName = "13.40"
         // Only used by the screenshot test (app/src/androidTest), which runs on a phone or emulator.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GITHUB_REPO", "\"tritnaha/redgrab\"")
@@ -55,8 +55,12 @@ android {
         val redditId = ((findProperty("redditClientId") as String?) ?: System.getenv("REDDIT_CLIENT_ID") ?: "").filter { it.isLetterOrDigit() || it == '_' || it == '-' }
         buildConfigField("String", "REDDIT_CLIENT_ID", "\"$redditId\"")
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
-        // The side-by-side build updates itself from its own releases only (pre-releases tagged "test-…").
-        buildConfigField("boolean", "TEST_CHANNEL", sideBySide.toString())
+        // Where a build looks for its updates. The app: this repository's releases. The side-by-side build: the
+        // releases of a private repository of its own (-PdevRepo=… or DEV_RELEASES_REPO), read with a token typed
+        // into it, so neither ever sees the other's builds and nobody else can fetch the side-by-side one.
+        val devRepo = ((findProperty("devRepo") as String?) ?: System.getenv("DEV_RELEASES_REPO") ?: "").ifBlank { "tritnaha/redgrab-dev" }
+            .filter { it.isLetterOrDigit() || it in "_-./" }
+        buildConfigField("String", "UPDATE_REPO", "\"${if (sideBySide) devRepo else "tritnaha/redgrab"}\"")
         buildConfigField("String", "BUILD_DATE", "\"${LocalDate.now()}\"")
         if (sideBySide) {
             applicationIdSuffix = ".test"
