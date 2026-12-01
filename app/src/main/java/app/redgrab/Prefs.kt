@@ -60,6 +60,8 @@ class Prefs(context: Context) : RedditStore {
     var hd: Boolean by bool("hd", true)
     var includeCollections: Boolean by bool("collections", true)
     /** A download run lost its connection and is waiting to continue with the saved queue. */
+    /** The Online switch: what sites have is shown together with what is saved. */
+    var onlineMode: Boolean by bool("onlineMode", true)
     var downloadWaiting: Boolean by bool("downloadWaiting", false)
     /** An update file that was downloaded and found unusable ("build/size"): not fetched again. */
     var updateRejected: String? by text("updateRejected")

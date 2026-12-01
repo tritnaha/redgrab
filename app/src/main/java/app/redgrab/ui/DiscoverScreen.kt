@@ -3,6 +3,8 @@ package app.redgrab.ui
 import app.redgrab.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.filled.History
@@ -152,7 +154,14 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
         val key = Triple(d.feed, d.order, d.firstPage)
         if (vm.onlineGridFor != key) { if (vm.onlineGridFor != null) grid.scrollToItem(0); vm.onlineGridFor = key }
     }
-    val spot = followClipView(vm, grid, remember(d.items) { d.items.map { it.id } })
+    // What is saved of the feed's tag, creator, niche or search comes first; the site's clips follow, without those.
+    val scope = remember(d.feed) { Unified.scope(d.feed) }
+    val savedAll = remember(scope, s.clips, s.qualities, s.savedAt) { scope?.let { Unified.saved(s, it) } ?: emptyList() }
+    val savedShown = remember(savedAll) { savedAll.take(Unified.SAVED_SHOWN) }
+    val online = remember(d.items, savedShown) { val mine = savedShown.mapTo(HashSet()) { it.id }; if (mine.isEmpty()) d.items else d.items.filter { it.id !in mine } }
+    // One list, as the grid shows it: what the clip view pages through.
+    val shown = remember(savedShown, online) { savedShown + online }
+    val spot = followClipView(vm, grid, remember(shown) { shown.map { it.id } }, trailing = 1)
 
     // Not while Back leads to a clip you left (see MainActivity): that comes first, whichever handler was set up last.
     BackHandler(enabled = !home && vm.returnStack.isEmpty()) { vm.openFeed(vm.homeFeed(source)) }
@@ -191,7 +200,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 navigationIcon = { IconButton(onClick = { vm.onlinePicked = emptySet() }) { Icon(Icons.Default.Close, "Cancel selection") } },
                 title = { Text("%,d selected".format(vm.onlinePicked.size), style = MaterialTheme.typography.titleMedium) },
                 actions = {
-                    Button(onClick = { val ids = vm.onlinePicked; vm.saveOnlineMany(d.items.filter { it.id in ids }) }, modifier = Modifier.padding(end = 8.dp)) {
+                    Button(onClick = { val ids = vm.onlinePicked; vm.saveOnlineMany(shown.filter { it.id in ids }) }, modifier = Modifier.padding(end = 8.dp)) {
                         Text("Save %,d".format(vm.onlinePicked.size))
                     }
                 },
@@ -207,6 +216,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     actionIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ),
                 actions = {
+                    OnlineSwitch(vm)
                     // SFW in the same place as on the Saved tab. Turning it off asks for the phone's unlock.
                     IconButton(onClick = { if (vm.sfw) confirmIdentity("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } else vm.changeSfw(true) }) {
                         Icon(if (vm.sfw) Icons.Default.VisibilityOff else Icons.Default.Visibility,
@@ -271,7 +281,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
         }
         // Online clips animate only if "also preview unsaved clips" is on; saved ones always can.
         val streamOk = vm.previewUnsaved
-        val onlineById = remember(d.items) { d.items.associateBy { it.id } }
+        val onlineById = remember(online) { online.associateBy { it.id } }
         val moving = rememberActivePreviews(grid, vm.previewsActive, vm.previewLimit, changeKey = s.saved.size,
             cost = { id -> previewCost(byId[id] ?: onlineById[id], s.qualities[id], vm.previewCopies && id in s.localPreviews) }) { id -> id in s.saved || streamOk }
         val head = Modifier.padding(horizontal = m.head)
@@ -509,7 +519,17 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     }
                 }
             }
-            itemsIndexed(d.items, key = { _, c -> c.id }) { i, c ->
+            // Your own clips of this feed, or (with nothing chosen) the way to all of them. The mark on a tile says which are saved.
+            val savedCount = if (scope != null) savedAll.size else s.savedCount
+            if (savedCount > 0) item(span = StaggeredGridItemSpan.FullLine) {
+                Row(head.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Show saved") { vm.openLibrary(scope) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Smartphone, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Saved · %,d".format(savedCount), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 8.dp).weight(1f))
+                    if (savedCount > savedShown.size) Text(if (scope == null) "Open" else "All", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Default.ChevronRight, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            itemsIndexed(shown, key = { _, c -> c.id }) { i, c ->
                 val mine = byId[c.id]
                 OnlineTile(c, wall = vm.wall, corner = m.corner, compact = gridColumns(vm.columns) >= 5, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
                     saved = c.id in s.saved, sfw = vm.sfw,
@@ -518,7 +538,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 ) {
                     when {
                         picking -> vm.toggleOnlinePick(c.id)
-                        !vm.tripleTapSave -> vm.openOnlinePlayer(d.items, i)
+                        !vm.tripleTapSave -> vm.openOnlinePlayer(shown, i)
                         // Three quick taps save the clip; fewer open it, once it is clear that no more are coming.
                         else -> {
                             if (tapId != c.id) { tapId = c.id; tapCount = 0 }
@@ -531,7 +551,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                             } else tapJob = tapScope.launch {
                                 kotlinx.coroutines.delay(TRIPLE_TAP_MS)
                                 tapCount = 0
-                                vm.openOnlinePlayer(d.items, d.items.indexOfFirst { it.id == c.id }.coerceAtLeast(0))
+                                vm.openOnlinePlayer(shown, shown.indexOfFirst { it.id == c.id }.coerceAtLeast(0))
                             }
                         }
                     }
@@ -555,7 +575,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         // More to come: normally loaded by scrolling; the button is for pages that added nothing to scroll to.
                         d.hasMore -> { if (d.page > 0) TextButton(onClick = { vm.loadMoreDiscover() }) { Text("Load more") } }
-                        d.items.isEmpty() -> Text("Nothing found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        d.items.isEmpty() -> Text(if (savedShown.isEmpty()) "Nothing found." else "Nothing more online.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         else -> Text("That's everything.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -564,6 +584,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
         // Where you are in the feed, and the way back up. Pages are the site's own; on sites that
         // number them (RedGifs, sex.com) any page can be opened, on the others only those loaded so far.
         val itemIndex = remember(d.items) { HashMap<String, Int>(d.items.size * 2).apply { d.items.forEachIndexed { i, c -> put(c.id, i) } } }
+        val onlineIndex = remember(online) { HashMap<String, Int>(online.size * 2).apply { online.forEachIndexed { i, c -> put(c.id, i) } } }
         val page by remember(d.items, d.pageStarts, d.firstPage) {
             derivedStateOf {
                 pageAt(grid.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { (it.key as? String)?.let(itemIndex::get) } ?: 0, d.pageStarts, d.firstPage)
@@ -583,7 +604,11 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     val at = d.pageStarts.getOrNull(n - d.firstPage)
                     when {
                         // Already loaded: scroll there. The rows above the clips come first in the grid; one row follows them.
-                        at != null -> jumps.launch { grid.scrollToItem(if (n == d.firstPage) 0 else (grid.layoutInfo.totalItemsCount - d.items.size - 1).coerceAtLeast(0) + at) }
+                        at != null -> jumps.launch {
+                            // The page's first clip that the grid shows (ones listed under "Saved" are left out of the site's part).
+                            val inGrid = (at until d.items.size).firstNotNullOfOrNull { i -> onlineIndex[d.items[i].id] } ?: online.size
+                            grid.scrollToItem(if (n == d.firstPage) 0 else (grid.layoutInfo.totalItemsCount - online.size - 1).coerceAtLeast(0) + inGrid)
+                        }
                         d.feed.numbered -> vm.jumpToOnlinePage(n)
                     }
                 })

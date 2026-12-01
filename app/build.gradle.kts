@@ -45,8 +45,8 @@ android {
         minSdk = 36 // Android 16; nothing older is supported or tested
         targetSdk = 36
         // The build number has to go up with every release: the updater compares it.
-        versionCode = 51
-        versionName = "13.38"
+        versionCode = 52
+        versionName = "13.39"
         // Only used by the screenshot test (app/src/androidTest), which runs on a phone or emulator.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GITHUB_REPO", "\"tritnaha/redgrab\"")
@@ -55,6 +55,8 @@ android {
         val redditId = ((findProperty("redditClientId") as String?) ?: System.getenv("REDDIT_CLIENT_ID") ?: "").filter { it.isLetterOrDigit() || it == '_' || it == '-' }
         buildConfigField("String", "REDDIT_CLIENT_ID", "\"$redditId\"")
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
+        // The side-by-side build updates itself from its own releases only (pre-releases tagged "test-…").
+        buildConfigField("boolean", "TEST_CHANNEL", sideBySide.toString())
         buildConfigField("String", "BUILD_DATE", "\"${LocalDate.now()}\"")
         if (sideBySide) {
             applicationIdSuffix = ".test"

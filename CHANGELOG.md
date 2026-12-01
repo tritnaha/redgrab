@@ -6,6 +6,18 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.39 (build 52) · 2026-12-01
+
+### Changed
+- This is a test build, "RedGrab test": it installs next to the app, with its own data and its own updates.
+- Saved and Online are one tab, "Clips". An Online switch in the top bar decides what it shows; it is on at first and stays as you leave it.
+- Online on: the site's feed, with clips you have marked as saved. A "Saved" row on top opens your library; Back leads to the feed again.
+- With a tag, creator, niche or search open, the clips you have saved of it come first, then the site's.
+- Online off: only saved clips. The sites, their filters and their settings are hidden.
+- Without a connection or in SFW mode the tab shows your library, whatever the switch is set to.
+- A tag, creator or niche opens the same way from a saved clip and from an online one. A collection always opens in the library.
+- Turning the switch on or off keeps the tag, creator, niche or search that was open.
+
 ## 13.38 (build 51) · 2026-11-30
 
 ### Changed
@@ -30,6 +42,8 @@ and a link to the code that made it.
 - Back with clips selected on the Saved tab left the app. The page pill stopped following a second drag.
 - The Reddit account name is no longer written to the log; copied reports and crash texts are marked private.
 - An update file that fails its check is not downloaded again and again. Downloads that never end are stopped.
+
+[Details](https://github.com/tritnaha/redgrab/commit/f201891)
 
 ## 13.37 (build 50) · 2026-11-30
 

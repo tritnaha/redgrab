@@ -72,6 +72,16 @@ object Updater {
     /** The build number in an APK's file name ("RedGrab-13.1-14.apk" → 14), or null. */
     fun buildOf(assetName: String): Int? = ASSET_BUILD.find(assetName)?.groupValues?.get(1)?.toIntOrNull()
 
+    /**
+     * The newest of the test build's own releases in GitHub's list of releases. They are pre-releases tagged
+     * "test-…": "latest release" never returns one, so the app itself doesn't see them, and the test build sees nothing else.
+     */
+    fun parseTestRelease(json: String): Release? {
+        val all = org.json.JSONArray(json)
+        return (0 until all.length()).mapNotNull { all.optJSONObject(it) }.filter { Unified.isTestTag(it.optString("tag_name")) }
+            .mapNotNull { parseRelease(it.toString()) }.maxByOrNull { it.build }
+    }
+
     /** Reads GitHub's "latest release" answer. Null when it has no APK with a build number. */
     fun parseRelease(json: String): Release? {
         val j = JSONObject(json)
@@ -115,7 +125,8 @@ object Updater {
                 if (refused) { AppLog.w("GitHub didn't accept the stored token; checking for updates without it"); token = null }
             }
             tokenRefused = token == null && !prefs.githubToken.isNullOrBlank()
-            http.newCall(request("$API/releases/latest", token, "application/vnd.github+json").build()).execute().use { r ->
+            val from = if (BuildConfig.TEST_CHANNEL) "$API/releases?per_page=30" else "$API/releases/latest"
+            http.newCall(request(from, token, "application/vnd.github+json").build()).execute().use { r ->
                 val body = r.text()
                 if (r.code == 404 && repoIsPublic(ctx) == true) {
                     // The repository can be read, so "not found" means nothing has been published yet.
@@ -126,7 +137,7 @@ object Updater {
                 }
                 if (!r.isSuccessful) throw HttpException(r.code, explain(r.code, !token.isNullOrBlank()))
                 prefs.lastUpdateCheck = System.currentTimeMillis()
-                val release = parseRelease(body)
+                val release = if (BuildConfig.TEST_CHANNEL) parseTestRelease(body) else parseRelease(body)
                 if (release == null || release.build <= BuildConfig.VERSION_CODE) {
                     _state.value = State.UpToDate
                     return@withContext null

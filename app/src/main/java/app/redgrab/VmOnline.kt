@@ -20,6 +20,8 @@ fun MainViewModel.openFeed(feed: Feed, order: OnlineOrder = discover.order, star
         prefs.onlineSource = feed.source.name
         recents = prefs.recent(feed.source.name)
     }
+    // Another feed is what is shown now, not the library. (The same one opened again, after a setting changed, leaves you where you are.)
+    if (feed != discover.feed) libraryOpen = false
     // Clips picked on the list that is left can't be saved from the next one.
     if (feed != discover.feed) onlinePicked = emptySet()
     // An order the feed doesn't offer becomes its first one. All sites has no choice of order, so none is carried into it.
@@ -343,6 +345,7 @@ fun MainViewModel.openRelated(clip: Clip) {
     if (OnlineSource.of(id) != OnlineSource.RedGifs) return
     player = null
     openFeed(Feed.Related(id, clip.user.ifBlank { "this clip" }))
+    libraryOpen = false
     discoverRequests++
 }
 
@@ -351,6 +354,7 @@ fun MainViewModel.openNicheOnline(name: String) {
     val id = library.nicheId(name) ?: return say("“$name” is one of your own niches, so there's no RedGifs feed for it.")
     player = null
     openFeed(Feed.Niche(id, name))
+    libraryOpen = false
     discoverRequests++
 }
 
@@ -358,21 +362,15 @@ fun MainViewModel.openNicheOnline(name: String) {
 fun MainViewModel.searchOnline(query: String, source: OnlineSource = discover.feed.source) {
     player = null
     openFeed(feedFor(source, query))
+    libraryOpen = false
     discoverRequests++
 }
 
 /** Opens a creator's (on Reddit: a user's) clips on [source]. */
 fun MainViewModel.openPerformerOnline(name: String, source: OnlineSource = OnlineSource.RedGifs) {
     player = null
-    openFeed(when (source) {
-        OnlineSource.All -> Feed.AllSites(name)
-        OnlineSource.RedGifs -> Feed.Performer(name)
-        OnlineSource.Reddit -> Feed.fromQuery(source, "u/$name")
-        OnlineSource.FikFap -> Feed.FikFapUser(name)
-        OnlineSource.SexCom -> Feed.SexSearch(name)
-        OnlineSource.EroMe -> Feed.fromQuery(source, "@$name")
-        OnlineSource.FourChan -> Feed.ChanThreads(name)
-    })
+    openFeed(performerFeed(name, source))
+    libraryOpen = false
     discoverRequests++
 }
 
@@ -582,7 +580,7 @@ fun MainViewModel.closePlayer() { player = null }
  */
 fun MainViewModel.fromPlayer(go: () -> Unit) {
     val p = player
-    if (p != null) returnStack = (returnStack + MainViewModel.ReturnPoint(tabShown, discover, facet, query, filter, origin, collection, p)).takeLast(8)
+    if (p != null) returnStack = (returnStack + MainViewModel.ReturnPoint(tabShown, discover, facet, query, filter, origin, collection, p, libraryOpen)).takeLast(8)
     leavingPlayer = true
     try { go() } finally { leavingPlayer = false }
     // Nothing was opened after all (a niche of your own has no feed, say): nothing to come back from.
@@ -597,6 +595,7 @@ fun MainViewModel.backToClip(): Int? {
     discoverJob?.cancel()
     discover = r.discover.copy(loading = false)
     facet = r.facet; query = r.query; filter = r.filter; origin = r.origin; collection = r.collection
+    libraryOpen = r.libraryOpen
     playMuted = prefs.playMuted
     player = r.player
     return r.tab
@@ -619,7 +618,10 @@ fun MainViewModel.changeTripleTapSave(v: Boolean) { prefs.tripleTapSave = v; tri
 
 fun MainViewModel.changePillOffset(o: androidx.compose.ui.geometry.Offset) { prefs.pillX = o.x; prefs.pillY = o.y; pillOffset = o }
 
-fun MainViewModel.browse(f: Facet) {
+fun MainViewModel.browse(f: Facet, source: OnlineSource = discover.feed.source) {
+    // With Online on, a tag, creator or niche opens as one list: what is saved of it first, then what is online.
+    if (onlineNow) feedOf(f, "", source)?.let { feed -> player = null; libraryOpen = false; openFeed(feed); discoverRequests++; return }
+    libraryOpen = true
     if (!leavingPlayer) returnStack = emptyList()
     query = ""
     filter = Filter.All
@@ -635,6 +637,7 @@ fun MainViewModel.browse(f: Facet) {
 
 /** What the Saved tab's title picks: everything, a kind of clip, or one collection. */
 fun MainViewModel.showScope(o: Origin, col: String? = null) {
+    libraryOpen = true
     origin = o
     collection = col
     if (facet?.kind == Facet.Kind.Collection) facet = null

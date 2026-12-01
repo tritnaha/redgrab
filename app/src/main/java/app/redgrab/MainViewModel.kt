@@ -44,6 +44,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The Saved tab opens on what's actually on the phone. */
     var filter by mutableStateOf(Filter.Saved)
+    /** The Online switch (see Unified). */
+    var onlineMode by mutableStateOf(prefs.onlineMode)
+        internal set
+    /** With Online on: the library itself is being shown (opened from "Saved", a collection, or because the connection went). */
+    var libraryOpen by mutableStateOf(false)
     /** Where from: likes, collections, synced, imported… */
     var origin by mutableStateOf(Origin.All)
     /** The one collection the Saved tab shows (its ID); null = not narrowed to one. Chosen from the tab's title. */
@@ -64,7 +69,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * on screen, with the list it came from as it was. One entry for each such step, oldest first.
      */
     data class ReturnPoint(val tab: Int, val discover: DiscoverState, val facet: Facet?, val query: String, val filter: Filter,
-                           val origin: Origin, val collection: String?, val player: PlayerSession)
+                           val origin: Origin, val collection: String?, val player: PlayerSession, val libraryOpen: Boolean = false)
     var returnStack by mutableStateOf<List<ReturnPoint>>(emptyList())
     /** Set while a step out of the clip view is being taken, so that step doesn't count as "going somewhere else". */
     internal var leavingPlayer = false

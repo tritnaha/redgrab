@@ -163,9 +163,9 @@ class NichesTest {
 
     @Test fun openOnSettingPicksTabAndSite() {
         assertEquals(0 to null, startViewOf("saved"))
-        assertEquals(4 to null, startViewOf("online"))
-        assertEquals(4 to OnlineSource.Reddit, startViewOf("online:Reddit"))
-        assertEquals(4 to null, startViewOf("online:Gone"))  // a site that no longer exists: Online, last site
+        assertEquals(0 to null, startViewOf("online"))
+        assertEquals(0 to OnlineSource.Reddit, startViewOf("online:Reddit"))
+        assertEquals(0 to null, startViewOf("online:Gone"))  // a site that no longer exists: the last site
         assertEquals(0 to null, startViewOf(""))
     }
 

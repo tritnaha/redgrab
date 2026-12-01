@@ -181,6 +181,46 @@ class SearchTest {
         assertTrue(AppDb.foldCategories(emptyList(), 0).first.isEmpty())
     }
 
+    /** One view for saved and online clips: what is open online names a part of the library, and what is saved of it comes first. */
+    @Test fun aFeedNamesAPartOfTheLibrary() {
+        fun clip(id: String, user: String = "", tags: List<String> = emptyList(), niches: List<String> = emptyList()) = Clip(id = id, hd = null, sd = null,
+            thumb = null, duration = 1.0, width = 1, height = 1, hasAudio = false, user = user, created = 0, sources = setOf("Liked"), tags = tags, niches = niches)
+        // Nothing chosen: the site's own lists. They name no part of the library.
+        listOf(Feed.MyNiches, Feed.ForYou, Feed.Search(""), Feed.AllSites(" "), Feed.RedditHome, Feed.SexSearch(""), Feed.EromeExplore(true), Feed.ChanThreads(""))
+            .forEach { assertTrue("$it", Unified.isHome(it)); assertNull("$it", Unified.scope(it)) }
+        // A tag, a creator, a niche: the same thing in the library. Several tags, or words: a search of it.
+        assertEquals(Unified.Scope(Facet(Facet.Kind.Tag, "Sunset")), Unified.scope(Feed.Tags(listOf("Sunset"))))
+        assertEquals(Unified.Scope(query = "Sunset Coast"), Unified.scope(Feed.Tags(listOf("Sunset", "Coast"))))
+        assertEquals(Unified.Scope(Facet(Facet.Kind.Performer, "northlight")), Unified.scope(Feed.Performer("northlight")))
+        assertEquals(Unified.Scope(Facet(Facet.Kind.Performer, "someone")), Unified.scope(Feed.FikFapUser("someone")))
+        assertEquals(Unified.Scope(Facet(Facet.Kind.Niche, "Slow Dance")), Unified.scope(Feed.Niche("slow-dance", "Slow Dance")))
+        assertEquals(Unified.Scope(Facet(Facet.Kind.Tag, "EarthPorn")), Unified.scope(Feed.Subreddit("EarthPorn")))
+        assertEquals(Unified.Scope(query = "night sky"), Unified.scope(Feed.Search(" night sky ")))
+        assertEquals(Unified.Scope(query = "yoga"), Unified.scope(Feed.SexSearch("yoga")))
+        assertFalse(Unified.isHome(Feed.Tags(listOf("Sunset"))))
+        // Related clips and your own lists on a site are neither: no part of the library, and not a home either.
+        assertNull(Unified.scope(Feed.Related("abc", "x"))); assertFalse(Unified.isHome(Feed.Related("abc", "x")))
+        assertNull(Unified.scope(Feed.RedditSaved))
+        // What is saved of it: only clips on the phone, the one saved last first.
+        val s = LibraryState(clips = listOf(clip("a", tags = listOf("sunset")), clip("b", tags = listOf("Sunset", "coast")), clip("c", tags = listOf("sunset")), clip("d", user = "Northlight")),
+            qualities = mapOf("a" to setOf(Quality.HD), "b" to setOf(Quality.SD), "d" to setOf(Quality.HD)), savedAt = mapOf("a" to 10L, "b" to 20L, "d" to 5L))
+        assertEquals(listOf("b", "a"), Unified.saved(s, Unified.scope(Feed.Tags(listOf("Sunset")))!!).map { it.id })
+        assertEquals(listOf("d"), Unified.saved(s, Unified.scope(Feed.Performer("northlight"))!!).map { it.id })
+        assertEquals(listOf("b"), Unified.saved(s, Unified.scope(Feed.Search("coast"))!!).map { it.id })
+    }
+
+    /** The test build takes its updates from its own releases only: pre-releases tagged "test-…". */
+    @Test fun testBuildsUpdateFromTheirOwnReleases() {
+        fun release(tag: String, asset: String) = """{"tag_name":"$tag","body":"notes","assets":[{"name":"$asset","size":7,"url":"https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases/assets/1"}]}"""
+        val list = "[" + listOf(release("v13.40", "RedGrab-13.40-60.apk"), release("test-13.39-52", "RedGrab-test-13.39-52.apk"),
+            release("test-13.39-53", "RedGrab-test-13.39-53.apk"), release("v13.38", "RedGrab-13.38-51.apk")).joinToString(",") + "]"
+        val r = Updater.parseTestRelease(list)
+        assertEquals(53, r?.build); assertEquals("test-13.39-53", r?.version)
+        // None of its own: nothing, however new the app's releases are.
+        assertNull(Updater.parseTestRelease("[" + release("v13.40", "RedGrab-13.40-60.apk") + "]"))
+        assertTrue(Unified.isTestTag("test-13.39-52")); assertFalse(Unified.isTestTag("v13.39"))
+    }
+
     /** A folder that is brought in, an export included: every clip file ends up where the library looks for it. */
     @Test fun broughtInFilesGoWhereTheLibraryLooks() {
         val ids = setOf("brightwave", "sx-12")

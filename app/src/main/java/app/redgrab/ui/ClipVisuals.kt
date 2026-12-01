@@ -140,7 +140,8 @@ fun gridColumns(chosen: Int): Int {
  * [ids] are the grid's clips in order; the grid's first items are headers, not clips.
  */
 @androidx.compose.runtime.Composable
-fun followClipView(vm: app.redgrab.MainViewModel, grid: androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState, ids: List<String>): String? {
+fun followClipView(vm: app.redgrab.MainViewModel, grid: androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState, ids: List<String>,
+                   /** Rows the grid has after the clips (a "load more" line), which are not rows before them. */ trailing: Int = 0): String? {
     val current = vm.player?.let { it.ids.getOrNull(it.index) }
     var spot by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     val list by androidx.compose.runtime.rememberUpdatedState(ids)
@@ -149,7 +150,7 @@ fun followClipView(vm: app.redgrab.MainViewModel, grid: androidx.compose.foundat
         spot = current
         val at = list.indexOf(current)
         if (at < 0 || grid.layoutInfo.visibleItemsInfo.any { it.key == current }) return@LaunchedEffect
-        val headers = (grid.layoutInfo.totalItemsCount - list.size).coerceAtLeast(0)
+        val headers = (grid.layoutInfo.totalItemsCount - list.size - trailing).coerceAtLeast(0)
         grid.scrollToItem(headers + at)
     }
     return spot

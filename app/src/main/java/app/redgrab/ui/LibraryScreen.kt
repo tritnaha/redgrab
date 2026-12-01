@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.Hd
 import androidx.compose.material.icons.outlined.Hd
 import androidx.compose.material.icons.outlined.Sd
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Sd
 import androidx.compose.material.icons.filled.Tune
@@ -199,6 +200,9 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     // Search lives in the top bar: closed it's an icon, open it replaces the title.
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     val searching = searchOpen || vm.query.isNotEmpty()
+    // With Online on, the library was opened from the feed: Back leads there again. (Set up first: closing a search or a selection comes before it.)
+    val fromFeed = vm.onlineNow && vm.libraryOpen
+    BackHandler(fromFeed && vm.returnStack.isEmpty()) { vm.closeLibrary() }
     BackHandler(searching && !selecting && vm.returnStack.isEmpty()) { vm.query = ""; searchOpen = false }
     // Back with clips picked puts the picking away, nothing else.
     BackHandler(selecting) { vm.selection = emptySet() }
@@ -282,6 +286,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                 TopAppBar(
                     expandedHeight = TopBarHeight, scrollBehavior = bars,
                     colors = TopAppBarDefaults.topAppBarColors(scrolledContainerColor = MaterialTheme.colorScheme.surface),
+                    navigationIcon = { if (fromFeed && !searching) IconButton(onClick = vm::closeLibrary) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to online") } },
                     title = {
                         if (searching) {
                             BarSearchField(vm.query, { vm.query = it }, "Search tags, performers, IDs…",
@@ -337,6 +342,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                     },
                     actions = {
                         if (!searching) IconButton(onClick = { searchOpen = true }) { Icon(Icons.Default.Search, "Search") }
+                        if (!searching) OnlineSwitch(vm)
                         IconButton(onClick = { if (vm.sfw) unlockSfw() else vm.changeSfw(true) }) {
                             Icon(if (vm.sfw) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                 if (vm.sfw) "SFW mode on (tap to turn off)" else "Turn on SFW mode",

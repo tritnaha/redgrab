@@ -165,8 +165,21 @@ class ScreenshotsTest {
         File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    /** Taps a tab of the bar at the bottom, as a finger would. */
+    private lateinit var theVm: MainViewModel
+    private fun onMain(block: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(block)
+
+    /**
+     * Taps a tab of the bar at the bottom, as a finger would. Saved and online clips share one tab: "Saved" is
+     * that tab showing the library, "Online" the same tab showing the feed (the Online switch on).
+     */
     private fun tab(label: String) {
+        if (label == "Saved" || label == "Online") {
+            tab("Clips")
+            onMain { if (label == "Saved") theVm.libraryOpen = true else { if (!theVm.onlineMode) theVm.changeOnlineMode(true); theVm.closeLibrary() } }
+            device.waitForIdle()
+            Thread.sleep(1500)
+            return
+        }
         device.wait(Until.hasObject(By.text(label)), 20_000)
         (device.findObjects(By.text(label)).maxByOrNull { it.visibleBounds.top } ?: error("no \"$label\" on screen")).click()
         device.waitForIdle()
@@ -184,6 +197,9 @@ class ScreenshotsTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             lateinit var vm: MainViewModel
             scenario.onActivity { vm = ViewModelProvider(it)[MainViewModel::class.java] }
+            theVm = vm
+            // Every test starts on the library, with the Online switch on as it is on a new install.
+            onMain { if (!vm.onlineMode) vm.changeOnlineMode(true); vm.libraryOpen = true }
             // A busy emulator can take a while to draw the first screen, and may put one of its own dialogs
             // ("... isn't responding") on top: that one is answered with "Wait".
             var up = false
@@ -217,6 +233,50 @@ class ScreenshotsTest {
     // One picture per test, so each can be retaken by itself.
 
     @Test fun saved() = withApp { _, _, _ -> shot("v13-saved") }
+
+    /**
+     * One view for saved and online clips. Online on: the feed, with the way to what is saved on top; a tag
+     * shows what is saved of it first. The switch off: the library, on the same tag. A collection is the library either way.
+     */
+    @Test fun oneViewForSavedAndOnline() = withApp { scenario, vm, mine ->
+        val feed = feed(mine)
+        scenario.onActivity { vm.showOnline(feed); vm.closeLibrary() }
+        await("For you")
+        check(vm.onlineNow && !vm.libraryOpen) { "the feed isn't what is shown with Online on" }
+        check(device.wait(Until.hasObject(By.textContains("Saved ·")), 30_000)) { "no way to the saved clips on the feed" }
+        shot("v13-unified")
+        // A tag from the library: one list, on the online side, with the saved clips of that tag counted on top.
+        scenario.onActivity { vm.browse(Facet(Facet.Kind.Tag, "sunset")) }
+        val scope = Unified.scope(vm.discover.feed)
+        check(!vm.libraryOpen && scope != null) { "the tag opened ${vm.discover.feed}, library ${vm.libraryOpen}" }
+        val savedOfIt = Unified.saved(vm.state.value, scope!!)
+        check(savedOfIt.isNotEmpty() && savedOfIt.all { it.id in vm.state.value.saved }) { "saved clips of the tag: ${savedOfIt.map { it.id }}" }
+        check(device.wait(Until.hasObject(By.text("Saved · %,d".format(savedOfIt.size))), 30_000)) { "the saved clips of the tag aren't counted on top" }
+        shot("v13-unified-tag")
+        // That row opens the library on the same tag; Back leads to the list again.
+        device.findObject(By.text("Saved · %,d".format(savedOfIt.size))).click()
+        check((1..20).any { Thread.sleep(250); vm.libraryOpen } && (vm.facet == scope.facet && vm.query == scope.query)) { "the row opened facet ${vm.facet}, search \"${vm.query}\"" }
+        Thread.sleep(1500)
+        device.pressBack()
+        check((1..20).any { Thread.sleep(250); !vm.libraryOpen } && device.currentPackageName == app.packageName) { "Back from the library didn't lead to the list again" }
+        // The switch off: only what is saved, on the same tag, and it is kept off.
+        device.wait(Until.findObject(By.desc("Online mode on")), 20_000).click()
+        check((1..20).any { Thread.sleep(250); !vm.onlineMode } && !vm.library.prefs.onlineMode && !vm.onlineNow) { "the switch didn't turn Online off" }
+        check(vm.facet == scope.facet && vm.query == scope.query) { "the library isn't on the tag that was open: ${vm.facet}, \"${vm.query}\"" }
+        check(device.wait(Until.hasObject(By.desc("Online mode off")), 20_000)) { "the library doesn't show the switch" }
+        // With it off a tag stays in the library.
+        val feedBefore = vm.discover.feed
+        scenario.onActivity { vm.browse(Facet(Facet.Kind.Tag, "coast")) }
+        check(vm.facet == Facet(Facet.Kind.Tag, "coast") && vm.discover.feed == feedBefore) { "a tag left the library with Online off: ${vm.facet}, ${vm.discover.feed}" }
+        // On again: the tag the library was on, as one list. A collection exists only on the phone and stays the library.
+        device.wait(Until.findObject(By.desc("Online mode off")), 20_000).click()
+        check((1..20).any { Thread.sleep(250); vm.onlineNow } && !vm.libraryOpen && vm.discover.feed.query.equals("coast", true)) { "Online on opened ${vm.discover.feed}" }
+        val shelf = vm.state.value.localCollections.first()
+        scenario.onActivity { vm.browse(Facet(Facet.Kind.Collection, shelf.id)) }
+        check(vm.libraryOpen && vm.collection == shelf.id) { "a collection didn't open as the library" }
+        check(device.wait(Until.hasObject(By.desc("Back to online")), 20_000)) { "no way back to the list from the collection" }
+        scenario.onActivity { vm.showScope(Origin.All); vm.closeLibrary() }
+    }
 
     /**
      * WhatsApp with a blurred preview: the copy that is sent has a blurred opening (the chat's picture of a
@@ -357,8 +417,9 @@ class ScreenshotsTest {
         scenario.onActivity { vm.onlinePicked = emptySet() }
         await("For you")
         // SFW from the Online bar: on in one tap; the tab then shows that browsing is paused.
+        // SFW mode pauses the online side: the same tab shows the library, and the feed again once it is off.
         scenario.onActivity { vm.changeSfw(true) }
-        await("Online browsing is paused in SFW mode")
+        check(device.wait(Until.hasObject(By.textContains("on phone")), 60_000) && !vm.onlineNow) { "SFW mode left the feed up" }
         scenario.onActivity { vm.changeSfw(false) }
         await("For you")
         // Categories: the sites' own lists as one. What both sites have is one entry; here, on RedGifs, only what RedGifs has is offered.

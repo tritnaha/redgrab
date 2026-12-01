@@ -122,7 +122,11 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("Reddit") {
+            Section("Online") {
+                SwitchRow(Icons.Default.Public, "Online", "Off: only saved clips. Sites, their filters and settings are hidden.", vm.onlineMode, onChange = vm::changeOnlineMode)
+            }
+
+            if (vm.onlineMode) Section("Reddit") {
                 // The ID of the "installed app" you create at reddit.com/prefs/apps; FikFap and sex.com need nothing.
                 var id by remember(vm.redditClientId) { mutableStateOf(vm.redditClientId) }
                 OutlinedTextField(id, { id = it.trim() }, singleLine = true, label = { Text("Client ID") },
@@ -141,7 +145,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("sex.com") {
+            if (vm.onlineMode) Section("sex.com") {
                 // Browsing sex.com needs no account. Signing in is for your Favorites and Playlists there, which are being built.
                 Row_(Icons.Default.AccountCircle, if (vm.sexSignedIn) "Signed in to sex.com" else "Not signed in",
                     "For your Favorites and Playlists. Sign in on the site's page, then tap Done. Signing in through Google doesn't work here.")
@@ -154,8 +158,8 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("Online") {
-                // The same filter as the button on the Online tab.
+            if (vm.onlineMode) Section("Online filter") {
+                // The same filter as the button of the online view.
                 var showPrefs by remember { mutableStateOf(false) }
                 if (showPrefs) ContentPrefsDialog(vm) { showPrefs = false }
                 ListItem(
@@ -250,10 +254,13 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
             Section("Navigation") {
                 SwitchRow(Icons.Default.History, "Back goes to the previous tab",
                     "Off: Back leaves the app from any tab.", vm.backToTabs, onChange = vm::changeBackToTabs)
-                Text("Open on", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val options = listOf("saved" to "Saved", "online" to "Online (last site)") + app.redgrab.OnlineSource.entries.map { "online:${it.name}" to it.label }
-                    options.forEach { (value, label) -> androidx.compose.material3.FilterChip(vm.startView == value, { vm.changeStartView(value) }, { Text(label) }) }
+                // Which site the online view opens on; "last site" keeps the one used last.
+                if (vm.onlineMode) {
+                    Text("Open on", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val options = listOf("online" to "Last site") + app.redgrab.OnlineSource.entries.map { "online:${it.name}" to it.label }
+                        options.forEach { (value, label) -> androidx.compose.material3.FilterChip(vm.startView == value || (value == "online" && vm.startView == "saved"), { vm.changeStartView(value) }, { Text(label) }) }
+                    }
                 }
             }
 

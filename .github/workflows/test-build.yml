@@ -1,0 +1,197 @@
+# The side-by-side test build: "RedGrab test" (app.redgrab.test), which installs next to the app with
+# its own data. Built from the test branch, started on an emulator, and published as a pre-release
+# tagged test-<version>-<build>.
+#
+# The two never meet: the app's updater asks GitHub for the "latest release", which is never a
+# pre-release; the test build's updater takes only releases tagged "test-…". Nothing here touches
+# main, the release branches or their releases.
+#
+# Jobs:
+#   build      the signing key; unit tests, the test build (release, -PsideBySide) and the debug builds the on-device tests use
+#   smoke      no secrets: the test build has to install and start on an emulator (.github/scripts/test-smoke.sh)
+#   publish    write access: the pre-release, only for a build that isn't published yet
+#   behaviour  no secrets: the on-device tests (.github/scripts/behaviour-tests.sh); can't hold a test build up
+name: Test build
+
+on:
+  push:
+    branches: ['claude/nice-sagan-1655ln']
+    paths: ['app/build.gradle.kts', '.github/workflows/test-build.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      build: ${{ steps.version.outputs.build }}
+      published: ${{ steps.version.outputs.published }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Read the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name=$(sed -n 's/^ *versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
+          build=$(sed -n 's/^ *versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts | head -1)
+          test -n "$name" && test -n "$build"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          if gh release view "test-$name-$build" > /dev/null 2>&1; then published=true; else published=false; fi
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+          echo "Test build $name (build $build), published: $published"
+
+      - name: Signing key
+        env:
+          KEY: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::The repository secret SIGNING_KEYSTORE_B64 is not set. Without the signing key a test build could not update the one before it, so none is published."
+            exit 1
+          fi
+          mkdir -p signing
+          echo "$KEY" | base64 -d > signing/release.keystore
+          chmod 600 signing/release.keystore
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ github.sha }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Build
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          REDDIT_CLIENT_ID: ${{ vars.REDDIT_CLIENT_ID }}
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          # The on-device tests run against the ordinary debug build (the same code under the app's own name).
+          ./gradlew --no-daemon --build-cache testDebugUnitTest assembleDebug assembleDebugAndroidTest
+          # What is published: the release build under its own name, so it installs next to the app.
+          ./gradlew --no-daemon --build-cache -PsideBySide assembleRelease
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -rf signing
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apks
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+  smoke:
+    needs: build
+    runs-on: ${{ vars.EMULATOR_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: apks
+          path: app/build/outputs/apk
+      - name: Allow the emulator to use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Start the test build on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash .github/scripts/test-smoke.sh app/build/outputs/apk/release/app-release.apk
+
+  publish:
+    needs: [build, smoke]
+    if: needs.build.outputs.published == 'false' && github.ref == 'refs/heads/claude/nice-sagan-1655ln'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: apks
+          path: app/build/outputs/apk
+      - name: Publish as a pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.build.outputs.name }}
+          BUILD: ${{ needs.build.outputs.build }}
+        run: |
+          apk="RedGrab-test-$NAME-$BUILD.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          awk -v v="$NAME" '/^## /{on = ($2 == v)} on && !/^## / && !/^\[Details\]/' CHANGELOG.md | sed -e '/./,$!d' > notes.md
+          if [ ! -s notes.md ]; then echo "::error::CHANGELOG.md has no entry for version $NAME"; exit 1; fi
+          gh release create "test-$NAME-$BUILD" "$apk" --prerelease --title "RedGrab test $NAME (build $BUILD)" --notes-file notes.md --target "$GITHUB_SHA"
+
+  behaviour:
+    needs: build
+    runs-on: ${{ vars.EMULATOR_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: apks
+          path: app/build/outputs/apk
+      - name: Allow the emulator to use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Behaviour tests on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash .github/scripts/behaviour-tests.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: screenshots
+          retention-days: 7
+          if-no-files-found: ignore
+          path: shots/
