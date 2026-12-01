@@ -381,7 +381,8 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
             modifier = Modifier.padding(pad).fillMaxSize(),
         ) {
             // Moving previews: the first few eligible tiles on screen, once scrolling stops.
-            val streamOk = vm.previewUnsaved && !vm.offline
+            // Unsaved clips play from their site only while Online is on and usable: with it off nothing is loaded from any site.
+            val streamOk = vm.previewUnsaved && vm.onlineNow
             val shownById = remember(shown) { shown.associateBy { it.id } }
             val moving = rememberActivePreviews(gridState, vm.previewsActive, vm.previewLimit, changeKey = s.saved.size,
                 cost = { id -> previewCost(shownById[id], s.qualities[id], vm.previewCopies && id in s.localPreviews) }) { id ->

@@ -797,29 +797,49 @@ class ScreenshotsTest {
         shot("v13-whats-new")
     }
 
-    /** Settings: a short list of groups, each a page of its own, and a search over all of them. */
+    /** Settings: the switches used most, a short list of groups that each open as a page, and a search that finds single rows. */
     @Test fun settings() = withApp { _, vm, _ ->
+        // Looks for a text, scrolling down a few times if it isn't on screen yet.
+        fun seen(text: String): Boolean {
+            repeat(4) {
+                if (device.hasObject(By.text(text))) return true
+                device.swipe(device.displayWidth / 2, device.displayHeight * 2 / 3, device.displayWidth / 2, device.displayHeight / 3, 25)
+                Thread.sleep(800)
+            }
+            return device.hasObject(By.text(text))
+        }
         tab("Settings")
-        await("Accounts"); await("Search settings")
-        // Every group is on the first screen without scrolling, and none of their rows is.
-        for (g in SettingsGroup.entries) check(device.hasObject(By.text(g.title))) { "\"${g.title}\" isn't on the first screen of Settings" }
-        check(!device.hasObject(By.text("App lock")) && !device.hasObject(By.text("Start clips muted"))) { "rows of a group are on the list of groups" }
+        await("Accounts")
+        // On top: the quick switches. No row of a group is on this list.
+        check(device.hasObject(By.text("Update automatically")) && device.hasObject(By.text("Online")) && device.hasObject(By.text("SFW mode")) && device.hasObject(By.text("Use mobile data"))) { "the quick switches aren't on top of Settings" }
+        check(!device.hasObject(By.text("App lock")) && !device.hasObject(By.text("Fill the screen"))) { "rows of a group are on the list of groups" }
         shot("v13-settings")
+        for (g in SettingsGroup.entries) check(seen(g.title)) { "\"${g.title}\" isn't on the list of groups" }
         // A group opens as a page under its own name; Back leads to the list again, not out of Settings.
-        tab("Privacy")
+        onMain { vm.settingsPage = SettingsGroup.Privacy }
         await("App lock"); await("SFW mode")
-        check(vm.settingsPage == SettingsGroup.Privacy && !device.hasObject(By.text("Start clips muted"))) { "the Privacy page shows ${vm.settingsPage}" }
+        check(!device.hasObject(By.text("Fill the screen")) && !device.hasObject(By.text("Update automatically"))) { "the Privacy page shows rows of other groups" }
         shot("v13-settings-page")
         device.pressBack()
         await("Accounts")
         check(vm.settingsPage == null && device.currentPackageName == app.packageName) { "Back from a group left Settings" }
-        // The search finds a row by its name, whichever group it is in, and shows it ready to change.
-        onMain { vm.settingsQuery = "muted" }
+        // The rarely used sections of a group are behind "More".
+        onMain { vm.settingsPage = SettingsGroup.About }
+        await("What's new")
+        check(!device.hasObject(By.text("Activity log"))) { "Troubleshooting isn't folded away" }
+        check(seen("More")) { "no More row on the About page" }
+        device.findObject(By.text("More")).click()
+        check(seen("Activity log") && seen("Report a problem")) { "More didn't open Troubleshooting" }
+        // The search finds a single row by its name, whichever group it is in, and shows only that row, ready to change.
+        onMain { vm.settingsPage = null; vm.settingsQuery = "muted" }
         await("Start clips muted")
-        check(!device.hasObject(By.text("App lock"))) { "the search shows what it wasn't asked for" }
+        check(device.hasObject(By.text("Browsing · Player"))) { "the found row doesn't say where it is" }
+        check(!device.hasObject(By.text("Fill the screen")) && !device.hasObject(By.text("App lock"))) { "the search shows more than the row it found" }
         onMain { vm.settingsQuery = "4chan" }
         await("Full-size 4chan previews")
         shot("v13-settings-search")
+        onMain { vm.settingsQuery = "activity log" }
+        await("Activity log")
         onMain { vm.settingsQuery = "zzzz" }
         await("Nothing found.")
         // Back clears the search first.

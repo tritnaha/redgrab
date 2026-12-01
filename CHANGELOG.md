@@ -6,6 +6,17 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.48 (build 61) · 2026-12-01
+
+### Changed
+- Settings has five groups: Accounts, Browsing, Library, Privacy, About and help.
+- On top of Settings: updates, Update automatically, Online, SFW mode, Use mobile data and Start clips muted.
+- The search in Settings finds single rows and shows only what it found, with the group it is in.
+- Clean-up, Sync history, Hidden clips and Troubleshooting are behind a "More" row at the end of their group.
+- "Also for clips that aren't saved" follows the Online switch: with Online off nothing plays from a site, and the row is hidden.
+- Wording that named the Saved and Online tabs now fits the one clips view.
+- The GitHub token is gone, as in the app's 13.47.
+
 ## 13.47 (build 60) · 2026-12-01
 
 ### Changed
