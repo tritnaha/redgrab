@@ -481,9 +481,10 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
         val preview = media.optJSONObject("preview") ?: d.optJSONObject("preview")
         val image = preview?.optJSONArray("images")?.optJSONObject(0)
         val source = image?.optJSONObject("source")
-        // A still for the tile: the smallest preview at least 300 px wide, else the full one, else the thumbnail.
-        val thumb = image?.optJSONArray("resolutions")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
-            ?.firstOrNull { it.optInt("width") >= 300 }?.http("url") ?: source?.http("url") ?: d.http("thumbnail")
+        // A still for the tile: the smallest preview at least 600 px wide (sharp at two or three per row), else the
+        // largest there is, else the full picture, else the thumbnail.
+        val sizes = image?.optJSONArray("resolutions")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
+        val thumb = (sizes.firstOrNull { it.optInt("width") >= 600 } ?: sizes.maxByOrNull { it.optInt("width") })?.http("url") ?: source?.http("url") ?: d.http("thumbnail")
         val title = d.text("title")
         val created = d.optDouble("created_utc", 0.0).toLong()
         val label = setOf(OnlineSource.Reddit.label)

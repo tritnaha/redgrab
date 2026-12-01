@@ -6,6 +6,14 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.44 (build 57) · 2026-12-01
+
+### Changed
+- 4chan: full-size previews are on for every connection unless you switch them off, and are made larger (1080 pixels).
+- Reddit: sharper previews (640 pixels wide instead of 320).
+- A page loaded in the last ten minutes is shown again without asking the site: after a filter chip, a return to a feed, or reopening the app.
+- "Refresh" in the online view's menu asks the site again.
+
 ## 13.42 (build 55) · 2026-12-01
 
 ### Added
@@ -13,6 +21,8 @@ and a link to the code that made it.
 
 ### Fixed
 - 4chan: a full-size preview of a GIF could be kept larger than the 720 pixels previews are made at.
+
+[Details](https://github.com/tritnaha/redgrab/commit/ac96606)
 
 ## 13.38 (build 51) · 2026-11-30
 

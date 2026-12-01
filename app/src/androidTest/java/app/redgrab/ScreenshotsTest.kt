@@ -393,6 +393,20 @@ class ScreenshotsTest {
         scenario.onActivity { vm.changeMinSide(720); vm.changeLargestFirst(true) }
         check(vm.minSide == 720 && vm.largestFirst && vm.library.prefs.minSide == 720) { "the size filter wasn't kept" }
         scenario.onActivity { vm.changeMinSide(0); vm.changeLargestFirst(false) }
+        // A page loaded a short while ago is shown again without asking the site. (Put in place directly: the sample sign-in loads nothing.)
+        val kept = Feed.Tags(listOf("Sunrise"))
+        val keptPage = OnlinePage(feed.take(5), 1, 3)
+        val hitsBefore = vm.pageCache.hits
+        scenario.onActivity {
+            vm.pageCache.put(vm.pageCache.key(kept, OnlineOrder.Trending, 1, null, vm.pageSalt(vm.discover.copy(feed = kept))), keptPage)
+            vm.openFeed(kept, OnlineOrder.Trending)
+        }
+        check((1..60).any { Thread.sleep(250); vm.discover.items.map { it.id } == keptPage.clips.map { it.id } }) { "the kept page wasn't shown: ${vm.discover.items.size} clips, error ${vm.discover.error}" }
+        check(vm.pageCache.hits > hitsBefore && vm.discover.pages == 3) { "the page came from somewhere else" }
+        // "Refresh" forgets it and asks the site.
+        scenario.onActivity { vm.refreshDiscover() }
+        check(vm.pageCache.get(vm.pageCache.key(kept, OnlineOrder.Trending, 1, null, vm.pageSalt(vm.discover))) == null) { "Refresh kept the page" }
+        scenario.onActivity { vm.changeSource(OnlineSource.RedGifs) }
     }
 
     /** Suggestions under the search box: tags and niches that exist, from the lists kept on the phone. */

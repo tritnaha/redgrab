@@ -111,7 +111,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val previewLimit: Int get() = if (previewCount == 0) app.redgrab.ui.maxPreviews else previewCount
     var playerFill by mutableStateOf(prefs.playerFill)
     var playerInfo by mutableStateOf(prefs.playerInfo)
-    var chanSharp by mutableStateOf(prefs.chanSharp ?: ChanFrames.WIFI)
+    // Full-size previews are on unless switched off: 4chan's own are too small to see anything in.
+    var chanSharp by mutableStateOf(prefs.chanSharp ?: ChanFrames.ALWAYS)
+    /** Pages loaded a short while ago, so they aren't asked for again (see PageCache). */
+    internal val pageCache by lazy { PageCache(java.io.File(getApplication<Application>().cacheDir, "pages")) }
     var tripleTapSave by mutableStateOf(prefs.tripleTapSave)
         internal set
     /**

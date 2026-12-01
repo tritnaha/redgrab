@@ -378,6 +378,16 @@ fun MainViewModel.openPerformerOnline(name: String, source: OnlineSource = Onlin
     discoverRequests++
 }
 
+/** Everything a page's answer depends on besides the feed, order and page: kept pages are only used again while this is the same. */
+internal fun MainViewModel.pageSalt(d: DiscoverState): String = listOf(
+    contentPrefs.sorted().joinToString(","), prefs.signedIn.toString(), redditUser.orEmpty(),
+    // The mixed feeds are made from what you follow.
+    if (d.feed is Feed.MyNiches || d.feed is Feed.AllSites) (followedTags + d.niches.map { it.id } + siteFollows.toSortedMap().map { "${it.key}=${it.value}" }).joinToString(",") else "",
+).joinToString("|")
+
+/** The feed on screen again, asked from the site whatever was loaded before. */
+fun MainViewModel.refreshDiscover() { pageCache.clear(); openFeed(discover.feed) }
+
 fun MainViewModel.loadMoreDiscover() {
     val d = discover
     if (sfw) return // SFW mode: nothing is fetched from any site
@@ -390,7 +400,13 @@ fun MainViewModel.loadMoreDiscover() {
     discover = d.copy(loading = true, error = null)
     discoverJob = viewModelScope.launch {
         val next = d.page + 1
-        val result = withContext(Dispatchers.IO) { runCatching { fetchPage(d, next) } }
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                // A page that was loaded a short while ago is shown again without asking the site.
+                val key = pageCache.key(d.feed, d.order, next, d.cursor, pageSalt(d))
+                pageCache.get(key)?.let { it.copy(clips = it.clips.map(library::resolveNiches)) } ?: fetchPage(d, next).also { pageCache.put(key, it) }
+            }
+        }
         val failure = result.exceptionOrNull()
         // "My niches" with no niche followed: "For you" takes its place until you follow one.
         if (d.feed == Feed.MyNiches && failure is NoNichesException) {
