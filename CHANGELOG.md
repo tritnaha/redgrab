@@ -6,12 +6,33 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.43 (build 56) · 2026-12-01
+
+### Added
+- "Videos only" in the filter row, for every site: no GIFs or still pictures; videos and WebP stay. Same as in the app's 13.42.
+- With it on, GIFs and still pictures are also left out of the saved clips shown above the online ones.
+
+### Fixed
+- 4chan: a full-size preview of a GIF could be kept larger than the 720 pixels previews are made at.
+
+## 13.42 (build 55) · 2026-12-01
+
+### Added
+- Online: a "Videos only" chip in the filter row, for every site. It leaves out GIFs and still pictures and keeps videos and WebP.
+
+### Fixed
+- 4chan: a full-size preview of a GIF could be kept larger than the 720 pixels previews are made at.
+
+[Details](https://github.com/tritnaha/redgrab/commit/ac96606)
+
 ## 13.41 (build 54) · 2026-12-01
 
 ### Changed
 - The test build's updates are published encrypted. Only the test build can open them; a downloaded file can't be installed.
 - No token and no private place are needed any more. Updates work by themselves.
 - It still never updates from the app's releases, and the app never from the test build's.
+
+[Details](https://github.com/tritnaha/redgrab/commit/df12a73)
 
 ## 13.40 (build 53) · 2026-12-01
 

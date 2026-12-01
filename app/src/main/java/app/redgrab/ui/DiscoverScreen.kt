@@ -156,7 +156,10 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     }
     // What is saved of the feed's tag, creator, niche or search comes first; the site's clips follow, without those.
     val scope = remember(d.feed) { Unified.scope(d.feed) }
-    val savedAll = remember(scope, s.clips, s.qualities, s.savedAt) { scope?.let { Unified.saved(s, it) } ?: emptyList() }
+    val savedAll = remember(scope, s.clips, s.qualities, s.savedAt, vm.videosOnly) {
+        // "Videos only" is for the whole list: the saved clips on top leave out GIFs and still pictures too.
+        (scope?.let { Unified.saved(s, it) } ?: emptyList()).let { if (vm.videosOnly) it.filter(SizeFilter::video) else it }
+    }
     val savedShown = remember(savedAll) { savedAll.take(Unified.SAVED_SHOWN) }
     val online = remember(d.items, savedShown) { val mine = savedShown.mapTo(HashSet()) { it.id }; if (mine.isEmpty()) d.items else d.items.filter { it.id !in mine } }
     // One list, as the grid shows it: what the clip view pages through.
@@ -513,8 +516,11 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                         }
                         FilterChip(vm.largestFirst, { vm.changeLargestFirst(!vm.largestFirst) }, { Text("Largest first") },
                             leadingIcon = if (vm.largestFirst) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
-                        // RedGifs mixes still pictures into its feeds; they are left out unless this is on.
-                        if (source == OnlineSource.RedGifs || source == OnlineSource.All) FilterChip(vm.redGifsPictures, { vm.changeRedGifsPictures(!vm.redGifsPictures) }, { Text("Pictures") },
+                        // Every site: videos (and WebP) only, without GIFs and still pictures.
+                        FilterChip(vm.videosOnly, { vm.changeVideosOnly(!vm.videosOnly) }, { Text("Videos only") },
+                            leadingIcon = if (vm.videosOnly) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
+                        // RedGifs mixes still pictures into its feeds; they are left out unless this is on. (With "Videos only" there are none to show.)
+                        if ((source == OnlineSource.RedGifs || source == OnlineSource.All) && !vm.videosOnly) FilterChip(vm.redGifsPictures, { vm.changeRedGifsPictures(!vm.redGifsPictures) }, { Text("Pictures") },
                             leadingIcon = if (vm.redGifsPictures) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
                     }
                 }

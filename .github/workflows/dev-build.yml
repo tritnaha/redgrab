@@ -15,6 +15,8 @@
 #   dev      the signing key; builds, encrypts, starts the dev build on an emulator, runs the on-device tests.
 #            Hands on only the encrypted file and the tests' pictures.
 #   publish  write access, no keys: the pre-release with the encrypted file, for a build that isn't published yet
+#   updater  after publishing: the dev build before this one is installed on an emulator and has to update itself
+#            to this one through its own updater (find it, download, open with its key, install). Can't hold a build up.
 name: Dev build
 
 on:
@@ -179,3 +181,55 @@ jobs:
           if [ ! -s notes.md ]; then echo "::error::CHANGELOG.md has no entry for version $NAME"; exit 1; fi
           gh release create "$tag" "$file" --prerelease --title "RedGrab dev $NAME (build $BUILD)" --notes-file notes.md --target "$GITHUB_SHA"
           echo "Published $tag"
+
+  updater:
+    needs: [dev, publish]
+    runs-on: ${{ vars.EMULATOR_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      # The published file of the dev build before this one, opened with the key: what a device that has it runs.
+      - name: The dev build before this one
+        id: old
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          BUILD: ${{ needs.dev.outputs.build }}
+        run: |
+          prev=$(gh release list --limit 40 --json tagName --jq '.[].tagName' | grep '^dev-' | awk -F- -v b="$BUILD" '$NF + 0 < b + 0' | sort -t- -k3,3n | tail -1)
+          if [ -z "$prev" ]; then
+            echo "No earlier dev build is published: nothing to update from."
+            echo "have=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p old signing
+          gh release download "$prev" --pattern '*.apk.enc' --dir old
+          echo "$KEY" | base64 -d > signing/release.keystore
+          DEV_KEY=$(bash .github/scripts/dev-key.sh signing/release.keystore)
+          echo "::add-mask::$DEV_KEY"
+          export DEV_KEY
+          rm -rf signing
+          bash .github/scripts/dev-decrypt.sh "$(ls old/*.apk.enc | head -1)" old/old.apk
+          rm -f old/*.apk.enc
+          echo "have=true" >> "$GITHUB_OUTPUT"
+          echo "Updating from $prev to build $BUILD"
+      - name: Allow the emulator to use hardware acceleration
+        if: steps.old.outputs.have == 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: The dev build updates itself on an emulator
+        if: steps.old.outputs.have == 'true'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: PKG=app.redgrab.test ACT=app.redgrab.test/app.redgrab.MainActivity OLD_APK=old/old.apk WANT=${{ needs.dev.outputs.build }} bash .github/scripts/updater-e2e.sh

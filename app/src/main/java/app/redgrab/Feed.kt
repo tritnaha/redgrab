@@ -278,6 +278,13 @@ object SizeFilter {
      */
     fun kind(c: Clip, redGifsPictures: Boolean): Boolean = redGifsPictures || !c.isImage || OnlineSource.of(c.id) != OnlineSource.RedGifs
 
+    /**
+     * What "Videos only" keeps, on every site: video files, and WebP (which is how sites hand out moving pictures).
+     * GIFs and still pictures (PNG, JPEG) are left out. A clip whose file isn't known yet (a RedGifs clip found
+     * on Reddit: its video is looked up when it is opened) is a video.
+     */
+    fun video(c: Clip): Boolean = c.fileExt.isEmpty() || c.fileExt == "webp" || c.fileExt in Clip.VIDEO_EXT
+
     /** Most pixels first; clips of unknown size keep their place at the end, in the site's order. */
     fun largestFirst(clips: List<Clip>): List<Clip> = clips.sortedByDescending { it.width.toLong() * it.height }
 }

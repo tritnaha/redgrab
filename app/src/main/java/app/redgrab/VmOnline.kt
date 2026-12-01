@@ -100,6 +100,8 @@ fun MainViewModel.changeDiscoverOrder(order: OnlineOrder) = openFeed(discover.fe
 /** The smallest picture size shown on the Online tab; the feed on screen is read again with it. */
 fun MainViewModel.changeMinSide(v: Int) { if (v == minSide) return; prefs.minSide = v; minSide = v; openFeed(discover.feed) }
 
+fun MainViewModel.changeVideosOnly(v: Boolean) { if (v == videosOnly) return; prefs.videosOnly = v; videosOnly = v; openFeed(discover.feed) }
+
 fun MainViewModel.changeLargestFirst(v: Boolean) { if (v == largestFirst) return; prefs.largestFirst = v; largestFirst = v; openFeed(discover.feed) }
 
 /** Switches the Online tab to another site. */
@@ -410,7 +412,7 @@ fun MainViewModel.loadMoreDiscover() {
             // The content filter: clips labelled or tagged for an audience you switched off are left out, on every site.
             // RedGifs lists still pictures among its videos; they are left out unless asked for. Other sites' pictures are what those sites are for.
             val wanted = pg.clips.filter(::allowed).filter { SizeFilter.ok(it, minSide) }
-                .filter { SizeFilter.kind(it, redGifsPictures) }
+                .filter { SizeFilter.kind(it, redGifsPictures) }.filter { !videosOnly || SizeFilter.video(it) }
             val fresh = wanted.filter { it.id !in seen }.distinctBy { it.id }.let { if (largestFirst) SizeFilter.largestFirst(it) else it }
             discover = discover.copy(items = discover.items + fresh, page = next, cursor = pg.cursor, hidden = discover.hidden + pg.clips.size - wanted.size,
                 // A page that added nothing isn't a place you can be.
