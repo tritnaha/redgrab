@@ -807,6 +807,10 @@ class ScreenshotsTest {
                 device.findObject(By.scrollable(true))?.scroll(androidx.test.uiautomator.Direction.DOWN, 0.6f)
                     ?: device.swipe(device.displayWidth / 2, device.displayHeight / 2, device.displayWidth / 2, device.displayHeight / 4, 25)
                 Thread.sleep(800)
+                device.waitForIdle()
+                // The page moved (the picture shows it) while the test kept reading the list as it was before:
+                // what it remembers of the screen is dropped, so the next look is a fresh one.
+                InstrumentationRegistry.getInstrumentation().uiAutomation.let { it.serviceInfo = it.serviceInfo }
             }
             return device.hasObject(By.text(text))
         }
