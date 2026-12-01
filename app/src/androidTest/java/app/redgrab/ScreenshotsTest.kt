@@ -1,5 +1,6 @@
 package app.redgrab
 
+import app.redgrab.ui.SettingsGroup
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -579,14 +580,14 @@ class ScreenshotsTest {
         device.waitForIdle()
         val before = vm.savedGrid.firstVisibleItemIndex
         check(before > 0) { "the grid didn't scroll (at $before)" }
-        tab("Settings"); await("Account")
+        tab("Settings"); await("Accounts")
         // The Saved tab's own title line ("17 on phone · …") stays put while the grid is scrolled.
         fun awaitSaved() = check(device.wait(Until.hasObject(By.textContains("on phone")), 120_000)) { "the Saved tab didn't come up" }
         tab("Saved"); awaitSaved()
         Thread.sleep(1500)
         check(vm.savedGrid.firstVisibleItemIndex == before) { "place lost: was at $before, now at ${vm.savedGrid.firstVisibleItemIndex}" }
         // Back: from Settings to Saved, not out of the app.
-        tab("Settings"); await("Account")
+        tab("Settings"); await("Accounts")
         device.pressBack()
         awaitSaved()
         check(vm.savedGrid.firstVisibleItemIndex == before) { "place lost after Back: was at $before, now at ${vm.savedGrid.firstVisibleItemIndex}" }
@@ -796,10 +797,34 @@ class ScreenshotsTest {
         shot("v13-whats-new")
     }
 
-    @Test fun settings() = withApp { _, _, _ ->
+    /** Settings: a short list of groups, each a page of its own, and a search over all of them. */
+    @Test fun settings() = withApp { _, vm, _ ->
         tab("Settings")
-        await("Account")
+        await("Accounts"); await("Search settings")
+        // Every group is on the first screen without scrolling, and none of their rows is.
+        for (g in SettingsGroup.entries) check(device.hasObject(By.text(g.title))) { "\"${g.title}\" isn't on the first screen of Settings" }
+        check(!device.hasObject(By.text("App lock")) && !device.hasObject(By.text("Start clips muted"))) { "rows of a group are on the list of groups" }
         shot("v13-settings")
+        // A group opens as a page under its own name; Back leads to the list again, not out of Settings.
+        tab("Privacy")
+        await("App lock"); await("SFW mode")
+        check(vm.settingsPage == SettingsGroup.Privacy && !device.hasObject(By.text("Start clips muted"))) { "the Privacy page shows ${vm.settingsPage}" }
+        shot("v13-settings-page")
+        device.pressBack()
+        await("Accounts")
+        check(vm.settingsPage == null && device.currentPackageName == app.packageName) { "Back from a group left Settings" }
+        // The search finds a row by its name, whichever group it is in, and shows it ready to change.
+        onMain { vm.settingsQuery = "muted" }
+        await("Start clips muted")
+        check(!device.hasObject(By.text("App lock"))) { "the search shows what it wasn't asked for" }
+        onMain { vm.settingsQuery = "4chan" }
+        await("Full-size 4chan previews")
+        shot("v13-settings-search")
+        onMain { vm.settingsQuery = "zzzz" }
+        await("Nothing found.")
+        // Back clears the search first.
+        device.pressBack()
+        check((1..20).any { Thread.sleep(250); vm.settingsQuery.isEmpty() } && device.wait(Until.hasObject(By.text("Accounts")), 20_000)) { "Back didn't clear the search" }
     }
 
     /** Turned sideways: more clips per row. */

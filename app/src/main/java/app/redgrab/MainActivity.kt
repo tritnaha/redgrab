@@ -190,8 +190,8 @@ class MainActivity : ComponentActivity() {
                         Box(Modifier.fillMaxSize().padding(bottom = if (gridTab) 0.dp else navPad).consumeWindowInsets(WindowInsets.navigationBars)) {
                             when (tab) {
                                 // Online on (and usable): the feed, with what is saved of it first. Otherwise, or when asked for, the library.
-                                0 -> if (vm.onlineNow && !vm.libraryOpen) DiscoverScreen(vm, onSignIn = openSignIn, onOpenSettings = { goTo(3) })
-                                    else LibraryScreen(vm, snack, onSignIn = openSignIn, onOpenSettings = { goTo(3) })
+                                0 -> if (vm.onlineNow && !vm.libraryOpen) DiscoverScreen(vm, onSignIn = openSignIn, onOpenSettings = { vm.settingsQuery = ""; vm.settingsPage = app.redgrab.ui.SettingsGroup.Accounts; goTo(3) })
+                                    else LibraryScreen(vm, snack, onSignIn = openSignIn, onOpenSettings = { vm.settingsQuery = ""; vm.settingsPage = app.redgrab.ui.SettingsGroup.Storage; goTo(3) })
                                 1 -> BrowseScreen(vm, onOpen = { goTo(0) })
                                 2 -> LogScreen(snack, onBack = { tab = 3 })
                                 else -> SettingsScreen(vm, onSignIn = openSignIn, onOpenLog = { tab = 2 }, logHasErrors = hasNewErrors)

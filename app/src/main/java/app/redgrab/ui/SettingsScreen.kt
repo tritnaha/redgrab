@@ -16,6 +16,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -107,12 +112,49 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
     val redditSignIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { vm.onResume() }
     val sexSignIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> if (r.resultCode == android.app.Activity.RESULT_OK) vm.sexAccountCheck() }
 
-    Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = { TopAppBar(title = { Text("Settings") }, expandedHeight = TopBarHeight) }) { pad ->
+    // One short list of groups, each a page of its own, and a search over all of them: no long page to scroll through.
+    val page = vm.settingsPage
+    val query = vm.settingsQuery
+    val words = remember(query) { query.lowercase().split(' ').filter { it.isNotBlank() } }
+    val searching = words.isNotEmpty()
+    // Back: out of a search, then out of a group, then (see MainActivity) to the tab before.
+    BackHandler(searching || page != null) { if (searching) vm.settingsQuery = "" else vm.settingsPage = null }
+    val shows: (SettingsGroup, String, String) -> Boolean = { g, title, more ->
+        if (searching) "${g.title} $title $more".lowercase().let { text -> words.all { it in text } } else g == page
+    }
+    Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = {
+        TopAppBar(expandedHeight = TopBarHeight,
+            title = { Text(if (searching) "Settings" else page?.title ?: "Settings") },
+            navigationIcon = { if (page != null && !searching) IconButton(onClick = { vm.settingsPage = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to Settings") } })
+    }) { pad ->
         Column(
-            Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            // Each group, the list of groups and the search results keep their own place.
+            Modifier.padding(pad).fillMaxSize().verticalScroll(androidx.compose.runtime.key(page, searching) { rememberScrollState() }).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Section("Account") {
+            if (page == null || searching) BarSearchField(query, { vm.settingsQuery = it }, "Search settings", leadingIcon = true,
+                onClose = if (searching) ({ vm.settingsQuery = "" }) else null)
+            if (page == null && !searching) Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                Column {
+                    SettingsGroup.entries.forEach { g ->
+                        ListItem(
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            modifier = Modifier.clickable(onClickLabel = "Open") { vm.settingsPage = g },
+                            leadingContent = { Icon(g.icon, null) },
+                            headlineContent = { Text(g.title) },
+                            supportingContent = { Text(g.summary(vm), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                            trailingContent = {
+                                if (g == SettingsGroup.About && logHasErrors) Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.error, androidx.compose.foundation.shape.CircleShape))
+                                else Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+                            },
+                        )
+                    }
+                }
+            }
+            if (searching && SettingsGroup.sections.none { (g, title, more) -> shows(g, title, more) })
+                Text("Nothing found.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp))
+            androidx.compose.runtime.CompositionLocalProvider(LocalSettingsShows provides shows) {
+            Section("Account", SettingsGroup.Accounts, "redgifs sign in sign out session renew account") {
                 Row_(Icons.Default.AccountCircle, if (vm.signedIn) "Signed in to RedGifs" else "Not signed in",
                     if (vm.signedIn) vm.sessionText + ". Renewed by itself in the background."
                     else "Needed to read your likes and collections.")
@@ -122,11 +164,11 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("Online") {
+            Section("Online", SettingsGroup.Online, "online mode sites") {
                 SwitchRow(Icons.Default.Public, "Online", "Off: only saved clips. Sites, their filters and settings are hidden.", vm.onlineMode, onChange = vm::changeOnlineMode)
             }
 
-            if (vm.onlineMode) Section("Reddit") {
+            if (vm.onlineMode) Section("Reddit", SettingsGroup.Accounts, "reddit client id sign in account") {
                 // The ID of the "installed app" you create at reddit.com/prefs/apps; FikFap and sex.com need nothing.
                 var id by remember(vm.redditClientId) { mutableStateOf(vm.redditClientId) }
                 OutlinedTextField(id, { id = it.trim() }, singleLine = true, label = { Text("Client ID") },
@@ -145,7 +187,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            if (vm.onlineMode) Section("sex.com") {
+            if (vm.onlineMode) Section("sex.com", SettingsGroup.Accounts, "sex.com sign in favorites playlists check lists account") {
                 // Browsing sex.com needs no account. Signing in is for your Favorites and Playlists there, which are being built.
                 Row_(Icons.Default.AccountCircle, if (vm.sexSignedIn) "Signed in to sex.com" else "Not signed in",
                     "For your Favorites and Playlists. Sign in on the site's page, then tap Done. Signing in through Google doesn't work here.")
@@ -158,7 +200,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            if (vm.onlineMode) Section("Online filter") {
+            if (vm.onlineMode) Section("Online filter", SettingsGroup.Online, "show filter straight gay lesbian trans content what to show") {
                 // The same filter as the button of the online view.
                 var showPrefs by remember { mutableStateOf(false) }
                 if (showPrefs) ContentPrefsDialog(vm) { showPrefs = false }
@@ -170,7 +212,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 )
             }
 
-            Section(if (vm.privateStorage) "Storage" else "Save folder") {
+            Section(if (vm.privateStorage) "Storage" else "Save folder", SettingsGroup.Storage, "storage save folder inside the app visible folder export all import a folder hide from gallery move bring in") {
                 var confirmMove by remember { mutableStateOf(false) }
                 if (confirmMove) AlertDialog(
                     onDismissRequest = { confirmMove = false },
@@ -235,7 +277,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("Appearance") {
+            Section("Appearance", SettingsGroup.Display, "theme colours dark light appearance") {
                 Text("Theme", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
                 // Two theme cards per row.
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -251,7 +293,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("Navigation") {
+            Section("Navigation", SettingsGroup.Display, "back previous tab open on site navigation start") {
                 SwitchRow(Icons.Default.History, "Back goes to the previous tab",
                     "Off: Back leaves the app from any tab.", vm.backToTabs, onChange = vm::changeBackToTabs)
                 // Which site the online view opens on; "last site" keeps the one used last.
@@ -264,7 +306,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("Privacy") {
+            Section("Privacy", SettingsGroup.Privacy, "app lock lock after sfw mode start in sfw notify when done notifications speaker volume guard") {
                 val canLock = remember { AppLock.available(ctx) }
                 val confirm = LocalConfirmIdentity.current
                 SwitchRow(Icons.Default.Lock, "App lock",
@@ -299,7 +341,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("Downloads") {
+            Section("Downloads", SettingsGroup.Saving, "hd first sd quality save from online ask last collection triple-tap to save original gifs sex.com webp include my collections interrupted downloads resume") {
                 Row_(Icons.Default.HighQuality, "HD first",
                     "Clips are saved in HD. SD is used only when a clip has no HD version, or when you pick \"Download in SD\" (selection menu) or tap the SD icon in the player.")
                 Text("Save from Online", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
@@ -320,7 +362,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     "A download that's stopped or fails keeps its partial file and continues from there next time.")
             }
 
-            Section("Previews") {
+            Section("Previews", SettingsGroup.Display, "full-size 4chan previews moving previews unsaved small preview copies make all how many play at once thumbnails") {
                 // 4chan's own thumbnails are 125 pixels; a full-size picture is read from each file instead.
                 Text("Full-size 4chan previews", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -360,7 +402,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("Player") {
+            Section("Player", SettingsGroup.Display, "start clips muted sound fill the screen player") {
                 SwitchRow(Icons.AutoMirrored.Filled.VolumeOff, "Start clips muted",
                     "The sound button in a clip view applies to that view only.",
                     vm.startMuted, onChange = vm::changePlayMuted)
@@ -369,7 +411,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     vm.playerFill, onChange = vm::changePlayerFill)
             }
 
-            Section("Auto-sync") {
+            Section("Auto-sync", SettingsGroup.Sync, "synced collections check in the background use mobile data wifi auto-sync") {
                 Row_(Icons.Default.Sync, "Synced collections",
                     if (s.watched.isEmpty()) "None chosen: the list is kept up to date, nothing is downloaded. Choose them in Browse → Collections."
                     else "${s.watched.size} synced. New clips in them are saved automatically after every sync.")
@@ -387,7 +429,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 MobileDataRow(vm)
             }
 
-            Section("Storage") {
+            Section("Clean-up", SettingsGroup.Storage, "partial downloads clear duplicates duplicate files clean-up") {
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = { Icon(Icons.Default.Downloading, null) },
@@ -402,7 +444,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("Sync") {
+            Section("Sync", SettingsGroup.Sync, "remove deleted clips from collections sync when the app opens older than full sync forget download history") {
                 SwitchRow(Icons.Default.Sync, "Remove deleted clips from collections",
                     "A clip RedGifs has deleted is also taken out of your RedGifs collections.",
                     vm.pruneCollections, onChange = vm::changePruneCollections)
@@ -434,7 +476,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
             }
 
             if (s.history.isNotEmpty()) {
-                Section("Sync history") {
+                Section("Sync history", SettingsGroup.Sync, "sync history added removed") {
                     Column(Modifier.padding(vertical = 8.dp)) {
                         s.history.take(15).forEach { h ->
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
@@ -451,7 +493,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
 
             val hiddenClips = remember(s.hidden) { vm.library.hiddenClips() }
             if (hiddenClips.isNotEmpty()) {
-                Section("Hidden clips") {
+                Section("Hidden clips", SettingsGroup.Sync, "hidden clips removed restore") {
                     Text("Deleted clips you chose to hide. Unhide to list them again (as not saved yet).",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp))
@@ -468,7 +510,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("About") {
+            Section("About", SettingsGroup.About, "version github update automatically reopen after updating what's new updates") {
                 Row_(Icons.Default.Info, "RedGrab ${BuildConfig.VERSION_NAME}",
                     "Build ${BuildConfig.VERSION_CODE} · ${BuildConfig.GIT_SHA} · ${BuildConfig.BUILD_DATE}\n" +
                         "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}\n" +
@@ -533,7 +575,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     supportingContent = { Text("Changes in every version.") },
                 )
             }
-            Section("Troubleshooting") {
+            Section("Troubleshooting", SettingsGroup.About, "report a problem activity log github token crash help troubleshooting") {
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable { reporting = ""; vm.checkRepoVisibility() },
@@ -565,6 +607,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     if (token != vm.githubToken) Button(onClick = { vm.changeGithubToken(token) }) { Text("Save") }
                     else if (token.isNotEmpty()) OutlinedButton(onClick = { vm.changeGithubToken("") }) { Text("Remove") }
                 }
+            }
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -628,8 +671,51 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
     }
 }
 
+/**
+ * The groups Settings is divided into: the screen opens on this list, and each is a page of its own. Kept to
+ * a handful, with every page short enough to take in without much scrolling.
+ */
+enum class SettingsGroup(val title: String, val icon: ImageVector) {
+    Accounts("Accounts", Icons.Default.AccountCircle), Online("Online", Icons.Default.Public), Saving("Saving", Icons.Default.Download),
+    Sync("Sync", Icons.Default.Sync), Storage("Storage", Icons.Default.Folder), Display("Display", Icons.Default.Palette),
+    Privacy("Privacy", Icons.Default.Lock), About("About and help", Icons.Default.Info);
+
+    /** What is in the group, with its main value where there is one: the line under its name. */
+    fun summary(vm: MainViewModel): String = when (this) {
+        Accounts -> (if (vm.signedIn) "RedGifs signed in" else "RedGifs not signed in") + if (vm.onlineMode) " · Reddit, sex.com" else ""
+        Online -> if (vm.onlineMode) "On · what to show" else "Off"
+        Saving -> "Quality, Save button, triple-tap"
+        Sync -> "Auto-sync, mobile data, history, hidden clips"
+        Storage -> listOfNotNull(vm.folderLabel?.takeIf { it.isNotBlank() }, "export, import, clean-up").joinToString(" · ")
+        Display -> "Theme, previews, player, Back"
+        Privacy -> (if (vm.appLock) "App lock on" else "App lock off") + " · SFW mode, notifications"
+        About -> "RedGrab ${BuildConfig.VERSION_NAME} · updates, log, report"
+    }
+
+    companion object {
+        /** Every section of every group with the words it is found by, for telling whether a search finds anything. */
+        val sections: List<Triple<SettingsGroup, String, String>> = listOf(
+            Triple(Accounts, "Account", "redgifs sign in sign out session renew"), Triple(Accounts, "Reddit", "client id sign in"), Triple(Accounts, "sex.com", "sign in favorites playlists"),
+            Triple(Online, "Online", "online mode sites"), Triple(Online, "Online filter", "show filter what to show"),
+            Triple(Saving, "Downloads", "hd first sd quality save from online triple-tap to save original gifs include my collections interrupted downloads resume"),
+            Triple(Sync, "Auto-sync", "synced collections check in the background use mobile data"), Triple(Sync, "Sync", "remove deleted clips sync when the app opens full sync forget download history"),
+            Triple(Sync, "Sync history", ""), Triple(Sync, "Hidden clips", ""),
+            Triple(Storage, "Storage", "save folder inside the app visible folder export all import a folder hide from gallery"), Triple(Storage, "Clean-up", "partial downloads duplicates"),
+            Triple(Display, "Appearance", "theme"), Triple(Display, "Navigation", "back previous tab open on"),
+            Triple(Display, "Previews", "full-size 4chan previews moving previews small preview copies how many play at once"), Triple(Display, "Player", "start clips muted fill the screen"),
+            Triple(Privacy, "Privacy", "app lock lock after sfw mode notify when done speaker volume guard"),
+            Triple(About, "About", "version github update automatically reopen after updating what's new"), Triple(About, "Troubleshooting", "report a problem activity log github token"),
+        )
+    }
+}
+
+/** Whether a section is on screen: it belongs to the group that is open, or the search finds it. */
+internal val LocalSettingsShows = androidx.compose.runtime.compositionLocalOf<(SettingsGroup, String, String) -> Boolean> { { _, _, _ -> true } }
+
+/** [words]: what else the section is found by in the search, besides its title and its group's (the names of its rows). */
 @Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
+private fun Section(title: String, group: SettingsGroup, words: String = "", content: @Composable () -> Unit) {
+    if (!LocalSettingsShows.current(group, title, words)) return
     Column {
         Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp, top = 8.dp))

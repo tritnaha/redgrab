@@ -6,6 +6,16 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.46 (build 59) · 2026-12-01
+
+### Changed
+- Settings opens on a list of eight groups instead of one long page: Accounts, Online, Saving, Sync, Storage, Display, Privacy, About and help.
+- Each group is a page of its own. Back leads to the list again.
+- A search box on top finds a setting by its name in any group and shows it ready to change.
+- The line under each group says what is in it and its main value.
+- "Settings" from the Reddit notice opens Accounts; "Choose folder" opens Storage.
+- The second "Storage" section (partial downloads, duplicates) is called "Clean-up".
+
 ## 13.45 (build 58) · 2026-12-01
 
 ### Changed
@@ -13,6 +23,8 @@ and a link to the code that made it.
 - Reddit: sharper previews (640 pixels wide instead of 320).
 - A page loaded in the last ten minutes is shown again without asking the site: after a filter chip, a return to a feed, or reopening the app.
 - "Refresh" in the online view's menu asks the site again. Same as in the app's 13.44.
+
+[Details](https://github.com/tritnaha/redgrab/commit/add63dc)
 
 ## 13.44 (build 57) · 2026-12-01
 

@@ -192,6 +192,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var needsSignIn by mutableStateOf(false)
         internal set
     var folderLabel by mutableStateOf(prefs.folderLabel)
+    /** Settings: the group that is open (null = the list of groups), and what is typed into its search. */
+    var settingsPage by mutableStateOf<app.redgrab.ui.SettingsGroup?>(null)
+    var settingsQuery by mutableStateOf("")
         internal set
     var hasFolder by mutableStateOf(prefs.folderUri != null)
         internal set
