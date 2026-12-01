@@ -578,7 +578,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
             Section("Troubleshooting", SettingsGroup.About, "report a problem activity log github token crash help troubleshooting") {
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable { reporting = ""; vm.checkRepoVisibility() },
+                    modifier = Modifier.clickable { reporting = "" },
                     leadingContent = { Icon(Icons.Default.Info, null) },
                     headlineContent = { Text("Report a problem") },
                     supportingContent = { Text("Gathers the app and phone details and the recent log.") },
@@ -595,18 +595,6 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         else Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
                     },
                 )
-                // Only for filing a report as a GitHub issue from inside the app. Updates don't need it.
-                var token by remember(vm.githubToken) { mutableStateOf(vm.githubToken) }
-                OutlinedTextField(token, { token = it.trim() }, singleLine = true, label = { Text("GitHub token (private repository only)") },
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                    // A password field to the keyboard too: nothing is learned, suggested or synced.
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false),
-                    supportingText = { Text("Private repository: updates need it (Contents: read). \"Send to GitHub\" needs Issues: read and write.") },
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp))
-                Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (token != vm.githubToken) Button(onClick = { vm.changeGithubToken(token) }) { Text("Save") }
-                    else if (token.isNotEmpty()) OutlinedButton(onClick = { vm.changeGithubToken("") }) { Text("Remove") }
-                }
             }
             }
             Spacer(Modifier.height(24.dp))
@@ -621,11 +609,6 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 Column {
                     OutlinedTextField(text, { reporting = it }, label = { Text("What happened?") }, minLines = 3, maxLines = 6,
                         modifier = Modifier.fillMaxWidth())
-                    if (vm.githubToken.isNotEmpty() && vm.repoPublic != false) {
-                        Text(if (vm.repoPublic == true) "The repository is public: a report sent to GitHub can be read by anyone. Copy keeps it private."
-                            else "If the repository is public, a report sent to GitHub can be read by anyone.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
-                    }
                     Spacer(Modifier.height(8.dp))
                     Text("Added automatically:", style = MaterialTheme.typography.labelMedium)
                     Text(remember { app.redgrab.BugReport.details(ctx) } + "\n+ the recent Activity log (sign-in tokens removed)",
@@ -634,10 +617,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             },
             confirmButton = {
-                Row {
-                    TextButton(onClick = { vm.copyReport(text); reporting = null }) { Text("Copy") }
-                    TextButton(enabled = vm.githubToken.isNotEmpty() && !vm.sendingReport, onClick = { vm.sendReport(text); reporting = null }) { Text("Send to GitHub") }
-                }
+                TextButton(onClick = { vm.copyReport(text); reporting = null }) { Text("Copy") }
             },
             dismissButton = { TextButton(onClick = { reporting = null }) { Text("Cancel") } },
         )

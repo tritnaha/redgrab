@@ -18,6 +18,8 @@ class Prefs(context: Context) : RedditStore {
         // Versions before 13.5 kept them with the settings: move them over once.
         val moved = s.adopt(sp, SECRET_NAMES)
         if (moved > 0) AppLog.i("Moved $moved stored sign-in(s) into encrypted storage")
+        // A GitHub token could be stored up to 13.44. Nothing uses one any more: one that is still there is deleted.
+        if (s["githubToken"] != null) { s["githubToken"] = null; AppLog.i("Removed a stored GitHub token that is no longer used") }
     }
 
     // ---- how a setting is stored ----
@@ -251,10 +253,8 @@ class Prefs(context: Context) : RedditStore {
         sp.edit { remove("redditAccessExp"); remove("redditUser") }
     }
 
-    // ---- updates and reports through GitHub ----
+    // ---- updates through GitHub ----
 
-    /** A GitHub token: needed for updates only while the repository is private, and to file reports from the app. */
-    var githubToken: String? by secret("githubToken")
     /** sex.com's session cookie, as its sign-in page in the app left it; null = not signed in there. */
     var sexCookie: String? by secret("sexCookie")
     /** Look for new releases in the background and install them when the app isn't in use. */
@@ -271,6 +271,7 @@ class Prefs(context: Context) : RedditStore {
 
     private companion object {
         /** What must never be stored readable: anything that lets someone act as you on a site. */
+        // ("githubToken" stays in the list only so that one left with the settings by a very old version is moved, and then deleted above.)
         val SECRET_NAMES = listOf("token", "redditAccess", "redditRefresh", "githubToken")
     }
 }

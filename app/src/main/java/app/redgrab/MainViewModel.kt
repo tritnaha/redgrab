@@ -228,13 +228,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var autoUpdate by mutableStateOf(prefs.autoUpdate)
         internal set
-    var githubToken by mutableStateOf(prefs.githubToken ?: "")
-        internal set
-    var sendingReport by mutableStateOf(false)
-        internal set
-    /** Whether the app's GitHub repository is public (then anyone can read a report sent there); null = not known. */
-    var repoPublic by mutableStateOf<Boolean?>(null)
-        internal set
 
     // ---- what's new ---------------------------------------------------------------------
 

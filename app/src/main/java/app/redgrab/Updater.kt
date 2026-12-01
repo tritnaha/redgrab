@@ -21,9 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -61,10 +59,6 @@ object Updater {
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
     private val lock = Mutex()
-    /** GitHub turned the stored token down at the last check: the download doesn't send it either. */
-    @Volatile private var tokenRefused = false
-    private fun tokenFor(ctx: Context): String? = ctx.library.prefs.githubToken.takeUnless { tokenRefused }
-
     private const val API = "https://api.github.com/repos/${BuildConfig.GITHUB_REPO}"
     const val PAGE = "https://github.com/${BuildConfig.GITHUB_REPO}"
     private val ASSET_BUILD = Regex("-(\\d+)\\.apk(\\.enc)?$", RegexOption.IGNORE_CASE)
@@ -108,15 +102,13 @@ object Updater {
         return null
     }
 
-    private fun request(url: String, token: String?, accept: String) = Request.Builder().url(url)
+    // The repository is public: its releases are asked for as anyone would, with nothing that identifies you.
+    private fun request(url: String, accept: String) = Request.Builder().url(url)
         .header("Accept", accept).header("X-GitHub-Api-Version", "2022-11-28")
-        .apply { if (!token.isNullOrBlank()) header("Authorization", "Bearer $token") }
 
-    private fun explain(code: Int, hasToken: Boolean) = when {
-        code == 404 && !hasToken -> "Repository is private: updates need a token (Settings → Troubleshooting)."
-        code == 404 -> "No release found, or the token can't read this repository."
-        code == 401 -> "GitHub didn't accept the token."
-        code == 403 || code == 429 -> "GitHub refused the request (HTTP $code). Try later."
+    private fun explain(code: Int) = when (code) {
+        404 -> "No release found."
+        403, 429 -> "GitHub refused the request (HTTP $code). Try later."
         else -> "GitHub returned an error (HTTP $code)."
     }
 
@@ -126,25 +118,18 @@ object Updater {
         _state.value = State.Checking
         try {
             val http = RedGifsApi.clientFor(ctx.userAgent)
-            var token = prefs.githubToken
-            // Releases of a public repository need no token. One that GitHub no longer accepts must not get in the way.
-            if (!token.isNullOrBlank()) {
-                val refused = http.newCall(request("$API/releases/latest", token, "application/vnd.github+json").build()).execute().use { it.code == 401 || it.code == 403 }
-                if (refused) { AppLog.w("GitHub didn't accept the stored token; checking for updates without it"); token = null }
-            }
-            tokenRefused = token == null && !prefs.githubToken.isNullOrBlank()
             // The app asks for the latest release, which is never a pre-release. The dev build reads the list and takes only its own.
             val from = if (BuildConfig.DEV_CHANNEL) "$API/releases?per_page=30" else "$API/releases/latest"
-            http.newCall(request(from, token, "application/vnd.github+json").build()).execute().use { r ->
+            http.newCall(request(from, "application/vnd.github+json").build()).execute().use { r ->
                 val body = r.text()
-                if (r.code == 404 && repoIsPublic(ctx) == true) {
-                    // The repository can be read, so "not found" means nothing has been published yet.
+                if (r.code == 404) {
+                    // "Not found" for the latest release of a repository anyone can read: nothing has been published yet.
                     prefs.lastUpdateCheck = System.currentTimeMillis()
                     AppLog.i("Update check: no release has been published yet")
                     _state.value = State.NoRelease
                     return@withContext null
                 }
-                if (!r.isSuccessful) throw HttpException(r.code, explain(r.code, !token.isNullOrBlank()))
+                if (!r.isSuccessful) throw HttpException(r.code, explain(r.code))
                 prefs.lastUpdateCheck = System.currentTimeMillis()
                 val release = if (BuildConfig.DEV_CHANNEL) parseDevRelease(body) else parseRelease(body)
                 if (release == null || release.build <= BuildConfig.VERSION_CODE) {
@@ -185,8 +170,8 @@ object Updater {
                 _state.value = State.Downloading(r, 0)
                 val http = RedGifsApi.clientFor(ctx.userAgent)
                 // The asset's API address answers with the file itself when asked for "octet-stream".
-                http.newCall(request(r.assetUrl, tokenFor(ctx), "application/octet-stream").build()).execute().use { resp ->
-                    if (!resp.isSuccessful) throw HttpException(resp.code, explain(resp.code, !tokenFor(ctx).isNullOrBlank()))
+                http.newCall(request(r.assetUrl, "application/octet-stream").build()).execute().use { resp ->
+                    if (!resp.isSuccessful) throw HttpException(resp.code, explain(resp.code))
                     val part = File(out.path + ".part")
                     part.outputStream().use { o ->
                         val input = resp.body!!.byteStream()
@@ -281,31 +266,6 @@ object Updater {
     }
 
     internal fun failed(message: String) { _state.value = State.Failed(message) }
-
-    /** Whether the repository is public (anyone can read its issues and releases); null when GitHub can't be asked. */
-    suspend fun repoIsPublic(ctx: Context): Boolean? = withContext(Dispatchers.IO) {
-        runCatching {
-            RedGifsApi.clientFor(ctx.userAgent).newCall(request(API, ctx.library.prefs.githubToken, "application/vnd.github+json").build()).execute().use { r ->
-                // Without a token a private repository answers "not found".
-                if (r.code == 404 && ctx.library.prefs.githubToken.isNullOrBlank()) return@runCatching false
-                if (!r.isSuccessful) return@runCatching null
-                !JSONObject(r.text()).optBoolean("private", true)
-            }
-        }.getOrNull()
-    }
-
-    /** Files a report as an issue on the repository. Returns the issue's address. */
-    suspend fun sendReport(ctx: Context, title: String, body: String): String = withContext(Dispatchers.IO) {
-        val token = ctx.library.prefs.githubToken?.takeIf { it.isNotBlank() } ?: throw java.io.IOException("Add a GitHub token first (Settings → Troubleshooting).")
-        val json = JSONObject().put("title", title.take(120)).put("body", body).toString().toRequestBody("application/json".toMediaType())
-        RedGifsApi.clientFor(ctx.userAgent).newCall(request("$API/issues", token, "application/vnd.github+json").post(json).build()).execute().use { r ->
-            val text = r.text()
-            if (!r.isSuccessful) throw java.io.IOException(
-                if (r.code == 403 || r.code == 404) "The token can't create issues on this repository (it needs Issues: read and write)."
-                else "GitHub returned an error (HTTP ${r.code}).")
-            JSONObject(text).optString("html_url")
-        }
-    }
 }
 
 /** Looks for a newer release twice a day and, with "Update automatically" on, installs it when the app isn't in use. */
@@ -438,7 +398,7 @@ object BugReport {
     /** The stored sign-ins and account names, for [redact]. */
     fun secrets(ctx: Context): List<String?> = ctx.library.prefs.let {
         // sex.com's session: the cookie line as a whole and each cookie's value on its own.
-        listOf(it.token, it.redditAccess, it.redditRefresh, it.githubToken, it.redditUser, it.sexCookie) +
+        listOf(it.token, it.redditAccess, it.redditRefresh, it.redditUser, it.sexCookie) +
             it.sexCookie.orEmpty().split(';').map { c -> c.substringAfter('=', "").trim() }.filter { v -> v.length >= 8 }
     }
 

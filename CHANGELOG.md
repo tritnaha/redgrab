@@ -6,6 +6,15 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.47 (build 60) · 2026-12-01
+
+### Changed
+- The GitHub token is gone: its field under Troubleshooting, "Send to GitHub" in "Report a problem", and the code behind both.
+- "Report a problem" still gathers the details and the log, with sign-ins removed, and copies them.
+- A token that was stored is deleted from the phone.
+
+[Details](https://github.com/tritnaha/redgrab/commit/5d44d5d)
+
 ## 13.46 (build 59) · 2026-12-01
 
 ### Changed
@@ -15,6 +24,8 @@ and a link to the code that made it.
 - The line under each group says what is in it and its main value.
 - "Settings" from the Reddit notice opens Accounts; "Choose folder" opens Storage.
 - The second "Storage" section (partial downloads, duplicates) is called "Clean-up".
+
+[Details](https://github.com/tritnaha/redgrab/commit/fb91045)
 
 ## 13.45 (build 58) · 2026-12-01
 
