@@ -19,8 +19,8 @@ import java.io.File
  * in the app's cache as a small JPEG, so a clip is read once.
  */
 object ChanFrames {
-    /** The longer side of a kept picture: enough for a preview at two per row on a large phone. */
-    const val SIDE = 720
+    /** The longer side of a kept picture: sharp at two per row on a large phone. */
+    const val SIDE = 1080
     /** The pictures kept at most; the oldest go first. */
     private const val KEEP = 600
     /** A GIF is fetched whole to get at its first frame; larger ones keep the site's thumbnail. */

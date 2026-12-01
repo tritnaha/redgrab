@@ -2,6 +2,7 @@ package app.redgrab.ui
 
 import app.redgrab.*
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Smartphone
@@ -231,6 +232,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                             // The content filter: applies to every site, and is the same setting as in Settings.
                             if (!vm.sfw) DropdownMenuItem(text = { Text("Filter: what to show") }, leadingIcon = { Icon(Icons.Default.Tune, null) }, onClick = { barMenu = false; showPrefs = true })
                             DropdownMenuItem(text = { Text("View") }, leadingIcon = { Icon(Icons.Default.GridView, null) }, onClick = { barMenu = false; showView = true })
+                            // Pages loaded in the last ten minutes are shown again as they were; this asks the site.
+                            if (!vm.sfw) DropdownMenuItem(text = { Text("Refresh") }, leadingIcon = { Icon(Icons.Default.Refresh, null) }, onClick = { barMenu = false; vm.refreshDiscover() })
                         }
                     }
                 },

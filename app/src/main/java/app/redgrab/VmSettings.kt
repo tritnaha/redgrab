@@ -23,7 +23,8 @@ fun MainViewModel.changeSfw(v: Boolean) {
         // Nothing to go back to either: a remembered clip view would open again without the unlock that turning SFW off asks for.
         returnStack = emptyList()
         onlinePicked = emptySet()
-        // Drop what was loaded online so no thumbnails stay in memory or on screen.
+        // Drop what was loaded online so no thumbnails stay in memory or on screen, and no list of them on the phone.
+        pageCache.clear()
         discoverJob?.cancel()
         discover = DiscoverState(feed = discover.feed, order = discover.order)
     }
@@ -136,6 +137,7 @@ fun MainViewModel.signOut() {
     android.webkit.CookieManager.getInstance().removeAllCookies(null)
     android.webkit.WebStorage.getInstance().deleteAllData()
     signedIn = false
+    pageCache.clear()
     AppLog.i("Signed out")
 }
 

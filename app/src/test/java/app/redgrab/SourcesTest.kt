@@ -196,8 +196,9 @@ class SourcesTest {
 
     @Test fun fullSizePreviewsAreScaledNotEnlarged() {
         // The longer side comes down to the limit, the shape is kept, and a small picture is left as it is.
-        assertEquals(720 to 405, ChanFrames.fit(1920, 1080)); assertEquals(405 to 720, ChanFrames.fit(1080, 1920))
-        assertEquals(480 to 360, ChanFrames.fit(480, 360)); assertEquals(720 to 720, ChanFrames.fit(0, 0)); assertEquals(720 to 1, ChanFrames.fit(4000, 2))
+        assertEquals(1080 to 607, ChanFrames.fit(1920, 1080)); assertEquals(607 to 1080, ChanFrames.fit(1080, 1920))
+        assertEquals(480 to 360, ChanFrames.fit(480, 360)); assertEquals(1080 to 1080, ChanFrames.fit(0, 0)); assertEquals(1080 to 1, ChanFrames.fit(4000, 2))
+        assertEquals(720 to 405, ChanFrames.fit(1920, 1080, 720))
     }
 
     @Test fun redGifsPicturesAreLeftOutUnlessAskedFor() {
@@ -206,6 +207,41 @@ class SourcesTest {
         // Videos only on RedGifs by default; other sites' pictures stay, since that is what those sites hold.
         assertEquals(listOf("brightwave", "sx-12", "4c-gif-9", "ff-3"), clips.filter { SizeFilter.kind(it, redGifsPictures = false) }.map { it.id })
         assertEquals(clips, clips.filter { SizeFilter.kind(it, redGifsPictures = true) })
+    }
+
+    /** A page loaded a short while ago is shown again without asking the site: kept for ten minutes, also across the app being closed. */
+    @Test fun loadedPagesAreKeptForAWhile() {
+        fun clip(id: String) = Clip(id = id, hd = "https://x/$id.mp4", sd = null, thumb = "https://x/$id.jpg", duration = 3.0, width = 10, height = 20, hasAudio = true, user = "u", created = 5,
+            sources = setOf("Discover"), tags = listOf("a", "b"), nicheIds = listOf("n1"))
+        val dir = java.io.File(System.getProperty("java.io.tmpdir"), "rg-pages-" + System.nanoTime())
+        try {
+            var time = 1_000_000L
+            val cache = PageCache(dir) { time }
+            val feed = Feed.Tags(listOf("Sunset"))
+            val key = cache.key(feed, OnlineOrder.Trending, 1, null, "salt")
+            assertNull(cache.get(key))
+            val page = OnlinePage(listOf(clip("one"), clip("two")), 1, 40, cursor = "next", more = true)
+            cache.put(key, page)
+            assertEquals(page, cache.get(key))
+            // Another order, page, place to continue from, feed, or anything else the answer depends on: another page.
+            for (other in listOf(cache.key(feed, OnlineOrder.New, 1, null, "salt"), cache.key(feed, OnlineOrder.Trending, 2, null, "salt"), cache.key(feed, OnlineOrder.Trending, 1, "c", "salt"),
+                cache.key(Feed.Tags(listOf("Sunrise")), OnlineOrder.Trending, 1, null, "salt"), cache.key(feed, OnlineOrder.Trending, 1, null, "other"))) assertNull(cache.get(other))
+            // The app closed and opened again: still there, as it was.
+            val again = PageCache(dir) { time }
+            assertEquals(page, again.get(key)); assertEquals(1, again.hits)
+            // A page without a place to continue from or a "more" keeps that.
+            val plain = OnlinePage(listOf(clip("three")), 2, 0)
+            val key2 = cache.key(feed, OnlineOrder.Trending, 2, null, "salt")
+            cache.put(key2, plain); assertEquals(plain, PageCache(dir) { time }.get(key2))
+            // Ten minutes on: asked for again, in memory and from the folder alike.
+            time += PageCache.KEEP_MS
+            assertNull(cache.get(key)); assertNull(PageCache(dir) { time }.get(key2))
+            // "Refresh" (and SFW mode, and signing out) forget everything at once.
+            time += 1; cache.put(key, page); cache.clear()
+            assertNull(cache.get(key)); assertNull(PageCache(dir) { time }.get(key)); assertTrue(dir.listFiles().isNullOrEmpty())
+            // Without a folder it still works in memory.
+            val mem = PageCache(null) { time }; mem.put(key, page); assertEquals(page, mem.get(key))
+        } finally { dir.deleteRecursively() }
     }
 
     @Test fun videosOnlyKeepsVideosAndWebpOnEverySite() {
@@ -337,7 +373,8 @@ class SourcesTest {
       {"kind":"t3","data":{"id":"1AbC","title":"A RedGifs link","author":"poster1","subreddit":"clips","created_utc":1700000000.0,"ups":50,
         "is_video":false,"url":"https://www.redgifs.com/watch/HappyBlueWhale","domain":"redgifs.com",
         "preview":{"images":[{"source":{"url":"https://external-preview.redd.it/big.jpg","width":1080,"height":1920},
-          "resolutions":[{"url":"https://external-preview.redd.it/108.jpg","width":108,"height":192},{"url":"https://external-preview.redd.it/320.jpg","width":320,"height":569}]}],
+          "resolutions":[{"url":"https://external-preview.redd.it/108.jpg","width":108,"height":192},{"url":"https://external-preview.redd.it/320.jpg","width":320,"height":569},
+            {"url":"https://external-preview.redd.it/640.jpg","width":640,"height":1138},{"url":"https://external-preview.redd.it/960.jpg","width":960,"height":1707}]}],
           "reddit_video_preview":{"fallback_url":"https://v.redd.it/prev/DASH_480.mp4","duration":9,"width":480,"height":854}}}},
       {"kind":"t3","data":{"id":"2def","title":"Hosted video","author":"poster2","subreddit":"videos","created_utc":1700000100.0,"ups":7,
         "is_video":true,"url":"https://v.redd.it/xyz",
@@ -384,7 +421,8 @@ class SourcesTest {
         assertFalse(page.hasMore)
         val rg = page.clips[0]
         assertNull(rg.hd); assertNull(rg.sd)
-        assertEquals("https://external-preview.redd.it/320.jpg", rg.thumb)
+        // The preview for a tile: the smallest that is at least 600 px wide, not the 320 px one.
+        assertEquals("https://external-preview.redd.it/640.jpg", rg.thumb)
         assertEquals("A RedGifs link", rg.description)
         assertEquals(setOf("Reddit"), rg.sources)
         val video = page.clips[1]
