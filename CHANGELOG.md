@@ -6,6 +6,32 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.50 (build 63) · 2026-12-01
+
+### Fixed
+- The count and download fixes of the app's 13.49, listed below.
+- "Saved · N" above the online clips and the list it opens count the same clips.
+
+## 13.49 (build 62) · 2026-12-01
+
+### Fixed
+- The numbers under a collection's title ("on phone", "to save") are that collection's, not the whole library's.
+- The same goes for a kind of clip (Liked, Synced, From Online), a tag and a search.
+- A download that continues in more than one go reports one total, instead of only the last part's.
+- "Paused" and "Waiting for a connection" say how many clips were saved, without the failed and removed ones.
+- A sync during a download no longer queues the same clips a second time.
+- Clips of synced collections wait for Wi-Fi when "Use mobile data" is off, as other downloads do.
+- "Save all" fetches every clip it counts, also those whose download had given up.
+- "Not saved" leaves out clips their site removed (they are under "Removed"), as the count does.
+- "Failed" and "Removed" no longer count clips that have left the library.
+- A sync that is cut short no longer makes the next one skip a collection that changed.
+
+### Changed
+- The download card shows progress and saved clips separately: "12 of 40 · 11 saved".
+- Sync history says what it counts: likes and collections, and how many were saved at that time.
+
+[Details](https://github.com/tritnaha/redgrab/commit/b4c76da)
+
 ## 13.48 (build 61) · 2026-12-01
 
 ### Changed
@@ -16,6 +42,8 @@ and a link to the code that made it.
 - "Also for clips that aren't saved" follows the Online switch: with Online off nothing plays from a site, and the row is hidden.
 - Wording that named the Saved and Online tabs now fits the one clips view.
 - The GitHub token is gone, as in the app's 13.47.
+
+[Details](https://github.com/tritnaha/redgrab/commit/00276ad)
 
 ## 13.47 (build 60) · 2026-12-01
 

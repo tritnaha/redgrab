@@ -803,18 +803,24 @@ class ScreenshotsTest {
         fun seen(text: String): Boolean {
             repeat(4) {
                 if (device.hasObject(By.text(text))) return true
-                device.swipe(device.displayWidth / 2, device.displayHeight * 2 / 3, device.displayWidth / 2, device.displayHeight / 3, 25)
+                // The page itself is scrolled (a swipe at a fixed place can land on something else).
+                device.findObject(By.scrollable(true))?.scroll(androidx.test.uiautomator.Direction.DOWN, 0.6f)
+                    ?: device.swipe(device.displayWidth / 2, device.displayHeight / 2, device.displayWidth / 2, device.displayHeight / 4, 25)
                 Thread.sleep(800)
             }
             return device.hasObject(By.text(text))
         }
+        // What the screen holds when something isn't found: the app's own labels and whether the keyboard is up.
+        fun screen(): String = "on screen: " + device.findObjects(By.clazz("android.widget.TextView")).mapNotNull { runCatching { it.text }.getOrNull() }.take(40) +
+            "; keyboard " + device.executeShellCommand("dumpsys input_method").lineSequence().firstOrNull { "mInputShown" in it }?.trim()
         tab("Settings")
         await("Accounts")
         // On top: the quick switches. No row of a group is on this list.
         check(device.hasObject(By.text("Update automatically")) && device.hasObject(By.text("Online")) && device.hasObject(By.text("SFW mode")) && device.hasObject(By.text("Use mobile data"))) { "the quick switches aren't on top of Settings" }
         check(!device.hasObject(By.text("App lock")) && !device.hasObject(By.text("Fill the screen"))) { "rows of a group are on the list of groups" }
         shot("v13-settings")
-        for (g in SettingsGroup.entries) check(seen(g.title)) { "\"${g.title}\" isn't on the list of groups" }
+        check(vm.settingsQuery.isEmpty()) { "something was typed into the search by itself; ${screen()}" }
+        for (g in SettingsGroup.entries) check(seen(g.title)) { "\"${g.title}\" isn't on the list of groups; ${screen()}" }
         // A group opens as a page under its own name; Back leads to the list again, not out of Settings.
         onMain { vm.settingsPage = SettingsGroup.Privacy }
         await("App lock"); await("SFW mode")
@@ -827,7 +833,7 @@ class ScreenshotsTest {
         onMain { vm.settingsPage = SettingsGroup.About }
         await("What's new")
         check(!device.hasObject(By.text("Activity log"))) { "Troubleshooting isn't folded away" }
-        check(seen("More")) { "no More row on the About page" }
+        check(seen("More")) { "no More row on the About page; ${screen()}" }
         device.findObject(By.text("More")).click()
         check(seen("Activity log") && seen("Report a problem")) { "More didn't open Troubleshooting" }
         // The search finds a single row by its name, whichever group it is in, and shows only that row, ready to change.

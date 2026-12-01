@@ -157,10 +157,9 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     }
     // What is saved of the feed's tag, creator, niche or search comes first; the site's clips follow, without those.
     val scope = remember(d.feed) { Unified.scope(d.feed) }
-    val savedAll = remember(scope, s.clips, s.qualities, s.savedAt, vm.videosOnly) {
-        // "Videos only" is for the whole list: the saved clips on top leave out GIFs and still pictures too.
-        (scope?.let { Unified.saved(s, it) } ?: emptyList()).let { if (vm.videosOnly) it.filter(SizeFilter::video) else it }
-    }
+    val savedOfScope = remember(scope, s.clips, s.qualities, s.savedAt) { scope?.let { Unified.saved(s, it) } ?: emptyList() }
+    // "Videos only" is for the whole list: the saved clips on top leave out GIFs and still pictures too.
+    val savedAll = remember(savedOfScope, vm.videosOnly) { if (vm.videosOnly) savedOfScope.filter(SizeFilter::video) else savedOfScope }
     val savedShown = remember(savedAll) { savedAll.take(Unified.SAVED_SHOWN) }
     val online = remember(d.items, savedShown) { val mine = savedShown.mapTo(HashSet()) { it.id }; if (mine.isEmpty()) d.items else d.items.filter { it.id !in mine } }
     // One list, as the grid shows it: what the clip view pages through.
@@ -529,7 +528,9 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 }
             }
             // Your own clips of this feed, or (with nothing chosen) the way to all of them. The mark on a tile says which are saved.
-            val savedCount = if (scope != null) savedAll.size else s.savedCount
+            // The number is what a tap opens, counted as "on phone" is there: every saved clip of this feed, without edited copies,
+            // whatever "Videos only" leaves of the tiles here.
+            val savedCount = if (scope != null) savedOfScope.count { !it.isCopy } else s.savedCount
             if (savedCount > 0) item(span = StaggeredGridItemSpan.FullLine) {
                 Row(head.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Show saved") { vm.openLibrary(scope) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Smartphone, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

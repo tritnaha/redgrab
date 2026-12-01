@@ -175,6 +175,14 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     val scopeBase = remember(s.clips, s.qualities, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv) {
         visibleClips(s, vm.filter, vm.query, vm.facet, vm.adv)
     }
+    // The two numbers under the title are for what the title names: one collection, a kind of clip, a tag or a search,
+    // and the whole library only when nothing narrows it. (Whichever state filter is on: they are about what is on the phone.)
+    val narrowedTo = vm.collection != null || vm.origin != Origin.All || vm.facet != null || vm.query.isNotBlank()
+    val titled = remember(s.clips, s.qualities, s.failures, vm.query, vm.facet, vm.origin, vm.collection, narrowedTo) {
+        if (!narrowedTo) null else visibleClips(s, Filter.All, vm.query, vm.facet, AdvFilters(), vm.origin, vm.collection).filter { !it.isCopy }
+    }
+    val onPhone = titled?.count { it.id in s.saved } ?: s.savedCount
+    val toSave = titled?.count { it.id !in s.saved && it.id !in s.dead } ?: s.newCount
     val originCounts = remember(scopeBase) { Origin.entries.associateWith { o -> scopeBase.count { o.matches(s, it) } } }
     val collectionCounts = remember(scopeBase) { scopeBase.flatMap { it.cols }.groupingBy { it }.eachCount() }
     var scopeMenu by remember { mutableStateOf(false) }
@@ -210,7 +218,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     val narrowed = remember(s.clips, s.qualities, vm.query, vm.facet, vm.adv) { visibleClips(s, Filter.All, vm.query, vm.facet, vm.adv) }
     val counts = remember(narrowed, s.qualities) {
         intArrayOf(
-            narrowed.count { it.id !in s.saved },
+            narrowed.count { it.id !in s.saved && it.id !in s.dead },
             narrowed.count { it.id in s.saved },
             narrowed.count { Quality.HD in (s.qualities[it.id] ?: emptySet()) },
             narrowed.count { Quality.SD in (s.qualities[it.id] ?: emptySet()) },
@@ -306,8 +314,8 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                                 when {
                                     s.refreshing -> s.refreshMessage.ifEmpty { "Syncing…" }
                                     s.clips.isEmpty() -> if (vm.offline) "Offline" else "On this phone"
-                                    else -> (if (vm.offline) "Offline · " else "") + "%,d on phone".format(s.savedCount) +
-                                        (if (s.newCount > 0) " · %,d to save".format(s.newCount) else " · all saved")
+                                    else -> (if (vm.offline) "Offline · " else "") + "%,d on phone".format(onPhone) +
+                                        (if (toSave > 0) " · %,d to save".format(toSave) else " · all saved")
                                 },
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -612,7 +620,8 @@ private fun DownloadCard(p: DownloadProgress, failedCount: Int, vm: MainViewMode
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             buildString {
-                                append("%,d of %,d saved".format(p.done, p.queued))
+                                // How far the run is (failed and removed ones count as done with), and what is saved so far.
+                                append("%,d of %,d · %,d saved".format(p.done, p.queued, p.saved))
                                 append(if (p.bytesPerSec > 0) " · " + Format.speed(p.bytesPerSec) else " · starting…")
                                 if (p.etaSec >= 0) append(" · ${Format.eta(p.etaSec)} left")
                                 if (p.failed > 0) append(" · ${p.failed} failed")

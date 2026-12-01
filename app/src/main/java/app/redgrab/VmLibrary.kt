@@ -61,8 +61,9 @@ fun MainViewModel.refresh(quiet: Boolean = false, full: Boolean = false) {
             val s = state.value
             // Auto-sync: anything new in the collections you marked gets downloaded right away.
             val pending = library.pendingWatched()
-            if (pending.isNotEmpty() && hasFolder && DownloadWorker.start(getApplication(), pending)) {
-                say("Synced. Saving ${pending.size} new clip(s) from your synced collections.")
+            // As every download of many clips: on Wi-Fi only, unless mobile data is allowed.
+            if (pending.isNotEmpty() && hasFolder && DownloadWorker.start(getApplication(), pending, wifiOnly = !mobileData)) {
+                say("Synced. Saving ${pending.size} clip(s) from your synced collections.")
             } else if (!quiet) say("Synced: ${s.originals.size} clips, ${s.newCount} not saved")
         }.onFailure { e ->
             if (e is AuthException) needsSignIn = true
@@ -80,7 +81,8 @@ fun MainViewModel.clearSelection() { selection = emptySet() }
 
 fun MainViewModel.selectAllNew() {
     val s = state.value
-    selection = s.originals.filter { it.id !in s.saved }.map { it.id }.toSet()
+    // The same clips the header counts as "to save": removed ones can't be saved.
+    selection = s.pending.map { it.id }.toSet()
 }
 
 fun MainViewModel.downloadSelected() {
@@ -90,10 +92,13 @@ fun MainViewModel.downloadSelected() {
     startDownload(ids)
 }
 
-/** "Save all": everything not saved, except clips whose downloads have given up (retry those by hand). */
+/** "Save all": everything the header counts as "to save". Asking by hand gives clips whose downloads had given up another go. */
 fun MainViewModel.downloadAllNew() {
-    val s = state.value
-    startDownload(s.originals.filter { it.id !in s.saved && s.failures[it.id]?.gaveUp != true }.map { it.id })
+    val ids = state.value.pending.map { it.id }
+    viewModelScope.launch(Dispatchers.IO) {
+        library.clearFailures(ids)
+        withContext(Dispatchers.Main) { startDownload(ids) }
+    }
 }
 
 /** Tries the failed downloads again, with a fresh set of attempts. */
@@ -192,7 +197,7 @@ fun MainViewModel.setWatched(key: String, on: Boolean) {
                 when {
                     pending.isEmpty() -> say("Syncing on. Everything in it is already saved.")
                     !hasFolder -> say("Syncing on. Choose a save folder (Settings) to start saving.")
-                    DownloadWorker.start(getApplication(), pending) -> say("Syncing on. Saving ${pending.size} clip(s).")
+                    DownloadWorker.start(getApplication(), pending, wifiOnly = !mobileData) -> say("Syncing on. Saving ${pending.size} clip(s).")
                     else -> say("Syncing on. The clips are saved after the current download.")
                 }
             }

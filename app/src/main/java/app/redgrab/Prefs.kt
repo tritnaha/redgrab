@@ -65,6 +65,8 @@ class Prefs(context: Context) : RedditStore {
     /** The Online switch: what sites have is shown together with what is saved. */
     var onlineMode: Boolean by bool("onlineMode", true)
     var downloadWaiting: Boolean by bool("downloadWaiting", false)
+    /** Clips saved since the download queue was last empty: one total across the runs a queue takes (interrupted, continued, chained). */
+    var downloadSaved: Int by int("downloadSaved", 0)
     /** An update file that was downloaded and found unusable ("build/size"): not fetched again. */
     var updateRejected: String? by text("updateRejected")
     /** The stored download queue waits for Wi-Fi. */

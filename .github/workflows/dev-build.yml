@@ -15,6 +15,7 @@
 #   dev      the signing key; builds, encrypts, starts the dev build on an emulator, runs the on-device tests.
 #            Hands on only the encrypted file and the tests' pictures.
 #   publish  write access, no keys: the pre-release with the encrypted file, for a build that isn't published yet
+#   screenshots  write access, no keys: the pictures the on-device tests took go to the branch ci-screenshots-dev
 #   updater  after publishing: the dev build before this one is installed on an emulator and has to update itself
 #            to this one through its own updater (find it, download, open with its key, install). Can't hold a build up.
 name: Dev build
@@ -181,6 +182,36 @@ jobs:
           if [ ! -s notes.md ]; then echo "::error::CHANGELOG.md has no entry for version $NAME"; exit 1; fi
           gh release create "$tag" "$file" --prerelease --title "RedGrab dev $NAME (build $BUILD)" --notes-file notes.md --target "$GITHUB_SHA"
           echo "Published $tag"
+
+  # The pictures the on-device tests took (the sample library the tests draw; nothing that can be installed),
+  # on the branch ci-screenshots-dev, replaced each time. Its own job: it writes to the repository, and the
+  # job with the emulator and the signing key must not be able to.
+  screenshots:
+    needs: dev
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: screenshots
+          path: shots
+      - name: Push them to ci-screenshots-dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir out && cd out
+          # Pictures only, whatever else the artifact holds.
+          find ../shots -name '*.png' -exec cp {} . \;
+          ls -la
+          test -n "$(ls *.png 2> /dev/null)"
+          git init -q -b ci-screenshots-dev
+          git add -- *.png
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Dev screenshots from run $GITHUB_RUN_ID ($GITHUB_SHA)"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-screenshots-dev
 
   updater:
     needs: [dev, publish]

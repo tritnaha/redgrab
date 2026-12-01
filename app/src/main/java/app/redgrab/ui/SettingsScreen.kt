@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.filled.Animation
@@ -140,6 +141,8 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
             // Each group, the list of groups and the search results keep their own place.
             Modifier.padding(pad).fillMaxSize().verticalScroll(androidx.compose.runtime.key(page, searching) { rememberScrollState() }).padding(horizontal = 16.dp),
         ) {
+            // Takes the focus a screen is given when it opens without a touch, so the search field (and the keyboard) doesn't.
+            Box(Modifier.focusable())
             if (page == null || searching) BarSearchField(query, { vm.settingsQuery = it }, "Search settings", leadingIcon = true,
                 onClose = if (searching) ({ vm.settingsQuery = "" }) else null)
             if (page == null && !searching) {
@@ -513,13 +516,13 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
             }
 
             if (s.history.isNotEmpty()) {
-                Section("Sync history", SettingsGroup.Library, more = true, find = "sync history") {
+                Section("Sync history · likes and collections", SettingsGroup.Library, more = true, find = "sync history likes collections") {
                     Column(Modifier.padding(vertical = 8.dp)) {
                         s.history.take(15).forEach { h ->
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                                 Text(java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(h.time)),
                                     Modifier.width(110.dp), style = MaterialTheme.typography.bodySmall)
-                                Text("%,d clips · +%,d new%s · %,d saved".format(h.total, h.added,
+                                Text("%,d clips · +%,d new%s · %,d saved then".format(h.total, h.added,
                                     if (h.removed > 0) " · −%,d gone".format(h.removed) else "", h.saved),
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
