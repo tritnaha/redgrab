@@ -63,6 +63,8 @@ class Prefs(context: Context) : RedditStore {
     var includeCollections: Boolean by bool("collections", true)
     /** A download run lost its connection and is waiting to continue with the saved queue. */
     var downloadWaiting: Boolean by bool("downloadWaiting", false)
+    /** Clips saved since the download queue was last empty: one total across the runs a queue takes (interrupted, continued, chained). */
+    var downloadSaved: Int by int("downloadSaved", 0)
     /** An update file that was downloaded and found unusable ("build/size"): not fetched again. */
     var updateRejected: String? by text("updateRejected")
     /** The stored download queue waits for Wi-Fi. */

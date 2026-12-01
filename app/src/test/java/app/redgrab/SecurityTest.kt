@@ -143,8 +143,16 @@ class SecurityTest {
         val gone = Failure(DownloadWorker.reasonFor(GoneException("RedGifs")), 1, 1, 1, dead = true)
         assertEquals("No longer on RedGifs", gone.reason)
         assertTrue(gone.gaveUp)
-        val s = LibraryState(failures = mapOf("a" to gone, "b" to Failure("Connection lost", 1, 1, 1)))
+        fun clip(id: String) = Clip(id = id, hd = "https://x/$id.mp4", sd = null, thumb = null, duration = 5.0, width = 1, height = 1,
+            hasAudio = false, user = "", created = 0, sources = setOf("Liked"))
+        // "c" and "d" failed once and have left the library since: they are in no count.
+        val s = LibraryState(clips = listOf(clip("a"), clip("b"), clip("e")), failures = mapOf("a" to gone, "b" to Failure("Connection lost", 1, 1, 1),
+            "c" to Failure("Connection lost", 1, 1, 1), "d" to gone))
         assertEquals(setOf("b"), s.failed)
         assertEquals(setOf("a"), s.dead)
+        // "To save" and the "Not saved" filter name the same clips: what can still be saved.
+        assertEquals(listOf("b", "e"), s.pending.map { it.id })
+        assertEquals(2, s.newCount)
+        assertEquals(listOf("b", "e"), visibleClips(s, Filter.New, "", null).map { it.id })
     }
 }

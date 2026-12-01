@@ -65,12 +65,17 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             val lib = ctx.library
             val p = lib.prefs
             if (active && executing && !chain) {
-                if (wifiOnly) p.downloadNextWifi = (p.downloadNextWifi + items).distinct() else p.downloadNext = (p.downloadNext + items).distinct()
-                AppLog.i("Download queued behind the running one: ${items.size} clips" + if (wifiOnly) " (Wi-Fi only)" else "")
+                // What the running one already has (a sync asks for everything still unsaved, every time) isn't queued a second time.
+                val known = (lib.readQueue() + p.downloadNext + p.downloadNextWifi).toHashSet()
+                val fresh = items.filter { it !in known }
+                if (wifiOnly) p.downloadNextWifi = (p.downloadNextWifi + fresh).distinct() else p.downloadNext = (p.downloadNext + fresh).distinct()
+                AppLog.i("Download queued behind the running one: ${fresh.size} clips" + if (wifiOnly) " (Wi-Fi only)" else "")
                 return false
             }
             // What is left of an earlier run (waiting for a connection or for Wi-Fi, paused, cut off) is never dropped by a new request.
             val stored = lib.readQueue()
+            // A queue that starts from nothing starts its count of saved clips from nothing.
+            if (!chain && stored.isEmpty() && p.downloadNext.isEmpty() && p.downloadNextWifi.isEmpty()) p.downloadSaved = 0
             // Clips that wait for Wi-Fi keep waiting: a request for any connection goes first, and they follow it.
             val overtakes = stored.isNotEmpty() && p.downloadWifiOnly && !wifiOnly
             if (overtakes) p.downloadNextWifi = (p.downloadNextWifi + (stored - items.toSet())).distinct()
@@ -259,8 +264,19 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         }
         attempted = todo.mapTo(HashSet()) { it.first.id }
         AppLog.i("Download started: ${todo.size} clips")
+        // What earlier runs of this queue saved: the numbers shown are for the queue, not for one run of it.
+        val carried = prefs.downloadSaved
+        // A follow-up run with nothing left to do (everything it was asked for is saved by now) leaves the result that is showing alone.
+        if (todo.isEmpty() && carried > 0) {
+            lib.clearQueue()
+            lib.updateDownload {
+                it.copy(running = false, waiting = false, paused = false, left = 0, currentId = null, etaSec = -1,
+                    message = if (it.message.startsWith("Saved")) it.message else "Saved $carried clips.")
+            }
+            return@withContext Result.success()
+        }
 
-        var progress = DownloadProgress(running = true, queued = todo.size, message = "Starting…")
+        var progress = DownloadProgress(running = true, queued = todo.size, saved = carried, message = "Starting…")
         lib.updateDownload { progress }
         runCatching { setForeground(foreground(progress)) }
 
@@ -304,6 +320,8 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                     }
                     lib.markSaved(clip.id, quality)
                     finishedOk++
+                    prefs.downloadSaved = carried + finishedOk
+                    progress = progress.copy(saved = carried + finishedOk)
                     // Its small preview copy is made straight away, so the grid can play it at once.
                     runCatching { lib.fileUri(quality.fileName(clip.id))?.let { PreviewMaker.request(applicationContext, clip, it, onScreen = false) } }
                 } catch (e: CancellationException) {
@@ -348,7 +366,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             if (userPaused || left.isEmpty()) {
                 lib.updateDownload {
                     progress.copy(running = false, paused = left.isNotEmpty(), left = left.size, currentId = null, etaSec = -1,
-                        message = "Paused. ${progress.done - progress.failed} saved, ${left.size} left.")
+                        message = "Paused. ${carried + finishedOk} saved, ${left.size} left.")
                 }
             } else {
                 // Android stopped the run because the connection went away; it starts it again when it's back.
@@ -356,7 +374,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 AppLog.w("Connection lost; ${left.size} clip(s) left. The run continues when it's back")
                 lib.updateDownload {
                     progress.copy(running = false, waiting = true, left = left.size, currentId = null, etaSec = -1,
-                        message = "Waiting for a connection. ${progress.done - progress.failed} saved, ${left.size} left; continues automatically.")
+                        message = "Waiting for a connection. ${carried + finishedOk} saved, ${left.size} left; continues automatically.")
                 }
             }
             throw e
@@ -388,8 +406,8 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         val msg = when {
             needsCheck != null -> "Paused: RedGifs wants a quick human check. Tap Verify to continue."
             stoppedForAuth -> "Session expired. Sign in again, then continue."
-            progress.failed > 0 -> "Saved $finishedOk clips, ${progress.failed} failed. Open the Failed filter to see why and retry."
-            else -> "Saved $finishedOk clips."
+            progress.failed > 0 -> "Saved ${carried + finishedOk} clips, ${progress.failed} failed. Open the Failed filter to see why and retry."
+            else -> "Saved ${carried + finishedOk} clips."
         } + if (gone > 0 && needsCheck == null && !stoppedForAuth) " $gone no longer exist." else ""
         AppLog.i("Download finished: $msg (${Format.size(runBytes)})")
         lib.updateDownload { progress.copy(running = false, currentId = null, etaSec = -1, message = msg) }
@@ -398,7 +416,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         // result itself), and not for a single clip. Something that needs you (a check, a sign-in) is always said.
         val needsYou = stoppedForAuth || needsCheck != null
         if (needsYou || (!RedGrabApp.inFront && todo.size > 1 && (finishedOk > 0 || progress.failed > 0)))
-            notifyDone(Notices.done(finishedOk, progress.failed, needsCheck != null, stoppedForAuth))
+            notifyDone(Notices.done(carried + finishedOk, progress.failed, needsCheck != null, stoppedForAuth))
         if (stoppedForAuth || needsCheck != null) Result.failure() else Result.success()
     }
 

@@ -100,6 +100,8 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
             val likedSiteTotal = likedTotal
             if (likedTotal == 0) likedTotal = merged.size
 
+            // Kept with the clip list (below), so a sync that is cut short doesn't leave counts that say "nothing changed".
+            var countsToStore: Map<String, Int>? = null
             var collectionsRead = 0
             var collectionsTotal = 0
             if (prefs.includeCollections) {
@@ -122,7 +124,7 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
                     inIt.forEach(::add)
                     counted += c.copy(count = inIt.size, thumb = c.thumb ?: inIt.firstOrNull()?.thumb)
                 }
-                prefs.collectionCounts = countsNow
+                countsToStore = countsNow
                 saveCollections(counted)
                 _state.update { it.copy(collections = counted) }
             }
@@ -164,6 +166,7 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
                     .map { it.copy(sources = setOf("Discover"), colIds = emptySet()) }
                 raw = merged.values.toList()
                 saveLibrary()
+                countsToStore?.let { prefs.collectionCounts = it }
                 // A Discover clip you've since liked is now a normal library clip.
                 if (kept.isNotEmpty() || this@sync.extras.any { it.id in merged }) {
                     val keptIds = kept.mapTo(HashSet()) { it.id }
@@ -189,7 +192,7 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
                         unseen = unseen)
                 }
             }
-            AppLog.i("Refresh done: ${raw.size} clips ($likedTotal liked), $savedCount saved, ${raw.size - savedCount} new")
+            AppLog.i("Refresh done: ${raw.size} clips in likes and collections ($likedTotal liked), $savedCount of them saved, ${raw.size - savedCount} not")
             Result.success(Unit)
         } catch (e: Exception) {
             AppLog.e("Refresh failed: ${e.message}", e.takeUnless { it is AuthException })

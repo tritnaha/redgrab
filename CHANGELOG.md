@@ -6,12 +6,32 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.49 (build 62) · 2026-12-01
+
+### Fixed
+- The numbers under a collection's title ("on phone", "to save") are that collection's, not the whole library's.
+- The same goes for a kind of clip (Liked, Synced, From Online), a tag and a search.
+- A download that continues in more than one go reports one total, instead of only the last part's.
+- "Paused" and "Waiting for a connection" say how many clips were saved, without the failed and removed ones.
+- A sync during a download no longer queues the same clips a second time.
+- Clips of synced collections wait for Wi-Fi when "Use mobile data" is off, as other downloads do.
+- "Save all" fetches every clip it counts, also those whose download had given up.
+- "Not saved" leaves out clips their site removed (they are under "Removed"), as the count does.
+- "Failed" and "Removed" no longer count clips that have left the library.
+- A sync that is cut short no longer makes the next one skip a collection that changed.
+
+### Changed
+- The download card shows progress and saved clips separately: "12 of 40 · 11 saved".
+- Sync history says what it counts: likes and collections, and how many were saved at that time.
+
 ## 13.47 (build 60) · 2026-12-01
 
 ### Changed
 - The GitHub token is gone: its field under Troubleshooting, "Send to GitHub" in "Report a problem", and the code behind both.
 - "Report a problem" still gathers the details and the log, with sign-ins removed, and copies them.
 - A token that was stored is deleted from the phone.
+
+[Details](https://github.com/tritnaha/redgrab/commit/5d44d5d)
 
 ## 13.44 (build 57) · 2026-12-01
 

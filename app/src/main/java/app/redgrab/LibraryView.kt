@@ -63,7 +63,8 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
         val q = s.qualities[c.id] ?: emptySet()
         when (filter) {
             Filter.All -> true
-            Filter.New -> c.id !in s.saved
+            // "Not saved" is what can still be saved: a clip its site removed is under "Removed", as in the count above the list.
+            Filter.New -> c.id !in s.saved && c.id !in s.dead
             Filter.Saved -> c.id in s.saved // everything on the phone, edited copies included
             Filter.HD -> Quality.HD in q
             Filter.SD -> Quality.SD in q

@@ -81,6 +81,8 @@ data class DownloadProgress(
     val running: Boolean = false,
     val queued: Int = 0,
     val done: Int = 0,
+    /** Clips saved since the queue was last empty (not only by the run that is working now). */
+    val saved: Int = 0,
     val failed: Int = 0,
     val currentId: String? = null,
     /** Bytes of the clip being saved that are on the phone, and its full size (-1 = the server didn't say). */
@@ -137,9 +139,11 @@ data class LibraryState(
     val shelves: List<Shelf> by lazy { Shelf.all(localCollections, collections) }
 
     /** Downloads that failed and may still work. */
-    val failed: Set<String> by lazy { failures.filterValues { !it.dead }.keys }
+    // (Of the clips that are listed: a clip that has left the library since leaves no count behind.)
+    private val listed: Set<String> by lazy { clips.mapTo(HashSet()) { it.id } }
+    val failed: Set<String> by lazy { failures.filter { !it.value.dead && it.key in listed }.keys }
     /** Clips the site no longer has (deleted there): listed, but never downloaded again. */
-    val dead: Set<String> by lazy { failures.filterValues { it.dead }.keys }
+    val dead: Set<String> by lazy { failures.filter { it.value.dead && it.key in listed }.keys }
 
     /** IDs with at least one saved file. Edited copies always count as saved. */
     val saved: Set<String> by lazy { qualities.filterValues { it.isNotEmpty() }.keys + clips.filter { it.isCopy || it.imported }.map { it.id } }
