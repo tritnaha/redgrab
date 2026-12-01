@@ -10,21 +10,28 @@ A personal Android app (Kotlin, Compose). This repository is public.
 | Package | `app.redgrab` | `app.redgrab.test` (built with `-PsideBySide`) |
 | Branch | `online-sources` (merged to `main` when the owner asks) | `claude/nice-sagan-1655ln` |
 | Workflow | Release (`.github/workflows/release.yml`) | Dev build (`.github/workflows/dev-build.yml`) |
-| Published to | this repository's releases, tag `vX.Y` | a private repository's releases (default `<owner>/redgrab-dev`), tag `dev-X.Y-N` |
-| Updates from | this repository only | the private repository only, with a token typed into the app |
+| Published as | a release of this repository, tag `vX.Y`, with the APK | a pre-release of this repository, tag `dev-X.Y-N`, with the APK **encrypted** (`.apk.enc`) |
+| Updates from | the "latest release" (never a pre-release), plain APK only | pre-releases tagged `dev-…`, encrypted file only |
 | Data | its own | its own; the two never share anything |
 
 Rules that must keep holding:
 
-- Neither build ever updates from the other's releases. `BuildConfig.UPDATE_REPO` (set in `app/build.gradle.kts`)
-  is the one repository a build asks, and `Updater.parseRelease` only accepts a file of that repository.
-  The dev workflow reads the finished APK and refuses to publish if it would ask anything else.
-- A dev build updates only when a newer dev build is published. Releases of the regular app never reach it.
-- Nothing runnable of the dev build is put on this public repository: no release, no pre-release, no APK
-  artifact. Pictures (the tests' screenshots) are fine.
+- Neither build ever updates from the other's releases (`Updater.parseRelease` / `parseDevRelease`, and the unit
+  test `theAppAndTheDevBuildNeverTakeEachOthersUpdates`). A dev build updates only when a newer dev build is published.
+- Nothing runnable of the dev build is put on this public repository: no plain APK in a release, pre-release or
+  artifact. What is published is encrypted (`DevFile.kt`, `.github/scripts/dev-encrypt.sh`) and only the dev build
+  can open it. Pictures (the tests' screenshots) are fine.
+- The key for that is worked out from the signing key (`.github/scripts/dev-key.sh`) and built into the dev app
+  through the environment variable `DEV_KEY`. It is never written into the repository or a log. A dev build made
+  without it can't update itself, so build one locally with
+  `DEV_KEY=$(bash .github/scripts/dev-key.sh signing/release.keystore) ./gradlew -PsideBySide assembleRelease`.
+- The dev build needs no private repository, token or extra secret; the owner asked for a setup with nothing to do by hand.
+- The first install of a dev build on a device is from an APK handed over directly; after that it updates itself.
 - The dev branch goes into `online-sources` or `main` only when the owner asks. So does `online-sources` into `main`.
 - Both builds are signed with the same key. It is a repository secret; `signing/` and every `*.apk` are
   git-ignored and are never committed.
+- This kind of session can't create, edit or delete releases or tags, can't write repository secrets and can't
+  create repositories or tokens. Releases are made by the workflows; the rest is the owner's to do.
 
 What the dev build is for at the moment: one "Clips" tab for saved and online clips with an Online switch
 (`Unified.kt`), tried on a second device before it goes into the regular app.

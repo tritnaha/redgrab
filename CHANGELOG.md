@@ -6,6 +6,13 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.41 (build 54) · 2026-12-01
+
+### Changed
+- The test build's updates are published encrypted. Only the test build can open them; a downloaded file can't be installed.
+- No token and no private place are needed any more. Updates work by themselves.
+- It still never updates from the app's releases, and the app never from the test build's.
+
 ## 13.40 (build 53) · 2026-12-01
 
 ### Changed
@@ -13,6 +20,8 @@ and a link to the code that made it.
 - It never updates from the app's releases, and the app never from the test build's.
 - Test builds are no longer published where anyone can download them.
 - Reports sent from the test build go to that private place too.
+
+[Details](https://github.com/tritnaha/redgrab/commit/2ff4d73)
 
 ## 13.39 (build 52) · 2026-12-01
 

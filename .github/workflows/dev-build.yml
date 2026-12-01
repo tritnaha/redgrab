@@ -1,18 +1,20 @@
 # The dev build: "RedGrab test" (app.redgrab.test, -PsideBySide), which installs next to the app with
-# its own data. Built from the dev branch, tried on an emulator, and published to the releases of a
-# PRIVATE repository of its own.
+# its own data. Built from the dev branch, tried on an emulator, and published as a pre-release of
+# this repository whose file is ENCRYPTED.
 #
-# This repository is public, so nothing runnable of the dev build is left on it: no release, no
-# pre-release and no APK artifact. That is why this is one job: the build never leaves the runner
-# except to the private repository.
+# This repository is public, so nothing runnable of the dev build is left on it: the published file
+# can't be installed or read, and no APK is uploaded as an artifact. Only the dev build can open it,
+# with a key that is built into it. The key is worked out from the signing key the workflow already
+# has (.github/scripts/dev-key.sh), so there is no further secret to set up.
 #
-# The two builds never meet. The app asks this repository for its updates; the dev build asks only
-# the private one, with a token typed into it (see BuildConfig.UPDATE_REPO in app/build.gradle.kts).
+# The two builds never meet. The app asks for the "latest release", which is never a pre-release,
+# and takes only a plain APK. The dev build takes only an encrypted file from a pre-release tagged
+# "dev-…" (see Updater.parseDevRelease).
 #
-# Needs, set by the repository's owner:
-#   secret   DEV_RELEASES_TOKEN   a token that can write releases (Contents: read and write) to the private repository
-#   variable DEV_RELEASES_REPO    optional: its name, when it isn't <owner>/redgrab-dev
-# Without the token everything is built and tested, and the run ends by saying it wasn't published.
+# Jobs:
+#   dev      the signing key; builds, encrypts, starts the dev build on an emulator, runs the on-device tests.
+#            Hands on only the encrypted file and the tests' pictures.
+#   publish  write access, no keys: the pre-release with the encrypted file, for a build that isn't published yet
 name: Dev build
 
 on:
@@ -32,8 +34,9 @@ jobs:
   dev:
     runs-on: ${{ vars.EMULATOR_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
-    env:
-      DEV_REPO: ${{ vars.DEV_RELEASES_REPO || format('{0}/redgrab-dev', github.repository_owner) }}
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      build: ${{ steps.version.outputs.build }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -47,7 +50,7 @@ jobs:
           test -n "$name" && test -n "$build"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
-          echo "Dev build $name (build $build), for $DEV_REPO"
+          echo "Dev build $name (build $build)"
 
       - name: Signing key
         env:
@@ -80,28 +83,35 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           REDDIT_CLIENT_ID: ${{ vars.REDDIT_CLIENT_ID }}
-          DEV_RELEASES_REPO: ${{ env.DEV_REPO }}
+          NAME: ${{ steps.version.outputs.name }}
+          BUILD: ${{ steps.version.outputs.build }}
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           # The on-device tests run against the ordinary debug build (the same code under the app's own name).
           ./gradlew --no-daemon --build-cache testDebugUnitTest assembleDebug assembleDebugAndroidTest
+          # The key the dev build opens its updates with. Kept out of the log, and gone with this step.
+          DEV_KEY=$(bash .github/scripts/dev-key.sh signing/release.keystore)
+          echo "::add-mask::$DEV_KEY"
+          export DEV_KEY
           # What is published: the release build under its own name, so it installs next to the app.
           ./gradlew --no-daemon --build-cache -PsideBySide assembleRelease
+          apk=app/build/outputs/apk/release/app-release.apk
+          # The key in the finished APK has to be the one its updates are encrypted with, or it could never open one.
+          if ! unzip -p "$apk" 'classes*.dex' | grep -a -q "$DEV_KEY"; then echo "::error::The dev build doesn't carry the key its updates are encrypted with."; exit 1; fi
+          bash .github/scripts/dev-encrypt.sh "$apk" "dev/RedGrab-dev-$NAME-$BUILD.apk.enc"
 
       - name: Remove the signing key
         if: always()
         run: rm -rf signing
 
-      # Read from the finished file, not from the build script: the one GitHub repository the dev build
-      # asks for updates has to be the private one, and nothing else.
-      - name: The dev build asks only its own repository for updates
+      # What leaves this job must not be something that can be installed or unpacked.
+      - name: Only the encrypted file is handed on
         run: |
-          asked=$(unzip -p app/build/outputs/apk/release/app-release.apk 'classes*.dex' | grep -a -o 'api\.github\.com/repos/[A-Za-z0-9_.-]*/[A-Za-z0-9_.-]*' | sort -u)
-          echo "Repositories the dev build asks: $asked"
-          if [ "$asked" != "api.github.com/repos/$DEV_REPO" ]; then
-            echo "::error::The dev build would ask something other than $DEV_REPO for its updates. Not published."
-            exit 1
-          fi
+          f=$(ls dev/*.apk.enc)
+          test "$(ls dev | wc -l)" = 1
+          if unzip -tq "$f" > /dev/null 2>&1; then echo "::error::The file to publish opens as an archive: it is not encrypted."; exit 1; fi
+          test "$(head -c 4 "$f")" = "RGD1"
+          echo "To publish: $(basename "$f")"
 
       - name: Allow the emulator to use hardware acceleration
         run: |
@@ -133,23 +143,39 @@ jobs:
           if-no-files-found: ignore
           path: shots/
 
-      - name: Publish to the private repository
-        if: github.ref == 'refs/heads/claude/nice-sagan-1655ln'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dev-encrypted
+          retention-days: 3
+          if-no-files-found: error
+          path: dev/*.apk.enc
+
+  publish:
+    needs: dev
+    if: github.ref == 'refs/heads/claude/nice-sagan-1655ln'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dev-encrypted
+          path: dev
+      - name: Publish as a pre-release
         env:
-          DEV_TOKEN: ${{ secrets.DEV_RELEASES_TOKEN }}
-          NAME: ${{ steps.version.outputs.name }}
-          BUILD: ${{ steps.version.outputs.build }}
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.dev.outputs.name }}
+          BUILD: ${{ needs.dev.outputs.build }}
         run: |
-          if [ -z "$DEV_TOKEN" ]; then
-            echo "::error::The repository secret DEV_RELEASES_TOKEN is not set (a token that can write releases to $DEV_REPO). The dev build was built and tested, and is not published."
-            exit 1
-          fi
-          export GH_TOKEN="$DEV_TOKEN"
           tag="dev-$NAME-$BUILD"
-          if gh release view "$tag" --repo "$DEV_REPO" > /dev/null 2>&1; then echo "Already published: $tag"; exit 0; fi
-          apk="RedGrab-dev-$NAME-$BUILD.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          if gh release view "$tag" > /dev/null 2>&1; then echo "Already published: $tag"; exit 0; fi
+          file="dev/RedGrab-dev-$NAME-$BUILD.apk.enc"
+          test -s "$file"
           awk -v v="$NAME" '/^## /{on = ($2 == v)} on && !/^## / && !/^\[Details\]/' CHANGELOG.md | sed -e '/./,$!d' > notes.md
           if [ ! -s notes.md ]; then echo "::error::CHANGELOG.md has no entry for version $NAME"; exit 1; fi
-          gh release create "$tag" "$apk" --repo "$DEV_REPO" --title "RedGrab dev $NAME (build $BUILD)" --notes-file notes.md
-          echo "Published $tag to $DEV_REPO"
+          gh release create "$tag" "$file" --prerelease --title "RedGrab dev $NAME (build $BUILD)" --notes-file notes.md --target "$GITHUB_SHA"
+          echo "Published $tag"

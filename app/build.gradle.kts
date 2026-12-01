@@ -45,8 +45,8 @@ android {
         minSdk = 36 // Android 16; nothing older is supported or tested
         targetSdk = 36
         // The build number has to go up with every release: the updater compares it.
-        versionCode = 53
-        versionName = "13.40"
+        versionCode = 54
+        versionName = "13.41"
         // Only used by the screenshot test (app/src/androidTest), which runs on a phone or emulator.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GITHUB_REPO", "\"tritnaha/redgrab\"")
@@ -55,12 +55,12 @@ android {
         val redditId = ((findProperty("redditClientId") as String?) ?: System.getenv("REDDIT_CLIENT_ID") ?: "").filter { it.isLetterOrDigit() || it == '_' || it == '-' }
         buildConfigField("String", "REDDIT_CLIENT_ID", "\"$redditId\"")
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
-        // Where a build looks for its updates. The app: this repository's releases. The side-by-side build: the
-        // releases of a private repository of its own (-PdevRepo=… or DEV_RELEASES_REPO), read with a token typed
-        // into it, so neither ever sees the other's builds and nobody else can fetch the side-by-side one.
-        val devRepo = ((findProperty("devRepo") as String?) ?: System.getenv("DEV_RELEASES_REPO") ?: "").ifBlank { "tritnaha/redgrab-dev" }
-            .filter { it.isLetterOrDigit() || it in "_-./" }
-        buildConfigField("String", "UPDATE_REPO", "\"${if (sideBySide) devRepo else "tritnaha/redgrab"}\"")
+        // The side-by-side build is the dev build. Its updates are pre-releases of this repository whose file is
+        // encrypted (see DevFile); the key to open them is built in here. It comes from the environment (DEV_KEY,
+        // 64 hex digits, printed by .github/scripts/dev-key.sh from the signing key) and is never written to the repository.
+        val devKey = (System.getenv("DEV_KEY") ?: "").takeIf { sideBySide && it.length == 64 && it.all { c -> c in "0123456789abcdef" } } ?: ""
+        buildConfigField("boolean", "DEV_CHANNEL", sideBySide.toString())
+        buildConfigField("String", "DEV_KEY", "\"$devKey\"")
         buildConfigField("String", "BUILD_DATE", "\"${LocalDate.now()}\"")
         if (sideBySide) {
             applicationIdSuffix = ".test"

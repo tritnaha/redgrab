@@ -41,7 +41,7 @@ fun ChangelogVersion(e: ChangelogEntry, modifier: Modifier = Modifier) {
                 }
             }
         }
-        TextButton(onClick = { openLink(ctx, Changelog.linkFor(e, Updater.SOURCE, BuildConfig.VERSION_CODE, BuildConfig.GIT_SHA)) },
+        TextButton(onClick = { openLink(ctx, Changelog.linkFor(e, Updater.PAGE, BuildConfig.VERSION_CODE, BuildConfig.GIT_SHA)) },
             contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("More on GitHub") }
     }
 }
