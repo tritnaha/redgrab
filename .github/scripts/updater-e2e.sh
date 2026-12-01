@@ -27,7 +27,8 @@ if limited "$code"; then
   exit 0
 fi
 
-tags=$(gh release list --limit 2 --json tagName --jq '.[].tagName')
+# The app's own releases only: test builds are pre-releases, which the app never updates to.
+tags=$(gh release list --exclude-pre-releases --exclude-drafts --limit 2 --json tagName --jq '.[].tagName')
 new=$(echo "$tags" | sed -n 1p)
 old=$(echo "$tags" | sed -n 2p)
 if [ -z "$old" ]; then echo "Fewer than two releases; nothing to update from."; exit 0; fi
