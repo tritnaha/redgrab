@@ -812,7 +812,20 @@ class ScreenshotsTest {
         }
         // What the screen holds when something isn't found: the app's own labels and whether the keyboard is up.
         fun screen(): String = "on screen: " + device.findObjects(By.clazz("android.widget.TextView")).mapNotNull { runCatching { it.text }.getOrNull() }.take(40) +
-            "; keyboard " + device.executeShellCommand("dumpsys input_method").lineSequence().firstOrNull { "mInputShown" in it }?.trim()
+            "; keyboard " + device.executeShellCommand("dumpsys input_method").lineSequence().firstOrNull { "mInputShown" in it }?.trim() +
+            "; scrollable: " + device.findObjects(By.scrollable(true)).map { "${it.className.substringAfterLast('.')} ${it.visibleBounds.toShortString()}" } +
+            "; windows: " + device.executeShellCommand("dumpsys window windows").lineSequence().filter { "Window #" in it }.map { it.trim().substringAfter("Window{").substringBefore("}").substringAfterLast(' ') }.toList()
+        // The same page moved by the accessibility action instead of a finger: tells a page that can't scroll from touches that don't arrive.
+        fun scrolledByAction(): Boolean {
+            fun find(n: android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo? {
+                if (n == null) return null
+                if (n.isScrollable) return n
+                for (i in 0 until n.childCount) find(n.getChild(i))?.let { return it }
+                return null
+            }
+            val node = find(InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow) ?: return false
+            return node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD).also { Thread.sleep(1000) }
+        }
         tab("Settings")
         await("Accounts")
         // On top: the quick switches. No row of a group is on this list.
@@ -820,7 +833,13 @@ class ScreenshotsTest {
         check(!device.hasObject(By.text("App lock")) && !device.hasObject(By.text("Fill the screen"))) { "rows of a group are on the list of groups" }
         shot("v13-settings")
         check(vm.settingsQuery.isEmpty()) { "something was typed into the search by itself; ${screen()}" }
-        for (g in SettingsGroup.entries) check(seen(g.title)) { "\"${g.title}\" isn't on the list of groups; ${screen()}" }
+        for (g in SettingsGroup.entries) if (!seen(g.title)) {
+            shot("v13-settings-after-scrolling")
+            val before = screen()
+            val byAction = scrolledByAction()
+            shot("v13-settings-after-action")
+            error("\"${g.title}\" isn't on the list of groups; $before; scrolled by the accessibility action: $byAction, found then: ${device.hasObject(By.text(g.title))}")
+        }
         // A group opens as a page under its own name; Back leads to the list again, not out of Settings.
         onMain { vm.settingsPage = SettingsGroup.Privacy }
         await("App lock"); await("SFW mode")
