@@ -73,6 +73,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Online: the smallest picture size shown (see SizeFilter) and whether each page puts its largest first. */
     var minSide by mutableStateOf(prefs.minSide)
     var largestFirst by mutableStateOf(prefs.largestFirst)
+    var videosOnly by mutableStateOf(prefs.videosOnly)
     /** Signed in to sex.com (its session cookie is kept). */
     var sexSignedIn by mutableStateOf(prefs.sexCookie != null)
     var sexChecking by mutableStateOf(false)

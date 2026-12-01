@@ -39,14 +39,15 @@ class ChangelogTest {
     }
 
     @Test fun whatsNewShowsTheVersionsSinceTheOneYouHad() {
-        val current = entries.first().build
+        // The builds as they are listed. (Numbers can be skipped: the app and the dev build take theirs from one line.)
+        val (current, before, twoBack, threeBack) = entries.take(4).map { it.build }
         // From the build before: just the new one. From three back: three. Unknown earlier build: the current one only.
-        assertEquals(listOf(current), Changelog.since(entries, current - 1, current).map { it.build })
-        assertEquals(listOf(current, current - 1, current - 2), Changelog.since(entries, current - 3, current).map { it.build })
+        assertEquals(listOf(current), Changelog.since(entries, before, current).map { it.build })
+        assertEquals(listOf(current, before, twoBack), Changelog.since(entries, threeBack, current).map { it.build })
         assertEquals(listOf(current), Changelog.since(entries, 0, current).map { it.build })
         assertTrue(Changelog.since(entries, current, current).isEmpty())
         // An older build doesn't show versions it isn't.
-        assertTrue(Changelog.since(entries, 0, current - 1).none { it.build == current })
+        assertTrue(Changelog.since(entries, 0, before).none { it.build == current })
     }
 
     @Test fun linksLeadToGitHub() {

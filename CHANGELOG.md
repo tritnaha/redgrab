@@ -6,6 +6,14 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.42 (build 55) · 2026-12-01
+
+### Added
+- Online: a "Videos only" chip in the filter row, for every site. It leaves out GIFs and still pictures and keeps videos and WebP.
+
+### Fixed
+- 4chan: a full-size preview of a GIF could be kept larger than the 720 pixels previews are made at.
+
 ## 13.38 (build 51) · 2026-11-30
 
 ### Changed
@@ -30,6 +38,8 @@ and a link to the code that made it.
 - Back with clips selected on the Saved tab left the app. The page pill stopped following a second drag.
 - The Reddit account name is no longer written to the log; copied reports and crash texts are marked private.
 - An update file that fails its check is not downloaded again and again. Downloads that never end are stopped.
+
+[Details](https://github.com/tritnaha/redgrab/commit/f201891)
 
 ## 13.37 (build 50) · 2026-11-30
 

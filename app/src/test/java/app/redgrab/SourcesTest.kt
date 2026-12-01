@@ -208,6 +208,15 @@ class SourcesTest {
         assertEquals(clips, clips.filter { SizeFilter.kind(it, redGifsPictures = true) })
     }
 
+    @Test fun videosOnlyKeepsVideosAndWebpOnEverySite() {
+        fun clip(id: String, file: String?) = Clip(id = id, hd = file?.let { "https://x/$it" }, sd = null, thumb = null, duration = 0.0, width = 10, height = 10, hasAudio = false, user = "", created = 0, sources = emptySet())
+        val clips = listOf(clip("brightwave", "brightwave.mp4"), clip("stillone", "stillone.jpg"), clip("sx-12", "12.webp"), clip("4c-gif-9", "9.gif"), clip("4c-gif-10", "10.webm"),
+            clip("er-1", "1.png"), clip("rd-2", "2.gif?format=mp4"), clip("fromreddit", null), clip("mv", "a.MOV?x=1"), clip("jp", "b.jpeg"))
+        // Video files and WebP stay; GIFs and still pictures go, whichever site they are from. Reddit's MP4 copy of a GIF,
+        // and a clip whose video is only looked up when it is opened, are videos.
+        assertEquals(listOf("brightwave", "sx-12", "4c-gif-10", "rd-2", "fromreddit", "mv"), clips.filter(SizeFilter::video).map { it.id })
+    }
+
     @Test fun whatWasOpenedCanBeOpenedAgain() {
         val feeds = listOf(Feed.Tags(listOf("Night Sky", "Sunset")), Feed.Niche("slow-dance", "Slow Dance"), Feed.Performer("northlight"), Feed.Search("night sky over water"),
             Feed.Subreddit("gifs"), Feed.FikFapUser("someone"), Feed.FikFapTag("dance"), Feed.SexSearch("yoga"), Feed.EromeSearch("cute girl"), Feed.EromeUser("Some.One"),

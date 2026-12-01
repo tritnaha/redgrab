@@ -503,8 +503,11 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                         }
                         FilterChip(vm.largestFirst, { vm.changeLargestFirst(!vm.largestFirst) }, { Text("Largest first") },
                             leadingIcon = if (vm.largestFirst) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
-                        // RedGifs mixes still pictures into its feeds; they are left out unless this is on.
-                        if (source == OnlineSource.RedGifs || source == OnlineSource.All) FilterChip(vm.redGifsPictures, { vm.changeRedGifsPictures(!vm.redGifsPictures) }, { Text("Pictures") },
+                        // Every site: videos (and WebP) only, without GIFs and still pictures.
+                        FilterChip(vm.videosOnly, { vm.changeVideosOnly(!vm.videosOnly) }, { Text("Videos only") },
+                            leadingIcon = if (vm.videosOnly) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
+                        // RedGifs mixes still pictures into its feeds; they are left out unless this is on. (With "Videos only" there are none to show.)
+                        if ((source == OnlineSource.RedGifs || source == OnlineSource.All) && !vm.videosOnly) FilterChip(vm.redGifsPictures, { vm.changeRedGifsPictures(!vm.redGifsPictures) }, { Text("Pictures") },
                             leadingIcon = if (vm.redGifsPictures) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
                     }
                 }

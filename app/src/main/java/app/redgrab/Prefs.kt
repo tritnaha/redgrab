@@ -186,6 +186,8 @@ class Prefs(context: Context) : RedditStore {
     /** Online: the shorter side a clip must have at least (0 = any), and whether each page shows its largest first. */
     var minSide: Int by int("minSide", 0)
     var largestFirst: Boolean by bool("largestFirst", false)
+    /** Online lists leave out GIFs and still pictures, on every site. */
+    var videosOnly: Boolean by bool("videosOnly", false)
 
     /** sex.com's categories as last read ("number=name" a line) and when, so the list is there without asking each time. */
     var sexCategories: String? by text("sexCategories")
