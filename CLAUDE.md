@@ -2,6 +2,14 @@
 
 A personal Android app (Kotlin, Compose). This repository is public.
 
+## Ask first: which build?
+
+Before any work that changes code, a version or a release, ALWAYS ask the owner which build it is for:
+the dev build ("RedGrab test", branch `claude/nice-sagan-1655ln`) or the regular public build (branch
+`online-sources`, then `main`). Ask every time, at the start of each new piece of work, even when the
+request seems to make it obvious, and don't start until the owner has answered. Only work on the build
+that was named; say so if a fix would be needed in the other one too, and ask before putting it there.
+
 ## Two builds, kept apart
 
 |  | Regular | Dev |
