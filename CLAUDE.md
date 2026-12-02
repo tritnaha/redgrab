@@ -62,6 +62,17 @@ What the dev build is for at the moment: one "Clips" tab for saved and online cl
 - The flows stay off the online side (it shows real sites), and nothing Maestro records of the screen is printed or kept.
 - The Maestro version is set in `flows.sh`; its checksum belongs in `.github/maestro.sha256`.
 
+## Design skill (Impeccable), dev branch only
+
+- `.claude/skills/impeccable/` and the helper agents in `.claude/agents/` are a third-party design skill (Apache 2.0, version
+  in `scripts/VERSION`), installed at the owner's request for the theme work. `PRODUCT.md` and `DESIGN.md` are its records.
+- Its hook is in `.claude/settings.json`: a compiled program (its "engine") runs at session start, after each Edit or Write
+  and at the end of a turn. It checks web files only, so it has nothing to say about Kotlin. The owner chose to have it.
+  Usage data is switched off by `env` in that file; leave it off.
+- The engine is not in the repository. The cloud environment's setup script fetches it from npm (`@impeccable/cli-linux-x64`,
+  the version pinned there as `IMP`). After an update of the skill that version has to match `scripts/engine-checksums.txt`.
+- Never sign in to an Impeccable account or create one (`impeccable login`): that is the owner's to do, like every sign-in.
+
 ## Standing rules from the owner
 
 - Text in the app is short and functional: no background, no explanations.

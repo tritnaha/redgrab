@@ -8,3 +8,9 @@ local.properties
 captures/
 # The key releases are signed with. It is kept as a repository secret, never in the repository.
 signing/
+
+# Impeccable (design skill, .claude/skills/impeccable): what belongs to one machine or one session.
+.claude/settings.local.json
+.claude/skills/impeccable/scripts/bin/
+.impeccable/config.local.json
+.impeccable/hook.cache.json
