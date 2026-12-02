@@ -54,6 +54,14 @@ What the dev build is for at the moment: one "Clips" tab for saved and online cl
 - Features that can't be checked here are held back until the emulator run has passed; say plainly what was
   compiled but not run, and what was never tried on a phone.
 
+## Touch flows (Maestro)
+
+- `.maestro/app/` are the flows for the app, `.maestro/dev/` those for the dev build (their tabs differ). `release/` runs on
+  the published file from a first start; `library/` on the debug build after `ScreenshotsTest.seedForFlows` has put the
+  sample library in place. `.github/scripts/flows.sh` runs them; the workflows call it. They report and hold nothing up.
+- The flows stay off the online side (it shows real sites), and nothing Maestro records of the screen is printed or kept.
+- The Maestro version is set in `flows.sh`; its checksum belongs in `.github/maestro.sha256`.
+
 ## Standing rules from the owner
 
 - Text in the app is short and functional: no background, no explanations.

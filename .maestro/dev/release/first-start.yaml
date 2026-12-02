@@ -1,0 +1,50 @@
+# The dev build's published file, started from nothing: the first question, Browse, Settings in its groups,
+# and that the answer is kept. The clips view is left alone: with Online on it shows real sites.
+appId: ${APP_ID}
+name: First start (dev build)
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "What do you want to see\\?"
+    timeout: 180000
+- tapOn: "Save"
+- tapOn: "Browse"
+# Browse opens on Collections; with nothing synced the other lists say so.
+- assertVisible: "Collections · .*"
+- tapOn: "Tags · 0"
+- assertVisible: "Sync your likes first.*"
+- tapOn: "Settings"
+# On top: what is changed most. Below: the groups, each a page of its own.
+- assertVisible: "Update automatically"
+- assertVisible: "Start clips muted"
+- tapOn: "Accounts"
+- assertVisible: "Not signed in"
+- back
+- assertVisible: "Update automatically"
+- scrollUntilVisible:
+    element: "About and help"
+    direction: DOWN
+    timeout: 120000
+- tapOn: "About and help"
+- assertVisible: "What's new"
+# The rarely used rows of a group are behind "More".
+- assertNotVisible: "Activity log"
+- scrollUntilVisible:
+    element: "More"
+    direction: DOWN
+    timeout: 120000
+- tapOn: "More"
+- scrollUntilVisible:
+    element: "Activity log"
+    direction: DOWN
+    timeout: 120000
+- back
+- assertVisible: "Accounts"
+# Started again: the question isn't asked twice.
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: "Browse"
+    timeout: 120000
+- assertNotVisible: "What do you want to see\\?"

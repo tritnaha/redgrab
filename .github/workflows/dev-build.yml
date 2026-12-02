@@ -12,7 +12,8 @@
 # "dev-…" (see Updater.parseDevRelease).
 #
 # Jobs:
-#   dev      the signing key; builds, encrypts, starts the dev build on an emulator, runs the on-device tests.
+#   dev      the signing key; builds, encrypts, starts the dev build on an emulator, runs the on-device tests
+#            and the touch flows (Maestro, .github/scripts/flows.sh: the signing key is gone from the job by then).
 #            Hands on only the encrypted file and the tests' pictures.
 #   publish  write access, no keys: the pre-release with the encrypted file, for a build that isn't published yet
 #   screenshots  write access, no keys: the pictures the on-device tests took go to the branch ci-screenshots-dev
@@ -135,7 +136,9 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: |
             bash .github/scripts/test-smoke.sh app/build/outputs/apk/release/app-release.apk
+            bash .github/scripts/flows.sh dev release app/build/outputs/apk/release/app-release.apk app.redgrab.test || echo "::warning::The touch flows on the dev build's own file did not all pass (see the log above). The dev build is published all the same."
             bash .github/scripts/behaviour-tests.sh || echo "::warning::The on-device tests did not all pass (see the log above). The dev build is published all the same."
+            bash .github/scripts/flows.sh dev library || echo "::warning::The touch flows with the sample library did not all pass (see the log above). The dev build is published all the same."
 
       # Pictures only (the sample library the tests draw): nothing that can be installed.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

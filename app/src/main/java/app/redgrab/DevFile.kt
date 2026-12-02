@@ -17,6 +17,7 @@ import javax.crypto.spec.SecretKeySpec
  */
 object DevFile {
     private val MAGIC = "RGD1".toByteArray(Charsets.US_ASCII)
+    private val ZIP = byteArrayOf(0x50, 0x4b, 3, 4)
 
     /** The 32 bytes a key written as 64 hex digits stands for; null when it isn't that. */
     fun key(hex: String): ByteArray? =
@@ -33,6 +34,10 @@ object DevFile {
                 cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(head, MAGIC.size, 16))
                 CipherInputStream(input, cipher).use { plain -> to.outputStream().use { plain.copyTo(it, 128 * 1024) } }
             }
+            // A wrong key leaves padding that happens to fit about one time in 256, and then nothing complains.
+            // What comes out must be an APK, which is a zip archive and starts as one.
+            val start = ByteArray(ZIP.size)
+            if (to.inputStream().use { it.readNBytes(start, 0, start.size) } != start.size || !start.contentEquals(ZIP)) throw IOException("The file can't be opened with this build's key")
         } catch (e: IOException) {
             to.delete()
             // A wrong key shows as padding that doesn't fit when the last block is read.
