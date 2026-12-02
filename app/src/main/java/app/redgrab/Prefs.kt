@@ -74,6 +74,8 @@ class Prefs(context: Context) : RedditStore {
     /** Asked for while a download run was working: saved next, on any connection ([downloadNextWifi]: on Wi-Fi only). */
     var downloadNext: List<String> by lines("downloadNext")
     var downloadNextWifi: List<String> by lines("downloadNextWifi")
+    /** Clips deleted with "Undo" on offer, whose files are still there: the delete is finished when the time to undo is over, or at the next start. */
+    var pendingDelete: List<String> by lines("pendingDelete")
     /** True when a download run was paused by a human check and should continue after it. */
     var resumeAfterVerify: Boolean by bool("resumeAfterVerify", false)
     /** Ask which category an online clip goes into when saving it. */

@@ -6,6 +6,25 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.56 (build 69) · 2026-12-02
+
+### Added
+- "Delete" in the sheet the Saved button opens, with "Undo": as in the app's 13.55, listed below.
+
+## 13.55 (build 68) · 2026-12-02
+
+### Added
+- "Delete" in the sheet the Saved button opens, for clips that are on the phone: one tap, then "Deleted · Undo".
+- Deleted this way, a clip leaves the library at once: its file, its like and its places in collections go with it.
+- "Undo" puts everything back exactly as it was. The file is deleted only when the time to undo is over.
+- A clip from your likes or RedGifs collections stays under "Hidden clips" in Settings, so a sync doesn't save it again.
+
+### Changed
+- Nothing is changed on your RedGifs account by this: the like and the collections there stay as they are.
+- Edited copies of a deleted clip are kept.
+
+[Details](https://github.com/tritnaha/redgrab/commit/f604512)
+
 ## 13.54 (build 67) · 2026-12-02
 
 ### Changed
@@ -15,6 +34,8 @@ and a link to the code that made it.
 
 ### Fixed
 - A dev update opened with a wrong key could pass as opened about one time in 256; what comes out now has to be an APK.
+
+[Details](https://github.com/tritnaha/redgrab/commit/5631a98)
 
 ## 13.53 (build 66) · 2026-12-02
 

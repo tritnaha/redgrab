@@ -66,6 +66,43 @@ fun Library.delete(originals: kotlin.collections.Collection<String>, copyIds: ko
     return removed
 }
 
+/**
+ * The first half of a delete that can be undone: [ids] leave the library (every list, their likes and collections with
+ * them) and nothing else is touched. The files, what is known of them and where the clips belong stay as they are,
+ * so [unhide] puts everything back exactly. [finishDelete] is the second half.
+ */
+fun Library.setAside(ids: kotlin.collections.Collection<String>) = synchronized(lock) {
+    val set = ids.toSet()
+    hidden = hidden + set
+    store.putHidden(set.map(::HiddenRow))
+    val clips = compose()
+    _state.update { it.copy(clips = clips, hidden = hidden) }
+}
+
+/**
+ * The second half: the files of [ids] are deleted and the clips leave every collection made in the app. A clip from
+ * your likes or your RedGifs collections stays hidden (a sync would list it, and save it, again otherwise; "Hidden clips"
+ * in Settings brings it back). One that was only saved from a site, or a file of your own, simply goes. Returns the files deleted.
+ */
+fun Library.finishDelete(ids: kotlin.collections.Collection<String>): Int {
+    val set = ids.toSet()
+    val listed = synchronized(lock) { raw.mapTo(HashSet()) { it.id } }
+    val stay = set.filter { it in listed }
+    val go = set - stay.toSet()
+    setLocalMembers(set, emptySet(), state.value.localCollections.mapTo(HashSet()) { it.id })
+    var files = 0
+    if (stay.isNotEmpty()) files += delete(stay, emptyList(), hide = true)
+    if (go.isNotEmpty()) {
+        files += delete(go, emptyList(), hide = false)
+        synchronized(lock) {
+            hidden = hidden - go
+            AppDb.sliced(go) { store.deleteHidden(it) }
+            _state.update { it.copy(hidden = hidden) }
+        }
+    }
+    return files
+}
+
 fun Library.unhide(ids: kotlin.collections.Collection<String>) = synchronized(lock) {
     hidden = hidden - ids.toSet()
     AppDb.sliced(ids.toSet()) { store.deleteHidden(it) }
