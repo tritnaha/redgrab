@@ -1,0 +1,2 @@
+# The Maestro CLI archives the flows are run with (.github/scripts/flows.sh): sha256, then the version.
+# A version without a line here is still used, with a warning that prints its checksum to add.

@@ -268,7 +268,11 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
                         PlayerView(c).apply { useController = false; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT; player = exo }
                     })
                     val lock = shownAspect()?.let { CropRect.lock(shape, it) }
-                    if (pictureAspect != null && fileSize != null && durationMs > 0) CropFrame(crop, lock, enabled = exporting == null) { crop = it }
+                    // What a screen reader says of the frame: its size and place in pixels.
+                    val says = shownSize()?.let { (w, h) ->
+                        if (crop.isFull) "whole picture" else crop.pixels(w, h).let { "${it[2]}×${it[3]}, ${it[0]} from the left, ${it[1]} from the top" }
+                    }.orEmpty()
+                    if (pictureAspect != null && fileSize != null && durationMs > 0) CropFrame(crop, lock, "Crop frame: $says", enabled = exporting == null) { crop = it }
                 }
                 if (!playing) Icon(Icons.Default.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(56.dp))
                 if (durationMs == 0L && loadError == null) CircularProgressIndicator(color = Color.White)
@@ -390,13 +394,13 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
  * there is one), drag inside to move it. What is outside the frame is dimmed. A tap goes through to the picture.
  */
 @Composable
-private fun CropFrame(crop: CropRect, lock: Float?, enabled: Boolean, onChange: (CropRect) -> Unit) {
+private fun CropFrame(crop: CropRect, lock: Float?, says: String, enabled: Boolean, onChange: (CropRect) -> Unit) {
     val now by rememberUpdatedState(crop)
     val keep by rememberUpdatedState(lock)
     val change by rememberUpdatedState(onChange)
     val reach = with(LocalDensity.current) { 36.dp.toPx() }
     Canvas(
-        Modifier.fillMaxSize().semantics { contentDescription = if (crop.isFull) "Crop frame, whole picture" else "Crop frame" }
+        Modifier.fillMaxSize().semantics { contentDescription = says }
             .then(if (!enabled) Modifier else Modifier.pointerInput(Unit) {
                 var corner: CropRect.Corner? = null
                 var moving = false

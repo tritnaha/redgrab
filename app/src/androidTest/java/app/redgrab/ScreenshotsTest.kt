@@ -214,6 +214,29 @@ class ScreenshotsTest {
         return c.copy(hd = url, sd = url)
     }
 
+    /**
+     * Not a test of anything: puts the sample library in place and keeps it there, for the flows that drive the app
+     * by touch afterwards (.maestro, run by .github/scripts/flows.sh). One clip gets a real video, kept inside the
+     * app, so there is something to play, edit and crop. Does nothing unless it is asked for with "-e flows 1".
+     */
+    @Test fun seedForFlows() {
+        if (InstrumentationRegistry.getArguments().getString("flows") != "1") return
+        val mine = seed()
+        val lib = app.library
+        // What a sync would have stored: the list is there again when the app is started by hand.
+        lib.saveLibrary()
+        lib.prefs.folderUri = PrivateDocs.TREE
+        lib.prefs.folderLabel = "Inside the app"
+        val video = File(PrivateDocs.dir(app), Quality.HD.fileName(mine[0].id))
+        InstrumentationRegistry.getInstrumentation().context.assets.open("sample.mp4").use { input -> video.outputStream().use { input.copyTo(it) } }
+        // Saved last, so it is the first tile under "Last saved".
+        Thread.sleep(50)
+        lib.markSaved(mine[0].id, Quality.HD)
+        check(lib.localFile(mine[0]) != null) { "the clip's video isn't found where the app looks for it" }
+        // Settings are written in the background: they are on disk before this process ends.
+        Thread.sleep(3000)
+    }
+
     // One picture per test, so each can be retaken by itself.
 
     @Test fun saved() = withApp { _, _, _ -> shot("v13-saved") }

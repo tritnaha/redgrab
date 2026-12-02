@@ -14,6 +14,9 @@
 #   publish    may write releases; publishes exactly the APK the build job made
 #   behaviour  no secrets: the on-device tests (.github/scripts/behaviour-tests.sh); can't hold a release up
 #   screenshots may write: pushes the pictures the on-device tests took to the branch ci-screenshots
+#   flows      no secrets: the app driven by touch with Maestro (.github/scripts/flows.sh, .maestro/): the file that
+#              is published from a first start, and the debug build with a sample library through the clip view
+#              and the editor; can't hold a release up
 #   updater    no secrets: after publishing, the release before is installed and has to update
 #              itself through the app's own updater (.github/scripts/updater-e2e.sh); can't hold a release up
 #
@@ -274,6 +277,44 @@ jobs:
           git add -- *.png
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Screenshots from run $GITHUB_RUN_ID ($GITHUB_SHA)"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-screenshots
+
+  # The app driven by touch, as a person would: taps and swipes on what is on screen, with Maestro. First the
+  # file that is published (signed and shrunk), from a first start; then the debug build with the tests'
+  # sample library put in place, through the grid, the clip view and the editor (crop, an edited copy).
+  # Maestro is code from outside this repository: this job has no secrets and can only read.
+  flows:
+    needs: build
+    if: needs.build.outputs.work == 'true'
+    runs-on: ${{ vars.EMULATOR_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 35
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: apks
+          path: app/build/outputs/apk
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Allow the emulator to use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Flows on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: failed=0; bash .github/scripts/flows.sh app release app/build/outputs/apk/release/app-release.apk app.redgrab || failed=1; bash .github/scripts/flows.sh app library || failed=1; exit $failed
 
   # The app's own updater, end to end: the release before the latest is installed and has to find,
   # download and install the latest by itself. Depends on GitHub answering the emulator without a

@@ -1,0 +1,32 @@
+# The file that is published, started from nothing: the first question, the tabs, Settings, and that the answer is kept.
+# The Online tab is left alone: what it shows comes from real sites.
+appId: ${APP_ID}
+name: First start
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "What do you want to see\\?"
+    timeout: 180000
+- tapOn: "Save"
+- assertVisible: "Sign in to RedGifs"
+- tapOn: "Browse"
+- assertVisible: "Sync your likes first.*"
+- tapOn: "Settings"
+- assertVisible: "Not signed in"
+- scrollUntilVisible:
+    element: "Activity log"
+    direction: DOWN
+    timeout: 60000
+- tapOn: "Activity log"
+- assertVisible: "Activity log"
+- back
+- tapOn: "Saved"
+- assertVisible: "Sign in to RedGifs"
+# Started again: the question isn't asked twice.
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: "Sign in to RedGifs"
+    timeout: 120000
+- assertNotVisible: "What do you want to see\\?"
