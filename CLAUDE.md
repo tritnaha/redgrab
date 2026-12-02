@@ -66,9 +66,11 @@ Night atlas; each screen hands its parts to the theme as `HeadParts`), tried on 
 ## Drawing a look without the emulator (dev branch)
 
 - `LOOKS=1 ./gradlew testDebugUnitTest --tests '*LooksTest'` draws the list of clips in each theme that has a look of its own
-  (saved and online) to `app/build/looks/`, in about a minute. It runs on the computer (Robolectric); without `LOOKS` it is skipped.
-- What it draws is sample content around the themes' real pieces (`ui/Heads.kt`, the bottom bar, `ui/TileMarks.kt`), not the screens
-  themselves. Use it to judge a look while making it; what works is still decided on the emulator (`themesOfTheirOwn`).
+  (saved and online), and what the theme carries past the lists (`-further.png`: clip view, collections, Settings, the crop frame),
+  to `app/build/looks/`, in about a minute. It runs on the computer (Robolectric); without `LOOKS` it is skipped.
+- What it draws is sample content around the themes' real pieces (`ui/Heads.kt`, the bottom bar, `ui/TileMarks.kt`, `ui/Reach.kt`),
+  not the screens themselves. Use it to judge a look while making it; what works is still decided on the emulator
+  (`themesOfTheirOwn` for the lists, `themesReachFurther` for the rest).
 - In a cloud session Maven Central may refuse Robolectric's large files (429). Google's mirror of it has them:
   `https://maven-central.storage-download.googleapis.com/maven2`, added for this machine only in `~/.gradle/init.d/` (not in the repository).
 
