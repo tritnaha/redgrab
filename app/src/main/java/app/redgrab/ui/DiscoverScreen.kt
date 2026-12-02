@@ -23,6 +23,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -543,6 +546,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 val mine = byId[c.id]
                 OnlineTile(c, wall = vm.wall, corner = m.corner, compact = gridColumns(vm.columns) >= 5, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
                     saved = c.id in s.saved, sfw = vm.sfw,
+                    // A clip of yours with edited copies: they are picked in the clip view, as in the library.
+                    copies = if (mine != null) s.copiesOf[c.id]?.size ?: 0 else 0,
                     preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                     spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
                 ) {
@@ -643,7 +648,7 @@ fun OnlinePill(modifier: Modifier = Modifier) {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, liked: Boolean, inCollection: Boolean, saved: Boolean, sfw: Boolean,
-                       preview: (@Composable () -> Unit)?, spot: Boolean = false, picked: Boolean = false, sharpMode: String = app.redgrab.ChanFrames.OFF,
+                       copies: Int = 0, preview: (@Composable () -> Unit)?, spot: Boolean = false, picked: Boolean = false, sharpMode: String = app.redgrab.ChanFrames.OFF,
                        onLong: () -> Unit = {}, onClick: () -> Unit) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     // 4chan's own thumbnails are tiny: a full-size picture is taken from the file and shown once it is there.
@@ -677,6 +682,15 @@ private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, lik
         if (liked || inCollection || saved) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
             // Same icon language as the Saved tab: heart / bookmark / globe, green and filled once it's on the phone.
             SourceIcon(liked = liked, inCollection = inCollection, saved = saved, size = if (compact) 14.dp else 18.dp)
+        }
+        // Edited copies of this clip (bottom-right): a count, as on the library's tiles.
+        if (copies > 0) Row(
+            Modifier.align(Alignment.BottomEnd).padding(4.dp).background(RgPurple, RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 2.dp)
+                .semantics(mergeDescendants = true) { contentDescription = if (copies == 1) "1 edited copy" else "$copies edited copies" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (!compact) { Icon(Icons.Default.ContentCut, null, tint = Color.White, modifier = Modifier.size(10.dp)); Spacer(Modifier.width(3.dp)) }
+            Text("$copies", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
         if (picked) Box(Modifier.align(Alignment.TopStart).padding(5.dp).size(22.dp).background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
             Icon(Icons.Default.Check, "Selected", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(15.dp))

@@ -76,9 +76,9 @@ data class OverrideRow(@PrimaryKey val id: String, val user: String?, val catego
 /** An edited copy made in the app. */
 @Entity(tableName = "edit_copy", indices = [Index("originalId")])
 data class CopyRow(@PrimaryKey val id: String, val originalId: String, val file: String, val note: String,
-                   val created: Long, val duration: Double, val hasAudio: Boolean) {
-    fun toCopy() = EditCopy(id, originalId, file, note, created, duration, hasAudio)
-    companion object { fun of(c: EditCopy) = CopyRow(c.id, c.originalId, c.file, c.note, c.created, c.duration, c.hasAudio) }
+                   val created: Long, val duration: Double, val hasAudio: Boolean, val width: Int = 0, val height: Int = 0) {
+    fun toCopy() = EditCopy(id, originalId, file, note, created, duration, hasAudio, width, height)
+    companion object { fun of(c: EditCopy) = CopyRow(c.id, c.originalId, c.file, c.note, c.created, c.duration, c.hasAudio, c.width, c.height) }
 }
 
 /** Clips you deleted and don't want downloaded again. */
@@ -220,7 +220,7 @@ interface Store {
 }
 
 @Database(
-    version = 4, exportSchema = false,
+    version = 5, exportSchema = false,
     entities = [ClipRow::class, OverrideRow::class, CopyRow::class, HiddenRow::class, SavedRow::class, FailureRow::class,
         FileRow::class, NicheRow::class, PerformerRow::class, CollectionRow::class, WatchedRow::class, SyncRow::class, QueueRow::class,
         UnseenRow::class, LocalColRow::class, LocalMemberRow::class],
@@ -280,11 +280,19 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
+        /** 13.49 to 13.51: an edited copy's own picture size (a cropped copy isn't the shape of its original). 0 = not known. */
+        private val V4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE edit_copy ADD COLUMN width INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE edit_copy ADD COLUMN height INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun open(ctx: Context): AppDb =
             Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "redgrab.db")
                 // The library is small and is read once at start, like the files were; writes are single rows.
                 .allowMainThreadQueries()
-                .addMigrations(V1_2, V2_3, V3_4)
+                .addMigrations(V1_2, V2_3, V3_4, V4_5)
                 .build()
     }
 }

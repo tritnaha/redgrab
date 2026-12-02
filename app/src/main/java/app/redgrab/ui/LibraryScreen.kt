@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -215,11 +218,12 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     // Back with clips picked puts the picking away, nothing else.
     BackHandler(selecting) { vm.selection = emptySet() }
     // Chip counts follow the current search/tag/performer filter.
-    val narrowed = remember(s.clips, s.qualities, vm.query, vm.facet, vm.adv) { visibleClips(s, Filter.All, vm.query, vm.facet, vm.adv) }
+    val narrowed = remember(s.clips, s.qualities, vm.query, vm.facet, vm.adv) { visibleClips(s, Filter.All, vm.query, vm.facet, vm.adv, fold = false) }
     val counts = remember(narrowed, s.qualities) {
+        // As many as there are tiles under each filter: a clip and its edited copies are one, except under "Edited".
         intArrayOf(
-            narrowed.count { it.id !in s.saved && it.id !in s.dead },
-            narrowed.count { it.id in s.saved },
+            narrowed.count { !it.isCopy && it.id !in s.saved && it.id !in s.dead },
+            foldCopies(narrowed.filter { it.id in s.saved }).size,
             narrowed.count { Quality.HD in (s.qualities[it.id] ?: emptySet()) },
             narrowed.count { Quality.SD in (s.qualities[it.id] ?: emptySet()) },
             narrowed.count { it.isCopy || it.metaEdited },
@@ -466,6 +470,8 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                         compact = gridColumns(vm.columns) >= 5,
                         preview = if (isPreviewing(moving, clip.id)) ({ VideoPreview(vm, clip, streamOk, Modifier.fillMaxSize()) }) else null,
                         saved = clip.id in s.saved,
+                        // Its edited copies are reached through it (the clip view lists them), unless they are listed here themselves.
+                        copies = if (vm.filter == Filter.Edited) 0 else s.copiesOf[clip.id]?.size ?: 0,
                         qualities = s.qualities[clip.id] ?: emptySet(),
                         partial = clip.id in s.partial,
                         sfw = vm.sfw,
@@ -666,7 +672,7 @@ private fun DownloadCard(p: DownloadProgress, failedCount: Int, vm: MainViewMode
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ClipTile(
-    clip: Clip, unseen: Boolean, thumb: Any?, wall: Boolean, corner: Dp, compact: Boolean, preview: (@Composable () -> Unit)?, saved: Boolean, qualities: Set<Quality>, partial: Boolean, sfw: Boolean, failed: Boolean, dead: Boolean = false, spot: Boolean = false, downloading: Boolean,
+    clip: Clip, unseen: Boolean, thumb: Any?, wall: Boolean, corner: Dp, compact: Boolean, preview: (@Composable () -> Unit)?, saved: Boolean, copies: Int, qualities: Set<Quality>, partial: Boolean, sfw: Boolean, failed: Boolean, dead: Boolean = false, spot: Boolean = false, downloading: Boolean,
     selected: Boolean, selecting: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, onDoubleClick: (() -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -737,6 +743,15 @@ private fun ClipTile(
                     SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = if (compact) 14.dp else 18.dp, imported = "Imported" in clip.sources)
                 }
             }
+        }
+        // Edited copies of this clip (bottom-right): a count. They are picked in the clip view.
+        if (copies > 0) Row(
+            Modifier.align(Alignment.BottomEnd).padding(4.dp).background(RgPurple, RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 2.dp)
+                .semantics(mergeDescendants = true) { contentDescription = if (copies == 1) "1 edited copy" else "$copies edited copies" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (!compact) { Icon(Icons.Default.ContentCut, null, tint = Color.White, modifier = Modifier.size(10.dp)); Spacer(Modifier.width(3.dp)) }
+            Text("$copies", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
         // New since the last sync and not opened yet: a small dot.
         if (unseen && !selecting) Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(9.dp).background(MaterialTheme.colorScheme.primary, CircleShape)

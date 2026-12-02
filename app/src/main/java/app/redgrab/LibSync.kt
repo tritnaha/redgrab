@@ -50,7 +50,7 @@ fun Library.allNiches(): List<String> = synchronized(lock) {
 
 internal fun Library.copyClip(e: EditCopy, orig: Clip?) = Clip(
     id = e.id, hd = null, sd = null, thumb = orig?.thumb, duration = e.duration,
-    width = orig?.width ?: 0, height = orig?.height ?: 0, hasAudio = e.hasAudio,
+    width = e.width.takeIf { it > 0 && e.height > 0 } ?: orig?.width ?: 0, height = e.height.takeIf { it > 0 && e.width > 0 } ?: orig?.height ?: 0, hasAudio = e.hasAudio,
     user = orig?.user ?: "", created = e.created, sources = setOf("Edited"),
     tags = orig?.tags ?: emptyList(), cols = orig?.cols ?: emptySet(), colNames = orig?.colNames ?: emptyList(), niches = orig?.niches ?: emptyList(),
     copyOf = e.originalId, copyFile = e.file, copyNote = e.note,

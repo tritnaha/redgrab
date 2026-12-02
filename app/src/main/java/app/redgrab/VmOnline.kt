@@ -586,7 +586,7 @@ fun MainViewModel.loadFollowedNiches(force: Boolean = false) {
 fun MainViewModel.movePlayer(delta: Int) {
     val p = player ?: return
     val next = p.index + delta
-    if (next in p.ids.indices) player = p.copy(index = next)
+    if (next in p.ids.indices) player = p.copy(index = next, version = null)
 }
 
 fun MainViewModel.closePlayer() { player = null }

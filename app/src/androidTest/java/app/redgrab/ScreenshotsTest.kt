@@ -338,6 +338,85 @@ class ScreenshotsTest {
     }
 
     /**
+     * Crop, measured on a real export: the copy has the size of the frame and shows the part of the picture
+     * that was inside it, not another part.
+     */
+    @Test fun cropKeepsWhatIsInTheFrame() {
+        val src = File(app.cacheDir, "samples/detail.mp4").apply { parentFile!!.mkdirs() }
+        InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { input -> src.outputStream().use { input.copyTo(it) } }
+        fun frame(f: File, atMs: Long): android.graphics.Bitmap = android.media.MediaMetadataRetriever().let { r ->
+            try { r.setDataSource(f.path); r.getFrameAtTime(atMs * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: error("no frame at $atMs ms in ${f.name}") } finally { r.release() }
+        }
+        val (w, h) = ClipExporter.pictureSize(app, Uri.fromFile(src)) ?: error("the sample's picture size can't be read")
+        // The right half of the picture, the middle half of its height.
+        val crop = CropRect(0.5f, 0.25f, 1f, 0.75f).snapped(w, h)
+        val want = crop.pixels(w, h)
+        val began = System.currentTimeMillis()
+        val out = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8 * 60_000L) {
+            ClipExporter.export(app, Uri.fromFile(src), EditParams(0, 1500, 0, 0, mute = false, crop = crop)) {}
+        } }
+        val got = ClipExporter.pictureSize(app, Uri.fromFile(out)) ?: error("the copy's picture size can't be read")
+        val whole = frame(src, 500)
+        val shown = frame(out, 500)
+        val kept = android.graphics.Bitmap.createBitmap(whole, want[0], want[1], want[2], want[3])
+        val other = android.graphics.Bitmap.createBitmap(whole, 0, want[1], want[2], want[3]) // the left half instead
+        val toKept = ClipExporter.pictureDistance(shown, kept)
+        val toOther = ClipExporter.pictureDistance(shown, other)
+        android.util.Log.i("RedGrabTest", "crop: ${w}x$h -> asked ${want[2]}x${want[3]}, written ${got.first}x${got.second}; a frame is $toKept from the part in the frame and $toOther from the other half (0..255); " +
+            "${out.length() / 1024} KB, made in ${(System.currentTimeMillis() - began) / 1000} s")
+        // An encoder may round a size to what it can write: a few pixels, no more.
+        check(kotlin.math.abs(got.first - want[2]) <= 16 && kotlin.math.abs(got.second - want[3]) <= 16) { "the copy is ${got.first}x${got.second}, the frame was ${want[2]}x${want[3]}" }
+        check(toKept < 20 && toOther > toKept + 20) { "the copy doesn't show the part in the frame: $toKept from it, $toOther from the other half" }
+        // The same edit without a frame keeps the whole picture.
+        val plain = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8 * 60_000L) { ClipExporter.export(app, Uri.fromFile(src), EditParams(0, 1500, 0, 0, mute = false)) {} } }
+        check(ClipExporter.pictureSize(app, Uri.fromFile(plain)) == w to h) { "an edit without a crop changed the picture size to ${ClipExporter.pictureSize(app, Uri.fromFile(plain))}" }
+    }
+
+    /**
+     * A clip and its edited copies are one tile, with the number of copies on it. The clip view lists the
+     * versions: the original is shown first, the one that is picked is shown in its place, and the next clip starts
+     * on its original again. "Edited" lists the copies one by one.
+     */
+    @Test fun editedCopiesAreReachedThroughTheirClip() = withApp { scenario, vm, _ ->
+        val lib = app.library
+        tab("Saved")
+        check(device.wait(Until.hasObject(By.textContains("on phone")), 120_000)) { "the Saved tab didn't come up" }
+        val filterBefore = vm.filter
+        val clip = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection).first { !it.isCopy && it.id in vm.state.value.saved }
+        val copies = listOf("${clip.id}-edit-1", "${clip.id}-edit-2")
+        try {
+            lib.addCopy(EditCopy(copies[0], clip.id, "${copies[0]}.mp4", "Trim 0:01–0:03", System.currentTimeMillis() - 60_000, 2.0, false))
+            lib.addCopy(EditCopy(copies[1], clip.id, "${copies[1]}.mp4", "cropped", System.currentTimeMillis(), 8.0, false, 608, 1080))
+            fun shown() = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
+            check((1..40).any { Thread.sleep(250); vm.state.value.copiesOf[clip.id]?.size == 2 }) { "the copies weren't added" }
+            val list = shown()
+            check(list.none { it.isCopy } && list.count { it.id == clip.id } == 1) { "copies are listed beside their clip: ${list.count { it.isCopy }}" }
+            check(vm.state.value.clips.first { it.id == copies[1] }.let { it.width == 608 && it.height == 1080 }) { "the cropped copy doesn't have its own picture size" }
+            check(device.wait(Until.hasObject(By.descContains("2 edited copies")), 30_000)) { "the tile doesn't say it has two edited copies" }
+            shot("v13-copies")
+            // The clip view: the original is what opens; a version that is picked is shown in its place.
+            scenario.onActivity { vm.openPlayer(list, list.indexOfFirst { it.id == clip.id }) }
+            await("Original"); await("Edit 1"); await("Edit 2")
+            check(vm.player?.version == null) { "a copy was shown before one was picked" }
+            device.findObject(By.text("Edit 2")).click()
+            check((1..40).any { Thread.sleep(250); vm.player?.version == copies[1] }) { "picking a version didn't show it: ${vm.player?.version}" }
+            await("Original")
+            shot("v13-copies-clip")
+            device.findObject(By.text("Original")).click()
+            check((1..40).any { Thread.sleep(250); vm.player?.version == null }) { "picking the original didn't go back to it" }
+            // The next clip starts on its own original.
+            scenario.onActivity { vm.showVersion(copies[0]); vm.movePlayer(1) }
+            check(vm.player?.version == null && vm.player?.index == list.indexOfFirst { it.id == clip.id } + 1) { "the next clip kept the picked version: ${vm.player}" }
+            // "Edited" lists the copies themselves, the newest first.
+            scenario.onActivity { vm.closePlayer(); vm.filter = Filter.Edited }
+            check(shown().filter { it.isCopy }.map { it.id } == copies.reversed()) { "under Edited: ${shown().map { it.id }}" }
+        } finally {
+            scenario.onActivity { vm.closePlayer(); vm.filter = filterBefore }
+            copies.forEach { lib.removeCopy(it) }
+        }
+    }
+
+    /**
      * 4chan's thumbnails are tiny, so previews are taken from the files themselves. Tried here against
      * real files: a video's frame is read over the network, a GIF's first frame from the file. Left
      * out when the site can't be reached from where the test runs.

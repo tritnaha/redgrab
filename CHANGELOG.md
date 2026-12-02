@@ -6,11 +6,43 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.52 (build 65) · 2026-12-02
+
+### Added
+- Crop in the editor, and a clip's edited copies under its own tile: as in the app's 13.51, listed below.
+
+### Changed
+- The saved clips above the online ones follow the same rule: a clip and its edited copies are one tile, with their number on it.
+
+## 13.51 (build 64) · 2026-12-02
+
+### Added
+- Crop in the editor: a frame on the picture that you drag by its corners, or move by dragging inside it.
+- Crop shapes: Free, Original, 1:1, 4:5, 9:16 and 16:9. The size that will be written is shown beside "Crop".
+- A clip with edited copies shows their number on its tile.
+- The clip view lists a clip's versions (Original, Edit 1, Edit 2): the one picked plays, and is what WhatsApp gets.
+
+### Changed
+- An edited copy no longer has a tile of its own beside its clip; the "Edited" filter still lists copies one by one.
+- A copy whose original isn't on the list (not on the phone, or gone from the library) keeps its own tile.
+- The editor's picture is as tall as the clip needs, so an upright clip is larger.
+- Turning or mirroring the picture starts the crop frame again.
+- "Copy saved" is said after an edit is saved.
+
+### Fixed
+- Edited copies no longer sort to the very end under "Last saved": a copy counts from when it was made.
+- Tag, creator, niche and collection counts in Browse count a clip and its copies as one, as their lists do.
+- A cropped or turned copy has its own picture shape on the wall, instead of its original's.
+
+[Details](https://github.com/tritnaha/redgrab/commit/90b39f6)
+
 ## 13.50 (build 63) · 2026-12-01
 
 ### Fixed
 - The count and download fixes of the app's 13.49, listed below.
 - "Saved · N" above the online clips and the list it opens count the same clips.
+
+[Details](https://github.com/tritnaha/redgrab/commit/dedf335)
 
 ## 13.49 (build 62) · 2026-12-01
 

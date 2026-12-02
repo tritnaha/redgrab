@@ -40,7 +40,7 @@ data class Adjust(val look: Look = Look.None, val brightness: Float = 0f, val co
 
 /** What the editor asks for. Times in milliseconds, relative to the source clip. */
 data class EditParams(val startMs: Long, val endMs: Long, val fadeInMs: Long, val fadeOutMs: Long, val mute: Boolean,
-                      val adjust: Adjust = Adjust()) {
+                      val adjust: Adjust = Adjust(), val crop: CropRect = CropRect()) {
     val lengthMs get() = endMs - startMs
 
     /** Short human description, stored with copies (e.g. "Trim 0:03–0:12 · fade in/out · muted"). */
@@ -56,6 +56,7 @@ data class EditParams(val startMs: Long, val endMs: Long, val fadeInMs: Long, va
         if (adjust.brightness != 0f || adjust.contrast != 0f || adjust.saturation != 0f) add("adjusted")
         if (adjust.rotation != 0) add("rotated ${adjust.rotation}°")
         if (adjust.mirror) add("mirrored")
+        if (!crop.isFull) add("cropped")
     }.joinToString(" · ").ifEmpty { "Re-encoded copy" }
 }
 
@@ -75,7 +76,8 @@ object ClipExporter {
             .setClippingConfiguration(
                 MediaItem.ClippingConfiguration.Builder().setStartPositionMs(p.startMs).setEndPositionMs(p.endMs).build()
             ).build()
-        val video = pictureEffects(p.adjust) +
+        // Cut to the frame after turning and mirroring: the frame is drawn on the picture as it is shown.
+        val video = pictureEffects(p.adjust) + cropEffects(p.crop) +
             (if (p.fadeInMs > 0 || p.fadeOutMs > 0) listOf(FadeToBlack(lengthUs, p.fadeInMs * 1000, p.fadeOutMs * 1000)) else emptyList())
         val audio: List<AudioProcessor> =
             if (!p.mute && (p.fadeInMs > 0 || p.fadeOutMs > 0)) listOf(AudioFade(lengthUs, p.fadeInMs * 1000, p.fadeOutMs * 1000)) else emptyList()
@@ -250,6 +252,23 @@ object ClipExporter {
         val main = android.os.Looper.getMainLooper()
         if (android.os.Looper.myLooper() == main) block() else android.os.Handler(main).post(block)
     }
+
+    /** The effect that keeps [c] of the picture and drops the rest. (The effect counts from the middle, upwards: -1..1.) */
+    fun cropEffects(c: CropRect): List<androidx.media3.common.Effect> =
+        if (c.isFull) emptyList() else listOf(androidx.media3.effect.Crop(2f * c.left - 1f, 2f * c.right - 1f, 1f - 2f * c.bottom, 1f - 2f * c.top))
+
+    /** A video's picture as it is shown (turned as its file says), in pixels; null when it can't be read. */
+    fun pictureSize(ctx: Context, uri: Uri): Pair<Int, Int>? = runCatching {
+        val r = android.media.MediaMetadataRetriever()
+        try {
+            r.setDataSource(ctx, uri)
+            fun n(key: Int) = r.extractMetadata(key)?.toIntOrNull() ?: 0
+            val w = n(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+            val h = n(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            val turned = n(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 != 0
+            if (w <= 0 || h <= 0) null else if (turned) h to w else w to h
+        } finally { r.release() }
+    }.getOrNull()
 
     /** Video effects for a look + adjustments; also used for the live preview in the editor. */
     fun pictureEffects(a: Adjust): List<androidx.media3.common.Effect> = buildList {

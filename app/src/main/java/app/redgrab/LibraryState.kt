@@ -45,12 +45,14 @@ data class Shelf(val id: String, val name: String, val local: Boolean, val rgId:
 }
 
 /** An edited copy made in the app, linked to its original. */
-data class EditCopy(val id: String, val originalId: String, val file: String, val note: String, val created: Long, val duration: Double, val hasAudio: Boolean) {
+/** An edited copy. [width], [height]: its picture in pixels; 0 = as the clip it was made from (copies made before 13.51 don't say). */
+data class EditCopy(val id: String, val originalId: String, val file: String, val note: String, val created: Long, val duration: Double, val hasAudio: Boolean,
+                    val width: Int = 0, val height: Int = 0) {
     fun toJson() = JSONObject().put("id", id).put("orig", originalId).put("file", file).put("note", note)
-        .put("created", created).put("duration", duration).put("audio", hasAudio)
+        .put("created", created).put("duration", duration).put("audio", hasAudio).put("w", width).put("h", height)
     companion object {
         fun fromJson(j: JSONObject) = EditCopy(j.getString("id"), j.getString("orig"), j.getString("file"), j.optString("note"),
-            j.optLong("created"), j.optDouble("duration", 0.0), j.optBoolean("audio"))
+            j.optLong("created"), j.optDouble("duration", 0.0), j.optBoolean("audio"), j.optInt("w"), j.optInt("h"))
     }
 }
 
@@ -148,6 +150,8 @@ data class LibraryState(
     /** IDs with at least one saved file. Edited copies always count as saved. */
     val saved: Set<String> by lazy { qualities.filterValues { it.isNotEmpty() }.keys + clips.filter { it.isCopy || it.imported }.map { it.id } }
     val originals: List<Clip> by lazy { clips.filter { !it.isCopy } }
+    /** The edited copies of each clip, by the clip's ID, oldest first. */
+    val copiesOf: Map<String, List<Clip>> by lazy { clips.filter { it.isCopy }.groupBy { it.copyOf!! }.mapValues { (_, v) -> v.sortedBy { it.created } } }
     /** Clips that can still be saved: not on the phone, and not deleted on their site. */
     /** Clips waiting to be saved: not on the phone, and not deleted on their site or set aside. */
     val pending: List<Clip> get() = originals.filter { it.id !in saved && it.id !in dead }
