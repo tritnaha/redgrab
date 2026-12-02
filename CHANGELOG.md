@@ -6,6 +6,17 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.60 (build 73) · 2026-12-02
+
+### Added
+- The four themes lay the lists out their own way. Spines: collections as labels across the top, search above the tabs.
+- Contact sheet: one line at the top, search in the bottom bar beside the tabs.
+- House lights: the name large, search under it. Night atlas: a slim top, search behind its icon, collections as star signs.
+- The themes reach the clip view: their mark beside the name, their cut of chips and buttons.
+- House lights darkens the list behind a clip while it plays.
+- Collections carry the theme's sign in "Add to collection" and in Browse; Settings and the crop frame follow the theme.
+- Chips, menus, cards, dialogs and sheets take the theme's corner.
+
 ## 13.59 (build 72) · 2026-12-02
 
 ### Added
@@ -13,6 +24,8 @@ and a link to the code that made it.
 - Each has its own colours and lettering, and its own mark on a clip: a band, a ring under the picture, a stub, a dot.
 - In these themes nothing but that mark sits on a clip's picture; length and copies move with it.
 - The top of the lists and the clip view keep the app's layout for now.
+
+[Details](https://github.com/tritnaha/redgrab/commit/3ff38e0)
 
 ## 13.58 (build 71) · 2026-12-02
 
