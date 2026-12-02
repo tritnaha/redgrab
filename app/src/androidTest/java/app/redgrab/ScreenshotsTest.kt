@@ -633,6 +633,50 @@ class ScreenshotsTest {
     }
 
     /**
+     * "Delete" in the sheet the Saved button opens: the clip is gone at once, "Undo" puts it back exactly as it was
+     * (file, like, collection), and once the time to undo is over the file is deleted and the clip has left its collections.
+     */
+    @Test fun aSavedClipIsDeletedWithUndo() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val clip = vm.state.value.clips.first { it.id == mine[0].id }
+        check(clip.liked && clip.cols.isNotEmpty() && clip.id in vm.state.value.saved) { "the sample clip isn't liked, in a collection and saved: ${clip.cols}" }
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        // A file for it, kept inside the app, so there is something to delete.
+        lib.prefs.folderUri = PrivateDocs.TREE
+        val file = File(PrivateDocs.dir(app), Quality.HD.fileName(clip.id)).apply { writeBytes(ByteArray(5000) { 7 }) }
+        fun inLibrary() = vm.state.value.clips.firstOrNull { it.id == clip.id }
+        try {
+            check(lib.localFile(clip) != null) { "the clip's file isn't found where the app looks" }
+            scenario.onActivity { vm.openPlayer(listOf(clip), 0); vm.organise(clip) }
+            await("Add to collection")
+            device.findObject(By.text("Delete")).click()
+            check((1..40).any { Thread.sleep(250); inLibrary() == null && vm.player == null && vm.collecting == null }) { "the clip is still listed after Delete" }
+            check(file.exists() && lib.prefs.pendingDelete == listOf(clip.id)) { "the file went before the time to undo was over: exists ${file.exists()}, pending ${lib.prefs.pendingDelete.size}" }
+            check(device.wait(Until.hasObject(By.text("Undo")), 5_000)) { "no Undo is offered" }
+            shot("v13-delete-undo")
+            device.findObject(By.text("Undo")).click()
+            check((1..40).any { Thread.sleep(250); inLibrary() != null }) { "Undo didn't bring the clip back" }
+            val back = inLibrary()!!
+            check(back.liked && back.cols == clip.cols && back.id in vm.state.value.saved && file.length() == 5000L && lib.prefs.pendingDelete.isEmpty() && back.id !in vm.state.value.hidden) {
+                "after Undo: liked ${back.liked}, collections ${back.cols == clip.cols}, saved ${back.id in vm.state.value.saved}, file ${file.length()}, pending ${lib.prefs.pendingDelete.size}"
+            }
+            // Not undone: when the time is over the file is gone, and so are the clip's places in collections.
+            scenario.onActivity { vm.deleteWithUndo(listOf(back)) }
+            check((1..80).any { Thread.sleep(250); !file.exists() }) { "the file is still there after the time to undo" }
+            check(inLibrary() == null && clip.id in vm.state.value.hidden && lib.prefs.pendingDelete.isEmpty()) { "after the delete: listed ${inLibrary() != null}, hidden ${clip.id in vm.state.value.hidden}" }
+            // Brought back from "Hidden clips", it is a clip that isn't saved and is in no collection of yours.
+            lib.unhide(listOf(clip.id))
+            val later = inLibrary() ?: error("unhiding didn't list the clip again")
+            check(later.id !in vm.state.value.saved && later.cols.isEmpty() && later.liked) { "after unhiding: saved ${later.id in vm.state.value.saved}, collections ${later.cols}" }
+        } finally {
+            lib.unhide(listOf(clip.id))
+            lib.prefs.pendingDelete = emptyList()
+            file.delete()
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+        }
+    }
+
+    /**
      * A tag tapped in the clip view opens on the clip's site, also for a clip of your own opened from the Saved tab.
      * Without a connection it is your own clips of the tag. Back returns to the clip either way.
      */

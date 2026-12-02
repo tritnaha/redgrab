@@ -185,6 +185,52 @@ fun MainViewModel.confirmDelete(hide: Boolean) {
     }
 }
 
+/** How long a delete can be undone: as long as its message is up, and a moment more. */
+private const val UNDO_MS = 6_000L
+private val pendingLock = Any()
+
+/**
+ * Deletes saved clips at once, with a way back. They leave the library now (every list, their like and their
+ * collections with them); their files and their places in collections go only when the time to undo is over.
+ * If the app is closed before that, the delete is finished at the next start ([finishPendingDeletes]).
+ * Edited copies of a clip are other files: they stay.
+ */
+fun MainViewModel.deleteWithUndo(clips: List<Clip>) {
+    val ids = clips.filter { !it.isCopy && it.id in state.value.saved }.map { it.id }.distinct()
+    if (ids.isEmpty()) return
+    if (storageStatus != null) return say("Wait for the move or export to finish.")
+    collecting = null
+    player = null
+    selection = selection - ids.toSet()
+    viewModelScope.launch(Dispatchers.IO) {
+        synchronized(pendingLock) { prefs.pendingDelete = (prefs.pendingDelete + ids).distinct() }
+        library.setAside(ids)
+        say(if (ids.size == 1) "Deleted" else "Deleted %,d clips".format(ids.size), "Undo") { undoDelete(ids) }
+        kotlinx.coroutines.delay(UNDO_MS)
+        finishPendingDeletes(ids)
+    }
+}
+
+private fun MainViewModel.undoDelete(ids: List<String>) {
+    viewModelScope.launch(Dispatchers.IO) {
+        // Only what hasn't been finished meanwhile can come back.
+        val back = synchronized(pendingLock) { ids.filter { it in prefs.pendingDelete }.also { prefs.pendingDelete = prefs.pendingDelete - it.toSet() } }
+        if (back.isEmpty()) return@launch
+        library.unhide(back)
+        say(if (back.size == 1) "Restored" else "Restored %,d clips".format(back.size))
+    }
+}
+
+/** Finishes deletes whose time to undo is over: [ids], or everything left over from before the app was closed. Off the main thread. */
+internal fun MainViewModel.finishPendingDeletes(ids: List<String>? = null) {
+    val due = synchronized(pendingLock) {
+        val pending = prefs.pendingDelete
+        (ids?.filter { it in pending } ?: pending).also { prefs.pendingDelete = pending - it.toSet() }
+    }
+    if (due.isEmpty()) return
+    runCatching { library.finishDelete(due) }.onFailure { AppLog.e("Delete failed", it) }
+}
+
 fun MainViewModel.unhide(ids: List<String>) { viewModelScope.launch(Dispatchers.IO) { library.unhide(ids) } }
 
 /** Marks a collection (or [Library.WATCH_LIKES]) to be kept in sync; new clips in it download automatically. */

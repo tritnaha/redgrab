@@ -372,6 +372,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { StorageJob.finished.collect { m -> if (m != null) { StorageJob.finished.value = null; storageFinished(m) } } }
         // No save folder chosen (a new install): clips are kept inside the app from the start.
         if (prefs.folderUri == null) { prefs.folderUri = PrivateDocs.TREE; prefs.folderLabel = "Inside the app"; privateStorage = true; hasFolder = true; folderLabel = prefs.folderLabel }
+        // A delete whose "Undo" was still on offer when the app was closed: it wasn't undone, so it is finished now.
+        if (prefs.pendingDelete.isNotEmpty()) viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { finishPendingDeletes() }
         refreshFolderInfo()
         // When a download run ends, no Save button is left showing progress.
         viewModelScope.launch {

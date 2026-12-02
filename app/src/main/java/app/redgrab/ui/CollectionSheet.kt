@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -115,6 +116,13 @@ fun CollectionSheet(vm: MainViewModel, c: MainViewModel.Collecting) {
                 theirs.forEach { shelf -> ShelfRow(shelf, stateOf(shelf.id), sizes[shelf.id] ?: 0) { toggle(shelf.id) } }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                // For clips that are on the phone: delete them from here. One tap, with "Undo" on the message that follows.
+                if (!c.save && clips.all { !it.isCopy && it.id in s.saved }) TextButton(onClick = { vm.deleteWithUndo(clips) },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                    Icon(Icons.Default.DeleteOutline, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (n == 1) "Delete" else "Delete %,d".format(n))
+                }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = vm::closeCollecting) { Text("Cancel") }
                 Spacer(Modifier.width(8.dp))
