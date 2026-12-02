@@ -185,8 +185,9 @@ fun MainViewModel.confirmDelete(hide: Boolean) {
     }
 }
 
-/** How long a delete can be undone: as long as its message is up, and a moment more. */
-private const val UNDO_MS = 6_000L
+/** How long "Deleted · Undo" stays up, and how long a delete can be undone: that, and a moment more. */
+private const val UNDO_SHOWN_MS = 8_000L
+private const val UNDO_MS = UNDO_SHOWN_MS + 1_500L
 private val pendingLock = Any()
 
 /**
@@ -205,7 +206,7 @@ fun MainViewModel.deleteWithUndo(clips: List<Clip>) {
     viewModelScope.launch(Dispatchers.IO) {
         synchronized(pendingLock) { prefs.pendingDelete = (prefs.pendingDelete + ids).distinct() }
         library.setAside(ids)
-        say(if (ids.size == 1) "Deleted" else "Deleted %,d clips".format(ids.size), "Undo") { undoDelete(ids) }
+        say(if (ids.size == 1) "Deleted" else "Deleted %,d clips".format(ids.size), "Undo", UNDO_SHOWN_MS) { undoDelete(ids) }
         kotlinx.coroutines.delay(UNDO_MS)
         finishPendingDeletes(ids)
     }

@@ -7,6 +7,7 @@ import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.LocalContentColor
@@ -176,6 +177,17 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     var showTopics by remember { mutableStateOf(false) }
     if (showTopics) TopicsSheet(vm, source) { showTopics = false }
     var showHistory by remember { mutableStateOf(false) }
+    // The list of what you follow that is open: "niches", "tags", or none.
+    var followedOpen by remember { mutableStateOf<String?>(null) }
+    when (followedOpen) {
+        "niches" -> FollowedSheet("Niches you follow", "Find a niche", vm.sfw, onClose = { followedOpen = null },
+            entries = vm.discover.niches.map { n -> Followed(n.id, n.name, n.thumb, (vm.discover.feed as? Feed.Niche)?.id == n.id) { vm.openFeed(Feed.Niche(n.id, n.name)) } })
+        "tags" -> FollowedSheet("Tags you follow", "Find a tag", vm.sfw, onClose = { followedOpen = null },
+            entries = vm.followedTags.map { t ->
+                val f = vm.discover.feed
+                Followed(t, "#$t", null, (f is Feed.Search || f is Feed.Tags) && f.query.equals(t, ignoreCase = true)) { vm.openFeed(vm.feedFor(OnlineSource.RedGifs, t)) }
+            })
+    }
     if (showHistory) HistorySheet(vm) { showHistory = false }
     if (showPrefs) ContentPrefsDialog(vm) { showPrefs = false }
 
@@ -356,6 +368,15 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 CompactTouch {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(horizontal = m.head)) {
                         items(shortcuts, key = { it.title }) { f -> FilterChip(d.feed == f, { vm.openFeed(f) }, { Text(f.title, maxLines = 1) }) }
+                        // What you follow, each as one chip that opens a list to search (a long row of them was no way to find one).
+                        if (source == OnlineSource.RedGifs && d.niches.isNotEmpty()) item(key = "followed-niches") {
+                            FilterChip(d.niches.any { it.id == (d.feed as? Feed.Niche)?.id }, { followedOpen = "niches" }, { Text("Niches · %,d".format(d.niches.size), maxLines = 1) },
+                                trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
+                        }
+                        if (source == OnlineSource.RedGifs && vm.followedTags.isNotEmpty()) item(key = "followed-tags") {
+                            FilterChip((d.feed is Feed.Search || d.feed is Feed.Tags) && vm.followedTags.any { it.equals(d.feed.query, ignoreCase = true) }, { followedOpen = "tags" },
+                                { Text("Tags · %,d".format(vm.followedTags.size), maxLines = 1) }, trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
+                        }
                         // Every niche on RedGifs, to look through, search and follow.
                         if (source == OnlineSource.RedGifs) item(key = "browse-niches") {
                             AssistChip(onClick = vm::openNicheBrowser, label = { Text("Browse niches") }, leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(16.dp)) })
@@ -409,48 +430,11 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     }
                 }
             }
-            // Niches are a RedGifs thing.
-            if (source == OnlineSource.RedGifs && d.niches.isNotEmpty()) {
-                item(span = StaggeredGridItemSpan.FullLine) {
-                    Column {
-                        Text("Niches you follow", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                            modifier = head.padding(top = 2.dp, bottom = 4.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = m.head)) {
-                            items(d.niches, key = { it.id }) { n ->
-                                val selected = (d.feed as? Feed.Niche)?.id == n.id
-                                Row(
-                                    Modifier.clip(RoundedCornerShape(50))
-                                        .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
-                                        .clickable { vm.openFeed(Feed.Niche(n.id, n.name)) }.padding(end = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    AsyncImage(n.thumb, null, contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
-                                            .then(if (vm.sfw) Modifier.blur(10.dp) else Modifier))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(n.name, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-                }
-            } else if (source == OnlineSource.RedGifs && d.nichesLoaded && home) {
+            // (The niches and tags you follow are chips in the row above, each with a list to search.)
+            if (source == OnlineSource.RedGifs && d.niches.isEmpty() && vm.followedTags.isEmpty() && d.nichesLoaded && home) {
                 item(span = StaggeredGridItemSpan.FullLine) {
                     Text("Follow niches or tags to fill “My feed”.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = head)
-                }
-            }
-            // Tags you follow (kept in the app): one tap opens the tag.
-            if (source == OnlineSource.RedGifs && vm.followedTags.isNotEmpty() && (home || d.feed is Feed.Search || d.feed is Feed.Tags)) {
-                item(span = StaggeredGridItemSpan.FullLine) {
-                    CompactTouch {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(horizontal = m.head), verticalAlignment = Alignment.CenterVertically) {
-                            item(key = "followed-tags-label") { Text("Tags you follow", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
-                            items(vm.followedTags, key = { "ft$it" }) { t ->
-                                FilterChip((d.feed is Feed.Search || d.feed is Feed.Tags) && d.feed.query.equals(t, ignoreCase = true), { vm.openFeed(vm.feedFor(OnlineSource.RedGifs, t)) }, { Text("#$t", maxLines = 1) })
-                            }
-                        }
-                    }
                 }
             }
             // Words that are existing tags: clips with exactly those tags, or the site's looser text search.
@@ -716,6 +700,40 @@ private fun HistorySheet(vm: MainViewModel, onClose: () -> Unit) {
                         IconButton(onClick = { vm.forgetHistory(e) }) { Icon(Icons.Default.Close, "Remove ${e.label}", Modifier.size(18.dp)) }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Something you follow: its name, a picture if it has one, whether it is what is open now, and how to open it. */
+private class Followed(val key: String, val label: String, val thumb: String?, val current: Boolean, val open: () -> Unit)
+
+/** What you follow, A to Z, with a box on top that narrows the list as you type. A tap opens one. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FollowedSheet(title: String, hint: String, sfw: Boolean, entries: List<Followed>, onClose: () -> Unit) {
+    var find by remember { mutableStateOf("") }
+    val shown = remember(entries.map { it.key + it.current }, find) {
+        val f = find.trim().removePrefix("#")
+        entries.filter { f.isEmpty() || it.label.contains(f, ignoreCase = true) }.sortedBy { it.label.lowercase() }
+    }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onClose, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.padding(bottom = 12.dp).navigationBarsPadding().imePadding()) {
+            Text("$title · %,d".format(entries.size), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 20.dp))
+            BarSearchField(find, { find = it }, hint, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp), leadingIcon = true)
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                items(shown, key = { it.key }) { e ->
+                    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open") { onClose(); e.open() }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (e.thumb != null) {
+                            AsyncImage(e.thumb, null, contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).then(if (sfw) Modifier.blur(10.dp) else Modifier))
+                            Spacer(Modifier.width(12.dp))
+                        }
+                        Text(e.label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (e.current) FontWeight.SemiBold else FontWeight.Normal)
+                        if (e.current) Icon(Icons.Default.Check, "Open now", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                if (shown.isEmpty()) item(key = "none") { Text("Nothing found.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) }
             }
         }
     }

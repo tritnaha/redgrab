@@ -6,15 +6,33 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.58 (build 71) · 2026-12-02
+
+### Changed
+- The niches and tags you follow are a chip each, with a list to search: as in the app's 13.57, listed below.
+- "Deleted · Undo" stays up for eight seconds.
+
+## 13.57 (build 70) · 2026-12-02
+
+### Changed
+- RedGifs: the niches you follow are one chip, "Niches · N", in the row of feeds. It opens a list with a search box.
+- The tags you follow are a chip of their own, "Tags · N", with the same kind of list.
+- Both lists are A to Z and narrow as you type; what is open now is marked. A tap opens a niche or tag.
+- The two sideways rows of followed niches and tags are gone from the top of the list.
+
+[Details](https://github.com/tritnaha/redgrab/commit/0571ebd)
+
 ## 13.56 (build 69) · 2026-12-02
 
 ### Added
 - "Delete" in the sheet the Saved button opens, with "Undo": as in the app's 13.55, listed below.
 
+[Details](https://github.com/tritnaha/redgrab/commit/f96f562)
+
 ## 13.55 (build 68) · 2026-12-02
 
 ### Added
-- "Delete" in the sheet the Saved button opens, for clips that are on the phone: one tap, then "Deleted · Undo".
+- "Delete" in the sheet the Saved button opens, for clips that are on the phone: one tap, then "Deleted · Undo" for eight seconds.
 - Deleted this way, a clip leaves the library at once: its file, its like and its places in collections go with it.
 - "Undo" puts everything back exactly as it was. The file is deleted only when the time to undo is over.
 - A clip from your likes or RedGifs collections stays under "Hidden clips" in Settings, so a sync doesn't save it again.

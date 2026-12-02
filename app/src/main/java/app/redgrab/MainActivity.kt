@@ -148,7 +148,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     vm.messages.collectLatest { m ->
                         // Timed here, not by the bar: a message with something to tap stays a little longer than a plain one, and no longer than that.
-                        val r = kotlinx.coroutines.withTimeoutOrNull(if (m.action != null) MESSAGE_WITH_ACTION_MS else MESSAGE_MS) {
+                        val r = kotlinx.coroutines.withTimeoutOrNull(m.millis ?: if (m.action != null) MESSAGE_WITH_ACTION_MS else MESSAGE_MS) {
                             snack.showSnackbar(m.text, actionLabel = m.action, duration = androidx.compose.material3.SnackbarDuration.Indefinite)
                         }
                         if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) m.onAction?.invoke()
