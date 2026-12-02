@@ -50,6 +50,30 @@ enum class ClipMark(val strip: Boolean = false) {
     Dot,
 }
 
+/** How a theme sets out the top of a list of clips. */
+enum class Head {
+    /** The app's own: a bar with the name, then the rows of chips. */
+    Classic,
+    /** Spines: one row of labels to switch between, each with its band. */
+    Labels,
+    /** Contact sheet: a single line saying what is shown and how many. */
+    Line,
+    /** House lights: the name set large like a bill, the search under it. */
+    Bill,
+    /** Night atlas: a slim line with the name and search, and under it what to switch to as small figures. */
+    Slim,
+}
+
+/** Where a theme puts the search. */
+enum class SearchAt {
+    /** At the top of the list. */
+    Top,
+    /** In a row of its own above the tabs. */
+    Dock,
+    /** In the bottom bar, beside the tabs. */
+    Tabs,
+}
+
 /**
  * What a theme carries besides its colours: its lettering, the shape and spacing of the clips, and the mark it
  * puts on them. The default is the app's own look, which every colour-only theme keeps.
@@ -62,6 +86,8 @@ data class Look(
     val title: FontFamily? = null,
     /** Extra space between the letters of labels, in em. */
     val tracking: Float = 0f,
+    /** The size of labels against the phone's own (a wide face is set a little smaller). */
+    val labelScale: Float = 1f,
     /** Labels on clips and in the bottom bar are set in capitals. */
     val caps: Boolean = false,
     /** Clip corners, the gap between clips and the margin beside them; null = the app's own. */
@@ -70,7 +96,12 @@ data class Look(
     val hairline: Boolean = false,
     /** [ClipMark.Band]: the colours collections are given, in the order they are listed. */
     val bands: List<Color> = emptyList(),
+    /** The top of the lists, and where the search is. */
+    val head: Head = Head.Classic, val search: SearchAt = SearchAt.Top,
 ) {
+    /** The search and what goes with it sit at the bottom, under the thumb. */
+    val below: Boolean get() = search != SearchAt.Top
+
     /** A label as this theme sets it. */
     fun text(s: String): String = if (caps) s.uppercase() else s
 
@@ -257,23 +288,23 @@ object AppThemes {
 
     /** A shelf of labelled tapes: graphite, off-white labels typed in capitals, a muted colour band per collection. */
     val spines = AppTheme(
-        "spines", "Spines", "Tape labels; a colour band per collection", true,
+        "spines", "Spines", "Tape labels; search at the bottom", true,
         dark(Color(0xFFDDD5BF), Color(0xFF1A1D1E), Color(0xFF3A372E), Color(0xFFEFE8D6),
             Color(0xFF131617), Color(0xFF171A1C), Color(0xFF1B1F21), Color(0xFF1E2325), Color(0xFF262C2E), Color(0xFF2B3134),
             Color(0xFFD6D8D2), Color(0xFF8F9691), Color(0xFF3A4244), Color(0xFFC3C7C1)),
         accent = Color(0xFFDDD5BF), saved = Color(0xFF4FAAA7), warning = Color(0xFFC9973B), edited = Color(0xFF9A86CC),
-        look = Look(ClipMark.Band, label = typed, tracking = 0.06f, caps = true, corner = 3.dp, gap = 4.dp, side = 6.dp,
+        look = Look(ClipMark.Band, label = typed, labelScale = 0.88f, caps = true, corner = 3.dp, gap = 4.dp, side = 6.dp, head = Head.Labels, search = SearchAt.Dock,
             bands = listOf(Color(0xFFC9973B), Color(0xFF3F9C9A), Color(0xFFB5533F), Color(0xFF6E8F4E), Color(0xFF5C7FA8), Color(0xFFB07A8C), Color(0xFFBDAE82), Color(0xFF7E6BB0))),
     )
 
     /** A darkroom: warm black, amber and oxide in place of red, frames side by side with their numbers under them. */
     val contact = AppTheme(
-        "contact", "Contact sheet", "Darkroom frames; marks under each picture", true,
+        "contact", "Contact sheet", "Darkroom frames; search beside the tabs", true,
         dark(Color(0xFFC9722F), Color(0xFF1A0F08), Color(0xFF3A2114), Color(0xFFF3D2B8),
             Color(0xFF110D0B), Color(0xFF161110), Color(0xFF1A1412), Color(0xFF1D1612), Color(0xFF261D18), Color(0xFF2C221C),
             Color(0xFFD6CBC0), Color(0xFF9A8B7F), Color(0xFF43362D), Color(0xFFE0B98F)),
         accent = Color(0xFFC9722F), saved = Color(0xFFC9722F), warning = Color(0xFFD9A441), edited = Color(0xFFB79AD0),
-        look = Look(ClipMark.Ring, label = condensed, title = condensed, tracking = 0.05f, caps = true, corner = 0.dp, gap = 3.dp, side = 3.dp),
+        look = Look(ClipMark.Ring, label = condensed, title = condensed, tracking = 0.05f, caps = true, corner = 0.dp, gap = 3.dp, side = 3.dp, head = Head.Line, search = SearchAt.Tabs),
     )
 
     /** An auditorium once the lights dim: plum-black, dull brass, playbill capitals, a stub under each clip. */
@@ -283,7 +314,7 @@ object AppThemes {
             Color(0xFF15121A), Color(0xFF19151F), Color(0xFF1D1823), Color(0xFF201A27), Color(0xFF2A2332), Color(0xFF302838),
             Color(0xFFD9D3DE), Color(0xFF948B9C), Color(0xFF443B4D), Color(0xFFD9C08A)),
         accent = Color(0xFFB89B5E), saved = Color(0xFFB89B5E), warning = Color(0xFFD9A441), edited = Color(0xFF9E8AD0),
-        look = Look(ClipMark.Stub, label = condensed, title = condensed, tracking = 0.07f, caps = true, corner = 6.dp, gap = 6.dp, side = 8.dp),
+        look = Look(ClipMark.Stub, label = condensed, title = condensed, tracking = 0.07f, caps = true, corner = 6.dp, gap = 6.dp, side = 8.dp, head = Head.Bill),
     )
 
     /** A star chart: blue-black, hairlines, small spaced capitals, a pale star-yellow for what is kept. */
@@ -293,7 +324,7 @@ object AppThemes {
             Color(0xFF0A0F17), Color(0xFF0E141D), Color(0xFF121A26), Color(0xFF17212F), Color(0xFF1F2B3B), Color(0xFF263243),
             Color(0xFFC8D0DB), Color(0xFF8491A2), Color(0xFF334256), Color(0xFF9FB4CC)),
         accent = Color(0xFFD8C27C), saved = Color(0xFFD8C27C), warning = Color(0xFFD9A441), edited = Color(0xFFA99BD6),
-        look = Look(ClipMark.Dot, tracking = 0.12f, caps = true, corner = 0.dp, gap = 0.dp, side = 0.dp, hairline = true),
+        look = Look(ClipMark.Dot, tracking = 0.12f, caps = true, corner = 0.dp, gap = 0.dp, side = 0.dp, hairline = true, head = Head.Slim),
     )
 
     val all = listOf(redgrab, spines, contact, house, atlas, amoled, midnight, forest, sunset, light, rose, graphite, nord, dracula, solar, paper)

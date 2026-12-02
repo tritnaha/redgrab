@@ -28,7 +28,8 @@ val look: Look @Composable @ReadOnlyComposable get() = LocalAppTheme.current.loo
 private fun typography(l: Look): Typography {
     val base = Typography()
     if (l.label == null && l.title == null && l.tracking == 0f) return base
-    fun TextStyle.label() = copy(fontFamily = l.label ?: fontFamily, fontWeight = FontWeight.Medium, letterSpacing = if (l.tracking != 0f) l.tracking.em else letterSpacing)
+    fun TextStyle.label() = copy(fontFamily = l.label ?: fontFamily, fontWeight = FontWeight.Medium, fontSize = fontSize * l.labelScale,
+        letterSpacing = if (l.tracking != 0f) l.tracking.em else if (l.label != null) 0.em else letterSpacing)
     fun TextStyle.title() = copy(fontFamily = l.title ?: fontFamily, fontWeight = if (l.title != null) FontWeight.SemiBold else fontWeight)
     return base.copy(
         labelLarge = base.labelLarge.label(), labelMedium = base.labelMedium.label(), labelSmall = base.labelSmall.label(),

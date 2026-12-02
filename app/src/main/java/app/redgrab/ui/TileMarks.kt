@@ -25,6 +25,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.layout.layout
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -52,18 +54,35 @@ class MarkState(val saved: Boolean, val liked: Boolean, val band: Color?, val co
 }
 
 /**
+ * The width in pixels of the narrowest of [columns] columns in a grid [viewport] pixels wide, as the grid itself
+ * divides it. Columns can differ by a pixel; a height worked out from each tile's own width would then differ too,
+ * and a grid that fills its shortest column first would put the next row out of order. So the even grid gives
+ * every tile the height that goes with this one width.
+ */
+fun evenTile(viewport: Int, columns: Int, side: Int, gap: Int): Int =
+    if (viewport <= 0 || columns <= 0) 0 else ((viewport - 2 * side - (columns - 1) * gap) / columns).coerceAtLeast(0)
+
+private fun Modifier.tileShape(aspect: Float, even: Int) = if (even <= 0) aspectRatio(aspect) else layout { measurable, constraints ->
+    val h = (even / aspect).roundToInt()
+    val p = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
+    layout(p.width, h) { p.place(0, 0) }
+}
+
+/**
  * A clip in a grid, as the theme draws it: the picture alone with the theme's mark on it, or (themes that keep the
  * picture clean) the picture with a strip under it. [strip] false keeps everything on the picture whatever the
  * theme, which is how the wall shows clips. [modifier] carries the tile's shape, selection and taps.
+ * [even]: see [evenTile]; 0 = the tile's height follows its own width.
  */
 @Composable
-fun TileFrame(modifier: Modifier, aspect: Float, mark: MarkState, strip: Boolean, picture: @Composable BoxScope.() -> Unit) {
+fun TileFrame(modifier: Modifier, aspect: Float, mark: MarkState, strip: Boolean, even: Int = 0, picture: @Composable BoxScope.() -> Unit) {
     val l = look
     val ground = MaterialTheme.colorScheme.surfaceContainerHigh
+    val shape = Modifier.tileShape(aspect, even)
     if (strip && l.mark.strip) Column(modifier) {
-        Box(Modifier.fillMaxWidth().aspectRatio(aspect).background(ground), content = picture)
+        Box(Modifier.fillMaxWidth().then(shape).background(ground), content = picture)
         TileStrip(l, mark)
-    } else Box(modifier.aspectRatio(aspect).background(ground).then(if (l.hairline) Modifier.border(0.5.dp, MaterialTheme.colorScheme.outline) else Modifier)) {
+    } else Box(modifier.then(shape).background(ground).then(if (l.hairline) Modifier.border(0.5.dp, MaterialTheme.colorScheme.outline) else Modifier)) {
         picture()
         PictureMarks(l, mark, roomy = strip)
     }

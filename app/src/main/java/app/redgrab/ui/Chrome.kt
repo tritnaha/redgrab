@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -34,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -64,8 +66,16 @@ val NavBarHeight = 52.dp
 /** Height of the compact top bars. */
 val TopBarHeight = 52.dp
 
-/** The bars that slide away while you scroll a grid: 0 = fully shown, 1 = fully hidden. */
-class ChromeState { var hidden by mutableFloatStateOf(0f) }
+/**
+ * The bars that slide away while you scroll a grid: 0 = fully shown, 1 = fully hidden.
+ * [lead]: what the screen on show puts in the bottom bar beside the tabs (its search, in a theme that has it there).
+ * [dock]: the height of what that screen keeps above the bottom bar, so messages stay clear of it.
+ */
+class ChromeState {
+    var hidden by mutableFloatStateOf(0f)
+    var lead by mutableStateOf<(@Composable () -> Unit)?>(null)
+    var dock by mutableStateOf(0.dp)
+}
 
 val LocalChrome = staticCompositionLocalOf { ChromeState() }
 
@@ -144,11 +154,35 @@ data class NavItem(val key: Int, val label: String, val icon: ImageVector, val b
 /**
  * A compact bottom navigation: 52 dp instead of Material's 80 dp, small icon over a small
  * label, the selected destination in the accent colour. [systemInset] is the gesture-bar
- * space below it.
+ * space below it. In a theme with the search in this bar the tabs are icons at its end and
+ * [lead] has the rest; without a [lead] the name of the tab stands there.
  */
 @Composable
-fun CompactNavBar(items: List<NavItem>, selected: Int, systemInset: Dp, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun CompactNavBar(items: List<NavItem>, selected: Int, systemInset: Dp, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, lead: (@Composable () -> Unit)? = null) {
+    val l = look
     Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        if (l.search == SearchAt.Tabs) Row(Modifier.padding(bottom = systemInset).height(NavBarHeight), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).padding(start = 8.dp, end = 2.dp), contentAlignment = Alignment.CenterStart) {
+                if (lead != null) lead()
+                else Text(l.text(items.firstOrNull { it.key == selected }?.label ?: ""), style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+            }
+            Row(Modifier.fillMaxHeight().selectableGroup()) {
+                items.forEach { item ->
+                    val on = item.key == selected
+                    val tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    Box(Modifier.width(50.dp).fillMaxHeight().selectable(selected = on, role = Role.Tab) { onSelect(item.key) }.semantics { contentDescription = item.label },
+                        contentAlignment = Alignment.Center) {
+                        Box {
+                            Icon(item.icon, null, tint = tint, modifier = Modifier.size(23.dp))
+                            if (item.badge) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(MaterialTheme.colorScheme.error, CircleShape))
+                        }
+                        // The tab on show: a short rule under its icon, in place of the name.
+                        if (on) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp).width(18.dp).height(2.dp).background(tint))
+                    }
+                }
+            }
+        } else
         Row(Modifier.padding(bottom = systemInset).height(NavBarHeight).selectableGroup(), horizontalArrangement = Arrangement.SpaceEvenly) {
             items.forEach { item ->
                 val on = item.key == selected
@@ -162,7 +196,6 @@ fun CompactNavBar(items: List<NavItem>, selected: Int, systemInset: Dp, onSelect
                         if (item.badge) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(MaterialTheme.colorScheme.error, CircleShape))
                     }
                     // In the theme's lettering. Its own look keeps the plain weights it had.
-                    val l = look
                     if (l.label == null && !l.caps) Text(item.label, color = tint, fontSize = 10.sp, lineHeight = 13.sp,
                         fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
                     else Text(l.text(item.label), style = MaterialTheme.typography.labelSmall, color = tint, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1,
@@ -187,7 +220,8 @@ fun BarSearchField(
     val style = MaterialTheme.typography.bodyMedium
     Row(
         modifier.fillMaxWidth().height(40.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh, androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
+            // Round as a pill in the app's own look; a theme with corners of its own gives the field those.
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, androidx.compose.foundation.shape.RoundedCornerShape(look.corner?.coerceAtLeast(2.dp) ?: 20.dp))
             .padding(start = if (leadingIcon) 10.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

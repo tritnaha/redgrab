@@ -3,6 +3,7 @@ package app.redgrab
 import app.redgrab.ui.SettingsGroup
 import app.redgrab.ui.AppThemes
 import app.redgrab.ui.ClipMark
+import app.redgrab.ui.Head
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -260,30 +261,80 @@ class ScreenshotsTest {
     @Test fun saved() = withApp { _, _, _ -> shot("v13-saved") }
 
     /**
-     * The themes that are a look of their own (lettering, shapes and a mark on every clip, not only colours): each is
-     * put on in turn and the library is drawn in it, with a clip that has edited copies. The pictures are what is looked
-     * at; what is checked is that every one of them draws the list, and that the app's own theme is back afterwards.
+     * The themes with a look of their own: each draws the clips its own way and lays the list out its own way.
+     * In every one of them the same things are in reach: the search (wherever the theme has it) narrows the list,
+     * another shelf is a tap or two away, and the order, the filters and the Online switch are there.
      */
     @Test fun themesOfTheirOwn() = withApp { scenario, vm, mine ->
         val lib = app.library
         val before = vm.themeId
         val copy = "${mine[0].id}-edit-1"
+        fun within(what: String, ms: Long = 20_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what }
+        fun keyboardUp() = InstrumentationRegistry.getInstrumentation().uiAutomation.windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
         try {
             lib.addCopy(EditCopy(copy, mine[0].id, "$copy.mp4", "cropped", System.currentTimeMillis(), 4.0, false, 608, 1080))
             tab("Saved")
             check(device.wait(Until.hasObject(By.textContains("on phone")), 120_000)) { "the library didn't come up" }
+            // From the top, so the pictures show the first clips (one of them with its edited copy).
+            scenario.onActivity { kotlinx.coroutines.MainScope().launch { vm.savedGrid.scrollToItem(0) } }
             val own = AppThemes.all.filter { it.look.mark != ClipMark.Classic }
             check(own.map { it.id } == listOf("spines", "contact", "house", "atlas")) { "the themes with a look of their own: ${own.map { it.id }}" }
+            check(own.all { it.look.head != Head.Classic } && own.count { it.look.below } == 2) { "two of them have the search below, two at the top: ${own.map { it.look.search }}" }
             for (t in own) {
-                scenario.onActivity { vm.changeTheme(t.id) }
-                check((1..40).any { Thread.sleep(250); vm.themeId == t.id }) { "the theme ${t.id} wasn't put on" }
-                check(device.wait(Until.hasObject(By.textContains("on phone")), 30_000)) { "the library isn't drawn in the theme ${t.id}" }
-                // The tabs are still found by their plain names, whatever the lettering.
-                check(device.hasObject(By.desc("Settings")) || device.hasObject(By.text("Settings"))) { "the bottom bar lost its names in the theme ${t.id}" }
-                shot("v13-theme-${t.id}")
+                val id = t.id
+                scenario.onActivity { vm.changeTheme(id) }
+                within("the theme $id wasn't put on") { vm.themeId == id }
+                check(device.wait(Until.hasObject(By.descStartsWith("Online mode")), 30_000)) { "$id: the library isn't drawn, or has lost the Online switch" }
+                // The tabs are still found by their plain names, whatever the lettering (or with none, where the theme shows icons only).
+                check(device.hasObject(By.desc("Settings")) || device.hasObject(By.text("Settings"))) { "$id: the bottom bar lost its names" }
+                check(device.hasObject(By.text("Filters")) || device.hasObject(By.descStartsWith("Filters"))) { "$id: no way to the filters" }
+                check(device.hasObject(By.descStartsWith("Order"))) { "$id: no way to change the order" }
+                shot("v13-theme-$id")
+
+                // The search, wherever this theme has it: what is typed narrows the list.
+                if (t.look.head == Head.Slim) (device.findObject(By.desc("Search")) ?: error("$id: no search button")).click()
+                val box = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 15_000) ?: error("$id: no search box")
+                if (t.look.below) check(box.visibleBounds.top > device.displayHeight / 2) { "$id: the search isn't at the bottom: ${box.visibleBounds}" }
+                else check(box.visibleBounds.bottom < device.displayHeight / 2) { "$id: the search isn't at the top: ${box.visibleBounds}" }
+                box.click()
+                box.text = "sun"
+                within("$id: typing in the search didn't reach the list: \"${vm.query}\"") { vm.query == "sun" }
+                device.waitForIdle()
+                // With the keyboard up the box has to be above it, not behind it.
+                if (keyboardUp()) {
+                    val keys = InstrumentationRegistry.getInstrumentation().uiAutomation.windows.first { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                    val top = android.graphics.Rect().also { keys.getBoundsInScreen(it) }.top
+                    val now = device.findObject(By.clazz("android.widget.EditText"))?.visibleBounds
+                    check(now != null && now.bottom <= top + 4) { "$id: the search box is behind the keyboard: box $now, keyboard from $top" }
+                }
+                shot("v13-theme-$id-search")
+                if (keyboardUp()) device.pressBack()
+                onMain { vm.query = "" }
+                within("$id: the search wasn't cleared") { vm.query.isEmpty() }
+                Thread.sleep(800)
+
+                // Another shelf: a label where the theme has labels, the menu behind the name elsewhere.
+                val name = if (vm.filter == Filter.Saved) "All saved" else "All clips"
+                if (t.look.head == Head.Labels) (device.wait(Until.findObject(By.desc("Liked")), 15_000) ?: error("$id: no label for the liked clips")).click()
+                else {
+                    (device.findObjects(By.desc(name)).minByOrNull { it.visibleBounds.top } ?: error("$id: the name of the list isn't there")).click()
+                    (device.wait(Until.findObject(By.text("Liked")), 15_000) ?: error("$id: the menu behind the name didn't open")).click()
+                }
+                within("$id: the liked clips weren't opened: ${vm.origin}") { vm.origin == Origin.Liked }
+                onMain { vm.showScope(Origin.All) }
+                within("$id: not back on everything") { vm.origin == Origin.All }
+
+                // The online side in the same theme: the feeds to pick from and the search are there.
+                scenario.onActivity { vm.showOnline(feed(mine)); vm.closeLibrary() }
+                check(device.wait(Until.hasObject(By.desc("For you")), 30_000) || device.hasObject(By.text("For you"))) { "$id: the feeds to pick from aren't on the online side" }
+                check(device.hasObject(By.desc("Online mode on"))) { "$id: the online side has lost the switch" }
+                check(t.look.head == Head.Slim || device.hasObject(By.clazz("android.widget.EditText"))) { "$id: no search on the online side" }
+                shot("v13-theme-$id-online")
+                onMain { vm.libraryOpen = true }
+                check(device.wait(Until.hasObject(By.desc("Online mode off")), 30_000) || device.hasObject(By.descStartsWith("Online mode"))) { "$id: the library didn't come back" }
             }
         } finally {
-            scenario.onActivity { vm.changeTheme(before ?: AppThemes.default.id) }
+            scenario.onActivity { vm.changeTheme(before ?: AppThemes.default.id); vm.query = ""; vm.showScope(Origin.All) }
             lib.removeCopy(copy)
         }
         check(vm.themeId == (before ?: AppThemes.default.id)) { "the theme wasn't put back: ${vm.themeId}" }

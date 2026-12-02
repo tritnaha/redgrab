@@ -42,7 +42,8 @@ Rules that must keep holding:
   create repositories or tokens. Releases are made by the workflows; the rest is the owner's to do.
 
 What the dev build is for at the moment: one "Clips" tab for saved and online clips with an Online switch
-(`Unified.kt`), tried on a second device before it goes into the regular app.
+(`Unified.kt`), and four themes with a look and a layout of their own (`ui/Themes.kt`: Spines, Contact sheet, House lights,
+Night atlas; each screen hands its parts to the theme as `HeadParts`), tried on a second device before they go into the regular app.
 
 ## Releasing
 
@@ -61,6 +62,15 @@ What the dev build is for at the moment: one "Clips" tab for saved and online cl
   sample library in place. `.github/scripts/flows.sh` runs them; the workflows call it. They report and hold nothing up.
 - The flows stay off the online side (it shows real sites), and nothing Maestro records of the screen is printed or kept.
 - The Maestro version is set in `flows.sh`; its checksum belongs in `.github/maestro.sha256`.
+
+## Drawing a look without the emulator (dev branch)
+
+- `LOOKS=1 ./gradlew testDebugUnitTest --tests '*LooksTest'` draws the list of clips in each theme that has a look of its own
+  (saved and online) to `app/build/looks/`, in about a minute. It runs on the computer (Robolectric); without `LOOKS` it is skipped.
+- What it draws is sample content around the themes' real pieces (`ui/Heads.kt`, the bottom bar, `ui/TileMarks.kt`), not the screens
+  themselves. Use it to judge a look while making it; what works is still decided on the emulator (`themesOfTheirOwn`).
+- In a cloud session Maven Central may refuse Robolectric's large files (429). Google's mirror of it has them:
+  `https://maven-central.storage-download.googleapis.com/maven2`, added for this machine only in `~/.gradle/init.d/` (not in the repository).
 
 ## Design skill (Impeccable), dev branch only
 
