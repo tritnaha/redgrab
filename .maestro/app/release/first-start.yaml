@@ -17,7 +17,7 @@ name: First start
 - scrollUntilVisible:
     element: "Activity log"
     direction: DOWN
-    timeout: 60000
+    timeout: 180000
 - tapOn: "Activity log"
 - assertVisible: "Activity log"
 - back

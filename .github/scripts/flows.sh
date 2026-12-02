@@ -65,7 +65,13 @@ rm -f "$report"
 out=$(mktemp -d)
 timeout 20m "$maestro" test "${args[@]}" --format junit --output "$report" --debug-output "$out" "$flows" 2>&1 | grep -v -E "^\s*$" | cut -c1-300 | tail -80
 code=${PIPESTATUS[0]}
+# Errors of Maestro itself (not of a step) are in its own log.
+find "$out" -name "maestro.log" 2> /dev/null | head -1 | xargs -r grep -h -E " ERROR |Exception" 2> /dev/null | grep -v -i "hierarchy" | cut -c1-300 | head -8 | sed 's/^/Maestro: /'
 rm -rf "$out"
+# Why a flow stopped, in Maestro's words (the step and what it looked for).
+if [ -f "$report" ]; then
+  tr '\n' ' ' < "$report" | grep -o -E '<testcase [^>]*>[^<]*<(failure|error)[^>]*>[^<]*' | sed -E 's/<testcase [^>]* name="([^"]*)"[^>]*>[^<]*<(failure|error)[^>]*>/\1: /' | cut -c1-400 | sed 's/^/Stopped: /'
+fi
 total=$(grep -o "<testcase " "$report" 2> /dev/null | wc -l)
 failed=$(grep -c -E "<failure|<error" "$report" 2> /dev/null || true)
 echo "Flows ($ui, $mode): $((total - failed)) of $total passed"

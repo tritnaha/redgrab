@@ -7,7 +7,12 @@ name: Clip view, crop and an edited copy
 - extendedWaitUntil:
     visible: ".*on phone.*"
     timeout: 180000
-# The clip with a real video behind it was saved last: the first tile.
+# The clip with a real video behind it: the one that is eight seconds long.
+- scrollUntilVisible:
+    element: "0:08"
+    direction: DOWN
+    timeout: 120000
+    centerElement: true
 - tapOn: "0:08"
 - extendedWaitUntil:
     visible: "WhatsApp"
