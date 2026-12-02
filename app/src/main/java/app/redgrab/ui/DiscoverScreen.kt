@@ -236,9 +236,16 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                             Column(Modifier.weight(1f, fill = false)) {
                                 Text(if (vm.nicheBrowserOpen && source == OnlineSource.RedGifs) "Niches" else if (home) source.label else d.feed.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(listOfNotNull(if (home) "Online" else source.label, d.order.label.takeIf { d.feed.orders.isNotEmpty() }).joinToString(" · "),
-                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(listOfNotNull(if (home) "Online" else source.label, d.order.label.takeIf { d.feed.orders.isNotEmpty() }).joinToString(" · "),
+                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                    // Clips the filter left out of this feed: said here, in no row of its own. A tap opens the filter.
+                                    if (d.hidden > 0 && !vm.sfw) Text(" · %,d hidden by filter".format(d.hidden),
+                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 1,
+                                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                                        modifier = Modifier.clickable(onClickLabel = "Change the filter") { showPrefs = true })
+                                }
                             }
                             Icon(Icons.Default.ArrowDropDown, "Choose source")
                         }
@@ -296,7 +303,52 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             }
             (mine + recent + d.subs.map { Feed.Subreddit(it) }).distinctBy { it.title.lowercase() }.filter { !it.needsQuery }
         }
-        Box(Modifier.padding(pad).fillMaxSize()) {
+        Column(Modifier.padding(pad).fillMaxSize()) {
+        // Search and the feeds to pick from stay with the bar: they slide away while the list is read and are
+        // back with it on any scroll up, without going to the top of the list first.
+        Column(Modifier.collapseWith { bars.state.collapsedFraction }.padding(start = m.side, end = m.side, top = 6.dp), verticalArrangement = Arrangement.spacedBy(m.gap)) {
+            val hint = when (source) {
+                OnlineSource.All -> "Search all sites"
+                OnlineSource.RedGifs -> "Search RedGifs (tags, words)…"
+                OnlineSource.Reddit -> "Subreddit, or u/name"
+                OnlineSource.FikFap -> "Hashtag, or @user"
+                OnlineSource.SexCom -> "Search GIFs"
+                OnlineSource.EroMe -> "Search, or @user"
+                OnlineSource.FourChan -> "Search /${(d.feed as? Feed.ChanThreads)?.board ?: "gif"}/ threads"
+            }
+            // Beside the search box: what you opened before, and the categories of every site as one list.
+            Row(head, verticalAlignment = Alignment.CenterVertically) {
+                BarSearchField(query, { query = it; vm.suggest(it) }, hint, modifier = Modifier.weight(1f), leadingIcon = true,
+                    onSearch = { keyboard?.hide(); vm.suggest(""); vm.openFeed(vm.feedFor(source, query)) })
+                if (vm.history.isNotEmpty()) IconButton(onClick = { showHistory = true }) { Icon(Icons.Default.History, "History") }
+                IconButton(onClick = { vm.loadTopics(); showTopics = true }) { Icon(Icons.Default.Category, "Categories") }
+            }
+            // While typing: things that exist and match (tags and niches from the lists kept on the phone).
+            if (vm.suggestions.isNotEmpty()) {
+                Column(head.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                    vm.suggestions.forEach { sug ->
+                        Row(Modifier.fillMaxWidth().clickable { keyboard?.hide(); vm.suggest(""); vm.openFeed(sug.feed) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(sug.label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(listOf(sug.kind.word, sug.detail).filter { it.isNotEmpty() }.joinToString(" · "), style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.padding(start = 12.dp))
+                        }
+                    }
+                }
+            }
+            if (shortcuts.isNotEmpty()) {
+                CompactTouch {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(horizontal = m.head)) {
+                        items(shortcuts, key = { it.title }) { f -> FilterChip(d.feed == f, { vm.openFeed(f) }, { Text(f.title, maxLines = 1) }) }
+                        // Every niche on RedGifs, to look through, search and follow.
+                        if (source == OnlineSource.RedGifs) item(key = "browse-niches") {
+                            AssistChip(onClick = vm::openNicheBrowser, label = { Text("Browse niches") }, leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(16.dp)) })
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyVerticalStaggeredGrid(
             state = grid,
             columns = StaggeredGridCells.Fixed(gridColumns(vm.columns)),
@@ -305,52 +357,6 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             verticalItemSpacing = m.gap,
             modifier = Modifier.fillMaxSize().then(pinchColumns { vm.changeColumns(vm.columns + it) }),
         ) {
-            item(span = StaggeredGridItemSpan.FullLine) {
-                val hint = when (source) {
-                    OnlineSource.All -> "Search all sites"
-                    OnlineSource.RedGifs -> "Search RedGifs (tags, words)…"
-                    OnlineSource.Reddit -> "Subreddit, or u/name"
-                    OnlineSource.FikFap -> "Hashtag, or @user"
-                    OnlineSource.SexCom -> "Search GIFs"
-                    OnlineSource.EroMe -> "Search, or @user"
-                    OnlineSource.FourChan -> "Search /${(d.feed as? Feed.ChanThreads)?.board ?: "gif"}/ threads"
-                }
-                // Beside the search box: what you opened before, and the categories of every site as one list.
-                Row(head, verticalAlignment = Alignment.CenterVertically) {
-                    BarSearchField(query, { query = it; vm.suggest(it) }, hint, modifier = Modifier.weight(1f), leadingIcon = true,
-                        onSearch = { keyboard?.hide(); vm.suggest(""); vm.openFeed(vm.feedFor(source, query)) })
-                    if (vm.history.isNotEmpty()) IconButton(onClick = { showHistory = true }) { Icon(Icons.Default.History, "History") }
-                    IconButton(onClick = { vm.loadTopics(); showTopics = true }) { Icon(Icons.Default.Category, "Categories") }
-                }
-            }
-            // While typing: things that exist and match (tags and niches from the lists kept on the phone).
-            if (vm.suggestions.isNotEmpty()) {
-                item(span = StaggeredGridItemSpan.FullLine) {
-                    Column(head.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                        vm.suggestions.forEach { sug ->
-                            Row(Modifier.fillMaxWidth().clickable { keyboard?.hide(); vm.suggest(""); vm.openFeed(sug.feed) }.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Text(sug.label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(listOf(sug.kind.word, sug.detail).filter { it.isNotEmpty() }.joinToString(" · "), style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.padding(start = 12.dp))
-                            }
-                        }
-                    }
-                }
-            }
-            if (shortcuts.isNotEmpty()) {
-                item(span = StaggeredGridItemSpan.FullLine) {
-                    CompactTouch {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(horizontal = m.head)) {
-                            items(shortcuts, key = { it.title }) { f -> FilterChip(d.feed == f, { vm.openFeed(f) }, { Text(f.title, maxLines = 1) }) }
-                            // Every niche on RedGifs, to look through, search and follow.
-                            if (source == OnlineSource.RedGifs) item(key = "browse-niches") {
-                                AssistChip(onClick = vm::openNicheBrowser, label = { Text("Browse niches") }, leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(16.dp)) })
-                            }
-                        }
-                    }
-                }
-            }
             // 4chan's boards (the ones that aren't "work safe"): one tap opens a board's threads.
             if (source == OnlineSource.FourChan && vm.chanBoards.any { it.adult }) {
                 item(span = StaggeredGridItemSpan.FullLine) {
@@ -428,16 +434,6 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                                 FilterChip((d.feed is Feed.Search || d.feed is Feed.Tags) && d.feed.query.equals(t, ignoreCase = true), { vm.openFeed(vm.feedFor(OnlineSource.RedGifs, t)) }, { Text("#$t", maxLines = 1) })
                             }
                         }
-                    }
-                }
-            }
-            // Clips the filter left out of this feed.
-            if (d.hidden > 0) {
-                item(span = StaggeredGridItemSpan.FullLine) {
-                    Row(head, verticalAlignment = Alignment.CenterVertically) {
-                        Text("%,d hidden by your filters".format(d.hidden), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f))
-                        TextButton(onClick = { showPrefs = true }) { Text("Filter") }
                     }
                 }
             }
@@ -593,6 +589,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                         d.feed.numbered -> vm.jumpToOnlinePage(n)
                     }
                 })
+        }
         }
         }
     }

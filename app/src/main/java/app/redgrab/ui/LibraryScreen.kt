@@ -804,13 +804,6 @@ private fun EmptyHint(neverSynced: Boolean) {
 /** The IDs as a set, for telling a clip's tile from the grid's header items. */
 private fun shownIdSet(ids: List<String>): Set<String> = ids.toHashSet()
 
-/** Shrinks to nothing as the top bar slides away ([fraction] 0 → 1) and comes back with it. */
-private fun Modifier.collapseWith(fraction: () -> Float) = clipToBounds().layout { measurable, constraints ->
-    val p = measurable.measure(constraints)
-    val h = (p.height * (1f - fraction().coerceIn(0f, 1f))).roundToInt()
-    layout(p.width, h) { p.place(0, h - p.height) }
-}
-
 /** Under the Saved bar: the order by name, the filters, and every filter that is on as a chip that removes it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

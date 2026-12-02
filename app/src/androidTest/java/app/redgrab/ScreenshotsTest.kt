@@ -632,6 +632,36 @@ class ScreenshotsTest {
         check(device.currentPackageName == app.packageName) { "Back with a clip picked left the app" }
     }
 
+    /**
+     * A tag tapped in the clip view opens on the clip's site, also for a clip of your own opened from the Saved tab.
+     * Without a connection it is your own clips of the tag. Back returns to the clip either way.
+     */
+    @Test fun aTagInTheClipViewOpensOnline() = withApp { scenario, vm, _ ->
+        val shown = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
+        val at = shown.indexOfFirst { it.tags.isNotEmpty() && !it.isCopy && it.id in vm.state.value.saved }
+        check(at >= 0) { "no saved sample clip has a tag" }
+        val tag = shown[at].tags.first()
+        try {
+            scenario.onActivity { vm.openPlayer(shown, at) }
+            await("WhatsApp")
+            device.findObject(By.text(tag)).click()
+            check((1..40).any { Thread.sleep(250); vm.player == null && vm.tabShown == 4 }) { "the tag didn't open the Online tab: tab ${vm.tabShown}, clip view open ${vm.player != null}" }
+            check(vm.discover.feed == vm.feedFor(OnlineSource.RedGifs, tag) && vm.facet == null) { "the tag opened ${vm.discover.feed}, and ${vm.facet} in the library" }
+            device.pressBack()
+            await("WhatsApp")
+            check(vm.player != null && vm.tabShown == 0) { "Back didn't return to the clip: tab ${vm.tabShown}" }
+            // No connection: the site can't be used, so it is what you have of the tag.
+            scenario.onActivity { vm.offline = true }
+            Thread.sleep(1000)
+            device.findObject(By.text(tag)).click()
+            check((1..40).any { Thread.sleep(250); vm.player == null && vm.facet == Facet(Facet.Kind.Tag, tag) && vm.tabShown == 0 }) { "without a connection the tag opened tab ${vm.tabShown}, ${vm.facet}" }
+            device.pressBack()
+            await("WhatsApp")
+        } finally {
+            scenario.onActivity { vm.offline = false; vm.closePlayer(); vm.facet = null }
+        }
+    }
+
     /** Paging through clips in the clip view moves the grid behind it; closing leaves you at the last clip seen. */
     @Test fun gridFollowsTheClipView() = withApp { scenario, vm, _ ->
         val shown = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)

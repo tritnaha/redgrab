@@ -6,6 +6,17 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.53 (build 66) · 2026-12-02
+
+### Changed
+- A tag, niche or creator tapped in the clip view opens on the clip's site, also for a saved clip opened from the Saved tab.
+- Without a connection, in SFW mode or when not signed in to the site, it opens your own clips of it, as before.
+- Online tab: the search box and the row of feeds come back with the bar on any scroll up, without going to the top.
+- "N hidden by filter" is in the line under the Online tab's title instead of a row of its own; a tap opens the filter.
+
+### Added
+- The crop frame says its size and place to a screen reader.
+
 ## 13.51 (build 64) · 2026-12-02
 
 ### Added
@@ -25,6 +36,8 @@ and a link to the code that made it.
 - Edited copies no longer sort to the very end under "Last saved": a copy counts from when it was made.
 - Tag, creator, niche and collection counts in Browse count a clip and its copies as one, as their lists do.
 - A cropped or turned copy has its own picture shape on the wall, instead of its original's.
+
+[Details](https://github.com/tritnaha/redgrab/commit/90b39f6)
 
 ## 13.49 (build 62) · 2026-12-01
 

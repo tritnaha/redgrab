@@ -46,6 +46,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -96,6 +99,13 @@ fun rememberChromeScroll(grid: LazyStaggeredGridState, pinned: Boolean): TopAppB
     LaunchedEffect(pinned) { if (pinned) top.heightOffset = 0f }
     LaunchedEffect(top) { snapshotFlow { top.collapsedFraction }.collect { chrome.hidden = it } }
     return behavior
+}
+
+/** Shrinks to nothing as the top bar slides away ([fraction] 0 → 1) and comes back with it: on any scroll up, wherever the list is. */
+internal fun Modifier.collapseWith(fraction: () -> Float) = clipToBounds().layout { measurable, constraints ->
+    val p = measurable.measure(constraints)
+    val h = (p.height * (1f - fraction().coerceIn(0f, 1f))).roundToInt()
+    layout(p.width, h) { p.place(0, h - p.height) }
 }
 
 /**

@@ -349,6 +349,10 @@ fun MainViewModel.openRelated(clip: Clip) {
 }
 
 /** Opens a niche online, by its RedGifs name (as shown on a clip). */
+/** Whether [site] can be browsed right now: there is a connection, SFW mode is off, and the site lets you in. */
+fun MainViewModel.canBrowseOnline(site: OnlineSource): Boolean =
+    !offline && !sfw && (site != OnlineSource.RedGifs || signedIn) && (site != OnlineSource.Reddit || redditClientId.isNotBlank())
+
 fun MainViewModel.openNicheOnline(name: String) {
     val id = library.nicheId(name) ?: return say("“$name” is one of your own niches, so there's no RedGifs feed for it.")
     player = null
