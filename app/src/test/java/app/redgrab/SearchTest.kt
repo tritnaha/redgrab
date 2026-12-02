@@ -281,4 +281,69 @@ class SearchTest {
         assertEquals("No filter", ContentPrefs.summary(all))
         assertEquals("Straight, Lesbian, Bisexual, Animated", ContentPrefs.summary(d))
     }
+
+    /** A clip and its edited copies are one entry of a list: the copies are reached through the clip, and listed one by one only under "Edited". */
+    @Test fun editedCopiesGoWithTheirOriginal() {
+        fun clip(id: String, copyOf: String? = null, made: Long = 0, tags: List<String> = listOf("t")) = Clip(id = id, hd = "https://x/$id.mp4", sd = null, thumb = null, duration = 5.0,
+            width = 1, height = 1, hasAudio = false, user = "", created = made, sources = setOf(if (copyOf == null) "Liked" else "Edited"), tags = tags,
+            copyOf = copyOf, copyFile = copyOf?.let { "$id.mp4" })
+        // "a" has two copies, "b" none; "c" is listed but its file is gone from the phone, while a copy of it is kept; "gone" isn't in the library any more.
+        val clips = listOf(clip("a"), clip("a-edit-2", "a", made = 900), clip("a-edit-1", "a", made = 800), clip("b"), clip("c"), clip("c-edit-1", "c", made = 700), clip("gone-edit-1", "gone", made = 950))
+        val s = LibraryState(clips = clips, qualities = mapOf("a" to setOf(Quality.HD), "b" to setOf(Quality.HD)), savedAt = mapOf("a" to 500L, "b" to 600L))
+        fun ids(f: Filter, sort: Sort = Sort.Liked) = visibleClips(s, f, "", null, AdvFilters(sort = sort)).map { it.id }
+        // One entry per clip. A copy with no original on the list stands for itself.
+        assertEquals(listOf("a", "b", "c", "gone-edit-1"), ids(Filter.All))
+        // On the phone: "c" isn't, so its copy is the entry.
+        assertEquals(listOf("a", "b", "c-edit-1", "gone-edit-1"), ids(Filter.Saved))
+        // "Edited" lists the copies themselves.
+        assertEquals(listOf("a-edit-2", "a-edit-1", "c-edit-1", "gone-edit-1"), ids(Filter.Edited))
+        // Last saved first: a copy counts from when it was made, instead of going to the very end.
+        assertEquals(listOf("gone-edit-1", "c-edit-1", "b", "a"), ids(Filter.Saved, Sort.Saved))
+        assertEquals(listOf("gone-edit-1", "a-edit-2", "a-edit-1", "c-edit-1"), ids(Filter.Edited, Sort.Saved))
+        // What the clip view offers for a clip: its copies, oldest first.
+        assertEquals(listOf("a-edit-1", "a-edit-2"), s.copiesOf["a"]?.map { it.id })
+        assertNull(s.copiesOf["b"])
+        assertEquals(clips.map { it.id }, visibleClips(s, Filter.All, "", null, AdvFilters(sort = Sort.Liked), fold = false).map { it.id })
+        // A copy keeps its own picture size (a cropped one isn't the shape of its original); older ones carry none.
+        val copy = EditCopy("a-edit-3", "a", "a-edit-3.mp4", "cropped", 1L, 4.0, true, 608, 1080)
+        assertEquals(copy, EditCopy.fromJson(copy.toJson()))
+        assertEquals(0, EditCopy.fromJson(org.json.JSONObject("{\"id\":\"x\",\"orig\":\"a\",\"file\":\"x.mp4\"}")).width)
+    }
+
+    /** The crop frame: shapes, dragging a corner, moving, and the whole even pixels that are written. */
+    @Test fun theCropFrameKeepsItsShapeAndStaysOnThePicture() {
+        fun near(a: Float, b: Float) = assertEquals(a.toDouble(), b.toDouble(), 0.001)
+        fun same(a: CropRect, b: CropRect) { near(a.left, b.left); near(a.top, b.top); near(a.right, b.right); near(a.bottom, b.bottom) }
+        val wide = 16f / 9f // a 1920×1080 picture
+        assertTrue(CropRect().isFull)
+        assertTrue(CropRect.of(CropShape.Free, wide).isFull && CropRect.of(CropShape.Original, wide).isFull)
+        // A square out of a wide picture: its full height, in the middle. 9:16 likewise; 16:9 out of an upright one is its full width.
+        CropRect.of(CropShape.Square, wide).let { near(1f, it.height); near(9f / 16f, it.width); near(0.5f, (it.left + it.right) / 2) }
+        assertEquals(listOf(656, 0, 608, 1080), CropRect.of(CropShape.Tall, wide).pixels(1920, 1080).toList())
+        CropRect.of(CropShape.Wide, 9f / 16f).let { near(1f, it.width); assertEquals(listOf(0, 656, 1080, 608), it.pixels(1080, 1920).toList()) }
+        // Free: the dragged corner goes where the finger is; the opposite one stays; never off the picture or smaller than the least.
+        val free = CropRect().dragged(CropRect.Corner.TopLeft, 0.25f, 0.4f)
+        same(CropRect(0.25f, 0.4f, 1f, 1f), free)
+        same(CropRect(0.25f, 0.4f, 1f, 1f), free.dragged(CropRect.Corner.BottomRight, 1.4f, 2f))
+        free.dragged(CropRect.Corner.BottomRight, 0f, 0f).let { near(CropRect.MIN, it.width); near(CropRect.MIN, it.height); near(0.25f, it.left); near(0.4f, it.top) }
+        // Held to a shape: whatever the finger does, the frame is that shape in pixels and inside the picture.
+        val lock = CropRect.lock(CropShape.Square, wide)
+        assertNull(CropRect.lock(CropShape.Free, wide))
+        for ((x, y) in listOf(0.9f to 0.2f, 0.3f to 0.95f, 2f to 2f, -1f to -1f, 0.5f to 0.5f)) for (corner in CropRect.Corner.entries) {
+            val r = CropRect.of(CropShape.Square, wide).dragged(corner, x, y, lock)
+            assertTrue("$corner to $x,$y gave $r", r.left >= -0.0001f && r.top >= -0.0001f && r.right <= 1.0001f && r.bottom <= 1.0001f && r.width > 0f && r.height > 0f)
+            near(1f, (r.width * 1920f) / (r.height * 1080f))
+        }
+        // Moving stops at the edges and keeps the size.
+        same(CropRect(0.5f, 0f, 1f, 0.5f), CropRect(0.2f, 0.2f, 0.7f, 0.7f).moved(5f, -5f))
+        // Written on even pixels, inside the picture, also for odd sizes; and the frame that is written is exactly those pixels.
+        for ((w, h) in listOf(1920 to 1080, 1081 to 1921, 853 to 480)) for (r in listOf(CropRect(0.333f, 0.111f, 0.777f, 0.999f), CropRect(0f, 0f, 0.5f, 0.5f), CropRect(0.9f, 0.9f, 1f, 1f))) {
+            val (x, y, pw, ph) = r.pixels(w, h)
+            assertTrue("$r of $w×$h gave $x,$y $pw×$ph", pw % 2 == 0 && ph % 2 == 0 && pw >= 2 && ph >= 2 && x >= 0 && y >= 0 && x + pw <= w && y + ph <= h)
+            assertEquals(listOf(x, y, pw, ph), r.snapped(w, h).pixels(w, h).toList())
+        }
+        // What a copy is described as.
+        assertEquals("Trim 0:01–0:03 · cropped", EditParams(1000, 3000, 0, 0, false, crop = CropRect(0f, 0f, 0.5f, 1f)).describe(5000))
+        assertEquals("Re-encoded copy", EditParams(0, 5000, 0, 0, false).describe(5000))
+    }
 }

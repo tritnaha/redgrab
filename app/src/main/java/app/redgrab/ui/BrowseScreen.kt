@@ -69,17 +69,19 @@ fun BrowseScreen(vm: MainViewModel, onOpen: () -> Unit) {
     var filter by rememberSaveable { mutableStateOf("") }
 
     // Built from the app's own stored metadata; updates after every sync.
+    // Counted as the lists they open show them: a clip and its edited copies are one.
+    val entries = remember(s.clips) { app.redgrab.foldCopies(s.clips) }
     val tags = remember(s.clips, s.saved) {
         // key = lower-cased tag; value = (name as first seen, clips with that tag)
         val m = LinkedHashMap<String, Pair<String, MutableList<app.redgrab.Clip>>>()
-        s.clips.forEach { c ->
+        entries.forEach { c ->
             c.tags.forEach { t -> m.getOrPut(t.trim().lowercase()) { t.trim() to mutableListOf() }.second.add(c) }
         }
         m.values.map { (name, list) -> Group(name, list.size, list.count { it.id in s.saved }, thumbOf(list.first())) }
             .sortedByDescending { it.count }
     }
     val performers = remember(s.clips, s.saved, s.performers) {
-        s.clips.filter { it.user.isNotBlank() }.groupBy { it.user.lowercase() }
+        entries.filter { it.user.isNotBlank() }.groupBy { it.user.lowercase() }
             .map { (key, list) ->
                 val p = s.performers[key]
                 Group(list.first().user, list.size, list.count { it.id in s.saved }, if (vm.offline) thumbOf(list.first()) else p?.avatar ?: thumbOf(list.first()),
@@ -90,7 +92,7 @@ fun BrowseScreen(vm: MainViewModel, onOpen: () -> Unit) {
             .sortedByDescending { it.count }
     }
     val niches = remember(s.clips, s.saved) {
-        s.clips.flatMap { c -> c.niches.map { it to c } }.groupBy { it.first.lowercase() }
+        entries.flatMap { c -> c.niches.map { it to c } }.groupBy { it.first.lowercase() }
             .map { (_, pairs) ->
                 val list = pairs.map { it.second }
                 Group(pairs.first().first, list.size, list.count { it.id in s.saved }, thumbOf(list.first()))
@@ -100,7 +102,7 @@ fun BrowseScreen(vm: MainViewModel, onOpen: () -> Unit) {
     // "Mine": the collections made in the app.
     val categories = remember(s.clips, s.saved, s.localCollections) {
         s.localCollections.map { col ->
-            val list = s.clips.filter { col.id in it.cols }
+            val list = entries.filter { col.id in it.cols }
             Group(col.name, list.size, list.count { it.id in s.saved }, list.firstOrNull()?.let(::thumbOf))
         }
     }

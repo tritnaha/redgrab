@@ -6,6 +6,26 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.51 (build 64) · 2026-12-02
+
+### Added
+- Crop in the editor: a frame on the picture that you drag by its corners, or move by dragging inside it.
+- Crop shapes: Free, Original, 1:1, 4:5, 9:16 and 16:9. The size that will be written is shown beside "Crop".
+- A clip with edited copies shows their number on its tile.
+- The clip view lists a clip's versions (Original, Edit 1, Edit 2): the one picked plays, and is what WhatsApp gets.
+
+### Changed
+- An edited copy no longer has a tile of its own beside its clip; the "Edited" filter still lists copies one by one.
+- A copy whose original isn't on the list (not on the phone, or gone from the library) keeps its own tile.
+- The editor's picture is as tall as the clip needs, so an upright clip is larger.
+- Turning or mirroring the picture starts the crop frame again.
+- "Copy saved" is said after an edit is saved.
+
+### Fixed
+- Edited copies no longer sort to the very end under "Last saved": a copy counts from when it was made.
+- Tag, creator, niche and collection counts in Browse count a clip and its copies as one, as their lists do.
+- A cropped or turned copy has its own picture shape on the wall, instead of its original's.
+
 ## 13.49 (build 62) · 2026-12-01
 
 ### Fixed
@@ -23,6 +43,8 @@ and a link to the code that made it.
 ### Changed
 - The download card shows progress and saved clips separately: "12 of 40 · 11 saved".
 - Sync history says what it counts: likes and collections, and how many were saved at that time.
+
+[Details](https://github.com/tritnaha/redgrab/commit/b4c76da)
 
 ## 13.47 (build 60) · 2026-12-01
 

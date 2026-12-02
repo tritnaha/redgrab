@@ -92,6 +92,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -154,7 +155,11 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     val s by vm.state.collectAsStateWithLifecycle()
     val dl by vm.download.collectAsStateWithLifecycle()
     val byId = remember(s.clips) { s.clips.associateBy { it.id } }
-    val clipId = session.ids[session.index]
+    // The clip of the list, or another version of it picked here: its original and its edited copies are one entry of the list.
+    val listedId = session.ids[session.index]
+    val rootId = byId[listedId]?.copyOf ?: listedId
+    val versions = remember(rootId, s.clips) { listOfNotNull(byId[rootId]) + (s.copiesOf[rootId] ?: emptyList()) }
+    val clipId = session.version?.takeIf { v -> versions.any { it.id == v } } ?: listedId
     val clip: Clip = byId[clipId] ?: session.online[clipId] ?: run { vm.closePlayer(); return }
     val saved = clip.id in s.saved
     /** A clip from online browsing that isn't in the library (yet). */
@@ -647,6 +652,19 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                             },
                             color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp,
                         )
+                    }
+                }
+                // The clip's versions, when it has edited copies: the original first, then the copies as they were made.
+                // The one that is picked plays, and is what WhatsApp gets.
+                if (versions.size > 1) Row(Modifier.padding(bottom = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    var n = 0
+                    versions.forEach { v ->
+                        val label = if (v.isCopy) "Edit ${++n}" else "Original"
+                        val on = v.id == clip.id
+                        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) RgPurple else Color.White.copy(alpha = 0.15f))
+                                .semantics { selected = on }
+                                .clickable(enabled = !on) { vm.showVersion(v.id) }.padding(horizontal = 12.dp, vertical = 5.dp))
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

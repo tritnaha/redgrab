@@ -71,7 +71,14 @@ fun MainViewModel.deleteCopy(c: Clip) {
         AppLog.i("Deleted edited copy ${c.copyFile}")
         say("Edited copy deleted")
     }
-    player = null
+    // Picked from its original's versions: back to the original. Opened as a clip of its own: the clip view closes.
+    player = player?.takeIf { it.version == c.id }?.copy(version = null)
+}
+
+/** Shows another version of the clip that is open: its original or one of its edited copies. */
+fun MainViewModel.showVersion(id: String) {
+    val p = player ?: return
+    player = p.copy(version = id.takeIf { it != p.ids[p.index] })
 }
 
 /** [batch]: one of several asked for together, so it follows the mobile-data setting as many at once do. */

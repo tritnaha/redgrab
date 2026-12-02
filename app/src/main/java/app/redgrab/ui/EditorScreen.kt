@@ -93,9 +93,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.material.icons.filled.Crop
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.media3.common.VideoSize
 
 /**
- * Simple clip editor: trim (with live preview looping the selection), fade in/out, mute.
+ * Simple clip editor: trim (with live preview looping the selection), crop, looks, fade in/out, mute.
  * Saves either a new linked copy (`<id>-edit-N.mp4`) or, after confirmation, overwrites the file.
  */
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
@@ -119,6 +131,20 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
     var progress by remember { mutableIntStateOf(0) }
     var confirmOverwrite by remember { mutableStateOf(false) }
     var adjust by remember { mutableStateOf(Adjust()) }
+    // Crop: the frame on the picture, the shape it is held to, and the picture's size as the file has it.
+    var crop by remember { mutableStateOf(CropRect()) }
+    var shape by remember { mutableStateOf(CropShape.Free) }
+    var fileSize by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    // The shape the player gives the picture on screen (the frame is drawn over exactly that).
+    var playerAspect by remember { mutableStateOf<Float?>(null) }
+    /** The picture in pixels as it is shown with [a]: a quarter turn swaps its sides. */
+    fun shownSize(a: Adjust = adjust): Pair<Int, Int>? = fileSize?.let { (w, h) -> if (a.rotation % 180 == 0) w to h else h to w }
+    fun shownAspect(a: Adjust = adjust): Float? = shownSize(a)?.let { (w, h) -> w.toFloat() / h }
+    /** Turning or mirroring changes what the frame lies on: it starts again, in the chosen shape. */
+    fun change(a: Adjust) {
+        if (a.rotation != adjust.rotation || a.mirror != adjust.mirror) crop = shownAspect(a)?.let { CropRect.of(shape, it) } ?: CropRect()
+        adjust = a
+    }
 
     val exo = remember { ExoPlayer.Builder(ctx).build().apply { repeatMode = Player.REPEAT_MODE_OFF; volume = 0f } }
 
@@ -128,6 +154,7 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
         if (found == null) { loadError = "The saved file wasn't found in the save folder."; return@LaunchedEffect }
         source = found.first
         sourceName = clip.copyFile ?: found.second?.fileName(clip.id) ?: ""
+        fileSize = withContext(Dispatchers.IO) { ClipExporter.pictureSize(ctx, found.first) }
         exo.setMediaItem(MediaItem.fromUri(found.first))
         exo.prepare()
         exo.play()
@@ -136,6 +163,9 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
         val l = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY && durationMs == 0L) durationMs = exo.duration.coerceAtLeast(1)
+            }
+            override fun onVideoSizeChanged(size: VideoSize) {
+                if (size.width > 0 && size.height > 0) playerAspect = size.width * size.pixelWidthHeightRatio / size.height
             }
         }
         exo.addListener(l)
@@ -171,7 +201,9 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
         }
     }
 
-    fun params() = EditParams(startMs, endMs, (fadeIn * 1000).toLong(), (fadeOut * 1000).toLong(), mute, adjust)
+    // The frame is written on whole, even pixels (encoders want even sizes). With the picture's size unknown there is no frame.
+    fun params() = EditParams(startMs, endMs, (fadeIn * 1000).toLong(), (fadeOut * 1000).toLong(), mute, adjust,
+        shownSize()?.let { (w, h) -> crop.snapped(w, h) } ?: CropRect())
 
     // Live preview of the look/adjustments (fades are only applied when saving).
     LaunchedEffect(adjust, durationMs) {
@@ -197,6 +229,7 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
             exporting = null
             result.onSuccess { msg ->
                 AppLog.i(msg)
+                vm.say(if (overwrite) "Saved" else "Copy saved")
                 vm.closeEditor()
             }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) return@onFailure
@@ -218,17 +251,25 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
                 }
             }
 
-            // Preview; tap to play/pause.
+            // Preview; tap to play/pause. As tall as the picture needs (an upright clip gets more room, for the crop frame),
+            // within limits; the picture has a box of exactly its shape, which the crop frame is drawn over.
+            val screen = LocalConfiguration.current
+            val pictureAspect = playerAspect ?: shownAspect()
+            val previewHeight = (screen.screenWidthDp / (pictureAspect ?: 1.6f)).coerceIn(200f, maxOf(200f, screen.screenHeightDp * 0.42f)).dp
             Box(
-                Modifier.fillMaxWidth().aspectRatio(16f / 10f).background(Color.Black)
+                Modifier.fillMaxWidth().height(previewHeight).background(Color.Black)
                     .clickable(remember { MutableInteractionSource() }, null) {
                         if (exo.isPlaying) exo.pause() else exo.play(); playing = exo.playWhenReady
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
-                    PlayerView(c).apply { useController = false; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT; player = exo }
-                })
+                Box(if (pictureAspect != null) Modifier.aspectRatio(pictureAspect) else Modifier.fillMaxSize()) {
+                    AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
+                        PlayerView(c).apply { useController = false; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT; player = exo }
+                    })
+                    val lock = shownAspect()?.let { CropRect.lock(shape, it) }
+                    if (pictureAspect != null && fileSize != null && durationMs > 0) CropFrame(crop, lock, enabled = exporting == null) { crop = it }
+                }
                 if (!playing) Icon(Icons.Default.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(56.dp))
                 if (durationMs == 0L && loadError == null) CircularProgressIndicator(color = Color.White)
             }
@@ -260,6 +301,19 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
                     TextButton(onClick = { range = 0f..1f }) { Text("Reset") }
                 }
 
+                if (fileSize != null) {
+                    Spacer(Modifier.height(8.dp))
+                    val size = shownSize()
+                    Section(Icons.Default.Crop, "Crop", if (crop.isFull || size == null) "Off" else crop.pixels(size.first, size.second).let { "${it[2]}×${it[3]}" })
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CropShape.entries.forEach { sh ->
+                            // A shape puts its largest frame in the middle; "Free" leaves the frame as it is.
+                            FilterChip(shape == sh, { shape = sh; if (sh != CropShape.Free) crop = shownAspect()?.let { CropRect.of(sh, it) } ?: CropRect() }, { Text(sh.label) }, enabled = exporting == null)
+                        }
+                        if (!crop.isFull) TextButton(onClick = { shape = CropShape.Free; crop = CropRect() }) { Text("Reset") }
+                    }
+                }
+
                 Spacer(Modifier.height(8.dp))
                 Section(Icons.Default.AutoAwesome, "Look", adjust.look.label)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -272,12 +326,12 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
                 AdjustSlider("Contrast", adjust.contrast, -0.5f..0.5f) { adjust = adjust.copy(contrast = it) }
                 AdjustSlider("Saturation", adjust.saturation / 100f, -1f..1f) { adjust = adjust.copy(saturation = it * 100f) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilledTonalButton(onClick = { adjust = adjust.copy(rotation = (adjust.rotation + 90) % 360) }) {
+                    FilledTonalButton(onClick = { change(adjust.copy(rotation = (adjust.rotation + 90) % 360)) }) {
                         Icon(Icons.AutoMirrored.Filled.RotateRight, null); Spacer(Modifier.width(6.dp)); Text(if (adjust.rotation == 0) "Rotate" else "${adjust.rotation}°")
                     }
-                    FilterChip(adjust.mirror, { adjust = adjust.copy(mirror = !adjust.mirror) }, { Text("Mirror") },
+                    FilterChip(adjust.mirror, { change(adjust.copy(mirror = !adjust.mirror)) }, { Text("Mirror") },
                         leadingIcon = { Icon(Icons.Default.Flip, null, Modifier.size(18.dp)) })
-                    if (!adjust.isIdentity) TextButton(onClick = { adjust = Adjust() }) { Text("Reset") }
+                    if (!adjust.isIdentity) TextButton(onClick = { change(Adjust()) }) { Text("Reset") }
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -331,6 +385,71 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
     }
 }
 
+/**
+ * The crop frame over the picture: drag a corner to size it (held to [lock], a shape in fractions of the picture, when
+ * there is one), drag inside to move it. What is outside the frame is dimmed. A tap goes through to the picture.
+ */
+@Composable
+private fun CropFrame(crop: CropRect, lock: Float?, enabled: Boolean, onChange: (CropRect) -> Unit) {
+    val now by rememberUpdatedState(crop)
+    val keep by rememberUpdatedState(lock)
+    val change by rememberUpdatedState(onChange)
+    val reach = with(LocalDensity.current) { 36.dp.toPx() }
+    Canvas(
+        Modifier.fillMaxSize().semantics { contentDescription = if (crop.isFull) "Crop frame, whole picture" else "Crop frame" }
+            .then(if (!enabled) Modifier else Modifier.pointerInput(Unit) {
+                var corner: CropRect.Corner? = null
+                var moving = false
+                // Where the dragged corner is, in fractions of the picture: it follows the finger from where it was, without a jump.
+                var at = Offset.Zero
+                detectDragGestures(
+                    onDragStart = { p ->
+                        val c = now
+                        fun x(k: CropRect.Corner) = if (k.isLeft) c.left else c.right
+                        fun y(k: CropRect.Corner) = if (k.isTop) c.top else c.bottom
+                        corner = CropRect.Corner.entries.minByOrNull { (p - Offset(x(it) * size.width, y(it) * size.height)).getDistance() }
+                            ?.takeIf { (p - Offset(x(it) * size.width, y(it) * size.height)).getDistance() <= reach }
+                        moving = corner == null && p.x / size.width in c.left..c.right && p.y / size.height in c.top..c.bottom
+                        corner?.let { at = Offset(x(it), y(it)) }
+                    },
+                    onDrag = { pointer, d ->
+                        val dx = d.x / size.width
+                        val dy = d.y / size.height
+                        val k = corner
+                        if (k != null) { at += Offset(dx, dy); change(now.dragged(k, at.x, at.y, keep)) }
+                        else if (moving) change(now.moved(dx, dy))
+                        pointer.consume()
+                    },
+                )
+            }),
+    ) {
+        val l = crop.left * size.width; val t = crop.top * size.height
+        val r = crop.right * size.width; val b = crop.bottom * size.height
+        val shade = Color.Black.copy(alpha = 0.6f)
+        if (!crop.isFull) {
+            drawRect(shade, Offset.Zero, Size(size.width, t))
+            drawRect(shade, Offset(0f, b), Size(size.width, size.height - b))
+            drawRect(shade, Offset(0f, t), Size(l, b - t))
+            drawRect(shade, Offset(r, t), Size(size.width - r, b - t))
+            drawRect(Color.White, Offset(l, t), Size(r - l, b - t), style = Stroke(1.5.dp.toPx()))
+            // Thirds, as a guide.
+            val thin = Color.White.copy(alpha = 0.35f)
+            for (i in 1..2) {
+                drawLine(thin, Offset(l + (r - l) * i / 3f, t), Offset(l + (r - l) * i / 3f, b), 1.dp.toPx())
+                drawLine(thin, Offset(l, t + (b - t) * i / 3f), Offset(r, t + (b - t) * i / 3f), 1.dp.toPx())
+            }
+        }
+        // The corners to drag: always there, so the frame is found before anything is cut.
+        val arm = 18.dp.toPx(); val thick = 4.dp.toPx(); val inset = thick / 2f
+        for (k in CropRect.Corner.entries) {
+            val cx = if (k.isLeft) l + inset else r - inset
+            val cy = if (k.isTop) t + inset else b - inset
+            drawLine(Color.White, Offset(cx, cy), Offset(cx + if (k.isLeft) arm else -arm, cy), thick)
+            drawLine(Color.White, Offset(cx, cy), Offset(cx, cy + if (k.isTop) arm else -arm), thick)
+        }
+    }
+}
+
 @Composable
 private fun AdjustSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -357,6 +476,8 @@ private fun saveResult(vm: MainViewModel, clip: Clip, out: File, p: EditParams, 
     val ctx = vm.getApplication<android.app.Application>()
     val folder = lib.folder() ?: error("Save folder not available")
     if (lib.prefs.storageJob != null) error("Clips are being moved. Try again when that is done.")
+    // The size of the picture that was written: a cropped or turned copy isn't the shape of its original.
+    val made = ClipExporter.pictureSize(ctx, Uri.fromFile(out))
     try {
         if (overwrite) {
             // Write the new version next to the old one first, then swap: a failure midway
@@ -396,7 +517,8 @@ private fun saveResult(vm: MainViewModel, clip: Clip, out: File, p: EditParams, 
             // The small preview copy still shows the old content: it is dropped, and made again from the new file when next on screen.
             lib.dropPreview(clip.id)
             if (clip.isCopy) lib.updateCopy(clip.id) {
-                it.copy(duration = p.lengthMs / 1000.0, hasAudio = it.hasAudio && !p.mute, note = p.describe(sourceMs))
+                it.copy(duration = p.lengthMs / 1000.0, hasAudio = it.hasAudio && !p.mute, note = p.describe(sourceMs),
+                    width = made?.first ?: it.width, height = made?.second ?: it.height)
             }
             return "Overwrote $targetName (${p.describe(sourceMs)})"
         }
@@ -410,7 +532,7 @@ private fun saveResult(vm: MainViewModel, clip: Clip, out: File, p: EditParams, 
         val realName = doc.name ?: name
         lib.makeThumb(copyId, doc.uri)
         lib.addCopy(EditCopy(copyId, originalId, realName, p.describe(sourceMs), System.currentTimeMillis(),
-            p.lengthMs / 1000.0, hasAudio = clip.hasAudio && !p.mute))
+            p.lengthMs / 1000.0, hasAudio = clip.hasAudio && !p.mute, width = made?.first ?: 0, height = made?.second ?: 0))
         return "Saved edited copy $realName of $originalId (${p.describe(sourceMs)})"
     } finally {
         out.delete()

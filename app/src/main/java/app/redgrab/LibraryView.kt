@@ -55,9 +55,19 @@ data class AdvFilters(
     val activeCount get() = listOf(length != Length.Any, vertical != null, sound != null, sexuality != null).count { it }
 }
 
-/** Clips shown in the Library grid (and paged through in the player). */
+/** One entry per clip: an edited copy whose original is on the same list is reached through it, not listed beside it. */
+fun foldCopies(list: List<Clip>): List<Clip> {
+    if (list.none { it.isCopy }) return list
+    val here = list.mapTo(HashSet()) { it.id }
+    return list.filter { it.copyOf == null || it.copyOf !in here }
+}
+
+/**
+ * Clips shown in the Library grid (and paged through in the player). [fold]: edited copies are left to their
+ * originals (see [foldCopies]); the "Edited" filter lists them one by one.
+ */
 fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, adv: AdvFilters = AdvFilters(),
-                 origin: Origin = Origin.All, collection: String? = null): List<Clip> {
+                 origin: Origin = Origin.All, collection: String? = null, fold: Boolean = filter != Filter.Edited): List<Clip> {
     val words = query.lowercase().split(" ").map { it.trim() }.filter { it.isNotEmpty() }
     return s.clips.filter { c ->
         val q = s.qualities[c.id] ?: emptySet()
@@ -85,7 +95,8 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
     }.let { list ->
         when (adv.sort) {
             // What you saved last comes first, wherever it is from; clips not on the phone follow in their usual order.
-            Sort.Saved -> list.sortedByDescending { s.savedAt[it.id] ?: 0L }
+            // (An edited copy was saved when it was made.)
+            Sort.Saved -> list.sortedByDescending { s.savedAt[it.id] ?: if (it.isCopy) it.created else 0L }
             Sort.Liked -> list
             Sort.Newest -> list.sortedByDescending { it.created }
             Sort.Oldest -> list.sortedBy { it.created }
@@ -100,7 +111,7 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
                 list.sortedWith(compareBy<Clip> { key(it) == null }.thenBy { key(it).orEmpty() }.thenByDescending { s.savedAt[it.id] ?: 0L })
             }
         }
-    }
+    }.let { if (fold) foldCopies(it) else it }
 }
 
 /**
@@ -131,4 +142,6 @@ data class DeleteRequest(val originals: List<Clip>, val copies: List<Clip>, val 
 /** What the full-screen player is showing: a fixed list of clip IDs and the current one. */
 data class PlayerSession(val ids: List<String>, val index: Int,
                          /** Clips from online browsing that aren't in the library, by ID. */
-                         val online: Map<String, Clip> = emptyMap())
+                         val online: Map<String, Clip> = emptyMap(),
+                         /** Another version of the current clip picked to be shown in its place (its original, or one of its edited copies), by ID. */
+                         val version: String? = null)
