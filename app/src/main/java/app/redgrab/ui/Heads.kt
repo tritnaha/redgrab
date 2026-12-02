@@ -51,6 +51,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -115,6 +121,14 @@ private fun Modifier.collapsing(bar: TopAppBarState) = clipToBounds().layout { m
     layout(p.width, h) { p.place(0, h - p.height) }
 }
 
+/** A row that runs on under what stands after it: its last stretch fades out, so a label there isn't cut off sharp. */
+private fun Modifier.fadeEnd(width: Dp = 16.dp) = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+    drawContent()
+    val w = width.toPx()
+    drawRect(Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - w, endX = size.width),
+        topLeft = Offset(size.width - w, 0f), size = Size(w, size.height), blendMode = BlendMode.DstIn)
+}
+
 /** The top of a list of clips in a theme with a top of its own (every [Head] but the classic one). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -133,7 +147,7 @@ fun ListHead(p: HeadParts, bar: TopAppBarState) {
                     Head.Classic -> Unit
                     Head.Labels -> Row(Modifier.height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Back(p)
-                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = if (p.back == null) 8.dp else 0.dp, end = 4.dp),
+                        Row(Modifier.weight(1f).fadeEnd().horizontalScroll(rememberScrollState()).padding(start = if (p.back == null) 8.dp else 0.dp, end = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (p.nameLeads) Box {
                                 TapeLabel(HeadLabel(p.name, on = true, menu = true) { menu = true })
@@ -211,7 +225,7 @@ fun ListHead(p: HeadParts, bar: TopAppBarState) {
                         if (open) p.suggestions?.invoke()
                         if (p.labels.isNotEmpty() || p.states != null || p.rowTools != null) {
                             Row(Modifier.height(38.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                                Row(Modifier.weight(1f).fadeEnd().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                                     horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                                     p.states?.invoke(this)
                                     p.labels.forEach { StarLabel(it) }

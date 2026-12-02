@@ -169,6 +169,9 @@ class ScreenshotsTest {
         File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    /** Drops what the test remembers of the screen, so the next look is a fresh one (a list that moved, a theme that changed). */
+    private fun fresh() = InstrumentationRegistry.getInstrumentation().uiAutomation.let { it.serviceInfo = it.serviceInfo }
+
     private lateinit var theVm: MainViewModel
     private fun onMain(block: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(block)
 
@@ -293,7 +296,10 @@ class ScreenshotsTest {
 
                 // The search, wherever this theme has it: what is typed narrows the list.
                 if (t.look.head == Head.Slim) (device.findObject(By.desc("Search")) ?: error("$id: no search button")).click()
-                val box = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 15_000) ?: error("$id: no search box")
+                // What the test remembers of the screen can be from before the theme changed: a fresh look, when the box isn't found.
+                val box = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 15_000)
+                    ?: run { fresh(); device.wait(Until.findObject(By.clazz("android.widget.EditText")), 15_000) }
+                    ?: error("$id: no search box. On screen: " + device.findObjects(By.pkg(app.packageName)).groupingBy { it.className.substringAfterLast('.') }.eachCount())
                 if (t.look.below) check(box.visibleBounds.top > device.displayHeight / 2) { "$id: the search isn't at the bottom: ${box.visibleBounds}" }
                 else check(box.visibleBounds.bottom < device.displayHeight / 2) { "$id: the search isn't at the top: ${box.visibleBounds}" }
                 box.click()
