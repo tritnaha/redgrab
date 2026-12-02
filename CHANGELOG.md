@@ -6,6 +6,14 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.57 (build 70) · 2026-12-02
+
+### Changed
+- RedGifs: the niches you follow are one chip, "Niches · N", in the row of feeds. It opens a list with a search box.
+- The tags you follow are a chip of their own, "Tags · N", with the same kind of list.
+- Both lists are A to Z and narrow as you type; what is open now is marked. A tap opens a niche or tag.
+- The two sideways rows of followed niches and tags are gone from the top of the list.
+
 ## 13.55 (build 68) · 2026-12-02
 
 ### Added
@@ -17,6 +25,8 @@ and a link to the code that made it.
 ### Changed
 - Nothing is changed on your RedGifs account by this: the like and the collections there stay as they are.
 - Edited copies of a deleted clip are kept.
+
+[Details](https://github.com/tritnaha/redgrab/commit/f604512)
 
 ## 13.53 (build 66) · 2026-12-02
 

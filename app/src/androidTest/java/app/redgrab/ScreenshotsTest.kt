@@ -633,6 +633,33 @@ class ScreenshotsTest {
     }
 
     /**
+     * The niches you follow are one chip in the row of feeds, not a row of their own: it opens a list that narrows
+     * as you type, and a tap on a niche opens it. (The tags you follow have the same.)
+     */
+    @Test fun followedNichesAreAListToSearch() = withApp { scenario, vm, mine ->
+        val niches = listOf(NicheInfo("slow-dance", "Slow Dance", null, 10, 5), NicheInfo("sun-seekers", "Sun Seekers", null, 20, 6), NicheInfo("night-owls", "Night Owls", null, 3, 1))
+        val tagsBefore = vm.followedTags
+        try {
+            scenario.onActivity { vm.showOnline(feed(mine)); vm.discover = vm.discover.copy(niches = niches, nichesLoaded = true); vm.followedTags = listOf("sunset", "timelapse") }
+            tab("Online")
+            check(device.wait(Until.hasObject(By.text("Niches · 3")), 60_000)) { "no chip for the niches that are followed" }
+            check(!device.hasObject(By.text("Niches you follow")) && !device.hasObject(By.text("Tags you follow"))) { "the rows of followed niches or tags are still in the list" }
+            device.findObject(By.text("Niches · 3")).click()
+            await("Niches you follow · 3"); await("Night Owls"); await("Slow Dance")
+            shot("v13-followed-niches")
+            // Typing narrows the list. (The box in the sheet is the lower of the two on screen.)
+            val box = device.findObjects(By.clazz("android.widget.EditText")).maxByOrNull { it.visibleBounds.top } ?: error("no search box in the list")
+            box.text = "sun"
+            check(device.wait(Until.gone(By.text("Night Owls")), 20_000) && device.hasObject(By.text("Sun Seekers"))) { "typing didn't narrow the list to the niche that matches" }
+            device.findObject(By.text("Sun Seekers")).click()
+            check((1..40).any { Thread.sleep(250); vm.discover.feed == Feed.Niche("sun-seekers", "Sun Seekers") }) { "the niche didn't open: ${vm.discover.feed}" }
+            check(device.wait(Until.gone(By.text("Niches you follow · 3")), 20_000)) { "the list stayed open" }
+        } finally {
+            scenario.onActivity { vm.followedTags = tagsBefore }
+        }
+    }
+
+    /**
      * "Delete" in the sheet the Saved button opens: the clip is gone at once, "Undo" puts it back exactly as it was
      * (file, like, collection), and once the time to undo is over the file is deleted and the clip has left its collections.
      */
