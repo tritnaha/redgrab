@@ -762,6 +762,9 @@ class ScreenshotsTest {
             // Not undone: when the time is over the file is gone, and so are the clip's places in collections.
             scenario.onActivity { vm.deleteWithUndo(listOf(back)) }
             check((1..120).any { Thread.sleep(250); !file.exists() }) { "the file is still there after the time to undo" }
+            // The file goes first; what the app knows of it follows a moment later. Only then is the delete over.
+            check((1..40).any { Thread.sleep(250); vm.state.value.qualities[clip.id].isNullOrEmpty() }) { "the clip still counts as saved after its file is gone" }
+            Thread.sleep(1500)
             check(inLibrary() == null && clip.id in vm.state.value.hidden && lib.prefs.pendingDelete.isEmpty()) { "after the delete: listed ${inLibrary() != null}, hidden ${clip.id in vm.state.value.hidden}" }
             // Brought back from "Hidden clips", it is a clip that isn't saved and is in no collection of yours.
             lib.unhide(listOf(clip.id))
