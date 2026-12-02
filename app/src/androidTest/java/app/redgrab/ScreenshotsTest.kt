@@ -478,6 +478,77 @@ class ScreenshotsTest {
     }
 
     /**
+     * What each theme carries past the lists: its mark beside the name in the clip view, a collection's sign in
+     * "Add to collection" and in Browse, and its own headings in Settings. Every screen still opens and still says
+     * what it said (names are found by what a screen reader hears, whatever the lettering).
+     */
+    @Test fun themesReachFurther() = withApp { scenario, vm, _ ->
+        val lib = vm.library
+        val before = vm.themeId
+        fun within(what: String, ms: Long = 20_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what }
+        fun named(name: String) = device.hasObject(By.text(name)) || device.hasObject(By.desc(name))
+        fun awaitNamed(name: String, what: String) = check(device.wait(Until.hasObject(By.text(name)), 20_000) || device.wait(Until.hasObject(By.desc(name)), 10_000)) { what }
+        // A tab of the bottom bar by its name: written out, or (where a theme shows icons only) what the icon is called.
+        fun bar(name: String) {
+            awaitNamed(name, "no \"$name\" in the bottom bar")
+            ((device.findObjects(By.text(name)) + device.findObjects(By.desc(name))).maxByOrNull { it.visibleBounds.top } ?: error("no \"$name\" on screen")).click()
+            device.waitForIdle(); Thread.sleep(1500)
+        }
+        tab("Saved")
+        check(device.wait(Until.hasObject(By.textContains("on phone")), 120_000)) { "the library didn't come up" }
+        val list = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
+        val at = list.indexOfFirst { !it.isCopy && it.id in vm.state.value.saved && it.user.isNotEmpty() }
+        check(at >= 0) { "no saved clip with a name to open" }
+        val clip = list[at]
+        val col = lib.localCollection("Loops")
+        lib.setLocalMembers(listOf(clip.id), setOf(col.id), emptySet())
+        try {
+            within("the clip wasn't put in the collection") { vm.state.value.clips.firstOrNull { it.id == clip.id }?.cols?.contains(col.id) == true }
+            for (t in AppThemes.all.filter { it.look.mark != ClipMark.Classic }) {
+                val id = t.id
+                scenario.onActivity { vm.changeTheme(id) }
+                within("the theme $id wasn't put on") { vm.themeId == id }
+
+                // The clip view: the theme's own mark says the clip is on the phone; Contact sheet says its number too.
+                scenario.onActivity { vm.openPlayer(visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection), at) }
+                await("WhatsApp")
+                check(device.wait(Until.hasObject(By.descContains("saved on this phone")), 15_000)) { "$id: the clip view doesn't say the clip is on the phone" }
+                if (t.look.mark == ClipMark.Ring) check(device.hasObject(By.descStartsWith("${at + 1}, "))) { "$id: no frame number in the clip view" }
+                check(device.hasObject(By.text("Saved")) && device.hasObject(By.text("Loops"))) { "$id: the clip view lost its Saved button or the clip's collection" }
+                shot("v13-theme-$id-clip")
+
+                // "Add to collection", from the clip view: the collection is listed under its own name.
+                scenario.onActivity { vm.organise(vm.state.value.clips.first { it.id == clip.id }) }
+                await("On this phone")
+                check(device.findObjects(By.text("Loops")).size + device.findObjects(By.desc("Loops")).size >= 1) { "$id: the collection isn't in the list" }
+                shot("v13-theme-$id-collect")
+                scenario.onActivity { vm.closeCollecting(); vm.closePlayer() }
+                within("$id: the clip view didn't close") { vm.player == null }
+
+                // Browse: the collections, each with its sign where the theme has one. "Mine" lists the app's own.
+                bar("Browse")
+                awaitNamed("Likes", "$id: Browse doesn't list the likes")
+                (device.findObject(By.textStartsWith("Mine")) ?: device.findObject(By.descStartsWith("Mine")) ?: error("$id: no \"Mine\" in Browse")).click()
+                awaitNamed("Loops", "$id: Browse doesn't list the collection")
+                shot("v13-theme-$id-browse")
+
+                // Settings: the list of groups, then one group with its headings.
+                bar("Settings")
+                check(device.wait(Until.hasObject(By.text("Privacy")), 20_000)) { "$id: Settings doesn't list its groups" }
+                onMain { vm.settingsPage = SettingsGroup.Privacy }
+                check(device.wait(Until.hasObject(By.desc("Back to Settings")), 20_000)) { "$id: the Privacy page didn't open" }
+                shot("v13-theme-$id-settings")
+                onMain { vm.settingsPage = null }
+                bar("Clips")
+                check(device.wait(Until.hasObject(By.descStartsWith("Online mode")), 30_000)) { "$id: the library didn't come back" }
+            }
+        } finally {
+            scenario.onActivity { vm.closeCollecting(); vm.closePlayer(); vm.settingsPage = null; vm.changeTheme(before ?: AppThemes.default.id); vm.deleteCollection(col.id) }
+        }
+        check(vm.themeId == (before ?: AppThemes.default.id)) { "the theme wasn't put back: ${vm.themeId}" }
+    }
+
+    /**
      * A clip and its edited copies are one tile, with the number of copies on it. The clip view lists the
      * versions: the original is shown first, the one that is picked is shown in its place, and the next clip starts
      * on its original again. "Edited" lists the copies one by one.

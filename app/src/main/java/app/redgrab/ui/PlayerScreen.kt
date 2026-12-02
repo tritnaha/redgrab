@@ -380,7 +380,13 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         else { exo.play(); playing = true; show(Icons.Default.PlayArrow) }
     }
 
-    Box(Modifier.fillMaxSize().onSizeChanged { boxSize = it }.background(Color.Black.copy(alpha = if (cover) 1f else 0.6f))) {
+    val l = look
+    // House lights: the list behind goes darker while a clip plays, and comes back up when it is paused.
+    val lights by androidx.compose.animation.core.animateFloatAsState(
+        if (cover) 1f else if (l.mark == ClipMark.Stub && playing && !clip.isImage) 0.9f else 0.6f, androidx.compose.animation.core.tween(600), label = "lights")
+    val shelfOrder = remember(s.shelves) { s.shelves.map { it.id } }
+    val mark = MarkState(saved, clip.liked, l.band(clip.cols, shelfOrder, clip.liked), copies = 0, number = session.index + 1, length = "", silent = false)
+    Box(Modifier.fillMaxSize().onSizeChanged { boxSize = it }.background(Color.Black.copy(alpha = lights))) {
       // The clip's frame: the whole screen when it fills it, otherwise inset so the grid shows around it.
       Box(
         (if (cover) Modifier.fillMaxSize()
@@ -560,7 +566,10 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                                 modifier = Modifier.clickable {
                                     vm.fromPlayer { if (online) vm.openPerformerOnline(clip.user, OnlineSource.of(clip.id)) else vm.browse(Facet(Facet.Kind.Performer, clip.user), siteOf(clip)) }
                                 }) {
+                                ClipBand(mark)
                                 Text(clip.user, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                // Night atlas: the clip's star beside its name.
+                                if (l.mark == ClipMark.Dot && !clip.isCopy) ClipSign(mark) {}
                             }
                         }
                         if (info && clip.description.isNotBlank()) {
@@ -580,26 +589,29 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                             color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp,
                         )
                     }
-                    // Same status icon as the grids: heart / bookmark / globe, green and filled once saved.
-                    if (!clip.isCopy) SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = 24.dp, imported = "Imported" in clip.sources)
+                    // The theme's own mark, or the same status icon as the grids: heart / bookmark / globe, green and filled once saved.
+                    if (!clip.isCopy && l.mark != ClipMark.Dot) ClipSign(mark) {
+                        SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = 24.dp, imported = "Imported" in clip.sources)
+                    }
                 }
                 if (clip.tags.isNotEmpty() || clip.niches.isNotEmpty() || clip.cols.isNotEmpty()) {
                     Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         // The collections it is in and its niches (RedGifs communities) first, then tags.
                         s.shelves.filter { it.id in clip.cols }.forEach { shelf ->
+                            // Spines: in the colour of the collection's band.
                             Text(shelf.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                                modifier = Modifier.clip(RoundedCornerShape(50)).background(RgRed.copy(alpha = 0.55f))
+                                modifier = Modifier.clip(l.chip).background((l.band(setOf(shelf.id), shelfOrder, false) ?: RgRed).copy(alpha = 0.55f))
                                     .clickable { vm.fromPlayer { vm.browse(Facet(Facet.Kind.Collection, shelf.id)) } }.padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                         clip.niches.forEach { n ->
                             Text("◆ $n", color = Color.White, fontSize = 12.sp,
-                                modifier = Modifier.clip(RoundedCornerShape(50)).background(RgPurple.copy(alpha = 0.45f))
+                                modifier = Modifier.clip(l.chip).background(RgPurple.copy(alpha = 0.45f))
                                     .clickable { vm.fromPlayer { if (online) vm.openNicheOnline(n) else vm.browse(Facet(Facet.Kind.Niche, n), siteOf(clip)) } }
                                     .padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                         clip.tags.forEach { t ->
                             Text(t, color = Color.White, fontSize = 12.sp,
-                                modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.15f))
+                                modifier = Modifier.clip(l.chip).background(Color.White.copy(alpha = 0.15f))
                                     .clickable { vm.fromPlayer { if (online) vm.searchOnline(t, OnlineSource.of(clip.id)) else vm.browse(Facet(Facet.Kind.Tag, t), siteOf(clip)) } }
                                     .padding(horizontal = 10.dp, vertical = 4.dp))
                         }
@@ -664,7 +676,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         val label = if (v.isCopy) "Edit ${++n}" else "Original"
                         val on = v.id == clip.id
                         Text(label, color = Color.White, fontSize = 12.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) RgPurple else Color.White.copy(alpha = 0.15f))
+                            modifier = Modifier.clip(l.chip).background(if (on) RgPurple else Color.White.copy(alpha = 0.15f))
                                 .semantics { selected = on }
                                 .clickable(enabled = !on) { vm.showVersion(v.id) }.padding(horizontal = 12.dp, vertical = 5.dp))
                     }
@@ -737,9 +749,11 @@ private fun QualityChip(q: Quality, saved: Boolean, available: Boolean, download
 private fun SaveButton(progress: Float?, done: Boolean, onDone: () -> Unit, onLong: (() -> Unit)?, onClick: () -> Unit) {
     val busy = progress != null && !done
     val shown by androidx.compose.animation.core.animateFloatAsState((progress ?: 0f).coerceIn(0f, 1f), label = "save")
+    // A theme with a pale accent of its own sets the button in its dark ink; on the app's red it stays white.
+    val ink = if (done || busy || look.mark == ClipMark.Classic) Color.White else MaterialTheme.colorScheme.onPrimary
     Row(
         // The main button of the clip view: in the app's red until the clip is saved.
-        Modifier.clip(RoundedCornerShape(50)).background(if (done || busy) Color.White.copy(alpha = 0.15f) else RgRed)
+        Modifier.clip(look.chip).background(if (done || busy) Color.White.copy(alpha = 0.15f) else RgRed)
             .combinedClickable(enabled = !busy, onLongClick = onLong.takeIf { !done }, onClick = if (done) onDone else onClick).padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -751,24 +765,27 @@ private fun SaveButton(progress: Float?, done: Boolean, onDone: () -> Unit, onLo
                         CircularProgressIndicator(progress = { shown }, modifier = Modifier.size(18.dp), color = Color.White,
                             strokeWidth = 2.dp, trackColor = Color.White.copy(alpha = 0.25f))
                     else CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                    else -> Icon(Icons.Default.Download, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    else -> Icon(Icons.Default.Download, null, tint = ink, modifier = Modifier.size(18.dp))
                 }
             }
         }
         Spacer(Modifier.width(5.dp))
         Text(when { done -> "Saved"; busy && progress != null && progress >= 0f -> "%d%%".format((shown * 100).toInt()); busy -> "Saving"; else -> "Save" },
-            color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1)
+            color = ink, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1)
     }
 }
 
 @Composable
 private fun PillButton(icon: ImageVector, label: String, bg: Color, onClick: () -> Unit) {
+    // House lights: a stub to tear off, the icon on the short end of the perforation.
+    val stub = look.mark == ClipMark.Stub
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick).padding(horizontal = 11.dp, vertical = 6.dp),
+        Modifier.clip(look.chip).background(bg).clickable(onClick = onClick)
+            .then(if (stub) Modifier.perforated(33.dp, Color.White.copy(alpha = 0.55f)) else Modifier).padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(5.dp))
+        Spacer(Modifier.width(if (stub) 13.dp else 5.dp))
         Text(label, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

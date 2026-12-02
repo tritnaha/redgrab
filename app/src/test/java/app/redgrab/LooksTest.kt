@@ -47,7 +47,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import app.redgrab.ui.AppThemes
+import app.redgrab.ui.ClipBand
+import app.redgrab.ui.ClipMark
+import app.redgrab.ui.ClipSign
 import app.redgrab.ui.CompactNavBar
+import app.redgrab.ui.GroupCard
+import app.redgrab.ui.GroupHead
+import app.redgrab.ui.ShelfSign
+import app.redgrab.ui.chip
+import app.redgrab.ui.editorLines
+import app.redgrab.ui.perforated
+import app.redgrab.ui.signsShelves
 import app.redgrab.ui.CompactTouch
 import app.redgrab.ui.Head
 import app.redgrab.ui.HeadLabel
@@ -89,6 +99,13 @@ class LooksTest {
         System.setProperty("roborazzi.test.record", "true")
         for (t in AppThemes.all.filter { it.look.head != Head.Classic }) for (online in listOf(false, true))
             captureRoboImage(filePath = "build/looks/${t.id}-${if (online) "online" else "saved"}.png") { RedGrabTheme(t.id) { Sample(online) } }
+    }
+
+    /** The pieces a theme carries past the lists: its mark in the clip view, a collection's sign, Settings' groups, the editor's lines. */
+    @Test fun whatEachThemeCarriesFurther() {
+        System.setProperty("roborazzi.test.record", "true")
+        for (t in AppThemes.all.filter { it.look.head != Head.Classic })
+            captureRoboImage(filePath = "build/looks/${t.id}-further.png") { RedGrabTheme(t.id) { Further() } }
     }
 }
 
@@ -159,4 +176,80 @@ private fun Sample(online: Boolean) {
             CompactNavBar(nav, 0, 16.dp, {}, lead = if (l.search == SearchAt.Tabs) ({ TabsSearch(p) }) else null)
         }
     }
+}
+
+@Composable
+private fun Further() {
+    val l = app.redgrab.ui.look
+    val c = MaterialTheme.colorScheme
+    val bands = l.bands
+    androidx.compose.material3.Surface(color = c.background) { Column(Modifier.fillMaxSize()) {
+        // The clip view's panel: always on black.
+        Column(Modifier.fillMaxWidth().background(Color(0xFF0B0B0E)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            for ((i, name) in listOf("eveningwalker", "coastline_22", "hillside").withIndex()) {
+                val m = MarkState(saved = i < 2, liked = i != 1, band = bands.getOrNull(i), copies = 0, number = 14 + i, length = "", silent = false)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        ClipBand(m)
+                        Text(name, color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                        if (l.mark == ClipMark.Dot) ClipSign(m) {}
+                    }
+                    if (l.mark != ClipMark.Dot) ClipSign(m) {}
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Evening", color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.clip(l.chip).background((bands.getOrNull(0) ?: c.primary).copy(alpha = 0.55f)).padding(horizontal = 10.dp, vertical = 4.dp))
+                for (tag in listOf("sunset", "outdoors", "walk")) Text(tag, color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.clip(l.chip).background(Color.White.copy(alpha = 0.15f)).padding(horizontal = 10.dp, vertical = 4.dp))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Save", color = c.onPrimary, modifier = Modifier.clip(l.chip).background(c.primary).padding(horizontal = 11.dp, vertical = 6.dp))
+                Row(Modifier.clip(l.chip).background(Color.White.copy(alpha = 0.15f))
+                    .then(if (l.mark == ClipMark.Stub) Modifier.perforated(33.dp, Color.White.copy(alpha = 0.55f)) else Modifier).padding(horizontal = 11.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.History, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Text("WhatsApp", color = Color.White, modifier = Modifier.padding(start = if (l.mark == ClipMark.Stub) 13.dp else 5.dp))
+                }
+            }
+        }
+        // "Add to collection" and Browse: a collection with its sign.
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            for ((i, name) in listOf("Evening", "Coast", "Hills").withIndex()) Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.Checkbox(i == 0, {}, Modifier.size(24.dp))
+                Box(Modifier.size(12.dp))
+                if (l.signsShelves) ShelfSign(name, bands.getOrNull(i), Modifier.padding(end = 10.dp))
+                Text(if (l.mark == ClipMark.Band) l.text(name) else name, Modifier.weight(1f), style = if (l.mark == ClipMark.Band) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyLarge)
+                Text("${96 - i * 30}", style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant)
+            }
+        }
+        // Settings: a heading and its group.
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            for (title in listOf("Player", "Downloads")) {
+                GroupHead(title, Modifier.padding(start = 4.dp, bottom = 6.dp, top = 14.dp))
+                app.redgrab.ui.GroupCard {
+                    for (row in listOf("Start clips muted" to "Sound comes on with a tap.", "Fill the screen" to "Off: the whole clip is shown.")) androidx.compose.material3.ListItem(
+                        colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.Default.Tune, null) }, headlineContent = { Text(row.first) }, supportingContent = { Text(row.second) },
+                        trailingContent = { Switch(row.first.startsWith("Start"), {}) })
+                }
+            }
+        }
+        // The editor's crop frame, over a picture.
+        val lines = editorLines
+        Canvas(Modifier.padding(16.dp).fillMaxWidth().weight(1f)) {
+            drawRect(Brush.verticalGradient(listOf(skies[0].first, skies[0].second)))
+            val le = size.width * 0.18f; val t = size.height * 0.12f; val r = size.width * 0.82f; val b = size.height * 0.88f
+            drawRect(Color.Black.copy(alpha = 0.6f), Offset.Zero, androidx.compose.ui.geometry.Size(le, size.height))
+            drawRect(Color.Black.copy(alpha = 0.6f), Offset(r, 0f), androidx.compose.ui.geometry.Size(size.width - r, size.height))
+            drawRect(lines.frame, Offset(le, t), androidx.compose.ui.geometry.Size(r - le, b - t), style = androidx.compose.ui.graphics.drawscope.Stroke(lines.width.dp.toPx()))
+            for (i in 1..2) {
+                drawLine(lines.guide, Offset(le + (r - le) * i / 3f, t), Offset(le + (r - le) * i / 3f, b), lines.guideWidth.dp.toPx())
+                drawLine(lines.guide, Offset(le, t + (b - t) * i / 3f), Offset(r, t + (b - t) * i / 3f), lines.guideWidth.dp.toPx())
+            }
+            val arm = 18.dp.toPx(); val thick = lines.cornerWidth.dp.toPx()
+            val cap = if (lines.round) androidx.compose.ui.graphics.StrokeCap.Round else androidx.compose.ui.graphics.StrokeCap.Butt
+            for ((cx, cy, sx, sy) in listOf(listOf(le, t, 1f, 1f), listOf(r, t, -1f, 1f), listOf(le, b, 1f, -1f), listOf(r, b, -1f, -1f))) {
+                drawLine(lines.corner, Offset(cx, cy), Offset(cx + sx * arm, cy), thick, cap)
+                drawLine(lines.corner, Offset(cx, cy), Offset(cx, cy + sy * arm), thick, cap)
+            }
+        }
+    } }
 }

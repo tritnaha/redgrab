@@ -324,7 +324,7 @@ private fun StarLabel(x: HeadLabel) {
 }
 
 /** The figure of [name]: three to five stars joined by a line, the same every time for the same name. */
-private fun DrawScope.figure(name: String, color: Color) {
+fun DrawScope.figure(name: String, color: Color) {
     val r = Random(name.lowercase().hashCode())
     val n = 3 + r.nextInt(3)
     val stars = List(n) { Offset(size.width * (0.08f + 0.84f * r.nextFloat()), size.height * (0.1f + 0.8f * r.nextFloat())) }.sortedBy { it.x }

@@ -51,8 +51,6 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -148,7 +146,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
             if (page == null && !searching) {
                 // What gets changed most, one tap away.
                 Spacer(Modifier.height(12.dp))
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                GroupCard {
                     Column {
                         UpdateRow(vm, compact = true)
                         QuickSwitch(Icons.Default.Sync, "Update automatically", vm.autoUpdate, vm::changeAutoUpdate)
@@ -159,7 +157,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                GroupCard {
                     Column {
                         SettingsGroup.entries.forEach { g ->
                             ListItem(
@@ -621,7 +619,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
             }
             if (!searching && page != null && page.more.isNotEmpty() && !moreOpen) {
                 Spacer(Modifier.height(12.dp))
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                GroupCard {
                     ListItem(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier.clickable { moreOpen = true },
@@ -754,9 +752,8 @@ private fun Section(title: String, group: SettingsGroup, more: Boolean = false, 
     val shown = remember { Shown() }
     Column {
         // In a search a heading shows only over rows that were found, and says which group they are in.
-        if (!searching || shown.n > 0) Text(if (searching) "${group.title} · $title" else title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp, top = 20.dp))
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+        if (!searching || shown.n > 0) GroupHead(if (searching) "${group.title} · $title" else title, Modifier.padding(start = 4.dp, bottom = 6.dp, top = 20.dp))
+        GroupCard {
             androidx.compose.runtime.CompositionLocalProvider(LocalShown provides shown) {
                 Column { if (find != null) Find("$title $find", content) else content() }
             }
