@@ -66,7 +66,7 @@ out=$(mktemp -d)
 timeout 20m "$maestro" test "${args[@]}" --format junit --output "$report" --debug-output "$out" "$flows" 2>&1 | grep -v -E "^\s*$" | cut -c1-300 | tail -80
 code=${PIPESTATUS[0]}
 # Errors of Maestro itself (not of a step) are in its own log.
-find "$out" -name "maestro.log" 2> /dev/null | head -1 | xargs -r grep -h -E " ERROR |Exception" 2> /dev/null | grep -v -i "hierarchy" | cut -c1-300 | head -8 | sed 's/^/Maestro: /'
+find "$out" -name "maestro.log" 2> /dev/null | head -1 | xargs -r grep -h -E "\[ *ERROR\]" 2> /dev/null | grep -v -i "hierarchy" | cut -c1-300 | head -8 | sed 's/^/Maestro: /'
 rm -rf "$out"
 # Why a flow stopped, in Maestro's words (the step and what it looked for).
 if [ -f "$report" ]; then

@@ -11,6 +11,9 @@ name: First start
 - tapOn: "Save"
 - assertVisible: "Sign in to RedGifs"
 - tapOn: "Browse"
+# Browse opens on Collections; with nothing synced the other lists say so.
+- assertVisible: "Collections · .*"
+- tapOn: "Tags · 0"
 - assertVisible: "Sync your likes first.*"
 - tapOn: "Settings"
 - assertVisible: "Not signed in"
