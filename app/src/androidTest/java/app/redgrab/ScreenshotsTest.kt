@@ -287,6 +287,8 @@ class ScreenshotsTest {
                 val id = t.id
                 scenario.onActivity { vm.changeTheme(id) }
                 within("the theme $id wasn't put on") { vm.themeId == id }
+                // Everything on screen was drawn anew: what the test remembers of it is from the theme before.
+                device.waitForIdle(); Thread.sleep(1500); fresh()
                 check(device.wait(Until.hasObject(By.descStartsWith("Online mode")), 30_000)) { "$id: the library isn't drawn, or has lost the Online switch" }
                 // The tabs are still found by their plain names, whatever the lettering (or with none, where the theme shows icons only).
                 check(device.hasObject(By.desc("Settings")) || device.hasObject(By.text("Settings"))) { "$id: the bottom bar lost its names" }
@@ -295,7 +297,8 @@ class ScreenshotsTest {
                 shot("v13-theme-$id")
 
                 // The search, wherever this theme has it: what is typed narrows the list.
-                if (t.look.head == Head.Slim) (device.findObject(By.desc("Search")) ?: error("$id: no search button")).click()
+                if (t.look.head == Head.Slim) (device.wait(Until.findObject(By.desc("Search")), 15_000) ?: run { fresh(); device.wait(Until.findObject(By.desc("Search")), 15_000) }
+                    ?: error("$id: no search button. On screen: " + device.findObjects(By.pkg(app.packageName)).mapNotNull { it.contentDescription }.take(30))).click()
                 // What the test remembers of the screen can be from before the theme changed: a fresh look, when the box isn't found.
                 val box = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 15_000)
                     ?: run { fresh(); device.wait(Until.findObject(By.clazz("android.widget.EditText")), 15_000) }
@@ -315,13 +318,17 @@ class ScreenshotsTest {
                 }
                 shot("v13-theme-$id-search")
                 if (keyboardUp()) device.pressBack()
-                onMain { vm.query = "" }
+                // Where the search takes the place of the name, its cross closes it and brings the name and the Online switch back.
+                if (t.look.head == Head.Slim) {
+                    (device.wait(Until.findObject(By.desc("Close search")), 15_000) ?: error("$id: no way to close the search")).click()
+                    check(device.wait(Until.hasObject(By.descStartsWith("Online mode")), 15_000)) { "$id: closing the search didn't bring the Online switch back" }
+                } else onMain { vm.query = "" }
                 within("$id: the search wasn't cleared") { vm.query.isEmpty() }
                 Thread.sleep(800)
 
                 // Another shelf: a label where the theme has labels, the menu behind the name elsewhere.
                 val name = if (vm.filter == Filter.Saved) "All saved" else "All clips"
-                if (t.look.head == Head.Labels) (device.wait(Until.findObject(By.desc("Liked")), 15_000) ?: error("$id: no label for the liked clips")).click()
+                if (t.look.head == Head.Labels || t.look.head == Head.Slim) (device.wait(Until.findObject(By.desc("Liked")), 15_000) ?: error("$id: no label for the liked clips")).click()
                 else {
                     (device.findObjects(By.desc(name)).minByOrNull { it.visibleBounds.top } ?: error("$id: the name of the list isn't there")).click()
                     (device.wait(Until.findObject(By.text("Liked")), 15_000) ?: error("$id: the menu behind the name didn't open")).click()
@@ -514,6 +521,7 @@ class ScreenshotsTest {
                 val id = t.id
                 scenario.onActivity { vm.changeTheme(id) }
                 within("the theme $id wasn't put on") { vm.themeId == id }
+                device.waitForIdle(); Thread.sleep(1500); fresh()
 
                 // The clip view: the theme's own mark says the clip is on the phone; Contact sheet says its number too.
                 scenario.onActivity { vm.openPlayer(visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection), at) }
@@ -534,7 +542,14 @@ class ScreenshotsTest {
                 // Browse: the collections, each with its sign where the theme has one. "Mine" lists the app's own.
                 bar("Browse")
                 awaitNamed("Likes", "$id: Browse doesn't list the likes")
-                (device.findObject(By.textStartsWith("Mine")) ?: device.findObject(By.descStartsWith("Mine")) ?: error("$id: no \"Mine\" in Browse")).click()
+                // The row of tabs is wider than the screen in a wide lettering: "Mine", its last, is brought in first.
+                fun mine() = device.findObject(By.textStartsWith("Mine")) ?: device.findObject(By.descStartsWith("Mine"))
+                if (mine() == null) {
+                    val y = (device.findObject(By.textStartsWith("Collections")) ?: error("$id: no row of tabs in Browse")).visibleBounds.centerY()
+                    device.swipe(device.displayWidth - 60, y, 60, y, 20)
+                    device.waitForIdle(); Thread.sleep(1000); fresh()
+                }
+                (mine() ?: error("$id: no \"Mine\" in Browse")).click()
                 awaitNamed("Loops", "$id: Browse doesn't list the collection")
                 shot("v13-theme-$id-browse")
 
