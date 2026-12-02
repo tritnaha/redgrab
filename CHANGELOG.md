@@ -6,6 +6,29 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.54 (build 67) · 2026-12-02
+
+### Changed
+- A tag, niche or creator tapped in the clip view opens the site's list of it, without your saved clips put first.
+- "Saved · N" above that list still opens what you have of it. With Online off it is your own clips, as before.
+- The search box and the row of feeds come back with the bar on any scroll up, and the count hidden by the filter is under the title: as in the app's 13.53, listed below.
+
+### Fixed
+- A dev update opened with a wrong key could pass as opened about one time in 256; what comes out now has to be an APK.
+
+## 13.53 (build 66) · 2026-12-02
+
+### Changed
+- A tag, niche or creator tapped in the clip view opens on the clip's site, also for a saved clip opened from the Saved tab.
+- Without a connection, in SFW mode or when not signed in to the site, it opens your own clips of it, as before.
+- Online tab: the search box and the row of feeds come back with the bar on any scroll up, without going to the top.
+- "N hidden by filter" is in the line under the Online tab's title instead of a row of its own; a tap opens the filter.
+
+### Added
+- The crop frame says its size and place to a screen reader.
+
+[Details](https://github.com/tritnaha/redgrab/commit/c1abe71)
+
 ## 13.52 (build 65) · 2026-12-02
 
 ### Added
@@ -13,6 +36,8 @@ and a link to the code that made it.
 
 ### Changed
 - The saved clips above the online ones follow the same rule: a clip and its edited copies are one tile, with their number on it.
+
+[Details](https://github.com/tritnaha/redgrab/commit/427e586)
 
 ## 13.51 (build 64) · 2026-12-02
 

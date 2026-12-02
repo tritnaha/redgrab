@@ -703,6 +703,40 @@ class ScreenshotsTest {
         check(device.currentPackageName == app.packageName) { "Back with a clip picked left the app" }
     }
 
+    /**
+     * A tag tapped in the clip view of a clip of your own opens the site's list of it, with nothing of yours put
+     * first. Without a connection it is your own clips of the tag. Back returns to the clip either way.
+     */
+    @Test fun aTagInTheClipViewOpensOnline() = withApp { scenario, vm, _ ->
+        tab("Saved")
+        val shown = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
+        val at = shown.indexOfFirst { it.tags.isNotEmpty() && !it.isCopy && it.id in vm.state.value.saved }
+        check(at >= 0) { "no saved sample clip has a tag" }
+        val tag = shown[at].tags.first()
+        try {
+            scenario.onActivity { vm.openPlayer(shown, at) }
+            await("WhatsApp")
+            device.findObject(By.text(tag)).click()
+            check((1..40).any { Thread.sleep(250); vm.player == null && !vm.libraryOpen }) { "the tag didn't open the online side: library open ${vm.libraryOpen}, clip view open ${vm.player != null}" }
+            check(vm.discover.feed == vm.feedOf(Facet(Facet.Kind.Tag, tag), "", OnlineSource.RedGifs) && vm.discover.onlineOnly) { "the tag opened ${vm.discover.feed}, the site's clips only: ${vm.discover.onlineOnly}" }
+            device.pressBack()
+            await("WhatsApp")
+            check(vm.player != null && vm.libraryOpen) { "Back didn't return to the clip in the library: library open ${vm.libraryOpen}" }
+            // No connection: the site can't be used, so it is what you have of the tag.
+            scenario.onActivity { vm.offline = true }
+            Thread.sleep(1000)
+            device.findObject(By.text(tag)).click()
+            check((1..40).any { Thread.sleep(250); vm.player == null && vm.libraryOpen && vm.facet == Facet(Facet.Kind.Tag, tag) }) { "without a connection the tag opened ${vm.facet}, library open ${vm.libraryOpen}" }
+            device.pressBack()
+            await("WhatsApp")
+        } finally {
+            scenario.onActivity { vm.offline = false; vm.closePlayer(); vm.facet = null }
+        }
+        // Opened by hand (from Browse, a chip, a search), a tag's list has your saved clips of it first, as before.
+        scenario.onActivity { vm.browse(Facet(Facet.Kind.Tag, tag)) }
+        check((1..40).any { Thread.sleep(250); !vm.libraryOpen && !vm.discover.onlineOnly }) { "a tag opened by hand is the site's clips only" }
+    }
+
     /** Paging through clips in the clip view moves the grid behind it; closing leaves you at the last clip seen. */
     @Test fun gridFollowsTheClipView() = withApp { scenario, vm, _ ->
         val shown = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)

@@ -26,7 +26,9 @@ fun MainViewModel.openFeed(feed: Feed, order: OnlineOrder = discover.order, star
     if (feed != discover.feed) onlinePicked = emptySet()
     // An order the feed doesn't offer becomes its first one. All sites has no choice of order, so none is carried into it.
     val o = if (feed is Feed.AllSites) OnlineOrder.Trending else order.takeIf { feed.orders.isEmpty() || it in feed.orders } ?: feed.orders.first()
-    discover = discover.copy(feed = feed, order = o, items = emptyList(), page = first - 1, cursor = null, firstPage = first,
+    // A list reached from the clip view is the site's own. The same list loaded again (another order, a refresh) stays as it was.
+    val plain = if (feed != discover.feed) leavingPlayer else discover.onlineOnly
+    discover = discover.copy(feed = feed, onlineOnly = plain, order = o, items = emptyList(), page = first - 1, cursor = null, firstPage = first,
         pageStarts = emptyList(), pages = 0, hasMore = true, loading = false, error = null, hidden = 0)
     loadMoreDiscover()
 }
@@ -352,6 +354,10 @@ fun MainViewModel.openRelated(clip: Clip) {
 }
 
 /** Opens a niche online, by its RedGifs name (as shown on a clip). */
+/** Whether [site] can be browsed right now: there is a connection, SFW mode is off, and the site lets you in. */
+fun MainViewModel.canBrowseOnline(site: OnlineSource): Boolean =
+    !offline && !sfw && (site != OnlineSource.RedGifs || signedIn) && (site != OnlineSource.Reddit || redditClientId.isNotBlank())
+
 fun MainViewModel.openNicheOnline(name: String) {
     val id = library.nicheId(name) ?: return say("“$name” is one of your own niches, so there's no RedGifs feed for it.")
     player = null

@@ -43,8 +43,10 @@ adb shell input keyevent KEYCODE_HOME > /dev/null 2>&1 || true
 args=()
 if [ "$mode" = release ]; then
   apk=${3:?the APK}; pkg=${4:?its package}
-  # Granted everything, as the other emulator steps do: Android's own "allow notifications?" isn't part of the app.
-  adb install -r -g "$apk" > /dev/null || { echo "::error::The APK could not be installed for the flows"; exit 1; }
+  # A first install, not an update of a copy an earlier step left: after an update the app shows what is new before
+  # anything else. Granted everything, as the other emulator steps do: Android's own "allow notifications?" isn't part of the app.
+  adb uninstall "$pkg" > /dev/null 2>&1 || true
+  adb install -g "$apk" > /dev/null || { echo "::error::The APK could not be installed for the flows"; exit 1; }
   args=(-e "APP_ID=$pkg")
 else
   pkg=app.redgrab
