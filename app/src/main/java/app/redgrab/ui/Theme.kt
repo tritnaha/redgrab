@@ -8,6 +8,9 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.Typography
+import androidx.compose.material3.Shapes
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.remember
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -37,10 +40,21 @@ private fun typography(l: Look): Typography {
     )
 }
 
+/**
+ * Material's shapes with a look's corner, so what Material draws (chips, menus, cards, dialogs, sheets) is cut like the theme's own
+ * pieces: small things take the corner (never quite sharp), cards twice it, sheets and dialogs three times. The classic look keeps Material's.
+ */
+private fun shapes(l: Look): Shapes {
+    val c = l.corner ?: return Shapes()
+    val small = RoundedCornerShape(c.coerceAtLeast(2.dp)); val card = RoundedCornerShape(c * 2)
+    return Shapes(extraSmall = small, small = small, medium = card, large = card, extraLarge = RoundedCornerShape(c * 3))
+}
+
 @Composable
 fun RedGrabTheme(themeId: String? = null, content: @Composable () -> Unit) {
     val theme = AppThemes.byId(themeId)
     CompositionLocalProvider(LocalAppTheme provides theme) {
-        MaterialTheme(colorScheme = theme.colors, typography = remember(theme.look) { typography(theme.look) }, content = content)
+        MaterialTheme(colorScheme = theme.colors, typography = remember(theme.look) { typography(theme.look) },
+            shapes = remember(theme.look) { shapes(theme.look) }, content = content)
     }
 }
