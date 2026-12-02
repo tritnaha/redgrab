@@ -199,7 +199,7 @@ internal fun MainViewModel.labelFor(uri: Uri): String = runCatching {
     if (path.isEmpty()) volName else "$volName/$path"
 }.getOrElse { DocumentFile.fromTreeUri(getApplication(), uri)?.name ?: uri.toString() }
 
-internal fun MainViewModel.say(msg: String, action: String? = null, onAction: (() -> Unit)? = null) { _messages.trySend(Message(msg, action, onAction)) }
+internal fun MainViewModel.say(msg: String, action: String? = null, millis: Long? = null, onAction: (() -> Unit)? = null) { _messages.trySend(Message(msg, action, onAction, millis)) }
 fun MainViewModel.changeSexGif(v: Boolean) { prefs.sexGif = v; sexGif = v }
 
 internal fun MainViewModel.friendly(e: Throwable, source: OnlineSource = OnlineSource.RedGifs): String = when (e) {

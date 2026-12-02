@@ -11,7 +11,8 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 /** A short message at the foot of the screen, with at most one thing to tap. */
-class Message(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null)
+/** A message at the foot of the screen. [millis]: how long it stays, when that isn't the usual time (an "Undo" is given longer). */
+class Message(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null, val millis: Long? = null)
 
 /** What Save does with an online clip. */
 object SaveMode {

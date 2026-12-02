@@ -680,8 +680,9 @@ class ScreenshotsTest {
             check((1..40).any { Thread.sleep(250); inLibrary() == null && vm.player == null && vm.collecting == null }) { "the clip is still listed after Delete" }
             check(file.exists() && lib.prefs.pendingDelete == listOf(clip.id)) { "the file went before the time to undo was over: exists ${file.exists()}, pending ${lib.prefs.pendingDelete.size}" }
             check(device.wait(Until.hasObject(By.text("Undo")), 5_000)) { "no Undo is offered" }
-            shot("v13-delete-undo")
-            device.findObject(By.text("Undo")).click()
+            // The message is up for a few seconds only: the picture is taken at once, without the usual wait.
+            InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()?.let { bmp -> File(out, "v13-delete-undo.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+            (device.findObject(By.text("Undo")) ?: error("Undo was gone before it could be tapped")).click()
             check((1..40).any { Thread.sleep(250); inLibrary() != null }) { "Undo didn't bring the clip back" }
             val back = inLibrary()!!
             check(back.liked && back.cols == clip.cols && back.id in vm.state.value.saved && file.length() == 5000L && lib.prefs.pendingDelete.isEmpty() && back.id !in vm.state.value.hidden) {
@@ -689,7 +690,7 @@ class ScreenshotsTest {
             }
             // Not undone: when the time is over the file is gone, and so are the clip's places in collections.
             scenario.onActivity { vm.deleteWithUndo(listOf(back)) }
-            check((1..80).any { Thread.sleep(250); !file.exists() }) { "the file is still there after the time to undo" }
+            check((1..120).any { Thread.sleep(250); !file.exists() }) { "the file is still there after the time to undo" }
             check(inLibrary() == null && clip.id in vm.state.value.hidden && lib.prefs.pendingDelete.isEmpty()) { "after the delete: listed ${inLibrary() != null}, hidden ${clip.id in vm.state.value.hidden}" }
             // Brought back from "Hidden clips", it is a clip that isn't saved and is in no collection of yours.
             lib.unhide(listOf(clip.id))

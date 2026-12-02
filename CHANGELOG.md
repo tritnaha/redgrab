@@ -17,7 +17,7 @@ and a link to the code that made it.
 ## 13.55 (build 68) · 2026-12-02
 
 ### Added
-- "Delete" in the sheet the Saved button opens, for clips that are on the phone: one tap, then "Deleted · Undo".
+- "Delete" in the sheet the Saved button opens, for clips that are on the phone: one tap, then "Deleted · Undo" for eight seconds.
 - Deleted this way, a clip leaves the library at once: its file, its like and its places in collections go with it.
 - "Undo" puts everything back exactly as it was. The file is deleted only when the time to undo is over.
 - A clip from your likes or RedGifs collections stays under "Hidden clips" in Settings, so a sync doesn't save it again.
