@@ -509,7 +509,9 @@ class ScreenshotsTest {
         // A tab of the bottom bar by its name: written out, or (where a theme shows icons only) what the icon is called.
         fun bar(name: String) {
             awaitNamed(name, "no \"$name\" in the bottom bar")
-            ((device.findObjects(By.text(name)) + device.findObjects(By.desc(name))).maxByOrNull { it.visibleBounds.top } ?: error("no \"$name\" on screen")).click()
+            // The screen may be redrawn between finding the tab and tapping it: then it is found again.
+            fun tap() = ((device.findObjects(By.text(name)) + device.findObjects(By.desc(name))).maxByOrNull { it.visibleBounds.top } ?: error("no \"$name\" on screen")).click()
+            try { tap() } catch (e: androidx.test.uiautomator.StaleObjectException) { fresh(); Thread.sleep(800); tap() }
             device.waitForIdle(); Thread.sleep(1500)
         }
         tab("Saved")
@@ -866,13 +868,16 @@ class ScreenshotsTest {
         Thread.sleep(3000)
         device.waitForIdle()
         val before = vm.savedGrid.firstVisibleItemIndex
+        // For the message, should the place be lost: how far into that clip the list was, and how many it had.
+        fun place() = "${vm.savedGrid.firstVisibleItemIndex} + ${vm.savedGrid.firstVisibleItemScrollOffset} px of ${vm.savedGrid.layoutInfo.totalItemsCount}, ${vm.savedGrid.layoutInfo.viewportSize}"
+        val was = place()
         check(before > 0) { "the grid didn't scroll (at $before)" }
         tab("Settings"); await("Accounts")
         // The Saved tab's own title line ("17 on phone · …") stays put while the grid is scrolled.
         fun awaitSaved() = check(device.wait(Until.hasObject(By.textContains("on phone")), 120_000)) { "the Saved tab didn't come up" }
         tab("Saved"); awaitSaved()
         Thread.sleep(1500)
-        check(vm.savedGrid.firstVisibleItemIndex == before) { "place lost: was at $before, now at ${vm.savedGrid.firstVisibleItemIndex}" }
+        check(vm.savedGrid.firstVisibleItemIndex == before) { "place lost: was at $was, now at ${place()}" }
         // Back: from Settings to Saved, not out of the app.
         tab("Settings"); await("Accounts")
         device.pressBack()
