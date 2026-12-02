@@ -235,6 +235,9 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     // Kept in the view model, so the position survives a visit to another tab.
     val gridState = vm.savedGrid
     val shownIds = remember(shown) { shown.map { it.id } }
+    // For the themes' marks: a clip's place in the list, and the order collections are listed in (which gives each its colour).
+    val numberOf = remember(shown) { HashMap<String, Int>(shown.size * 2).apply { shown.forEachIndexed { i, c -> put(c.id, i) } } }
+    val shelfOrder = remember(s.shelves) { s.shelves.map { it.id } }
     val spot = followClipView(vm, gridState, shownIds)
     // Coming back after the app was closed: return to the clip that was at the top when it was left.
     LaunchedEffect(Unit) {
@@ -252,7 +255,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
-    val m = gridMetrics(vm.wall)
+    val m = gridMetrics(vm.wall, look)
     val navPad = LocalNavPad.current
     // Both bars slide away while you scroll down and come back when you scroll up.
     val bars = rememberChromeScroll(gridState, pinned = selecting)
@@ -472,6 +475,8 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                         saved = clip.id in s.saved,
                         // Its edited copies are reached through it (the clip view lists them), unless they are listed here themselves.
                         copies = if (vm.filter == Filter.Edited) 0 else s.copiesOf[clip.id]?.size ?: 0,
+                        band = look.band(clip.cols, shelfOrder, clip.liked),
+                        number = (numberOf[clip.id] ?: 0) + 1,
                         qualities = s.qualities[clip.id] ?: emptySet(),
                         partial = clip.id in s.partial,
                         sfw = vm.sfw,
@@ -672,18 +677,19 @@ private fun DownloadCard(p: DownloadProgress, failedCount: Int, vm: MainViewMode
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ClipTile(
-    clip: Clip, unseen: Boolean, thumb: Any?, wall: Boolean, corner: Dp, compact: Boolean, preview: (@Composable () -> Unit)?, saved: Boolean, copies: Int, qualities: Set<Quality>, partial: Boolean, sfw: Boolean, failed: Boolean, dead: Boolean = false, spot: Boolean = false, downloading: Boolean,
+    clip: Clip, unseen: Boolean, thumb: Any?, wall: Boolean, corner: Dp, compact: Boolean, preview: (@Composable () -> Unit)?, saved: Boolean, copies: Int, band: Color?, number: Int, qualities: Set<Quality>, partial: Boolean, sfw: Boolean, failed: Boolean, dead: Boolean = false, spot: Boolean = false, downloading: Boolean,
     selected: Boolean, selecting: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, onDoubleClick: (() -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val scale by animateFloatAsState(if (selected) 0.92f else 1f, label = "sel")
     val shape = RoundedCornerShape(corner)
-    Box(
+    // The theme's own mark takes the place of the icons on the picture (see TileFrame); "classic" is the app's own look.
+    val classic = look.mark == ClipMark.Classic
+    val mark = MarkState(saved, clip.liked, band, copies, number, if (clip.isImage) clip.fileExt.uppercase() else Format.duration(clip.duration), !clip.hasAudio && !clip.isImage)
+    TileFrame(
         Modifier
-            .aspectRatio(tileAspect(clip, wall))
             .scale(scale)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
             // The clip that is open (or was a moment ago) in the clip view.
             .spotlit(spot && !selected, shape, Color.White)
@@ -692,6 +698,7 @@ private fun ClipTile(
                 onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onLongClick() },
                 onDoubleClick = onDoubleClick,
             ),
+        aspect = tileAspect(clip, wall), mark = mark, strip = !wall && !compact,
     ) {
         AsyncImage(
             model = thumb,
@@ -703,7 +710,7 @@ private fun ClipTile(
         // Moving preview on top of the still (never in SFW mode).
         if (!sfw) preview?.invoke()
         // Length and "no sound" along the bottom: only in the roomy grid. The wall is all picture.
-        if (!wall && !compact) {
+        if (!wall && !compact && classic) {
             Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(32.dp)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
@@ -717,7 +724,7 @@ private fun ClipTile(
                 }
             }
         }
-        Box(
+        if (classic) Box(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().height(28.dp)
                 .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent)))
         )
@@ -733,6 +740,7 @@ private fun ClipTile(
                     modifier = Modifier.size(20.dp))
                 dead && !saved -> Icon(Icons.Default.LinkOff, "Removed from the site", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
                 failed && !saved -> Icon(Icons.Default.ErrorOutline, "Failed", tint = RgAmber, modifier = Modifier.size(20.dp))
+                !classic -> {}
                 else -> Row(verticalAlignment = Alignment.CenterVertically) {
                     // Saved quality as plain icons (hidden when previews are very small).
                     if (saved && !compact) {
@@ -745,7 +753,7 @@ private fun ClipTile(
             }
         }
         // Edited copies of this clip (bottom-right): a count. They are picked in the clip view.
-        if (copies > 0) Row(
+        if (copies > 0 && classic) Row(
             Modifier.align(Alignment.BottomEnd).padding(4.dp).background(RgPurple, RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 2.dp)
                 .semantics(mergeDescendants = true) { contentDescription = if (copies == 1) "1 edited copy" else "$copies edited copies" },
             verticalAlignment = Alignment.CenterVertically,

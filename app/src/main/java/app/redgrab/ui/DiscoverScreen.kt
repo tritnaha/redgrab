@@ -133,6 +133,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     val keyboard = LocalSoftwareKeyboardController.current
     var query by rememberSaveable(d.feed) { mutableStateOf(d.feed.query) }
     val byId = remember(s.clips) { s.clips.associateBy { it.id } }
+    // For the themes' marks: the order collections are listed in gives each its colour.
+    val shelfOrder = remember(s.shelves) { s.shelves.map { it.id } }
     val home = d.feed == vm.homeFeed(source)
     // What each site needs before anything can load: RedGifs a sign-in, Reddit a client ID.
     val ready = when (source) {
@@ -191,7 +193,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     if (showHistory) HistorySheet(vm) { showHistory = false }
     if (showPrefs) ContentPrefsDialog(vm) { showPrefs = false }
 
-    val m = gridMetrics(vm.wall)
+    val m = gridMetrics(vm.wall, look)
     val navPad = LocalNavPad.current
     // Counting taps on a preview: which clip, how many so far, and the wait for a further one.
     val tapScope = rememberCoroutineScope()
@@ -529,6 +531,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     saved = c.id in s.saved, sfw = vm.sfw,
                     // A clip of yours with edited copies: they are picked in the clip view, as in the library.
                     copies = if (mine != null) s.copiesOf[c.id]?.size ?: 0 else 0,
+                    band = mine?.let { look.band(it.cols, shelfOrder, it.liked) }, number = i + 1,
                     preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                     spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
                 ) {
@@ -630,7 +633,7 @@ fun OnlinePill(modifier: Modifier = Modifier) {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, liked: Boolean, inCollection: Boolean, saved: Boolean, sfw: Boolean,
-                       copies: Int = 0, preview: (@Composable () -> Unit)?, spot: Boolean = false, picked: Boolean = false, sharpMode: String = app.redgrab.ChanFrames.OFF,
+                       copies: Int = 0, band: Color? = null, number: Int = 0, preview: (@Composable () -> Unit)?, spot: Boolean = false, picked: Boolean = false, sharpMode: String = app.redgrab.ChanFrames.OFF,
                        onLong: () -> Unit = {}, onClick: () -> Unit) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     // 4chan's own thumbnails are tiny: a full-size picture is taken from the file and shown once it is there.
@@ -639,18 +642,21 @@ private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, lik
         value = if (sfw || OnlineSource.of(c.id) != OnlineSource.FourChan || !app.redgrab.ChanFrames.allowed(ctx, sharpMode)) null
             else app.redgrab.ChanFrames.get(ctx.applicationContext, c)
     }
-    Box(
-        Modifier.aspectRatio(tileAspect(c, wall)).clip(RoundedCornerShape(corner))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+    // The theme's own mark takes the place of what the app draws on the picture (see TileFrame).
+    val classic = look.mark == ClipMark.Classic
+    val mark = MarkState(saved, liked, band, copies, number, if (c.isImage) c.fileExt.uppercase() else if (c.duration > 0) Format.duration(c.duration) else "", silent = false)
+    TileFrame(
+        Modifier.clip(RoundedCornerShape(corner))
             .spotlit(spot, RoundedCornerShape(corner), Color.White)
             .then(if (picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(corner)) else Modifier)
             .combinedClickable(onClick = onClick, onLongClickLabel = "Select",
                 onLongClick = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onLong() }),
+        aspect = tileAspect(c, wall), mark = mark, strip = !wall && !compact,
     ) {
         AsyncImage(sharp ?: c.thumb, null, contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize().then(if (sfw) Modifier.blur(28.dp) else Modifier))
         if (!sfw) preview?.invoke()
-        if (!wall && !compact) {
+        if (!wall && !compact && classic) {
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(32.dp)
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))))
             // Pictures say their type; a length is shown when the site gives one.
@@ -658,15 +664,15 @@ private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, lik
                 color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium,
                 modifier = Modifier.align(Alignment.BottomStart).padding(5.dp))
         }
-        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(28.dp)
+        if (classic) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(28.dp)
             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))))
         // Only what is yours is marked: liked, in a collection or saved. A clip that is none of these carries nothing.
-        if (liked || inCollection || saved) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+        if (classic && (liked || inCollection || saved)) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
             // Same icon language as the Saved tab: heart / bookmark / globe, green and filled once it's on the phone.
             SourceIcon(liked = liked, inCollection = inCollection, saved = saved, size = if (compact) 14.dp else 18.dp)
         }
         // Edited copies of this clip (bottom-right): a count, as on the library's tiles.
-        if (copies > 0) Row(
+        if (copies > 0 && classic) Row(
             Modifier.align(Alignment.BottomEnd).padding(4.dp).background(RgPurple, RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 2.dp)
                 .semantics(mergeDescendants = true) { contentDescription = if (copies == 1) "1 edited copy" else "$copies edited copies" },
             verticalAlignment = Alignment.CenterVertically,

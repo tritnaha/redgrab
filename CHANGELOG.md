@@ -6,11 +6,21 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.59 (build 72) · 2026-12-02
+
+### Added
+- Four themes with a look of their own, under Settings → Browsing → Appearance: Spines, Contact sheet, House lights, Night atlas.
+- Each has its own colours and lettering, and its own mark on a clip: a band, a ring under the picture, a stub, a dot.
+- In these themes nothing but that mark sits on a clip's picture; length and copies move with it.
+- The top of the lists and the clip view keep the app's layout for now.
+
 ## 13.58 (build 71) · 2026-12-02
 
 ### Changed
 - The niches and tags you follow are a chip each, with a list to search: as in the app's 13.57, listed below.
 - "Deleted · Undo" stays up for eight seconds.
+
+[Details](https://github.com/tritnaha/redgrab/commit/4e7845e)
 
 ## 13.57 (build 70) · 2026-12-02
 

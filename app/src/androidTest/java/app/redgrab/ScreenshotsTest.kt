@@ -1,6 +1,8 @@
 package app.redgrab
 
 import app.redgrab.ui.SettingsGroup
+import app.redgrab.ui.AppThemes
+import app.redgrab.ui.ClipMark
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -256,6 +258,36 @@ class ScreenshotsTest {
     // One picture per test, so each can be retaken by itself.
 
     @Test fun saved() = withApp { _, _, _ -> shot("v13-saved") }
+
+    /**
+     * The themes that are a look of their own (lettering, shapes and a mark on every clip, not only colours): each is
+     * put on in turn and the library is drawn in it, with a clip that has edited copies. The pictures are what is looked
+     * at; what is checked is that every one of them draws the list, and that the app's own theme is back afterwards.
+     */
+    @Test fun themesOfTheirOwn() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val before = vm.themeId
+        val copy = "${mine[0].id}-edit-1"
+        try {
+            lib.addCopy(EditCopy(copy, mine[0].id, "$copy.mp4", "cropped", System.currentTimeMillis(), 4.0, false, 608, 1080))
+            tab("Saved")
+            check(device.wait(Until.hasObject(By.textContains("on phone")), 120_000)) { "the library didn't come up" }
+            val own = AppThemes.all.filter { it.look.mark != ClipMark.Classic }
+            check(own.map { it.id } == listOf("spines", "contact", "house", "atlas")) { "the themes with a look of their own: ${own.map { it.id }}" }
+            for (t in own) {
+                scenario.onActivity { vm.changeTheme(t.id) }
+                check((1..40).any { Thread.sleep(250); vm.themeId == t.id }) { "the theme ${t.id} wasn't put on" }
+                check(device.wait(Until.hasObject(By.textContains("on phone")), 30_000)) { "the library isn't drawn in the theme ${t.id}" }
+                // The tabs are still found by their plain names, whatever the lettering.
+                check(device.hasObject(By.desc("Settings")) || device.hasObject(By.text("Settings"))) { "the bottom bar lost its names in the theme ${t.id}" }
+                shot("v13-theme-${t.id}")
+            }
+        } finally {
+            scenario.onActivity { vm.changeTheme(before ?: AppThemes.default.id) }
+            lib.removeCopy(copy)
+        }
+        check(vm.themeId == (before ?: AppThemes.default.id)) { "the theme wasn't put back: ${vm.themeId}" }
+    }
 
     /**
      * One view for saved and online clips. Online on: the feed, with the way to what is saved on top; a tag

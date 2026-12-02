@@ -51,6 +51,8 @@ import androidx.compose.ui.layout.layout
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -77,9 +79,10 @@ val LocalNavPad = compositionLocalOf { 0.dp }
  */
 data class GridMetrics(val side: Dp, val gap: Dp, val corner: Dp, val head: Dp)
 
-fun gridMetrics(wall: Boolean) =
+/** [look]: a theme's own corners, gaps and margins take the place of the app's in the even grid. The wall is all picture in every theme. */
+fun gridMetrics(wall: Boolean, look: Look = Look()) =
     if (wall) GridMetrics(side = 0.dp, gap = 2.dp, corner = 0.dp, head = 10.dp)
-    else GridMetrics(side = 6.dp, gap = 4.dp, corner = 8.dp, head = 4.dp)
+    else (look.side ?: 6.dp).let { side -> GridMetrics(side = side, gap = look.gap ?: 4.dp, corner = look.corner ?: 8.dp, head = (10.dp - side).coerceAtLeast(4.dp)) }
 
 /**
  * Top-bar behaviour for the clip grids: the bar slides away as you scroll down and returns as
@@ -158,8 +161,12 @@ fun CompactNavBar(items: List<NavItem>, selected: Int, systemInset: Dp, onSelect
                         Icon(item.icon, null, tint = tint, modifier = Modifier.size(22.dp))
                         if (item.badge) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(MaterialTheme.colorScheme.error, CircleShape))
                     }
-                    Text(item.label, color = tint, fontSize = 10.sp, lineHeight = 13.sp,
+                    // In the theme's lettering. Its own look keeps the plain weights it had.
+                    val l = look
+                    if (l.label == null && !l.caps) Text(item.label, color = tint, fontSize = 10.sp, lineHeight = 13.sp,
                         fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                    else Text(l.text(item.label), style = MaterialTheme.typography.labelSmall, color = tint, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1,
+                        modifier = Modifier.semantics { contentDescription = item.label })
                 }
             }
         }
