@@ -719,8 +719,15 @@ class ScreenshotsTest {
         tab("Online")
         await("For you")
         // Picture size: a filter and "largest first", offered on every site.
-        await("Any size"); await("Largest first"); await("Videos only")
+        await("Any size"); await("Largest first")
         shot("v13-online")
+        // The row is wider than the screen: its last chips come in with a swipe, and the row goes back after.
+        val row = device.findObject(By.text("Any size")).visibleBounds.centerY()
+        device.swipe(device.displayWidth - 60, row, 60, row, 40)
+        device.waitForIdle(); Thread.sleep(1500); fresh()
+        await("Videos only")
+        device.swipe(60, row, device.displayWidth - 60, row, 40)
+        device.waitForIdle(); Thread.sleep(1500); fresh()
         // Picking clips (a long press does this) turns the bar into "n selected" with one button that saves them all.
         scenario.onActivity { vm.toggleOnlinePick(feed[0].id); vm.toggleOnlinePick(feed[1].id) }
         await("2 selected"); await("Save 2")
