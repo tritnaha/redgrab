@@ -6,6 +6,41 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.64 (build 77) · 2026-12-03
+
+### Added
+- Editor: a strip of the clip's own pictures with a handle at each end, fine moves when held, arrows for one picture.
+- Online lists mark what hasn't been on your screen with a dot, and "Unseen" leaves the rest out.
+- Saved view filters: "Kind" (videos, or GIFs and pictures) and "No label".
+- All of these as in the app's 13.63, listed below.
+
+### Changed
+- "My feed" is called "Following".
+- The editor's fixes and the newer video player library: as in the app's 13.63, below.
+
+## 13.63 (build 76) · 2026-12-03
+
+### Added
+- Editor: the clip is shown as a strip of its own pictures, with a handle at each end of the part that is kept.
+- Editor: hold a handle still for a moment and it moves finely, one picture of the video at a time.
+- Editor: arrows beside "Start" and "End" move that end by one picture. Times are shown to the hundredth of a second.
+- Online lists mark with a dot what hasn't been on your screen before, and "Unseen" leaves the rest out.
+- A clip counts as seen once its tile has been in view for about a second. The record stays on this phone.
+- Settings → Privacy: "Seen clips" says how many are remembered and forgets them all with one tap.
+- Saved view filters: "Kind" shows only videos, or only GIFs and pictures.
+- Saved view filters: "No label" shows the clips RedGifs gave no audience.
+
+### Changed
+- "My feed" is called "Following": the niches and tags you follow, apart from RedGifs' own "For you".
+- The video player library (Media3) is updated to 1.11.1.
+
+### Fixed
+- Editor: the picture follows the end you drag, start or end, and the play position when you touch the strip in between.
+- Editor: a tap on the picture pauses it even while the clip is still loading.
+- Editor: choosing a look or turning the picture no longer starts a paused clip playing again.
+
+[Details](https://github.com/tritnaha/redgrab/commit/7ef5daf)
+
 ## 13.62 (build 75) · 2026-12-03
 
 ### Added
@@ -16,6 +51,8 @@ and a link to the code that made it.
 ### Changed
 - Deleting reaches RedGifs and edited copies, linked collection chips open on RedGifs, "saved" follows the files: as in the app's 13.61, below.
 - A collection's chip opens on RedGifs only while Online is on.
+
+[Details](https://github.com/tritnaha/redgrab/commit/0f8c9fb)
 
 ## 13.61 (build 74) · 2026-12-03
 

@@ -1459,6 +1459,8 @@ class ScreenshotsTest {
         Thread.sleep(6000)
         check(log.before(feed[40].id, Long.MAX_VALUE)) { "a clip that was opened isn't remembered" }
         scenario.onActivity { vm.closePlayer() }
+        // (Back on the list, at the clip that was open: the tiles now in view are counted before the next step.)
+        Thread.sleep(4000)
         // And all of it can be forgotten.
         scenario.onActivity { vm.forgetSeen() }
         Thread.sleep(2000)
@@ -1490,20 +1492,22 @@ class ScreenshotsTest {
             // Paused, so the picture stays where an end puts it.
             val frame = device.wait(Until.findObject(By.descStartsWith("Crop frame")), 60_000) ?: error("no picture in the editor")
             val picture = frame.visibleBounds
-            frame.click()
-            // The play sign is part of the picture's own area, which then says both: the frame and "Play".
-            check(device.wait(Until.hasObject(By.descContains("Play")), 20_000)) {
-                "a tap on the picture didn't pause it; on screen: ${device.findObjects(By.descStartsWith("Crop frame")).map { it.contentDescription }}"
-            }
-            /** How bright the picture is, 0 to 255, away from its middle (where the play sign is) and its corners (the crop marks). */
-            fun brightness(): Int {
-                device.waitForIdle(); Thread.sleep(2500)
+            /** How bright the picture is right now, 0 to 255, away from its middle (where the play sign is) and its corners (the crop marks). */
+            fun level(): Int {
                 val bmp = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: error("no screenshot")
                 val cx = picture.left + picture.width() / 4; val cy = picture.top + picture.height() / 3
                 var sum = 0
                 for (y in cy - 4..cy + 4) for (x in cx - 4..cx + 4) sum += (bmp.getPixel(x, y) shr 8) and 0xff
                 return sum / 81
             }
+            /** The same, once the picture has had time to follow what was done. */
+            fun brightness(): Int { device.waitForIdle(); Thread.sleep(2500); return level() }
+            // A tap on the picture pauses it: it then stays as bright as it is. (Read off the screen: while it plays, this
+            // video gets brighter all the time, and starts again from black.)
+            frame.click()
+            Thread.sleep(1500)
+            val still = (0 until 4).map { Thread.sleep(600); level() }
+            check(still.max() - still.min() <= 4) { "a tap on the picture didn't pause it: its brightness went on changing, $still" }
             val b = strip().visibleBounds
             val pad = (16 * app.resources.displayMetrics.density).toInt()   // a handle's width; the pictures lie between the two
             val y = b.centerY()
