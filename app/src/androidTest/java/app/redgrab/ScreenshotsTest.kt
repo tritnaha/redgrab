@@ -406,7 +406,9 @@ class ScreenshotsTest {
             val f = kotlinx.coroutines.runBlocking { ChanFrames.get(app, c) } ?: continue
             val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             android.graphics.BitmapFactory.decodeFile(f.path, o)
-            check(maxOf(o.outWidth, o.outHeight) in 126..ChanFrames.SIDE) { "a full-size preview of ${o.outWidth}x${o.outHeight} for a ${c.width}x${c.height} ${c.fileExt}" }
+            // Not a thumbnail's size: 126 or more on the long side, unless the file itself is smaller (a preview is never bigger than its file).
+            val least = minOf(126, maxOf(c.width, c.height))
+            check(maxOf(o.outWidth, o.outHeight) in least..ChanFrames.SIDE) { "a full-size preview of ${o.outWidth}x${o.outHeight} for a ${c.width}x${c.height} ${c.fileExt}" }
             sizes += "${c.fileExt} ${c.width}x${c.height} -> ${o.outWidth}x${o.outHeight}, ${f.length() / 1024} KB"
             // The second time it comes from the cache: the same file, nothing fetched.
             check(kotlinx.coroutines.runBlocking { ChanFrames.get(app, c) } == f)
