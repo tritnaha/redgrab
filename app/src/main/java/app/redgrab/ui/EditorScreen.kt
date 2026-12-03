@@ -255,7 +255,8 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
         runCatching {
             val pos = exo.currentPosition
             exo.setVideoEffects(ClipExporter.pictureEffects(adjust))
-            exo.stop(); exo.prepare(); exo.seekTo(pos); exo.play()
+            // Paused stays paused: the picture is shown with the new look and doesn't start to play.
+            exo.stop(); exo.prepare(); exo.seekTo(pos)
         }.onFailure { AppLog.w("Live filter preview not supported on this device: ${it.message}") }
     }
 
@@ -302,7 +303,9 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
             Box(
                 Modifier.fillMaxWidth().height(previewHeight).background(Color.Black)
                     .clickable(remember { MutableInteractionSource() }, null) {
-                        if (exo.isPlaying) exo.pause() else exo.play(); playing = exo.playWhenReady
+                        // By what was asked for, not by whether a picture is moving right now: while the clip is still being
+                        // made ready a tap pauses it too.
+                        if (exo.playWhenReady) exo.pause() else exo.play(); playing = exo.playWhenReady
                     },
                 contentAlignment = Alignment.Center,
             ) {
