@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
@@ -207,6 +209,9 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     // Search lives in the top bar: closed it's an icon, open it replaces the title.
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     val searching = searchOpen || vm.query.isNotEmpty()
+    // Where the controls and search are (see ListLayout). This tab's search has always been an icon; "Floating" moves it and the eye.
+    val inTitle = vm.controls == ListLayout.TITLE
+    val floating = vm.searchAt == ListLayout.FLOATING
     BackHandler(searching && !selecting && vm.returnStack.isEmpty()) { vm.query = ""; searchOpen = false }
     // Back with clips picked puts the picking away, nothing else.
     BackHandler(selecting) { vm.selection = emptySet() }
@@ -318,7 +323,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                             )
                           }
                           // What the tab shows: everything, a kind of clip, or one collection. A tag or the filters still apply on top.
-                          DropdownMenu(scopeMenu, { scopeMenu = false }) {
+                          val scopes: @Composable () -> Unit = {
                             @Composable fun entry(label: String, count: Int, on: Boolean, pick: () -> Unit) = DropdownMenuItem(
                                 text = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, onClick = { scopeMenu = false; pick() },
                                 leadingIcon = { if (on) Icon(Icons.Default.Check, "Shown") else Spacer(Modifier.size(24.dp)) },
@@ -342,11 +347,21 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                                     onClick = { scopeMenu = false; vm.managingCollections = true })
                             }
                           }
+                          // With the controls "in the title", the order and the filters are in the same place as what to show.
+                          if (!inTitle) DropdownMenu(scopeMenu, { scopeMenu = false }) { scopes() }
+                          else if (scopeMenu) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { scopeMenu = false },
+                            sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+                            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp).navigationBarsPadding()) {
+                                if (s.clips.isNotEmpty()) SavedRow(vm, s, 10.dp) { scopeMenu = false; showFilters = true }
+                                scopes()
+                            }
+                          }
                         }
                     },
                     actions = {
-                        if (!searching) IconButton(onClick = { searchOpen = true }) { Icon(Icons.Default.Search, "Search") }
-                        IconButton(onClick = { if (vm.sfw) unlockSfw() else vm.changeSfw(true) }) {
+                        if (!searching && !floating) IconButton(onClick = { searchOpen = true }) { Icon(Icons.Default.Search, "Search") }
+                        // With floating search the eye is down there too; while SFW is on it shows here, where it can't slide away.
+                        if (!floating || vm.sfw) IconButton(onClick = { if (vm.sfw) unlockSfw() else vm.changeSfw(true) }) {
                             Icon(if (vm.sfw) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                 if (vm.sfw) "SFW mode on (tap to turn off)" else "Turn on SFW mode",
                                 tint = if (vm.sfw) RgAmber else LocalContentColor.current)
@@ -375,7 +390,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                 )
             }
             // The order and the filters stay with the bar: they slide away with it and come back with it.
-            if (s.clips.isNotEmpty() && !searching) Box(Modifier.collapseWith { bars.state.collapsedFraction }) { SavedRow(vm, s, m.head) { showFilters = true } }
+            if (s.clips.isNotEmpty() && !searching && !inTitle) Box(Modifier.collapseWith { bars.state.collapsedFraction }) { SavedRow(vm, s, m.head) { showFilters = true } }
         } },
     ) { pad ->
         PullToRefreshBox(
@@ -509,6 +524,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
             }
             val atTop by remember { derivedStateOf { gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0 } }
             val pages = pageCount(shown.size)
+            if (floating && !selecting && !searching) FloatingTools(vm, navPad, { bars.state.collapsedFraction }) { searchOpen = true }
             if (pages > 1 && !selecting) {
                 val jumps = rememberCoroutineScope()
                 PositionPill(page, pages, more = false, reach = pages, atTop = atTop, scrolling = gridState.isScrollInProgress,

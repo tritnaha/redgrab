@@ -145,6 +145,10 @@ class Prefs(context: Context) : RedditStore {
     var wall: Boolean by bool("wall", false)
     /** Previews per row (2..6). */
     var columns: Int by int("columns", 3, within = 2..6)
+    /** Where a list's controls are: [ListLayout.ROWS], [ListLayout.ONE_ROW] or [ListLayout.TITLE]. */
+    var controls: Int by int("controls", 0, within = 0..2)
+    /** Where search is: [ListLayout.FIELD], [ListLayout.ICON] or [ListLayout.FLOATING]. */
+    var searchAt: Int by int("searchAt", 0, within = 0..2)
     /** The order of the Saved grid ([Sort] name); null = last saved first. */
     var sort: String? by text("sort")
     /** What Save does with an online clip: see SaveMode. Unset = just save. */

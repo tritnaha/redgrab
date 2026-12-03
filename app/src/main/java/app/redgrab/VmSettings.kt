@@ -46,6 +46,9 @@ fun MainViewModel.changeVolumeLimit(v: Int) { prefs.volumeLimit = v; volumeLimit
 fun MainViewModel.changeTheme(id: String) { prefs.theme = id; themeId = id }
 
 fun MainViewModel.changeWall(v: Boolean) { prefs.wall = v; wall = v }
+fun MainViewModel.changeControls(v: Int) { prefs.controls = v; controls = v }
+fun MainViewModel.changeSearchAt(v: Int) { prefs.searchAt = v; searchAt = v }
+fun MainViewModel.changeLayout(l: ListLayout) { changeControls(l.controls); changeSearchAt(l.searchAt) }
 
 fun MainViewModel.changePreviews(v: Boolean) { prefs.previews = v; previews = v }
 

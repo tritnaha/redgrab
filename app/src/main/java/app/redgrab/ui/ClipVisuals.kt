@@ -97,6 +97,16 @@ fun ViewSheet(vm: MainViewModel, onClose: () -> Unit) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp).navigationBarsPadding()) {
             Text("View", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(12.dp))
+            // Three ready-made layouts; the two rows under them set each part on its own.
+            val layout = ListLayout.of(vm.controls, vm.searchAt)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                ListLayout.entries.forEachIndexed { i, l ->
+                    SegmentedButton(layout == l, { vm.changeLayout(l) }, SegmentedButtonDefaults.itemShape(i, ListLayout.entries.size)) { Text(l.label) }
+                }
+            }
+            ViewPart("Controls", ListLayout.CONTROLS, vm.controls, vm::changeControls)
+            ViewPart("Search", ListLayout.SEARCH, vm.searchAt, vm::changeSearchAt)
+            Spacer(Modifier.height(16.dp))
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 SegmentedButton(!vm.wall, { vm.changeWall(false) }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Grid") }
                 SegmentedButton(vm.wall, { vm.changeWall(true) }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Wall") }
@@ -165,6 +175,20 @@ fun followClipView(vm: app.redgrab.MainViewModel, grid: androidx.compose.foundat
 /** The mark on the tile of the clip that is (or was just) open: a bright frame. */
 fun androidx.compose.ui.Modifier.spotlit(on: Boolean, shape: androidx.compose.ui.graphics.Shape, color: androidx.compose.ui.graphics.Color): androidx.compose.ui.Modifier =
     if (on) this.then(androidx.compose.ui.Modifier.border(androidx.compose.foundation.BorderStroke(3.dp, color), shape)) else this
+
+/** One part of the layout: its name and the places it can be in. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ViewPart(name: String, options: List<String>, value: Int, onChange: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(84.dp))
+        SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
+            options.forEachIndexed { i, o ->
+                SegmentedButton(value == i, { onChange(i) }, SegmentedButtonDefaults.itemShape(i, options.size), icon = {}) { Text(o, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+            }
+        }
+    }
+}
 
 /**
  * New to you: a small dot in a corner of a clip, the same on saved and online clips. Quiet on purpose: the theme's colour

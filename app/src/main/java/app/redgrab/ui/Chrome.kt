@@ -1,5 +1,8 @@
 package app.redgrab.ui
 
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.fillMaxSize
 import app.redgrab.*
 import androidx.compose.foundation.background
@@ -233,3 +236,26 @@ fun Notice(modifier: Modifier = Modifier, icon: androidx.compose.ui.graphics.vec
 fun CompactTouch(content: @Composable () -> Unit) =
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalMinimumInteractiveComponentSize provides 40.dp, content = content)
 
+/**
+ * Search and the SFW eye near the thumb, for the layout that keeps them out of the bar: small, in the middle so neither hand
+ * is favoured and the page pill keeps its corner, and gone with the bars while the list is read. [fraction]: how far the bars are hidden.
+ */
+@Composable
+fun androidx.compose.foundation.layout.BoxScope.FloatingTools(vm: app.redgrab.MainViewModel, navPad: androidx.compose.ui.unit.Dp, fraction: () -> Float, onSearch: () -> Unit) {
+    val gone by remember { androidx.compose.runtime.derivedStateOf { fraction() > 0.95f } }
+    if (gone) return
+    Row(
+        Modifier.align(Alignment.BottomCenter).padding(bottom = navPad + 12.dp)
+            .graphicsLayer { val f = fraction(); alpha = 1f - f; translationY = f * 72.dp.toPx() }
+            .shadow(6.dp, androidx.compose.foundation.shape.CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, androidx.compose.foundation.shape.CircleShape)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.IconButton(onClick = onSearch) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.Search, "Search") }
+        // Turning SFW on is here; while it is on, the eye is in the bar, where it stays in view.
+        if (!vm.sfw) androidx.compose.material3.IconButton(onClick = { vm.changeSfw(true) }) {
+            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.Visibility, "Turn on SFW mode")
+        }
+    }
+}

@@ -132,6 +132,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var wall by mutableStateOf(prefs.wall)
         internal set
     var columns by mutableStateOf(prefs.columns)
+    /** Where a list's controls are and where search is: see [ListLayout]. */
+    var controls by mutableStateOf(prefs.controls)
+    var searchAt by mutableStateOf(prefs.searchAt)
         internal set
     var autoSyncHours by mutableStateOf(prefs.autoSyncHours)
         internal set
