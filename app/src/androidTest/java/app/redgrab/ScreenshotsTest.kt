@@ -1065,4 +1065,85 @@ class ScreenshotsTest {
         shot("v13-sideways")
         scenario.onActivity { it.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
+
+    /**
+     * The editor's trim strip. The picture follows the end that is dragged and the play position between the ends, a
+     * handle that is held moves finely, and the arrows move an end by one picture of the video. Run on a video whose
+     * brightness tells the time (assets/ramp.mp4: six seconds from black to white, thirty pictures a second, made with
+     * ffmpeg), so what is on screen can be checked against where the handle is.
+     */
+    @Test fun theTrimStripShowsWhatIsCut() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        lib.prefs.folderUri = PrivateDocs.TREE
+        lib.prefs.folderLabel = "Inside the app"
+        val video = File(PrivateDocs.dir(app), Quality.HD.fileName(mine[0].id))
+        try {
+            InstrumentationRegistry.getInstrumentation().context.assets.open("ramp.mp4").use { input -> video.outputStream().use { input.copyTo(it) } }
+            scenario.onActivity { vm.editing = mine[0] }
+            await("Edit clip")
+            fun strip() = device.wait(Until.findObject(By.descStartsWith("Trim: ")), 60_000) ?: error("no trim strip on screen")
+            fun ms(t: String) = t.trim().let { val (m, rest) = it.split(":"); val (sec, c) = rest.split("."); m.toInt() * 60_000 + sec.toInt() * 1000 + c.toInt() * 10 }
+            fun ends() = strip().contentDescription.removePrefix("Trim: ").split(" to ").let { ms(it[0]) to ms(it[1]) }
+            // The clip's length is known once the player has it: the strip then spans all six seconds.
+            val began = System.currentTimeMillis()
+            while (ends().second < 5_900) { check(System.currentTimeMillis() - began < 90_000) { "the editor never got the clip's length: ${ends()}" }; Thread.sleep(500) }
+            check(ends().first == 0) { "the trim doesn't start at the beginning: ${ends()}" }
+            // Paused, so the picture stays where an end puts it.
+            val frame = device.wait(Until.findObject(By.descStartsWith("Crop frame")), 60_000) ?: error("no picture in the editor")
+            val picture = frame.visibleBounds
+            frame.click()
+            check(device.wait(Until.hasObject(By.desc("Play")), 20_000)) { "a tap on the picture didn't pause it" }
+            /** How bright the picture is, 0 to 255, away from its middle (where the play sign is) and its corners (the crop marks). */
+            fun brightness(): Int {
+                device.waitForIdle(); Thread.sleep(2500)
+                val bmp = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: error("no screenshot")
+                val cx = picture.left + picture.width() / 4; val cy = picture.top + picture.height() / 3
+                var sum = 0
+                for (y in cy - 4..cy + 4) for (x in cx - 4..cx + 4) sum += (bmp.getPixel(x, y) shr 8) and 0xff
+                return sum / 81
+            }
+            val b = strip().visibleBounds
+            val pad = (16 * app.resources.displayMetrics.density).toInt()   // a handle's width; the pictures lie between the two
+            val y = b.centerY()
+            fun x(part: Float) = b.left + pad + ((b.width() - 2 * pad) * part).toInt()
+
+            // The end, dragged to three quarters: the picture is the one from there, a bright one.
+            device.swipe(b.right - pad / 2, y, x(0.75f) + pad / 2, y, 30)
+            val (_, end) = ends()
+            check(end in 4_200..4_800) { "the end was dragged to 4.5 s and is at $end ms" }
+            val atEnd = brightness()
+            // The start, dragged to a quarter: the picture is the one from there, a dark one.
+            device.swipe(b.left + pad / 2, y, x(0.25f) - pad / 2, y, 30)
+            val (start, endAfter) = ends()
+            check(start in 1_200..1_800 && endAfter == end) { "the start was dragged to 1.5 s: now $start to $endAfter ms" }
+            val atStart = brightness()
+            // A touch between the ends puts the play position, and the picture, there.
+            device.click(x(0.5f), y)
+            val between = brightness()
+            check(ends() == start to end) { "a touch between the ends moved one of them: ${ends()}" }
+            check(atStart + 40 < between && between + 40 < atEnd) { "the picture doesn't follow what is dragged: $atStart at the start, $between between, $atEnd at the end" }
+            check(atStart in 20..120 && atEnd in 140..235) { "the pictures aren't the ones at 1.5 s and 4.5 s: brightness $atStart and $atEnd" }
+
+            // The arrows: one picture of the video at a time (a thirtieth of a second here), and the picture goes along.
+            (device.findObject(By.desc("End one frame back")) ?: error("no arrow for the end")).click()
+            device.waitForIdle()
+            val stepped = ends().second
+            check(end - stepped in 10..70) { "one picture back took the end from $end to $stepped ms" }
+            (device.findObject(By.desc("Start one frame on")) ?: error("no arrow for the start")).click()
+            device.waitForIdle()
+            val steppedStart = ends().first
+            check(steppedStart - start in 10..70) { "one picture on took the start from $start to $steppedStart ms" }
+
+            // A handle that is held before it is moved goes finely: the same finger travel moves it far less than before.
+            val from = android.graphics.Point(x(steppedStart / 6000f) - pad / 2, y)
+            val travel = (b.width() - 2 * pad) / 4   // a quarter of the strip: a second and a half when not held
+            device.swipe(arrayOf(from, from, android.graphics.Point(from.x + travel, y)), 140)
+            val fine = ends().first
+            check(fine - steppedStart in 100..900) { "held and moved a quarter of the strip, the start went from $steppedStart to $fine ms" }
+            shot("v13-editor-trim")
+        } finally {
+            scenario.onActivity { vm.closeEditor() }
+            video.delete()
+        }
+    }
 }

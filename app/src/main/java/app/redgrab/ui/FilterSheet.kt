@@ -57,6 +57,13 @@ fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
                 FilterChip(vm.filter == app.redgrab.Filter.Edited, { vm.filter = app.redgrab.Filter.Edited }, { Text("Edited") })
             }
 
+            Label("Kind")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(a.video == null, { set(a.copy(video = null)) }, { Text("Any") })
+                FilterChip(a.video == true, { set(a.copy(video = true)) }, { Text("Videos") })
+                FilterChip(a.video == false, { set(a.copy(video = false)) }, { Text("GIFs and pictures") })
+            }
+
             Label("Length")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Length.entries.forEach { l -> FilterChip(a.length == l, { set(a.copy(length = l)) }, { Text(l.label) }) }

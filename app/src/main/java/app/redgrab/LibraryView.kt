@@ -51,8 +51,10 @@ data class AdvFilters(
     val sound: Boolean? = null,
     val verifiedOnly: Boolean = false,
     val sexuality: String? = null,
+    /** Only videos (true) or only GIFs and still pictures (false); null = both. */
+    val video: Boolean? = null,
 ) {
-    val activeCount get() = listOf(length != Length.Any, vertical != null, sound != null, sexuality != null).count { it }
+    val activeCount get() = listOf(length != Length.Any, vertical != null, sound != null, sexuality != null, video != null).count { it }
 }
 
 /** One entry per clip: an edited copy whose original is on the same list is reached through it, not listed beside it. */
@@ -89,6 +91,7 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
             c.duration in adv.length.range &&
             (adv.vertical == null || c.isVertical == adv.vertical) &&
             (adv.sound == null || c.hasAudio == adv.sound) &&
+            (adv.video == null || c.isImage != adv.video) &&
             (!adv.verifiedOnly || c.verified) &&
             (adv.sexuality == null || c.sexuality.any { it.equals(adv.sexuality, true) }) &&
             words.all { c.searchText.contains(it) }

@@ -282,6 +282,20 @@ class SearchTest {
         assertEquals("Straight, Lesbian, Bisexual, Animated", ContentPrefs.summary(d))
     }
 
+    /** The saved view can be narrowed to videos, or to GIFs and still pictures: by the kind of file, wherever it is from. */
+    @Test fun theSavedViewCanBeNarrowedToVideosOrToPictures() {
+        fun clip(id: String, file: String? = null, url: String? = null) = Clip(id = id, hd = url, sd = null, thumb = null, duration = 5.0,
+            width = 1, height = 1, hasAudio = false, user = "", created = 0, sources = setOf(if (file != null) "Imported" else "Liked"), copyFile = file)
+        val clips = listOf(clip("liked", url = "https://x/liked.mp4"), clip("gif", "imported/a.gif"), clip("film", "imported/b.mp4"),
+            clip("photo", "imported/c.JPG"), clip("online-gif", url = "https://x/d.webp?x=1"), clip("bare"))
+        val s = LibraryState(clips = clips)
+        fun ids(video: Boolean?) = visibleClips(s, Filter.All, "", null, AdvFilters(sort = Sort.Liked, video = video)).map { it.id }
+        assertEquals(listOf("liked", "gif", "film", "photo", "online-gif", "bare"), ids(null))
+        assertEquals(listOf("liked", "film", "bare"), ids(true))
+        assertEquals(listOf("gif", "photo", "online-gif"), ids(false))
+        assertEquals(1, AdvFilters(video = false).activeCount)
+    }
+
     /** A clip and its edited copies are one entry of a list: the copies are reached through the clip, and listed one by one only under "Edited". */
     @Test fun editedCopiesGoWithTheirOriginal() {
         fun clip(id: String, copyOf: String? = null, made: Long = 0, tags: List<String> = listOf("t")) = Clip(id = id, hd = "https://x/$id.mp4", sd = null, thumb = null, duration = 5.0,
