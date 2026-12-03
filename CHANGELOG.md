@@ -6,6 +6,15 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.65 (build 78) · 2026-12-03
+
+### Changed
+- Saved clips show their length and one mark. HD, SD and "no sound" are in the clip's details.
+- Settings: the text under each setting is one line.
+- Settings → Privacy: the speaker volume limit shows its value beside the slider.
+- The dot on clips that are new to you is smaller and less bright.
+- Editor: the strip of the clip's pictures is taller, and its pictures are sharper.
+
 ## 13.63 (build 76) · 2026-12-03
 
 ### Added
@@ -26,6 +35,8 @@ and a link to the code that made it.
 - Editor: the picture follows the end you drag, start or end, and the play position when you touch the strip in between.
 - Editor: a tap on the picture pauses it even while the clip is still loading.
 - Editor: choosing a look or turning the picture no longer starts a paused clip playing again.
+
+[Details](https://github.com/tritnaha/redgrab/commit/7ef5daf)
 
 ## 13.61 (build 74) · 2026-12-03
 
