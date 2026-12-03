@@ -76,6 +76,8 @@ class Prefs(context: Context) : RedditStore {
     var downloadNextWifi: List<String> by lines("downloadNextWifi")
     /** Clips deleted with "Undo" on offer, whose files are still there: the delete is finished when the time to undo is over, or at the next start. */
     var pendingDelete: List<String> by lines("pendingDelete")
+    /** Deleted clips that are still in your RedGifs likes or collections: taken out there when RedGifs can be reached. */
+    var pendingUnlist: List<String> by lines("pendingUnlist")
     /** True when a download run was paused by a human check and should continue after it. */
     var resumeAfterVerify: Boolean by bool("resumeAfterVerify", false)
     /** Ask which category an online clip goes into when saving it. */

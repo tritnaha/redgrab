@@ -353,15 +353,23 @@ fun MainViewModel.openRelated(clip: Clip) {
     discoverRequests++
 }
 
-/** Opens a niche online, by its RedGifs name (as shown on a clip). */
-/** Whether [site] can be browsed right now: there is a connection, SFW mode is off, and the site lets you in. */
+/** Whether [site] can be browsed right now: Online is on, there is a connection, SFW mode is off, and the site lets you in. */
 fun MainViewModel.canBrowseOnline(site: OnlineSource): Boolean =
-    !offline && !sfw && (site != OnlineSource.RedGifs || signedIn) && (site != OnlineSource.Reddit || redditClientId.isNotBlank())
+    onlineNow && (site != OnlineSource.RedGifs || signedIn) && (site != OnlineSource.Reddit || redditClientId.isNotBlank())
 
+/** Opens a niche online, by its RedGifs name (as shown on a clip). */
 fun MainViewModel.openNicheOnline(name: String) {
     val id = library.nicheId(name) ?: return say("“$name” is one of your own niches, so there's no RedGifs feed for it.")
     player = null
     openFeed(Feed.Niche(id, name))
+    libraryOpen = false
+    discoverRequests++
+}
+
+/** Opens one of your RedGifs collections as the site lists it. */
+fun MainViewModel.openCollectionOnline(rgId: String, name: String) {
+    player = null
+    openFeed(Feed.Collection(rgId, name))
     libraryOpen = false
     discoverRequests++
 }
@@ -505,6 +513,7 @@ internal suspend fun MainViewModel.fetchPage(d: DiscoverState, next: Int): Onlin
         is Feed.Tags -> redgifs { api, x -> api.tagClips(f.tags, d.order, next, x) }
         is Feed.Niche -> redgifs { api, x -> api.nicheClips(f.id, d.order, next, x) }
         is Feed.Performer -> redgifs { api, x -> api.performerClips(f.name, d.order, next, x) }
+        is Feed.Collection -> redgifs { api, x -> api.collectionPage(f.id, next, x) }
         is Feed.Related -> redgifs { api, x -> api.relatedClips(f.clipId, next, x) }
         is Feed.RedditHome, is Feed.Subreddit, is Feed.RedditUser, is Feed.RedditSaved, is Feed.RedditUpvoted ->
             RedditApi(prefs, http).listing(f, d.order, d.cursor, next)

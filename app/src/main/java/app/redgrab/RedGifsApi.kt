@@ -312,6 +312,10 @@ class RedGifsApi(private val token: String, private val userAgent: String,
     suspend fun collectionClips(c: RgCollection, extras: FeedExtras): List<Clip> =
         paged("v2/me/collections/${c.id}/gifs?count=100", c.name, extras, 100, onPage = { _, _, _ -> }).map { it.copy(colIds = setOf(c.id)) }
 
+    /** One page of one of your collections, for looking through it online. */
+    suspend fun collectionPage(collectionId: String, page: Int, extras: FeedExtras, count: Int = 40): OnlinePage =
+        onlinePage("v2/me/collections/${enc(collectionId)}/gifs?count=$count&page=$page", page, extras)
+
     /** Fresh copy of one clip (new media URLs if the old ones stopped working). */
     suspend fun clip(id: String): Clip? =
         get("v2/gifs/$id").optJSONObject("gif")?.let { parseClip(it, "") }
@@ -410,6 +414,15 @@ class RedGifsApi(private val token: String, private val userAgent: String,
     suspend fun removeFromCollection(collectionId: String, clipIds: List<String>) {
         if (clipIds.isEmpty()) return
         getText("v2/me/collections/${enc(collectionId)}/gifs", "DELETE", JSONArray(clipIds).toString().toRequestBody("application/json".toMediaType()))
+    }
+
+    /**
+     * Takes a clip out of your likes, as the heart on the site's own pages does: a DELETE to the clip's "like", with
+     * the JSON object the page sends (it carries nothing when the page gives no context). Written from the site's
+     * script; not run against an account from the build machine.
+     */
+    suspend fun unlike(clipId: String) {
+        getText("v2/gifs/${enc(clipId)}/like", "DELETE", "{}".toRequestBody("application/json".toMediaType()))
     }
 
     /** Creates a private collection and returns it (its ID is read from the answer, else looked up by name). */

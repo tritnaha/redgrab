@@ -382,7 +382,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // No save folder chosen (a new install): clips are kept inside the app from the start.
         if (prefs.folderUri == null) { prefs.folderUri = PrivateDocs.TREE; prefs.folderLabel = "Inside the app"; privateStorage = true; hasFolder = true; folderLabel = prefs.folderLabel }
         // A delete whose "Undo" was still on offer when the app was closed: it wasn't undone, so it is finished now.
-        if (prefs.pendingDelete.isNotEmpty()) viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { finishPendingDeletes() }
+        // So is what a delete still has to take out of your RedGifs account.
+        if (prefs.pendingDelete.isNotEmpty() || prefs.pendingUnlist.isNotEmpty()) viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { finishPendingDeletes() }
         refreshFolderInfo()
         // When a download run ends, no Save button is left showing progress.
         viewModelScope.launch {
@@ -393,10 +394,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 was = p.running
             }
         }
-        // Re-check the save folder on every launch so files added, moved or deleted outside
-        // the app (or saved by older versions) are reflected without a sync.
         watchNetwork()
-        // Housekeeping off the main thread: re-check the folder, drop stale partial downloads,
+        // Housekeeping off the main thread: look at the save folder again when the last look is half a day old (files added,
+        // moved or deleted outside the app are then reflected without a sync), drop stale partial downloads,
         // and make sure every saved clip has a thumbnail stored on the phone.
         rescanFolder(force = false)
         lookForUpdate()

@@ -237,7 +237,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         if (folder == null || (api == null && queuedOther.isEmpty())) {
             val why = if (folder == null) "Save folder is missing or not writable. Choose it again in Settings." else "Not signed in."
             AppLog.e("Download not started: $why")
-            lib.updateDownload { DownloadProgress(message = why) }
+            lib.updateDownload { DownloadProgress(message = why, problem = true, left = lib.readQueue().size) }
             return@withContext Result.failure()
         }
         if (api == null && queuedRedGifs.isNotEmpty()) AppLog.w("Not signed in to RedGifs: its clips in this run are skipped")
@@ -270,7 +270,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         if (todo.isEmpty() && carried > 0) {
             lib.clearQueue()
             lib.updateDownload {
-                it.copy(running = false, waiting = false, paused = false, left = 0, currentId = null, etaSec = -1,
+                it.copy(running = false, waiting = false, paused = false, problem = false, left = 0, currentId = null, etaSec = -1,
                     message = if (it.message.startsWith("Saved")) it.message else "Saved $carried clips.")
             }
             return@withContext Result.success()
@@ -391,10 +391,12 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             return@withContext Result.retry() // WorkManager runs it again once a network is available
         }
 
-        // Keep what's left in the queue so "Continue" picks up exactly where this stopped.
+        // Keep what's left in the queue so "Resume" picks up exactly where this stopped.
+        var waiting = 0
         if (stoppedForAuth || needsCheck != null) {
             val left = todo.drop(progress.done).map { (c, q) -> "${c.id} ${q.name}" }
             lib.setQueue(left)
+            waiting = left.size
         } else {
             lib.clearQueue() // finished: nothing left to resume
         }
@@ -404,13 +406,14 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             notifyVerify()
         }
         val msg = when {
-            needsCheck != null -> "Paused: RedGifs wants a quick human check. Tap Verify to continue."
-            stoppedForAuth -> "Session expired. Sign in again, then continue."
+            // The check continues the download by itself once it is passed (see VerifyActivity).
+            needsCheck != null -> "Paused: RedGifs wants a quick human check."
+            stoppedForAuth -> "Session expired. Sign in again, then resume."
             progress.failed > 0 -> "Saved ${carried + finishedOk} clips, ${progress.failed} failed. Open the Failed filter to see why and retry."
             else -> "Saved ${carried + finishedOk} clips."
         } + if (gone > 0 && needsCheck == null && !stoppedForAuth) " $gone no longer exist." else ""
         AppLog.i("Download finished: $msg (${Format.size(runBytes)})")
-        lib.updateDownload { progress.copy(running = false, currentId = null, etaSec = -1, message = msg) }
+        lib.updateDownload { progress.copy(running = false, currentId = null, etaSec = -1, message = msg, problem = stoppedForAuth || needsCheck != null, left = waiting) }
         // A run that only found deleted clips has nothing worth a notification.
         // A "finished" notification is for when you aren't looking: not while the app is on screen (it shows the
         // result itself), and not for a single clip. Something that needs you (a check, a sign-in) is always said.

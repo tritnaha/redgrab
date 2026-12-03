@@ -69,7 +69,7 @@ fun Library.delete(originals: kotlin.collections.Collection<String>, copyIds: ko
 /**
  * The first half of a delete that can be undone: [ids] leave the library (every list, their likes and collections with
  * them) and nothing else is touched. The files, what is known of them and where the clips belong stay as they are,
- * so [unhide] puts everything back exactly. [finishDelete] is the second half.
+ * so [unhide] puts everything back exactly. [finishDelete] is the second half. Edited copies are set aside by their own IDs.
  */
 fun Library.setAside(ids: kotlin.collections.Collection<String>) = synchronized(lock) {
     val set = ids.toSet()
@@ -79,28 +79,82 @@ fun Library.setAside(ids: kotlin.collections.Collection<String>) = synchronized(
     _state.update { it.copy(clips = clips, hidden = hidden) }
 }
 
+/** The IDs of the edited copies made from any of [originalIds], set aside or not. */
+fun Library.copyIdsOf(originalIds: kotlin.collections.Collection<String>): List<String> = synchronized(lock) {
+    val set = originalIds.toSet()
+    copies.filter { it.originalId in set }.map { it.id }
+}
+
 /**
- * The second half: the files of [ids] are deleted and the clips leave every collection made in the app. A clip from
- * your likes or your RedGifs collections stays hidden (a sync would list it, and save it, again otherwise; "Hidden clips"
- * in Settings brings it back). One that was only saved from a site, or a file of your own, simply goes. Returns the files deleted.
+ * The second half: the files of [ids] and of the edited copies [copyIds] are deleted, and the clips leave every collection
+ * made in the app (an edited copy that is kept is listed under its original's collections: those stay with it). A clip
+ * that is still in your likes or your RedGifs collections stays hidden (a sync would list it, and save it, again
+ * otherwise; "Hidden clips" in Settings brings it back). One that isn't, or a file of your own, simply goes.
+ * Returns the files deleted.
  */
-fun Library.finishDelete(ids: kotlin.collections.Collection<String>): Int {
+fun Library.finishDelete(ids: kotlin.collections.Collection<String>, copyIds: kotlin.collections.Collection<String> = copyIdsOf(ids)): Int {
     val set = ids.toSet()
-    val listed = synchronized(lock) { raw.mapTo(HashSet()) { it.id } }
+    val copySet = copyIds.toSet()
+    val listed: Set<String>
+    val copyKept: Set<String>
+    synchronized(lock) {
+        listed = raw.mapTo(HashSet()) { it.id }
+        copyKept = copies.filter { it.id !in copySet }.mapTo(HashSet()) { it.originalId }
+    }
     val stay = set.filter { it in listed }
     val go = set - stay.toSet()
-    setLocalMembers(set, emptySet(), state.value.localCollections.mapTo(HashSet()) { it.id })
+    setLocalMembers(set - copyKept, emptySet(), state.value.localCollections.mapTo(HashSet()) { it.id })
     var files = 0
-    if (stay.isNotEmpty()) files += delete(stay, emptyList(), hide = true)
-    if (go.isNotEmpty()) {
-        files += delete(go, emptyList(), hide = false)
-        synchronized(lock) {
-            hidden = hidden - go
-            AppDb.sliced(go) { store.deleteHidden(it) }
+    if (stay.isNotEmpty()) files += delete(stay, copySet, hide = true)
+    if (go.isNotEmpty() || (stay.isEmpty() && copySet.isNotEmpty())) files += delete(go, copySet, hide = false)
+    // What is gone for good needs no mark to keep it out of the lists.
+    val unmark = go + copySet
+    synchronized(lock) {
+        if (hidden.any { it in unmark }) {
+            hidden = hidden - unmark
+            AppDb.sliced(unmark) { store.deleteHidden(it) }
             _state.update { it.copy(hidden = hidden) }
         }
     }
     return files
+}
+
+/** The clips among [ids] that your RedGifs account lists (your likes and your collections there), hidden ones included. */
+fun Library.listedClips(ids: kotlin.collections.Collection<String>): List<Clip> = synchronized(lock) {
+    val set = ids.toSet()
+    raw.filter { it.id in set }
+}
+
+/** Notes that clips were taken out of your likes on RedGifs, so they are out of them before the next sync confirms it. */
+fun Library.noteUnliked(clipIds: kotlin.collections.Collection<String>) = synchronized(lock) {
+    val ids = clipIds.toHashSet()
+    var gone = 0
+    raw = raw.map { c -> if (c.id in ids && c.liked) { gone++; c.copy(sources = c.sources - "Liked") } else c }
+    if (gone == 0) return@synchronized
+    saveLibrary()
+    // The site's count went down by as many: the next quick sync compares against it.
+    if (prefs.likedSiteTotal > 0) prefs.likedSiteTotal = (prefs.likedSiteTotal - gone).coerceAtLeast(0)
+    val clips = compose()
+    _state.update { it.copy(clips = clips, likedTotal = (it.likedTotal - gone).coerceAtLeast(0)) }
+}
+
+/**
+ * Clips among [clipIds] that are in neither your likes nor a RedGifs collection any more are no longer listed from your
+ * account. As after a sync: one whose file is on the phone, or that is in a collection made in the app, is kept, marked
+ * as no longer liked; the others leave the library.
+ */
+fun Library.forgetUnlisted(clipIds: kotlin.collections.Collection<String>) = synchronized(lock) {
+    val ids = clipIds.toHashSet()
+    val out = raw.filter { it.id in ids && !it.liked && it.colIds.isEmpty() }
+    if (out.isEmpty()) return@synchronized
+    val outIds = out.mapTo(HashSet()) { it.id }
+    raw = raw.filter { it.id !in outIds }
+    saveLibrary()
+    val q = _state.value.qualities
+    val kept = out.filter { !q[it.id].isNullOrEmpty() || !members[it.id].isNullOrEmpty() }.map { it.copy(sources = setOf(Clip.UNLIKED)) }
+    if (kept.isNotEmpty()) { extras = extras.filter { it.id !in outIds } + kept; saveExtras() }
+    val clips = compose()
+    _state.update { it.copy(clips = clips) }
 }
 
 fun Library.unhide(ids: kotlin.collections.Collection<String>) = synchronized(lock) {

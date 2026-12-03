@@ -93,6 +93,8 @@ data class DownloadProgress(
     val bytesPerSec: Long = 0,
     val etaSec: Long = -1,
     val message: String = "",
+    /** The run stopped over something that needs you (a sign-in, a human check, the save folder); [left] clips wait. */
+    val problem: Boolean = false,
 )
 
 /** One finished sync, kept for the history list. */
@@ -106,7 +108,7 @@ data class SyncRecord(val time: Long, val total: Int, val added: Int, val remove
 data class LibraryState(
     /** RedGifs clips (with the user's info edits applied), each followed by its edited copies. */
     val clips: List<Clip> = emptyList(),
-    /** Saved qualities per clip ID (from the folder plus download history). */
+    /** Saved qualities per clip ID: what the save folder held when it was last looked at, plus what was saved since. */
     val qualities: Map<String, Set<Quality>> = emptyMap(),
     /** When each clip was last saved to the phone (epoch millis), for "Last saved" order. */
     val savedAt: Map<String, Long> = emptyMap(),

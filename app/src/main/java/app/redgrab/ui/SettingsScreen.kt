@@ -97,7 +97,6 @@ import app.redgrab.Updater
 fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Unit, logHasErrors: Boolean) {
     val s by vm.state.collectAsStateWithLifecycle()
     var newFolder by remember { mutableStateOf<String?>(null) }
-    var confirmForget by remember { mutableStateOf(false) }
     /** The text typed into "Report a problem" while that dialog is open, else null. */
     var reporting by remember { mutableStateOf<String?>(null) }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -506,9 +505,9 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = { Icon(Icons.Default.History, null) },
-                    headlineContent = { Text("Forget download history") },
-                    supportingContent = { Text("RedGrab remembers clips it saved, even if you move or delete the files. Forget this to fetch missing clips again.") },
-                    trailingContent = { TextButton(onClick = { confirmForget = true }) { Text("Forget") } },
+                    headlineContent = { Text("Check saved files") },
+                    supportingContent = { Text("A clip whose file is gone counts as not saved.") },
+                    trailingContent = { TextButton(onClick = { vm.checkSavedFiles() }) { Text("Check") } },
                 )
                 }
             }
@@ -672,15 +671,6 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
         )
     }
 
-    if (confirmForget) {
-        AlertDialog(
-            onDismissRequest = { confirmForget = false },
-            title = { Text("Forget download history?") },
-            text = { Text("Clips that aren't in the save folder right now will show as New again.") },
-            confirmButton = { TextButton(onClick = { vm.forgetHistory(); confirmForget = false }) { Text("Forget") } },
-            dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } },
-        )
-    }
 }
 
 /**

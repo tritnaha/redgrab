@@ -141,7 +141,21 @@ fun MainViewModel.signOut() {
     AppLog.i("Signed out")
 }
 
-fun MainViewModel.forgetHistory() = viewModelScope.launch(Dispatchers.IO) { library.forgetHistory() }
+/** Looks at the save folder now: a clip whose file is gone counts as not saved from here on. */
+fun MainViewModel.checkSavedFiles() {
+    if (storageStatus != null) return say("Wait for the move or export to finish.")
+    viewModelScope.launch(Dispatchers.IO) {
+        val before = library.state.value.qualities.keys
+        val read = runCatching { library.rescan() }.getOrDefault(false)
+        val gone = (before - library.state.value.qualities.keys).size
+        say(when {
+            !read -> "Can't read the save folder."
+            gone == 0 -> "Every saved file is there."
+            gone == 1 -> "1 clip is no longer on this phone"
+            else -> "%,d clips are no longer on this phone".format(gone)
+        })
+    }
+}
 
 fun MainViewModel.dismissCrash() { lastCrash = null }
 

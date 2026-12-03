@@ -116,6 +116,34 @@ class NichesTest {
         assertEquals(1, fake.seen.size)
     }
 
+    @Test fun aClipIsUnlikedAsTheSiteDoes() = runBlocking {
+        val fake = Fake { 200 to "{}" }
+        fake.api().unlike("clipone")
+        val req = fake.seen.single()
+        assertEquals("DELETE /v2/gifs/clipone/like", req.method + " " + req.url.encodedPath)
+        assertEquals("Bearer token", req.header("Authorization"))
+        // The site's page sends an object that holds its "context"; with none to give, it is empty.
+        assertEquals("{}", fake.bodies.single())
+        // A session RedGifs no longer takes is reported as that, so it can be renewed and the unlike tried again.
+        val expired = Fake { 401 to "{}" }
+        assertTrue(runCatching { expired.api().unlike("clipone") }.exceptionOrNull() is AuthException)
+        // Anything else it refuses comes back with its code: such a refusal isn't tried again.
+        val refused = Fake { 404 to """{"error":{"code":"NotFound"}}""" }
+        assertEquals(404, (runCatching { refused.api().unlike("clipone") }.exceptionOrNull() as HttpException).code)
+    }
+
+    @Test fun aCollectionIsListedPageByPage() = runBlocking {
+        val fake = Fake { 200 to """{"gifs":[],"page":2,"pages":7,"total":260}""" }
+        val page = fake.api().collectionPage("abc 123", 2, FeedExtras())
+        val req = fake.seen.single()
+        assertEquals("GET /v2/me/collections/abc%20123/gifs", req.method + " " + req.url.encodedPath)
+        assertEquals("2", req.url.queryParameter("page"))
+        assertEquals("40", req.url.queryParameter("count"))
+        // The site says how many pages there are, so any of them can be opened.
+        assertEquals(7, page.pages)
+        assertTrue(page.clips.isEmpty())
+    }
+
     @Test fun collectionsAreCreatedAndFilledAsTheSiteDoes() = runBlocking {
         val fake = Fake { req ->
             when {

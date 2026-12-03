@@ -591,7 +591,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     }
                     // The theme's own mark, or the same status icon as the grids: heart / bookmark / globe, green and filled once saved.
                     if (!clip.isCopy && l.mark != ClipMark.Dot) ClipSign(mark) {
-                        SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = 24.dp, imported = "Imported" in clip.sources)
+                        SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = 24.dp, imported = "Imported" in clip.sources, unliked = Clip.UNLIKED in clip.sources)
                     }
                 }
                 if (clip.tags.isNotEmpty() || clip.niches.isNotEmpty() || clip.cols.isNotEmpty()) {
@@ -601,7 +601,9 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                             // Spines: in the colour of the collection's band.
                             Text(shelf.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                                 modifier = Modifier.clip(l.chip).background((l.band(setOf(shelf.id), shelfOrder, false) ?: RgRed).copy(alpha = 0.55f))
-                                    .clickable { vm.fromPlayer { vm.browse(Facet(Facet.Kind.Collection, shelf.id)) } }.padding(horizontal = 10.dp, vertical = 4.dp))
+                                    // A collection that is also on RedGifs opens there; one made in the app only is your clips in it.
+                                    .clickable { vm.fromPlayer { shelf.rgId?.takeIf { vm.canBrowseOnline(OnlineSource.RedGifs) }?.let { vm.openCollectionOnline(it, shelf.name) } ?: vm.browse(Facet(Facet.Kind.Collection, shelf.id)) } }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                         clip.niches.forEach { n ->
                             Text("◆ $n", color = Color.White, fontSize = 12.sp,
