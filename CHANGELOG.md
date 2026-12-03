@@ -6,6 +6,27 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.61 (build 74) · 2026-12-03
+
+### Added
+- Deleting a clip also unlikes it on RedGifs and takes it out of your collections there, once the time to undo is over.
+- This goes for every way of deleting. "Undo" still puts everything back, and asks nothing of RedGifs.
+- If RedGifs can't be reached, the unlike is tried again when the app opens and before each sync.
+- A collection's chip in the clip view opens that collection on RedGifs when it is linked there. Others stay your own list.
+- Settings → Sync: "Check saved files" looks at the save folder now. It takes the place of "Forget download history".
+- A clip you unliked on RedGifs that is kept because it is saved has a mark of its own, a broken heart.
+
+### Changed
+- Deleting a clip deletes its edited copies too, and "Undo" brings them back with it.
+- "Saved" follows the files: a clip whose file was deleted or moved with another app counts as not saved.
+- The folder is looked at when the app opens (twice a day at most), in a full sync and from "Check saved files".
+- Such a clip can be saved again like any other; a synced collection fetches it by itself.
+- Browse says "syncing" only while a download is at work. Otherwise it says how many clips are left to save.
+
+### Fixed
+- The download card no longer shows a green tick beside a message that says it stopped. It offers Resume or Verify.
+- A clip you unliked is no longer listed under "From Online" as if it had been found there.
+
 ## 13.57 (build 70) · 2026-12-02
 
 ### Changed
@@ -13,6 +34,8 @@ and a link to the code that made it.
 - The tags you follow are a chip of their own, "Tags · N", with the same kind of list.
 - Both lists are A to Z and narrow as you type; what is open now is marked. A tap opens a niche or tag.
 - The two sideways rows of followed niches and tags are gone from the top of the list.
+
+[Details](https://github.com/tritnaha/redgrab/commit/55bb101)
 
 ## 13.55 (build 68) · 2026-12-02
 
