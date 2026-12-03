@@ -142,6 +142,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Where a list's controls are and where search is: see [ListLayout]. */
     var controls by mutableStateOf(prefs.controls)
     var searchAt by mutableStateOf(prefs.searchAt)
+    var settingsFront by mutableStateOf(prefs.settingsFront)
         internal set
     var autoSyncHours by mutableStateOf(prefs.autoSyncHours)
         internal set

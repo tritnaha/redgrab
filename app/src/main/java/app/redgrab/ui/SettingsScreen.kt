@@ -85,6 +85,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Compress
 import app.redgrab.AppLock
@@ -148,31 +149,59 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
             if (page == null || searching) BarSearchField(query, { vm.settingsQuery = it }, "Search settings", leadingIcon = true,
                 onClose = if (searching) ({ vm.settingsQuery = "" }) else null)
             if (page == null && !searching) {
-                // What gets changed most, one tap away.
+                // What gets changed most, one tap away. Three forms of it (Settings → Browsing → Appearance): as it was, a shorter
+                // list that leaves the updates to "About" and Online to its own switch, and tiles.
+                val front = vm.settingsFront
+                val sfw: (Boolean) -> Unit = { on -> if (on) vm.changeSfw(true) else confirmIdentity("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } }
                 Spacer(Modifier.height(12.dp))
-                GroupCard {
+                if (front == 2) {
+                    var askData by remember { mutableStateOf(false) }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            QuickTile(Icons.Default.VisibilityOff, "SFW mode", vm.sfw, Modifier.weight(1f)) { sfw(!vm.sfw) }
+                            QuickTile(Icons.AutoMirrored.Filled.VolumeOff, "Start muted", vm.startMuted, Modifier.weight(1f)) { vm.changePlayMuted(!vm.startMuted) }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            QuickTile(Icons.Default.Wifi, "Mobile data", vm.mobileData, Modifier.weight(1f)) { if (vm.mobileData) vm.changeMobileData(false) else askData = true }
+                            QuickTile(Icons.Default.Public, "Online", vm.onlineMode, Modifier.weight(1f)) { vm.changeOnlineMode(!vm.onlineMode) }
+                        }
+                    }
+                    if (askData) MobileDataQuestion({ askData = false }) { askData = false; vm.changeMobileData(true) }
+                } else GroupCard {
                     Column {
-                        UpdateRow(vm, compact = true)
-                        QuickSwitch(Icons.Default.Sync, "Update automatically", vm.autoUpdate, vm::changeAutoUpdate)
-                        QuickSwitch(Icons.Default.Public, "Online", vm.onlineMode, vm::changeOnlineMode)
-                        QuickSwitch(Icons.Default.VisibilityOff, "SFW mode", vm.sfw) { on -> if (on) vm.changeSfw(true) else confirmIdentity("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } }
-                        MobileDataRow(vm, compact = true)
+                        if (front == 0) {
+                            UpdateRow(vm, compact = true)
+                            QuickSwitch(Icons.Default.Sync, "Update automatically", vm.autoUpdate, vm::changeAutoUpdate)
+                            QuickSwitch(Icons.Default.Public, "Online", vm.onlineMode, vm::changeOnlineMode)
+                        }
+                        QuickSwitch(Icons.Default.VisibilityOff, "SFW mode", vm.sfw, sfw)
+                        if (front == 0) MobileDataRow(vm, compact = true)
                         QuickSwitch(Icons.AutoMirrored.Filled.VolumeOff, "Start clips muted", vm.startMuted, vm::changePlayMuted)
+                        if (front != 0) MobileDataRow(vm, compact = true)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
                 GroupCard {
                     Column {
+                        val update by Updater.state.collectAsStateWithLifecycle()
                         SettingsGroup.entries.forEach { g ->
+                            // The shorter forms say what is in a group under its name and how it stands at the end of the row.
+                            val state = if (front == 0) "" else g.state(vm, update, tiles = front == 2)
+                            val waiting = g == SettingsGroup.About && (update is Updater.State.Available || update is Updater.State.Ready)
                             ListItem(
                                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                                 modifier = Modifier.clickable(onClickLabel = "Open") { vm.settingsPage = g },
                                 leadingContent = { Icon(g.icon, null) },
                                 headlineContent = { Text(g.title) },
-                                supportingContent = { Text(g.summary(vm), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                                supportingContent = { Text(if (front == 0) g.summary(vm) else g.contents(vm), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                                 trailingContent = {
-                                    if (g == SettingsGroup.About && logHasErrors) Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.error, androidx.compose.foundation.shape.CircleShape))
-                                    else Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (state.isNotEmpty()) Text(state, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                            color = if (waiting) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.widthIn(max = 132.dp).padding(end = 6.dp))
+                                        if (g == SettingsGroup.About && logHasErrors) Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.error, androidx.compose.foundation.shape.CircleShape))
+                                        else Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+                                    }
                                 },
                             )
                         }
@@ -330,6 +359,13 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     val layout = app.redgrab.ListLayout.of(vm.controls, vm.searchAt)
                     app.redgrab.ListLayout.entries.forEachIndexed { i, l ->
                         SegmentedButton(layout == l && !ownTop, { vm.changeLayout(l) }, SegmentedButtonDefaults.itemShape(i, app.redgrab.ListLayout.entries.size), enabled = !ownTop) { Text(l.label) }
+                    }
+                }
+                // The first page of Settings itself.
+                Text("Settings page", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    listOf("Full", "Short", "Tiles").forEachIndexed { i, name ->
+                        SegmentedButton(vm.settingsFront == i, { vm.changeSettingsFront(i) }, SegmentedButtonDefaults.itemShape(i, 3)) { Text(name) }
                     }
                 }
             }
@@ -718,6 +754,29 @@ enum class SettingsGroup(val title: String, val icon: ImageVector, val more: Str
         Privacy -> (if (vm.appLock) "App lock on" else "App lock off") + " · SFW mode, notifications"
         About -> "RedGrab ${BuildConfig.VERSION_NAME} · updates, what's new"
     }
+
+    /** What is in the group, and nothing else: the line under its name where its state has a place of its own. */
+    fun contents(vm: MainViewModel): String = when (this) {
+        Accounts -> if (vm.onlineMode) "RedGifs, Reddit, sex.com" else "RedGifs"
+        Browsing -> "Theme, previews, player"
+        Library -> "Saving, sync, storage"
+        Privacy -> "App lock, SFW mode, notifications"
+        About -> "Updates, what's new, log"
+    }
+
+    /** How the group stands, in a word or two. [tiles]: Online has a tile of its own, so Browsing names the theme. */
+    fun state(vm: MainViewModel, update: Updater.State, tiles: Boolean): String = when (this) {
+        Accounts -> if (vm.signedIn) "Signed in" else "Signed out"
+        Browsing -> if (tiles) AppThemes.byId(vm.themeId).name else if (vm.onlineMode) "Online on" else "Online off"
+        Library -> vm.folderLabel?.takeIf { it.isNotBlank() } ?: ""
+        Privacy -> if (vm.appLock) "Lock on" else "Lock off"
+        About -> when (update) {
+            is Updater.State.Available -> "Update: ${update.release.version}"
+            is Updater.State.Ready -> "Ready: ${update.release.version}"
+            is Updater.State.UpToDate -> "${BuildConfig.VERSION_NAME} · up to date"
+            else -> BuildConfig.VERSION_NAME
+        }
+    }
 }
 
 /** Whether a section is on screen: its group is open (and "More", for a folded one), or a search is on. */
@@ -824,6 +883,33 @@ private fun QuickSwitch(icon: ImageVector, title: String, checked: Boolean, onCh
     )
 }
 
+/** A switch as a tile, as in the phone's own quick settings: lit while on. */
+@Composable
+private fun QuickTile(icon: ImageVector, title: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    androidx.compose.material3.Surface(
+        checked = on, onCheckedChange = { onClick() }, modifier = modifier.height(56.dp).semantics { role = androidx.compose.ui.semantics.Role.Switch },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(look.corner?.times(2f) ?: 16.dp),
+        color = if (on) c.primaryContainer else c.surfaceContainer, contentColor = if (on) c.onPrimaryContainer else c.onSurfaceVariant,
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(22.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** Asked before mobile data is allowed. */
+@Composable
+private fun MobileDataQuestion(onNo: () -> Unit, onYes: () -> Unit) = AlertDialog(
+    onDismissRequest = onNo,
+    title = { Text("Use mobile data?") },
+    text = { Text("Clips are large. A sync can use several gigabytes.") },
+    confirmButton = { TextButton(onClick = onYes) { Text("Use mobile data") } },
+    dismissButton = { TextButton(onClick = onNo) { Text("Cancel") } },
+)
+
 @Composable
 private fun Row_(icon: ImageVector, title: String, body: String) {
     if (!rowShown("$title $body")) return
@@ -859,11 +945,5 @@ fun MobileDataRow(vm: MainViewModel, compact: Boolean = false) {
         supportingContent = if (compact) null else ({ Text(if (vm.mobileData) "Sync and large saves use mobile data." else "Off: sync and large saves wait for Wi-Fi.") }),
         trailingContent = { Switch(vm.mobileData, { on -> if (on) ask = true else vm.changeMobileData(false) }) },
     )
-    if (ask) AlertDialog(
-        onDismissRequest = { ask = false },
-        title = { Text("Use mobile data?") },
-        text = { Text("Clips are large. A sync can use several gigabytes.") },
-        confirmButton = { TextButton(onClick = { ask = false; vm.changeMobileData(true) }) { Text("Use mobile data") } },
-        dismissButton = { TextButton(onClick = { ask = false }) { Text("Cancel") } },
-    )
+    if (ask) MobileDataQuestion({ ask = false }) { ask = false; vm.changeMobileData(true) }
 }

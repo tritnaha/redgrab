@@ -1411,6 +1411,36 @@ class ScreenshotsTest {
     }
 
     /**
+     * The first page of Settings in its shorter forms: the updates are left to "About" and each group says how it stands
+     * at the end of its row; as tiles, the switches still switch.
+     */
+    @Test fun theSettingsPageHasShorterForms() = withApp { scenario, vm, _ ->
+        try {
+            scenario.onActivity { vm.settingsQuery = ""; vm.settingsPage = null; vm.changeSettingsFront(1) }
+            tab("Settings")
+            await("About and help")
+            device.waitForIdle()
+            check(!device.hasObject(By.text("Update automatically"))) { "the short page still has the update switch" }
+            check(device.hasObject(By.text("SFW mode")) && device.hasObject(By.text("Use mobile data"))) { "the short page lacks its switches" }
+            check(device.hasObject(By.text("Updates, what's new, log"))) { "a group doesn't say what is in it" }
+            check(device.hasObject(By.textStartsWith("Lock o"))) { "a group doesn't say how it stands" }
+            shot("v13-settings-short")
+            scenario.onActivity { vm.changeSettingsFront(2) }
+            await("Start muted")
+            device.waitForIdle()
+            check(!device.hasObject(By.text("Use mobile data")) && device.hasObject(By.text("Online"))) { "the tiles aren't the four switches" }
+            val was = vm.startMuted
+            device.findObject(By.text("Start muted")).click()
+            val began = System.currentTimeMillis()
+            while (vm.startMuted == was) { check(System.currentTimeMillis() - began < 5_000) { "a tile didn't switch" }; Thread.sleep(200) }
+            shot("v13-settings-tiles")
+            scenario.onActivity { vm.changePlayMuted(was) }
+        } finally {
+            scenario.onActivity { vm.changeSettingsFront(0) }
+        }
+    }
+
+    /**
      * The three layouts move a list's controls and its search: rows of chips and a field (Classic), one row and an icon
      * (Compact), or nothing but the bar, with everything behind the title and search floating (Open).
      */

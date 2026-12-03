@@ -151,6 +151,8 @@ class Prefs(context: Context) : RedditStore {
     var controls: Int by int("controls", 0, within = 0..2)
     /** Where search is: [ListLayout.FIELD], [ListLayout.ICON] or [ListLayout.FLOATING]. */
     var searchAt: Int by int("searchAt", 0, within = 0..2)
+    /** The first page of Settings: 0 as it was, 1 a shorter list, 2 tiles for the switches. */
+    var settingsFront: Int by int("settingsFront", 0, within = 0..2)
     /** The order of the Saved grid ([Sort] name); null = last saved first. */
     var sort: String? by text("sort")
     /** What Save does with an online clip: see SaveMode. Unset = just save. */
