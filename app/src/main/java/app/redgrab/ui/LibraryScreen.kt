@@ -61,8 +61,6 @@ import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Downloading
 import androidx.compose.material.icons.filled.Hd
-import androidx.compose.material.icons.outlined.Hd
-import androidx.compose.material.icons.outlined.Sd
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Sd
@@ -86,7 +84,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.SwipeDown
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -465,7 +462,6 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                         saved = clip.id in s.saved,
                         // Its edited copies are reached through it (the clip view lists them), unless they are listed here themselves.
                         copies = if (vm.filter == Filter.Edited) 0 else s.copiesOf[clip.id]?.size ?: 0,
-                        qualities = s.qualities[clip.id] ?: emptySet(),
                         partial = clip.id in s.partial,
                         sfw = vm.sfw,
                         failed = clip.id in s.failed,
@@ -669,7 +665,7 @@ private fun DownloadCard(p: DownloadProgress, failedCount: Int, vm: MainViewMode
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ClipTile(
-    clip: Clip, unseen: Boolean, thumb: Any?, wall: Boolean, corner: Dp, compact: Boolean, preview: (@Composable () -> Unit)?, saved: Boolean, copies: Int, qualities: Set<Quality>, partial: Boolean, sfw: Boolean, failed: Boolean, dead: Boolean = false, spot: Boolean = false, downloading: Boolean,
+    clip: Clip, unseen: Boolean, thumb: Any?, wall: Boolean, corner: Dp, compact: Boolean, preview: (@Composable () -> Unit)?, saved: Boolean, copies: Int, partial: Boolean, sfw: Boolean, failed: Boolean, dead: Boolean = false, spot: Boolean = false, downloading: Boolean,
     selected: Boolean, selecting: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, onDoubleClick: (() -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -699,20 +695,15 @@ private fun ClipTile(
         )
         // Moving preview on top of the still (never in SFW mode).
         if (!sfw) preview?.invoke()
-        // Length and "no sound" along the bottom: only in the roomy grid. The wall is all picture.
+        // The length along the bottom: only in the roomy grid. The wall is all picture.
         if (!wall && !compact) {
             Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(32.dp)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
             )
-            Row(Modifier.align(Alignment.BottomStart).padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (clip.isImage) clip.fileExt.uppercase() else Format.duration(clip.duration),
-                    color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                if (!clip.hasAudio && !clip.isImage) {
-                    Spacer(Modifier.width(4.dp))
-                    Icon(Icons.AutoMirrored.Filled.VolumeOff, "No sound", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(12.dp))
-                }
-            }
+            Text(if (clip.isImage) clip.fileExt.uppercase() else Format.duration(clip.duration),
+                color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.align(Alignment.BottomStart).padding(5.dp))
         }
         Box(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().height(28.dp)
@@ -730,15 +721,9 @@ private fun ClipTile(
                     modifier = Modifier.size(20.dp))
                 dead && !saved -> Icon(Icons.Default.LinkOff, "Removed from the site", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
                 failed && !saved -> Icon(Icons.Default.ErrorOutline, "Failed", tint = RgAmber, modifier = Modifier.size(20.dp))
-                else -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Saved quality as plain icons (hidden when previews are very small).
-                    if (saved && !compact) {
-                        if (Quality.HD in qualities) Icon(Icons.Outlined.Hd, "Saved in HD", tint = Color.White, modifier = Modifier.size(18.dp))
-                        if (Quality.SD in qualities) Icon(Icons.Outlined.Sd, "Saved in SD", tint = Color.White, modifier = Modifier.size(18.dp))
-                    }
-                    // One icon for source + saved state: heart/bookmark/globe, outline = not saved, green = saved.
-                    SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = if (compact) 14.dp else 18.dp, imported = "Imported" in clip.sources, unliked = Clip.UNLIKED in clip.sources)
-                }
+                // One mark for where it came from and whether it is on the phone: heart, bookmark or globe; outline = not saved,
+                // green = saved. Quality and sound are in the clip view.
+                else -> SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = if (compact) 14.dp else 18.dp, imported = "Imported" in clip.sources, unliked = Clip.UNLIKED in clip.sources)
             }
         }
         // Edited copies of this clip (bottom-right): a count. They are picked in the clip view.

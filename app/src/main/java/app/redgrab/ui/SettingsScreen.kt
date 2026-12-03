@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -75,6 +76,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.redgrab.BuildConfig
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Compress
 import app.redgrab.AppLock
@@ -144,7 +147,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
             Section("sex.com") {
                 // Browsing sex.com needs no account. Signing in is for your Favorites and Playlists there, which are being built.
                 Row_(Icons.Default.AccountCircle, if (vm.sexSignedIn) "Signed in to sex.com" else "Not signed in",
-                    "For your Favorites and Playlists. Sign in on the site's page, then tap Done. Signing in through Google doesn't work here.")
+                    "For your Favorites and Playlists. Not through Google.")
                 Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!vm.sexSignedIn) Button(onClick = { sexSignIn.launch(android.content.Intent(ctx, app.redgrab.SexLoginActivity::class.java)) }) { Text("Sign in") }
                     else {
@@ -185,7 +188,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 )
                 if (vm.privateStorage) {
                     Row_(Icons.Default.Lock, "Inside the app", vm.storageStatus
-                        ?: ("Only RedGrab can see your clips. Uninstalling, clearing storage or a new phone removes them: export first." +
+                        ?: ("Only RedGrab sees them. Uninstalling removes them: export first." +
                             (vm.lastExport?.let { "\nPlain copies exported: $it" } ?: "")))
                     Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { confirmExport = true }, enabled = vm.storageStatus == null) { Text("Export all") }
@@ -217,12 +220,12 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     }
                 }
                 SwitchRow(Icons.Default.VisibilityOff, "Hide from Gallery",
-                    "On by default. Adds a .nomedia file so clips stay out of Gallery and other apps' pickers; watch them here instead.",
+                    "Keeps clips out of Gallery and other apps.",
                     vm.hiddenFromGallery, enabled = vm.hasFolder, onChange = vm::changeHiddenFromGallery)
                 }
                 if (vm.hasFolder) {
                     Row_(Icons.Default.Folder, "Import a folder",
-                        vm.importStatus ?: "Moves the GIFs and videos of another folder into RedGrab.")
+                        vm.importStatus ?: "Moves another folder's clips into RedGrab.")
                     Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
                         OutlinedButton(onClick = { pickImport.launch(null) }, enabled = vm.importStatus == null) {
                             Text(if (vm.importStatus == null) "Choose folder to import" else "Importing")
@@ -261,7 +264,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 val canLock = remember { AppLock.available(ctx) }
                 val confirm = LocalConfirmIdentity.current
                 SwitchRow(Icons.Default.Lock, "App lock",
-                    if (canLock) "Unlock with the phone's fingerprint, face, PIN, pattern or password." else "Set a screen lock on the phone first.",
+                    if (canLock) "Uses the phone's own unlock." else "Needs a screen lock on the phone.",
                     vm.appLock, enabled = canLock || vm.appLock,
                     // Switching it on or off asks you to unlock first, which also shows the prompt works on this phone.
                     onChange = { on -> confirm(if (on) "Turn on app lock" else "Turn off app lock") { ok -> if (ok) vm.changeAppLock(on) } })
@@ -275,49 +278,53 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
                 val confirmSfwOff = LocalConfirmIdentity.current
                 SwitchRow(Icons.Default.VisibilityOff, "SFW mode",
-                    "Blurs every preview, blocks playback and mutes sound. Also pauses online browsing. The eye icon on the Saved tab toggles it too.",
+                    "Blurs previews, blocks playback, mutes.",
                     vm.sfw, onChange = { on -> if (on) vm.changeSfw(true) else confirmSfwOff("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } })
                 SwitchRow(Icons.Default.Notifications, "Notify when done",
-                    "Notifications never name a site or a clip and stay off the lock screen.",
+                    "Never names a site or a clip.",
                     vm.notifyDone, onChange = vm::changeNotifyDone)
                 SwitchRow(Icons.Default.Shield, "Start in SFW mode",
-                    "On when RedGrab opens after more than five minutes away.", vm.sfwOnStart, onChange = vm::changeSfwOnStart)
+                    "After five minutes away.", vm.sfwOnStart, onChange = vm::changeSfwOnStart)
                 SwitchRow(Icons.AutoMirrored.Filled.VolumeDown, "Speaker volume guard",
-                    "When sound plays through the phone's own speaker (not Bluetooth or headphones), lower the volume to " +
-                        "${vm.volumeLimit}% if it's higher. Pressing the volume keys overrides it until the app restarts.",
+                    "Caps the phone's own speaker.",
                     vm.volumeGuard, onChange = vm::changeVolumeGuard)
                 if (vm.volumeGuard) {
-                    Slider(vm.volumeLimit.toFloat(), { vm.changeVolumeLimit(it.toInt()) }, valueRange = 10f..80f, steps = 6,
-                        modifier = Modifier.padding(horizontal = 16.dp))
+                    // The value is said beside the slider, not in a sentence above it.
+                    Row(Modifier.padding(start = 16.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Slider(vm.volumeLimit.toFloat(), { vm.changeVolumeLimit(it.toInt()) }, valueRange = 10f..80f, steps = 6,
+                            modifier = Modifier.weight(1f).semantics { contentDescription = "Speaker volume limit" })
+                        Spacer(Modifier.width(12.dp))
+                        Text("${vm.volumeLimit}%", style = MaterialTheme.typography.labelLarge, modifier = Modifier.widthIn(min = 36.dp))
+                    }
                 }
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = { Icon(Icons.Default.Visibility, null) },
                     headlineContent = { Text("Seen clips") },
-                    supportingContent = { Text("%,d remembered, on this phone only. For “Unseen” and the dot on new clips.".format(vm.seenCount)) },
+                    supportingContent = { Text("%,d remembered, on this phone only.".format(vm.seenCount)) },
                     trailingContent = { TextButton(onClick = { vm.forgetSeen() }, enabled = vm.seenCount > 0) { Text("Forget") } },
                 )
             }
 
             Section("Downloads") {
                 Row_(Icons.Default.HighQuality, "HD first",
-                    "Clips are saved in HD. SD is used only when a clip has no HD version, or when you pick \"Download in SD\" (selection menu) or tap the SD icon in the player.")
+                    "SD only when a clip has no HD, or when you pick it.")
                 Text("Save from Online", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(app.redgrab.SaveMode.JUST to "Just save", app.redgrab.SaveMode.LAST to "To last used", app.redgrab.SaveMode.ASK to "Always ask")
                         .forEach { (value, label) -> androidx.compose.material3.FilterChip(vm.saveMode == value, { vm.changeSaveMode(value) }, { Text(label) }) }
                 }
                 SwitchRow(Icons.Default.Downloading, "Triple-tap to save",
-                    "On Online previews. A single tap opens a moment later.",
+                    "On Online previews. Single taps open slower.",
                     vm.tripleTapSave, onChange = vm::changeTripleTapSave)
                 SwitchRow(Icons.Default.HighQuality, "Original GIFs from sex.com",
                     "Larger and slower. Off: WebP.",
                     vm.sexGif, onChange = vm::changeSexGif)
                 SwitchRow(Icons.Default.CollectionsBookmark, "Include my collections",
-                    "Clips in your collections are listed alongside your likes (each clip only once).",
+                    "Listed with your likes, each clip once.",
                     vm.includeCollections, onChange = vm::changeIncludeCollections)
                 Row_(Icons.Default.Downloading, "Interrupted downloads resume",
-                    "A download that's stopped or fails keeps its partial file and continues from there next time.")
+                    "From where they stopped.")
             }
 
             Section("Previews") {
@@ -328,14 +335,14 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         .forEach { (value, label) -> androidx.compose.material3.FilterChip(vm.chanSharp == value, { vm.changeChanSharp(value) }, { Text(label) }) }
                 }
                 SwitchRow(Icons.Default.Animation, "Moving previews",
-                    "Previews on screen play silently in a loop. Saved clips play from the phone. Paused in SFW mode and battery saver.",
+                    "Silent loops in the lists.",
                     vm.previews, onChange = vm::changePreviews)
                 if (vm.previews) {
                     SwitchRow(Icons.Default.Public, "Also for clips that aren't saved",
-                        "Streams a small version from RedGifs for unsaved clips and the Online tab. Uses mobile data.",
+                        "Streams a small version. Uses data.",
                         vm.previewUnsaved, onChange = vm::changePreviewUnsaved)
                     SwitchRow(Icons.Default.Compress, "Small preview copies",
-                        "Saved clips get a short, small copy for the grid. Lighter on battery; made as clips come up.",
+                        "Short copies for the lists. Saves battery.",
                         vm.previewCopies, onChange = vm::changePreviewCopies)
                     if (vm.previewCopies) {
                         val waiting by PreviewMaker.waiting.collectAsStateWithLifecycle()
@@ -354,7 +361,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                             SegmentedButton(vm.previewCount == n, { vm.changePreviewCount(n) }, SegmentedButtonDefaults.itemShape(i, 4)) { Text(if (n == 0) "All" else "$n") }
                         }
                     }
-                    Text("All: everything on screen, as far as this phone can decode at once (HD files count for more than small ones). Fewer saves battery; the rest stay as stills.",
+                    Text("All: as many as this phone can decode. Fewer saves battery.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
                 }
@@ -362,17 +369,17 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
 
             Section("Player") {
                 SwitchRow(Icons.AutoMirrored.Filled.VolumeOff, "Start clips muted",
-                    "The sound button in a clip view applies to that view only.",
+                    "The sound button changes one view only.",
                     vm.startMuted, onChange = vm::changePlayMuted)
                 SwitchRow(Icons.Default.Fullscreen, "Fill the screen",
-                    "Off: a clip opens as a larger view over the grid; tap beside it to go back. On: upright clips cover the whole screen, edges cropped.",
+                    "Upright clips cover the screen, edges cropped.",
                     vm.playerFill, onChange = vm::changePlayerFill)
             }
 
             Section("Auto-sync") {
                 Row_(Icons.Default.Sync, "Synced collections",
-                    if (s.watched.isEmpty()) "None chosen: the list is kept up to date, nothing is downloaded. Choose them in Browse → Collections."
-                    else "${s.watched.size} synced. New clips in them are saved automatically after every sync.")
+                    if (s.watched.isEmpty()) "None. Choose them in Browse → Collections."
+                    else "${s.watched.size} synced. New clips in them are saved.")
                 Text("Check in the background", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                     val options = listOf(0 to "Off", 6 to "6 h", 12 to "12 h", 24 to "Daily")
@@ -380,8 +387,8 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         SegmentedButton(vm.autoSyncHours == h, { vm.changeAutoSyncHours(h) }, SegmentedButtonDefaults.itemShape(i, options.size)) { Text(label) }
                     }
                 }
-                Text(if (vm.autoSyncHours == 0) "Off: syncing happens when you open the app or pull down on the Saved tab."
-                    else "Android runs the check roughly every ${vm.autoSyncHours} hours, even when the app is closed. If the RedGifs session has expired you get a notification to sign in.",
+                Text(if (vm.autoSyncHours == 0) "Off: syncs when the app opens or you pull down."
+                    else "About every ${vm.autoSyncHours} hours, also while the app is closed.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp))
                 MobileDataRow(vm)
@@ -392,22 +399,22 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = { Icon(Icons.Default.Downloading, null) },
                     headlineContent = { Text(if (vm.partialInfo.first == 0) "No partial downloads" else "${vm.partialInfo.first} partial download(s) · ${Format.size(vm.partialInfo.second)}") },
-                    supportingContent = { Text("Interrupted downloads resume next time. Partials older than 7 days, or for clips no longer in your library, are removed automatically when the app opens.") },
+                    supportingContent = { Text("Resume next time. Removed after 7 days.") },
                     trailingContent = { if (vm.partialInfo.first > 0) TextButton(onClick = vm::clearPartials) { Text("Clear") } },
                 )
                 if (s.duplicates.isNotEmpty()) {
                     Row_(Icons.Default.ContentCopy, "${s.duplicates.size} exact duplicate file(s)",
                         s.duplicates.entries.take(5).joinToString("\n") { "${it.key} = ${it.value}" } +
-                            "\nThese files are byte-for-byte identical (the same video under two RedGifs IDs). Delete one in the app if you like.")
+                            "\nIdentical files. Delete one if you like.")
                 }
             }
 
             Section("Sync") {
                 SwitchRow(Icons.Default.Sync, "Remove deleted clips from collections",
-                    "A clip RedGifs has deleted is also taken out of your RedGifs collections.",
+                    "For clips RedGifs has deleted.",
                     vm.pruneCollections, onChange = vm::changePruneCollections)
                 SwitchRow(Icons.Default.Sync, "Sync when the app opens",
-                    "Last synced: ${Format.ago(s.lastSynced)}. Pull down on the Saved tab to sync any time.",
+                    "Last synced: ${Format.ago(s.lastSynced)}.",
                     vm.refreshOnStart, onChange = vm::changeRefreshOnStart)
                 if (vm.refreshOnStart) {
                     Text("Only if the last sync is older than", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
@@ -421,7 +428,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = { Icon(Icons.Default.Sync, null) },
                     headlineContent = { Text("Full sync") },
-                    supportingContent = { Text("A normal sync only fetches what is new. This reads everything again and checks the folder; it also runs by itself once a week.") },
+                    supportingContent = { Text("Reads everything again. Runs by itself once a week.") },
                     trailingContent = { TextButton(enabled = !s.refreshing, onClick = { vm.refresh(full = true) }) { Text("Sync") } },
                 )
                 ListItem(
@@ -452,7 +459,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
             val hiddenClips = remember(s.hidden) { vm.library.hiddenClips() }
             if (hiddenClips.isNotEmpty()) {
                 Section("Hidden clips") {
-                    Text("Deleted clips you chose to hide. Unhide to list them again (as not saved yet).",
+                    Text("Unhide to list them again, as not saved.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp))
                     hiddenClips.take(50).forEach { c ->
@@ -512,14 +519,14 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     },
                 )
                 SwitchRow(Icons.Default.Sync, "Update automatically",
-                    "Checks when the app opens and twice a day. Installs when the app isn't in use; asks first when it is.",
+                    "Checks twice a day. Asks first while in use.",
                     vm.autoUpdate, onChange = vm::changeAutoUpdate)
                 // After an update the app opens again by itself only if Android lets it bring itself to the front.
                 var canReopen by remember { mutableStateOf(app.redgrab.ReopenReceiver.canOpenItself(ctx)) }
                 androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { canReopen = app.redgrab.ReopenReceiver.canOpenItself(ctx); onPauseOrDispose { } }
                 Row_(Icons.Default.Sync, "Reopen after updating",
-                    if (canReopen) "On. After updating while you use it, the app opens again."
-                    else "Needs \"Appear on top\". Without it, a notification opens the app.")
+                    if (canReopen) "On."
+                    else "Needs \"Appear on top\".")
                 if (!canReopen) Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
                     OutlinedButton(onClick = {
                         runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${ctx.packageName}"))) }
@@ -539,7 +546,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     modifier = Modifier.clickable { reporting = "" },
                     leadingContent = { Icon(Icons.Default.Info, null) },
                     headlineContent = { Text("Report a problem") },
-                    supportingContent = { Text("Gathers the app and phone details and the recent log.") },
+                    supportingContent = { Text("App and phone details with the recent log.") },
                     trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
                 )
                 ListItem(
@@ -547,7 +554,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     modifier = Modifier.clickable(onClick = onOpenLog),
                     leadingContent = { Icon(Icons.Default.Terminal, null) },
                     headlineContent = { Text("Activity log") },
-                    supportingContent = { Text(if (logHasErrors) "There are new errors. Open to read or copy them." else "What the app did, and any errors. One tap copies it.") },
+                    supportingContent = { Text(if (logHasErrors) "New errors." else "What the app did, and any errors.") },
                     trailingContent = {
                         if (logHasErrors) Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.error, androidx.compose.foundation.shape.CircleShape))
                         else Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
@@ -639,7 +646,7 @@ fun MobileDataRow(vm: MainViewModel) {
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         leadingContent = { Icon(Icons.Default.Wifi, null) },
         headlineContent = { Text("Use mobile data") },
-        supportingContent = { Text(if (vm.mobileData) "Syncing and saving many clips may use mobile data." else "Off: syncing and saving many clips wait for Wi-Fi.") },
+        supportingContent = { Text(if (vm.mobileData) "Sync and large saves use mobile data." else "Off: sync and large saves wait for Wi-Fi.") },
         trailingContent = { Switch(vm.mobileData, { on -> if (on) ask = true else vm.changeMobileData(false) }) },
     )
     if (ask) AlertDialog(
