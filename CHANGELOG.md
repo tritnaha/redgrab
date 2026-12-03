@@ -6,12 +6,33 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.68 (build 81) · 2026-12-03
+
+### Added
+- The layouts Classic, Compact and Open for the lists, as in the app's 13.67, below. They apply to the classic top.
+- A theme with a top of its own keeps its own layout; "View" and Settings say so.
+- Settings → Browsing → Appearance: "Settings page" shows the first page of Settings as Full, Short or Tiles.
+- Short: three switches, the updates are in "About", and each group says how it stands at the end of its row.
+- Tiles: SFW mode, Start muted, Mobile data and Online as four tiles, lit while on.
+
+## 13.67 (build 80) · 2026-12-03
+
+### Added
+- Three layouts for the lists: Classic, Compact and Open. Under "View" in a list's menu, and in Settings → Appearance.
+- Compact: search is an icon in the bar, and feeds, order and filters share one row above the clips.
+- Open: only the bar above the clips. Its title opens site, feed, order and filters; search and SFW float at the bottom.
+- "Controls" and "Search" under "View" set each part on its own, for a mix of the three.
+
+[Details](https://github.com/tritnaha/redgrab/commit/0386ca5)
+
 ## 13.66 (build 79) · 2026-12-03
 
 ### Changed
 - Clips show their length and one mark, in every theme. "No sound" is in the clip's details.
 - Settings: the text under each setting is one line; a heading that only repeats the page's name is gone.
 - The volume limit's value, the quieter dot for new clips and the taller trim strip: as in the app's 13.65, below.
+
+[Details](https://github.com/tritnaha/redgrab/commit/d32809e)
 
 ## 13.65 (build 78) · 2026-12-03
 
