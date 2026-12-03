@@ -6,6 +6,14 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.67 (build 80) · 2026-12-03
+
+### Added
+- Three layouts for the lists: Classic, Compact and Open. Under "View" in a list's menu, and in Settings → Appearance.
+- Compact: search is an icon in the bar, and feeds, order and filters share one row above the clips.
+- Open: only the bar above the clips. Its title opens site, feed, order and filters; search and SFW float at the bottom.
+- "Controls" and "Search" under "View" set each part on its own, for a mix of the three.
+
 ## 13.65 (build 78) · 2026-12-03
 
 ### Changed
@@ -14,6 +22,8 @@ and a link to the code that made it.
 - Settings → Privacy: the speaker volume limit shows its value beside the slider.
 - The dot on clips that are new to you is smaller and less bright.
 - Editor: the strip of the clip's pictures is taller, and its pictures are sharper.
+
+[Details](https://github.com/tritnaha/redgrab/commit/a7b5c7e)
 
 ## 13.63 (build 76) · 2026-12-03
 
