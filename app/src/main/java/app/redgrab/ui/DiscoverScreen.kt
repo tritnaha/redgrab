@@ -164,12 +164,15 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
         val key = Triple(d.feed, d.order, d.firstPage)
         if (vm.onlineGridFor != key) { if (vm.onlineGridFor != null) grid.scrollToItem(0); vm.onlineGridFor = key }
     }
-    // What is saved of the feed's tag, creator, niche or search comes first; the site's clips follow, without those.
+    // With "Saved clips first" on: what is saved of the feed's tag, creator, niche or search comes first; the site's clips
+    // follow, without those. Off (as it comes), a list is the site's own; "Saved · N" above it leads to what you have of it.
     val scope = remember(d.feed) { Unified.scope(d.feed) }
     val savedOfScope = remember(scope, s.clips, s.qualities, s.savedAt) { scope?.let { Unified.saved(s, it) } ?: emptyList() }
     // "Videos only" is for the whole list: the saved clips on top leave out GIFs and still pictures too.
     // (A list opened from the clip view is the site's only: nothing of yours is put first. "Saved · N" still leads to it.)
-    val savedAll = remember(savedOfScope, vm.videosOnly, d.onlineOnly) { if (d.onlineOnly) emptyList() else if (vm.videosOnly) savedOfScope.filter(SizeFilter::video) else savedOfScope }
+    val savedAll = remember(savedOfScope, vm.videosOnly, d.onlineOnly, vm.savedFirst) {
+        if (d.onlineOnly || !vm.savedFirst) emptyList() else if (vm.videosOnly) savedOfScope.filter(SizeFilter::video) else savedOfScope
+    }
     val savedShown = remember(savedAll) { savedAll.take(Unified.SAVED_SHOWN) }
     val online = remember(d.items, savedShown) { val mine = savedShown.mapTo(HashSet()) { it.id }; if (mine.isEmpty()) d.items else d.items.filter { it.id !in mine } }
     // One list, as the grid shows it: what the clip view pages through.

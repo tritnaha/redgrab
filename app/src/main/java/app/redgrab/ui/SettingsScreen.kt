@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -188,6 +189,8 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
 
             Section("Online", SettingsGroup.Browsing) {
                 SwitchRow(Icons.Default.Public, "Online", "Off: only saved clips. Sites, their filters and settings are hidden.", vm.onlineMode, onChange = vm::changeOnlineMode)
+                if (vm.onlineMode) SwitchRow(Icons.Default.Bookmark, "Saved clips first", "A tag, creator, niche or search you open starts with your saved clips of it.",
+                    vm.savedFirst, onChange = vm::changeSavedFirst)
             }
 
             if (vm.onlineMode) Section("Reddit", SettingsGroup.Accounts, find = "reddit account client id sign in sign out") {

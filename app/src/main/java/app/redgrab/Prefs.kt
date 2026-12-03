@@ -198,6 +198,8 @@ class Prefs(context: Context) : RedditStore {
     var largestFirst: Boolean by bool("largestFirst", false)
     /** Online lists leave out GIFs and still pictures, on every site. */
     var videosOnly: Boolean by bool("videosOnly", false)
+    /** A list you open yourself (a tag, creator, niche or search) starts with your saved clips of it. */
+    var savedFirst: Boolean by bool("savedFirst", false)
 
     /** sex.com's categories as last read ("number=name" a line) and when, so the list is there without asking each time. */
     var sexCategories: String? by text("sexCategories")

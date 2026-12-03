@@ -391,7 +391,11 @@ class ScreenshotsTest {
         val savedOfIt = Unified.saved(vm.state.value, scope!!)
         check(savedOfIt.isNotEmpty() && savedOfIt.all { it.id in vm.state.value.saved }) { "saved clips of the tag: ${savedOfIt.map { it.id }}" }
         check(device.wait(Until.hasObject(By.text("Saved · %,d".format(savedOfIt.size))), 30_000)) { "the saved clips of the tag aren't counted on top" }
+        // As it comes, the list under that row is the site's own. With "Saved clips first" on, your clips of the tag lead it.
+        check(!vm.savedFirst) { "\"Saved clips first\" is on without having been switched on" }
         shot("v13-unified-tag")
+        scenario.onActivity { vm.changeSavedFirst(true) }
+        try { shot("v13-unified-tag-saved-first") } finally { scenario.onActivity { vm.changeSavedFirst(false) } }
         // That row opens the library on the same tag; Back leads to the list again.
         device.findObject(By.text("Saved · %,d".format(savedOfIt.size))).click()
         check((1..20).any { Thread.sleep(250); vm.libraryOpen } && (vm.facet == scope.facet && vm.query == scope.query)) { "the row opened facet ${vm.facet}, search \"${vm.query}\"" }
@@ -1112,9 +1116,9 @@ class ScreenshotsTest {
         } finally {
             scenario.onActivity { vm.offline = false; vm.closePlayer(); vm.facet = null }
         }
-        // Opened by hand (from Browse, a chip, a search), a tag's list has your saved clips of it first, as before.
+        // Opened by hand (from Browse, a chip, a search), a tag's list isn't tied to the site's clips: "Saved clips first" decides.
         scenario.onActivity { vm.browse(Facet(Facet.Kind.Tag, tag)) }
-        check((1..40).any { Thread.sleep(250); !vm.libraryOpen && !vm.discover.onlineOnly }) { "a tag opened by hand is the site's clips only" }
+        check((1..40).any { Thread.sleep(250); !vm.libraryOpen && !vm.discover.onlineOnly }) { "a tag opened by hand is the site's clips only, whatever the setting" }
     }
 
     /** Paging through clips in the clip view moves the grid behind it; closing leaves you at the last clip seen. */

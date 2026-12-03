@@ -102,6 +102,9 @@ fun MainViewModel.changeDiscoverOrder(order: OnlineOrder) = openFeed(discover.fe
 /** The smallest picture size shown on the Online tab; the feed on screen is read again with it. */
 fun MainViewModel.changeMinSide(v: Int) { if (v == minSide) return; prefs.minSide = v; minSide = v; openFeed(discover.feed) }
 
+/** "Saved clips first": whether a list you open yourself starts with what you have of it. */
+fun MainViewModel.changeSavedFirst(v: Boolean) { prefs.savedFirst = v; savedFirst = v }
+
 fun MainViewModel.changeVideosOnly(v: Boolean) { if (v == videosOnly) return; prefs.videosOnly = v; videosOnly = v; openFeed(discover.feed) }
 
 fun MainViewModel.changeLargestFirst(v: Boolean) { if (v == largestFirst) return; prefs.largestFirst = v; largestFirst = v; openFeed(discover.feed) }
