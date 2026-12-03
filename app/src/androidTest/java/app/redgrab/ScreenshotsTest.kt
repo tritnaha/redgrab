@@ -19,6 +19,7 @@ import androidx.test.uiautomator.Until
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
@@ -116,8 +117,21 @@ class ScreenshotsTest {
 
     // ---- the app, as someone with a small library would see it ------------------------------
 
+    /**
+     * RedGifs, for what the app asks of it through the signed-in session: a stand-in, so that nothing these tests do
+     * reaches an account or the site. Null: there is no route (as without a connection). A test that needs answers gives them here.
+     */
+    @Volatile private var redGifs: ((okhttp3.Request) -> Pair<Int, String>)? = null
+
     private fun seed(): List<Clip> {
         val lib = app.library
+        redGifs = null
+        redGifsClientForTests = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val (code, body) = redGifs?.invoke(req) ?: throw java.io.IOException("no route to RedGifs in these tests")
+            okhttp3.Response.Builder().request(req).protocol(okhttp3.Protocol.HTTP_1_1).code(code).message("x")
+                .body(okhttp3.ResponseBody.create(null, body)).build()
+        }.build()
         // Plain bitmaps, so the pictures also draw where the screen is drawn in software (some emulators).
         coil3.SingletonImageLoader.setUnsafe(coil3.ImageLoader.Builder(app).allowHardware(false).build())
         lib.prefs.apply {
@@ -702,7 +716,66 @@ class ScreenshotsTest {
         } finally {
             lib.unhide(listOf(clip.id))
             lib.prefs.pendingDelete = emptyList()
+            lib.prefs.pendingUnlist = emptyList()
             file.delete()
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+        }
+    }
+
+    /**
+     * A delete reaches your RedGifs account and the clip's edited copies. "Undo" brings the copy back with the clip and
+     * asks RedGifs for nothing. Not undone: the clip is unliked and taken out of its collection there, in the way the
+     * site's own pages ask for it; its copy is deleted with it; and nothing of it is left behind, hidden or listed.
+     * (RedGifs is a stand-in here: nothing reaches an account. Whether the site takes the requests is only seen on a phone.)
+     */
+    @Test fun aDeleteReachesRedGifsAndTheCopies() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+        redGifs = { req -> asked += "${req.method} ${req.url.encodedPath}"; 200 to "{}" }
+        val id = mine[1].id
+        val col = RgCollection("rgcol1", "Landscapes")
+        val collectionsBefore = vm.state.value.collections
+        lib.addCollection(col); lib.noteInCollection(listOf(id), col)
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        lib.prefs.folderUri = PrivateDocs.TREE
+        val file = File(PrivateDocs.dir(app), Quality.HD.fileName(id)).apply { writeBytes(ByteArray(5000) { 7 }) }
+        val copyId = "$id-e1"
+        val copyFile = File(PrivateDocs.dir(app), "$copyId.mp4").apply { writeBytes(ByteArray(3000) { 5 }) }
+        lib.addCopy(EditCopy(copyId, id, "$copyId.mp4", "Trim 0:01–0:03", System.currentTimeMillis(), 2.0, false))
+        fun listed(x: String) = vm.state.value.clips.any { it.id == x }
+        fun clip() = vm.state.value.clips.first { it.id == id }
+        try {
+            check(clip().liked && col.id in clip().colIds && listed(copyId) && lib.localFile(clip()) != null) {
+                "not set up: liked ${clip().liked}, in the collection ${col.id in clip().colIds}, copy listed ${listed(copyId)}, file found ${lib.localFile(clip()) != null}"
+            }
+            scenario.onActivity { vm.deleteWithUndo(listOf(clip())) }
+            check((1..40).any { Thread.sleep(250); !listed(id) && !listed(copyId) }) { "after Delete: clip listed ${listed(id)}, its copy listed ${listed(copyId)}" }
+            check(device.wait(Until.hasObject(By.textContains("1 edited copy")), 5_000)) { "the message doesn't say the copy went too" }
+            (device.findObject(By.text("Undo")) ?: error("Undo was gone before it could be tapped")).click()
+            check((1..40).any { Thread.sleep(250); listed(id) && listed(copyId) }) { "after Undo: clip listed ${listed(id)}, its copy listed ${listed(copyId)}" }
+            check(asked.isEmpty() && file.exists() && copyFile.exists() && clip().liked && col.id in clip().colIds && vm.state.value.hidden.none { it == id || it == copyId }) {
+                "after Undo: RedGifs asked ${asked.size} time(s), file ${file.exists()}, copy's file ${copyFile.exists()}, liked ${clip().liked}"
+            }
+            // Not undone: RedGifs is asked once the time to undo is over, and the clip is gone for good.
+            scenario.onActivity { vm.deleteWithUndo(listOf(clip())) }
+            check((1..160).any { Thread.sleep(250); "DELETE /v2/gifs/$id/like" in asked }) { "RedGifs wasn't asked to unlike the clip; asked: $asked" }
+            check("DELETE /v2/me/collections/rgcol1/gifs" in asked && asked.size == 2) { "what RedGifs was asked: $asked" }
+            check((1..40).any { Thread.sleep(250); lib.prefs.pendingUnlist.isEmpty() && id !in vm.state.value.hidden }) {
+                "after the delete: still to do on RedGifs ${lib.prefs.pendingUnlist.size}, hidden ${id in vm.state.value.hidden}"
+            }
+            check(!file.exists() && !copyFile.exists() && !listed(id) && !listed(copyId) && lib.listedClips(listOf(id)).isEmpty() && copyId !in vm.state.value.hidden && lib.copyIdsOf(listOf(id)).isEmpty()) {
+                "after the delete: file ${file.exists()}, copy's file ${copyFile.exists()}, listed ${listed(id)}, copy listed ${listed(copyId)}, on the account ${lib.listedClips(listOf(id)).size}"
+            }
+            check(vm.state.value.collections.first { it.id == col.id }.count == 0) { "the collection still counts the clip" }
+        } finally {
+            redGifs = null
+            lib.removeCopy(copyId)
+            lib.unhide(listOf(id, copyId))
+            lib.prefs.pendingDelete = emptyList()
+            lib.prefs.pendingUnlist = emptyList()
+            lib.saveCollections(collectionsBefore)
+            lib._state.update { it.copy(collections = collectionsBefore) }
+            file.delete(); copyFile.delete()
             lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
         }
     }

@@ -412,6 +412,15 @@ class RedGifsApi(private val token: String, private val userAgent: String,
         getText("v2/me/collections/${enc(collectionId)}/gifs", "DELETE", JSONArray(clipIds).toString().toRequestBody("application/json".toMediaType()))
     }
 
+    /**
+     * Takes a clip out of your likes, as the heart on the site's own pages does: a DELETE to the clip's "like", with
+     * the JSON object the page sends (it carries nothing when the page gives no context). Written from the site's
+     * script; not run against an account from the build machine.
+     */
+    suspend fun unlike(clipId: String) {
+        getText("v2/gifs/${enc(clipId)}/like", "DELETE", "{}".toRequestBody("application/json".toMediaType()))
+    }
+
     /** Creates a private collection and returns it (its ID is read from the answer, else looked up by name). */
     suspend fun createCollection(name: String): RgCollection {
         val text = send("POST", "v2/me/collections", JSONObject().put("folderName", name.trim()).put("description", JSONObject.NULL).put("published", false))

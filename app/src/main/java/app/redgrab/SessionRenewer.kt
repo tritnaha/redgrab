@@ -127,13 +127,16 @@ object SessionRenewer {
     }
 }
 
+/** Only the on-device tests set this: a client that answers from canned replies, so nothing they do reaches an account. */
+@Volatile internal var redGifsClientForTests: okhttp3.OkHttpClient? = null
+
 /**
  * Runs [block] with the RedGifs API as the signed-in user. A session that has run out (or that
  * RedGifs no longer accepts) is renewed in the background once and [block] is tried again.
  */
 suspend fun <T> withRedGifs(ctx: Context, block: suspend (RedGifsApi) -> T): T {
     val prefs = ctx.library.prefs
-    fun api() = RedGifsApi(prefs.token ?: throw AuthException(), prefs.userAgent ?: throw AuthException())
+    fun api() = RedGifsApi(prefs.token ?: throw AuthException(), prefs.userAgent ?: throw AuthException(), redGifsClientForTests)
     if (Session.state(prefs) == Session.State.Expired) SessionRenewer.renew(ctx)
     return try {
         block(api())

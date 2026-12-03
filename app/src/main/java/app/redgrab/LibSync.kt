@@ -33,10 +33,10 @@ internal fun Library.compose(): List<Clip> {
             niches = o.niches ?: base.niches, metaEdited = true)
         if (c.id !in hidden) out += eff
         ids += c.id
-        byOrig[c.id]?.forEach { out += copyClip(it, eff) }
+        byOrig[c.id]?.forEach { if (it.id !in hidden) out += copyClip(it, eff) }
     }
     // Copies whose original is no longer liked are kept too (they're your files).
-    copies.filter { it.originalId !in ids }.forEach { e ->
+    copies.filter { it.originalId !in ids && it.id !in hidden }.forEach { e ->
         val cols = members[e.originalId] ?: emptySet()
         out += copyClip(e, null).let { if (cols.isEmpty()) it else it.copy(cols = cols, colNames = cols.mapNotNull { id -> names[id] }) }
     }
