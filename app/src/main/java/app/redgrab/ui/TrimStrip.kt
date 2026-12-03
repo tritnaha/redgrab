@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -61,6 +62,8 @@ fun TrimStrip(
     val says = "Trim: ${Trim.clock(trim.startMs)} to ${Trim.clock(trim.endMs)}"
     Box(
         modifier.fillMaxWidth().height(STRIP_HEIGHT).testTag("trim-strip").semantics { contentDescription = says }
+            // The handles start out at the edges of the screen, where a sideways drag is the system's "Back": not on this strip.
+            .systemGestureExclusion()
             .then(if (!enabled || trim.durationMs <= 0) Modifier else Modifier.pointerInput(Unit) {
                 val pad = HANDLE.toPx()
                 val reach = 28.dp.toPx()
