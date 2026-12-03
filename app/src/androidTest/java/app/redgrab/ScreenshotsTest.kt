@@ -773,14 +773,18 @@ class ScreenshotsTest {
         scenario.onActivity { vm.suggest("dan") }
         await("Dancing")
         await("Slow Dance")
-        check(vm.suggestions.map { it.label } == listOf("Dancing", "Slow Dance")) { "suggestions for \"dan\": ${vm.suggestions}" }
+        // Creators are looked up on the site as you type: when it answers they join the list. They aren't this test's
+        // to judge, and what the site said is never printed: a failure names the kinds of what was suggested, nothing else.
+        fun stored() = vm.suggestions.filter { it.kind != Suggestion.Kind.Creator && it.kind != Suggestion.Kind.Subreddit }
+        fun kinds() = vm.suggestions.groupingBy { it.kind }.eachCount()
+        check(stored().map { it.label } == listOf("Dancing", "Slow Dance")) { "suggestions for \"dan\": ${kinds()}" }
         // Several words: the ones that are tags stay, the last is completed.
         scenario.onActivity { vm.suggest("sunset dan") }
         await("Sunset + Dancing")
         // "Gay" exists but is filtered out unless asked for.
         scenario.onActivity { vm.suggest("ga") }
         Thread.sleep(1500)
-        check(vm.suggestions.none { it.label == "Gay" }) { "a filtered tag was suggested: ${vm.suggestions}" }
+        check(vm.suggestions.none { it.label == "Gay" }) { "a filtered tag was suggested: ${kinds()}" }
         scenario.onActivity { vm.changeContentPrefs(ContentPrefs.ALL.toSet()); vm.suggest("ga") }
         await("Gay")
         scenario.onActivity { vm.changeContentPrefs(ContentPrefs.DEFAULT); vm.suggest("sun") }
