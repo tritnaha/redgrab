@@ -140,8 +140,8 @@ fun Library.noteUnliked(clipIds: kotlin.collections.Collection<String>) = synchr
 
 /**
  * Clips among [clipIds] that are in neither your likes nor a RedGifs collection any more are no longer listed from your
- * account. As after a sync: one whose file is on the phone, or that is in a collection made in the app, is kept as a clip
- * saved from online; the others leave the library.
+ * account. As after a sync: one whose file is on the phone, or that is in a collection made in the app, is kept, marked
+ * as no longer liked; the others leave the library.
  */
 fun Library.forgetUnlisted(clipIds: kotlin.collections.Collection<String>) = synchronized(lock) {
     val ids = clipIds.toHashSet()
@@ -151,7 +151,7 @@ fun Library.forgetUnlisted(clipIds: kotlin.collections.Collection<String>) = syn
     raw = raw.filter { it.id !in outIds }
     saveLibrary()
     val q = _state.value.qualities
-    val kept = out.filter { !q[it.id].isNullOrEmpty() || !members[it.id].isNullOrEmpty() }.map { it.copy(sources = setOf("Discover")) }
+    val kept = out.filter { !q[it.id].isNullOrEmpty() || !members[it.id].isNullOrEmpty() }.map { it.copy(sources = setOf(Clip.UNLIKED)) }
     if (kept.isNotEmpty()) { extras = extras.filter { it.id !in outIds } + kept; saveExtras() }
     val clips = compose()
     _state.update { it.copy(clips = clips) }

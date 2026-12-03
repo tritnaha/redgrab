@@ -386,10 +386,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 was = p.running
             }
         }
-        // Re-check the save folder on every launch so files added, moved or deleted outside
-        // the app (or saved by older versions) are reflected without a sync.
         watchNetwork()
-        // Housekeeping off the main thread: re-check the folder, drop stale partial downloads,
+        // Housekeeping off the main thread: look at the save folder again when the last look is half a day old (files added,
+        // moved or deleted outside the app are then reflected without a sync), drop stale partial downloads,
         // and make sure every saved clip has a thumbnail stored on the phone.
         rescanFolder(force = false)
         lookForUpdate()

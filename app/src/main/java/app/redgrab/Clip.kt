@@ -91,6 +91,11 @@ data class Clip(
         private val ID_RE = Regex("[a-z0-9_-]{1,80}")
         /** IDs are used in file names: letters, digits, dash and underscore only. */
         fun validId(id: String) = ID_RE.matches(id)
+        /**
+         * In [sources]: a clip that was in your likes or RedGifs collections and no longer is, kept because it is saved
+         * here. Not "found online": you had it listed yourself.
+         */
+        const val UNLIKED = "Unliked"
         val IMAGE_EXT = setOf("gif", "webp", "png", "jpg", "jpeg")
         val VIDEO_EXT = setOf("mp4", "webm", "m4v", "mov", "mkv")
         fun fromJson(j: JSONObject) = Clip(

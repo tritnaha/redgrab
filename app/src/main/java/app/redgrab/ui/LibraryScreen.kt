@@ -650,11 +650,15 @@ private fun DownloadCard(p: DownloadProgress, failedCount: Int, vm: MainViewMode
                     TextButton(onClick = vm::clearDownloadQueue) { Text("Clear queue") }
                 }
                 else -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (p.failed > 0) Icons.Default.ErrorOutline else Icons.Default.CheckCircle, null,
-                        tint = if (p.failed > 0) RgAmber else RgGreen)
+                    // The tick is for a run that ended well: not beside a message that says it stopped, or that clips failed.
+                    val trouble = p.problem || p.failed > 0
+                    Icon(if (trouble) Icons.Default.ErrorOutline else Icons.Default.CheckCircle, null, tint = if (trouble) RgAmber else RgGreen)
                     Spacer(Modifier.width(12.dp))
                     Text(p.message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    if (failedCount > 0) TextButton(onClick = { vm.retryFailed() }) { Text("Retry $failedCount") }
+                    if (p.problem && p.left > 0) {
+                        if (vm.checkWaiting) TextButton(onClick = vm::openCheck) { Text("Verify") } else TextButton(onClick = vm::resumeDownload) { Text("Resume") }
+                    }
+                    else if (failedCount > 0) TextButton(onClick = { vm.retryFailed() }) { Text("Retry $failedCount") }
                     IconButton(onClick = vm::dismissDownloadMessage) { Icon(Icons.Default.Close, "Dismiss") }
                 }
             }
@@ -733,7 +737,7 @@ private fun ClipTile(
                         if (Quality.SD in qualities) Icon(Icons.Outlined.Sd, "Saved in SD", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                     // One icon for source + saved state: heart/bookmark/globe, outline = not saved, green = saved.
-                    SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = if (compact) 14.dp else 18.dp, imported = "Imported" in clip.sources)
+                    SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = if (compact) 14.dp else 18.dp, imported = "Imported" in clip.sources, unliked = Clip.UNLIKED in clip.sources)
                 }
             }
         }

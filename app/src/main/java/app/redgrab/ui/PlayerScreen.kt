@@ -583,7 +583,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         )
                     }
                     // Same status icon as the grids: heart / bookmark / globe, green and filled once saved.
-                    if (!clip.isCopy) SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = 24.dp, imported = "Imported" in clip.sources)
+                    if (!clip.isCopy) SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = 24.dp, imported = "Imported" in clip.sources, unliked = Clip.UNLIKED in clip.sources)
                 }
                 if (clip.tags.isNotEmpty() || clip.niches.isNotEmpty() || clip.cols.isNotEmpty()) {
                     Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

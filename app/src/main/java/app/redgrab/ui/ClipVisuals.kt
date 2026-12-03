@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.HeartBroken
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Favorite
@@ -51,15 +52,17 @@ import kotlin.math.ceil
  *
  *   heart     = in your likes          bookmark = only in one of your collections
  *   globe     = found online (any site)    folder   = a file you imported
+ *   broken heart = was in your likes or RedGifs collections and no longer is (kept because it is saved)
  *   outline, white = not on the phone   filled, green = saved on the phone
  */
 @Composable
-fun SourceIcon(liked: Boolean, inCollection: Boolean, saved: Boolean, size: Dp = 20.dp, imported: Boolean = false) {
+fun SourceIcon(liked: Boolean, inCollection: Boolean, saved: Boolean, size: Dp = 20.dp, imported: Boolean = false, unliked: Boolean = false) {
     val tint = if (saved) RgGreen else Color.White
     val (icon, what) = when {
         imported -> Icons.Default.Folder to "Imported"
         liked -> (if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder) to "Liked"
         inCollection -> (if (saved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder) to "In a collection"
+        unliked -> Icons.Default.HeartBroken to "No longer liked"
         else -> Icons.Default.Public to "Online only"
     }
     Icon(icon, "$what, ${if (saved) "saved on this phone" else "not saved"}", tint = tint, modifier = Modifier.size(size))

@@ -148,8 +148,8 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
             }
 
             // The folder is listed in a full pass; in between, the record of what the app saved is used.
-            val scan = if (full) { status("Checking folder…"); scanFolderFull().also { prefs.lastFolderScan = System.currentTimeMillis() } }
-                else _state.value.let { it.qualities to it.partial }
+            val looked = if (full) { status("Checking folder…"); scanFolderChecked().also { prefs.lastFolderScan = System.currentTimeMillis() } } else null
+            val scan = looked?.let { it.qualities to it.partial } ?: _state.value.let { it.qualities to it.partial }
             val now = System.currentTimeMillis()
             if (full) prefs.lastFullSync = now
             if (likedSiteTotal > 0) prefs.likedSiteTotal = likedSiteTotal
@@ -159,15 +159,15 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
             synchronized(lock) {
                 nicheNames = names
                 val before = raw.mapTo(HashSet()) { it.id }
-                val qualities = mergeQ(readHistory(), scan.first)
+                val qualities = if (looked != null) savedNow(looked) else mergeQ(readHistory(), scan.first)
                 // A clip that left your likes and collections (unliked, or removed from the site) stays in the library
                 // while its file is on the phone or it is in a collection of yours: keeping it is what saving is for.
                 val kept = raw.filter { it.id !in merged && it.id !in hidden && (!qualities[it.id].isNullOrEmpty() || !members[it.id].isNullOrEmpty()) }
-                    .map { it.copy(sources = setOf("Discover"), colIds = emptySet()) }
+                    .map { it.copy(sources = setOf(Clip.UNLIKED), colIds = emptySet()) }
                 raw = merged.values.toList()
                 saveLibrary()
                 countsToStore?.let { prefs.collectionCounts = it }
-                // A Discover clip you've since liked is now a normal library clip.
+                // A clip saved from online, or kept after an unlike, that is in your likes (again) is a normal library clip.
                 if (kept.isNotEmpty() || this@sync.extras.any { it.id in merged }) {
                     val keptIds = kept.mapTo(HashSet()) { it.id }
                     this@sync.extras = this@sync.extras.filter { it.id !in merged && it.id !in keptIds } + kept
@@ -210,14 +210,30 @@ internal fun Library.status(msg: String) = _state.update { it.copy(refreshMessag
 fun Library.scanFolder(): Map<String, Set<Quality>> = scanFolderFull().first
 
 /** Saved qualities plus IDs that have a `.part` file (an interrupted download to resume). */
-fun Library.scanFolderFull(): Pair<Map<String, Set<Quality>>, Set<String>> {
+fun Library.scanFolderFull(): Pair<Map<String, Set<Quality>>, Set<String>> = scanFolderChecked().let { it.qualities to it.partial }
+
+/** What a look at the save folder found. [listedAt] is when the look began; null = the folder couldn't be read, and nothing follows from that. */
+class FolderScan(val qualities: Map<String, Set<Quality>>, val partial: Set<String>, val listedAt: Long?)
+
+/** As [scanFolderFull], and whether the folder was really read. */
+fun Library.scanFolderChecked(): FolderScan {
+    val began = System.currentTimeMillis()
+    val names = listNamesChecked()
+    val (q, parts) = Library.readNames(names ?: emptyList())
+    return FolderScan(q, parts, began.takeIf { names != null })
+}
+
+/** The qualities and unfinished downloads that a folder's file [names] stand for. */
+internal fun Library.Companion.readNames(names: List<String>): Pair<Map<String, Set<Quality>>, Set<String>> {
     val out = HashMap<String, MutableSet<Quality>>()
     val parts = HashSet<String>()
-    for (name in listNames()) {
-        if (name.endsWith(".part")) {
-            parts += name.removeSuffix(".part").removeSuffix("-hd").removeSuffix("-sd").lowercase()
+    for (listed in names) {
+        if (listed.endsWith(".part")) {
+            parts += listed.removeSuffix(".part").removeSuffix("-hd").removeSuffix("-sd").lowercase()
             continue
         }
+        // "<name>.old" is a file in the middle of being replaced: it is there (see cleanPartials).
+        val name = listed.removeSuffix(".old")
         if (!name.endsWith(".mp4", ignoreCase = true)) continue
         val base = name.dropLast(4).lowercase()
         if (Library.EDIT_RE.matches(base)) continue
@@ -232,18 +248,20 @@ fun Library.scanFolderFull(): Pair<Map<String, Set<Quality>>, Set<String>> {
 }
 
 /** File names in the save folder, read with one provider query (fast even with thousands of files). */
-fun Library.listNames(): List<String> {
-    val folder = prefs.folderUri ?: return emptyList()
+fun Library.listNames(): List<String> = listNamesChecked() ?: emptyList()
+
+/** As [listNames], or null when the folder couldn't be read: an unreachable folder is not an empty one. */
+fun Library.listNamesChecked(): List<String>? {
+    val folder = prefs.folderUri ?: return null
     return runCatching {
         val parentId = if (DocumentsContract.isDocumentUri(ctx, folder)) DocumentsContract.getDocumentId(folder)
         else DocumentsContract.getTreeDocumentId(folder)
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(folder, parentId)
         val names = ArrayList<String>()
-        ctx.contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
-            while (c.moveToNext()) c.getString(0)?.let(names::add)
-        }
+        val c = ctx.contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null) ?: error("no answer")
+        c.use { while (it.moveToNext()) it.getString(0)?.let(names::add) }
         names
-    }.onFailure { AppLog.w("Could not list the save folder: ${it.message}") }.getOrDefault(emptyList())
+    }.onFailure { AppLog.w("Could not list the save folder: ${it.message}") }.getOrNull()
 }
 
 /** Files in the save folder with size and date, read with one provider query. */
@@ -307,10 +325,12 @@ fun Library.cleanPartials(maxAgeDays: Int = 7, all: Boolean = false): Long = syn
     freed
 }
 
-fun Library.rescan() {
-    val (q, parts) = scanFolderFull()
+/** Looks at the save folder and takes what is saved from it. Returns whether the folder could be read. */
+fun Library.rescan(): Boolean {
+    val scan = scanFolderChecked()
     prefs.lastFolderScan = System.currentTimeMillis()
-    synchronized(lock) { val merged = mergeQ(readHistory(), q); _state.update { it.copy(qualities = merged, partial = parts) } }
+    synchronized(lock) { val merged = savedNow(scan); _state.update { it.copy(qualities = merged, partial = scan.partial, savedAt = readSavedAt()) } }
+    return scan.listedAt != null
 }
 
 fun Library.setPartial(id: String, has: Boolean) = _state.update { it.copy(partial = if (has) it.partial + id else it.partial - id) }

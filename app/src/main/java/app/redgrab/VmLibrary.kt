@@ -338,3 +338,9 @@ fun MainViewModel.clearPartials() {
 }
 
 fun MainViewModel.verificationHandled() { verifyNeeded = false }
+
+/** RedGifs' human check is still to be done. */
+val MainViewModel.checkWaiting: Boolean get() = prefs.pendingVerification != null
+
+/** Opens the check again (it is shown once by itself; this is for coming back to it). */
+fun MainViewModel.openCheck() { verifyNeeded = prefs.pendingVerification != null }

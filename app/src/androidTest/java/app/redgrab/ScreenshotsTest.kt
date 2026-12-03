@@ -140,6 +140,7 @@ class ScreenshotsTest {
             tokenExp = System.currentTimeMillis() / 1000 + 20 * 3600
             lastSynced = System.currentTimeMillis() - 40 * 60_000   // recent: opening the app doesn't sync
             lastUpdateCheck = System.currentTimeMillis()
+            lastFolderScan = System.currentTimeMillis()             // the samples' "saved" marks have no files behind them: the folder isn't looked at
             previews = false                                        // there is no video behind the samples
             // A save folder, so the "choose a folder" card isn't the first thing in the picture. Nothing is written to it.
             folderUri = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AMovies%2FRedGrab")
@@ -717,6 +718,46 @@ class ScreenshotsTest {
             lib.unhide(listOf(clip.id))
             lib.prefs.pendingDelete = emptyList()
             lib.prefs.pendingUnlist = emptyList()
+            file.delete()
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+        }
+    }
+
+    /**
+     * "Saved" follows the files. A clip whose file was deleted outside the app (with a file manager, say) stops counting as
+     * saved once the folder is looked at; one whose file is there stays. Nothing is concluded from a folder that can't be
+     * read, or while clips are being moved between folders.
+     */
+    @Test fun aFileThatIsGoneStopsCountingAsSaved() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val here = mine[0].id; val gone = mine[1].id
+        fun saved(id: String) = id in vm.state.value.saved
+        check(saved(here) && saved(gone)) { "the sample clips aren't saved to begin with" }
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        val file = File(PrivateDocs.dir(app), Quality.HD.fileName(here))
+        try {
+            // The samples' folder can't be read: a look at it leaves everything as it was.
+            check(!lib.rescan() && saved(here) && saved(gone)) { "an unreadable folder was taken for an empty one" }
+            lib.prefs.folderUri = PrivateDocs.TREE
+            file.writeBytes(ByteArray(4000) { 3 })
+            Thread.sleep(50)
+            // A move between folders is under way: files are in neither place for a moment, so nothing is concluded.
+            lib.prefs.storageJob = "in\ncontent://x\n"
+            check(lib.rescan() && saved(here) && saved(gone)) { "saved marks were dropped during a move" }
+            lib.prefs.storageJob = null
+            scenario.onActivity { vm.checkSavedFiles() }
+            check((1..40).any { Thread.sleep(250); !saved(gone) }) { "a clip without its file still counts as saved" }
+            check(saved(here)) { "the clip whose file is there no longer counts as saved" }
+            check(vm.state.value.qualities[here] == setOf(Quality.HD)) { "the file that is there isn't read as HD: ${vm.state.value.qualities[here]}" }
+            // And it is offered for saving again like any clip that isn't on the phone.
+            check(vm.state.value.clips.first { it.id == gone }.liked) { "the clip left the library with its file" }
+            // The file that was there goes too: the next look says so in words.
+            file.delete()
+            scenario.onActivity { vm.checkSavedFiles() }
+            check(device.wait(Until.hasObject(By.text("1 clip is no longer on this phone")), 15_000)) { "the check didn't say that a file is gone" }
+            check(!saved(here)) { "still saved after its file was deleted" }
+        } finally {
+            lib.prefs.storageJob = null
             file.delete()
             lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
         }

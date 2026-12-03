@@ -191,6 +191,7 @@ private fun CollectionsList(vm: MainViewModel, s: app.redgrab.LibraryState, onOp
         listOf(Row_(app.redgrab.Library.WATCH_LIKES, "Likes", originals.filter { it.liked }, s.likedTotal)) +
             s.collections.map { c -> Row_(c.id, c.name, originals.filter { c.id in it.colIds }, c.count) }
     }
+    val download by vm.download.collectAsStateWithLifecycle()
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Text("Switch on a collection to keep it synced: its clips are saved to the phone, and new ones you add on RedGifs are saved automatically after each sync. A clip in several collections is stored once.",
@@ -223,12 +224,17 @@ private fun CollectionsList(vm: MainViewModel, s: app.redgrab.LibraryState, onOp
                         "%,d clips · %,d saved".format(r.clips.size, saved) + when {
                             failed > 0 -> " · %,d failed".format(failed)
                             // Deleted clips can't be saved: the collection is in sync once the rest is.
-                            watched && saved + dead < r.clips.size -> " · syncing"
+                            // "Syncing" only while a download is at work; otherwise (paused, queue cleared, waiting for Wi-Fi) what is left to save.
+                            watched && saved + dead < r.clips.size -> if (download.running) " · syncing" else " · %,d to save".format(r.clips.size - saved - dead)
                             watched -> " · in sync"
                             else -> ""
                         } + if (dead > 0) " · %,d removed".format(dead) else "",
                         style = MaterialTheme.typography.bodySmall,
-                        color = when { failed > 0 -> RgAmber; watched -> RgGreen; else -> MaterialTheme.colorScheme.onSurfaceVariant },
+                        color = when {
+                            failed > 0 -> RgAmber
+                            watched && (download.running || saved + dead >= r.clips.size) -> RgGreen
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
                 Switch(watched, { vm.setWatched(r.key, it) })
