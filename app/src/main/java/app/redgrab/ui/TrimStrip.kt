@@ -162,11 +162,12 @@ fun TrimStrip(
     }
 }
 
-private val STRIP_HEIGHT = 56.dp
+/** Tall enough to tell one moment of the clip from the next. */
+private val STRIP_HEIGHT = 84.dp
 private val HANDLE = 16.dp
 /** In fine moves the finger travels this far for one picture of the video. */
 private val FINE_STEP = 9.dp
 private const val HOLD_MS = 380L
 /** How many pictures the strip shows, and how tall they are made (pixels). */
 const val STRIP_FRAMES = 10
-const val STRIP_FRAME_PX = 160
+const val STRIP_FRAME_PX = 252

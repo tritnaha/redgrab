@@ -6,6 +6,24 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.66 (build 79) · 2026-12-03
+
+### Changed
+- Clips show their length and one mark, in every theme. "No sound" is in the clip's details.
+- Settings: the text under each setting is one line; a heading that only repeats the page's name is gone.
+- The volume limit's value, the quieter dot for new clips and the taller trim strip: as in the app's 13.65, below.
+
+## 13.65 (build 78) · 2026-12-03
+
+### Changed
+- Saved clips show their length and one mark. HD, SD and "no sound" are in the clip's details.
+- Settings: the text under each setting is one line.
+- Settings → Privacy: the speaker volume limit shows its value beside the slider.
+- The dot on clips that are new to you is smaller and less bright.
+- Editor: the strip of the clip's pictures is taller, and its pictures are sharper.
+
+[Details](https://github.com/tritnaha/redgrab/commit/a7b5c7e)
+
 ## 13.64 (build 77) · 2026-12-03
 
 ### Added
@@ -17,6 +35,8 @@ and a link to the code that made it.
 ### Changed
 - "My feed" is called "Following".
 - The editor's fixes and the newer video player library: as in the app's 13.63, below.
+
+[Details](https://github.com/tritnaha/redgrab/commit/d6d9f0e)
 
 ## 13.63 (build 76) · 2026-12-03
 

@@ -40,6 +40,10 @@ import androidx.compose.foundation.border
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.lerp
 import app.redgrab.Clip
 import app.redgrab.Library
 import app.redgrab.LibraryState
@@ -162,3 +166,13 @@ fun followClipView(vm: app.redgrab.MainViewModel, grid: androidx.compose.foundat
 /** The mark on the tile of the clip that is (or was just) open: a bright frame. */
 fun androidx.compose.ui.Modifier.spotlit(on: Boolean, shape: androidx.compose.ui.graphics.Shape, color: androidx.compose.ui.graphics.Color): androidx.compose.ui.Modifier =
     if (on) this.then(androidx.compose.ui.Modifier.border(androidx.compose.foundation.BorderStroke(3.dp, color), shape)) else this
+
+/**
+ * New to you: a small dot in a corner of a clip, the same on saved and online clips. Quiet on purpose: the theme's colour
+ * taken halfway to grey, inside a dark ring that keeps it readable on a bright picture.
+ */
+@Composable
+fun NewDot(modifier: Modifier = Modifier, small: Boolean = false) {
+    Box(modifier.size(if (small) 7.dp else 8.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape).padding(1.5.dp)
+        .background(lerp(MaterialTheme.colorScheme.primary, Color(0xFF8A8A95), 0.5f), CircleShape))
+}

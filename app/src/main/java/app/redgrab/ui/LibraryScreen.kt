@@ -794,8 +794,7 @@ private fun ClipTile(
             Text("$copies", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
         // New since the last sync and not opened yet: a small dot.
-        if (unseen && !selecting) Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(9.dp).background(MaterialTheme.colorScheme.primary, CircleShape)
-            .border(1.dp, Color.White, CircleShape))
+        if (unseen && !selecting) NewDot(Modifier.align(Alignment.TopStart).padding(6.dp), small = compact)
         // Selection tick (top-left).
         AnimatedVisibility(selecting, Modifier.align(Alignment.TopStart).padding(6.dp), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
             Box(
