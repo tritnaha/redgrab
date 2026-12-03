@@ -296,6 +296,17 @@ class SearchTest {
         assertEquals(1, AdvFilters(video = false).activeCount)
     }
 
+    /** Most clips carry no audience label: "No label" shows exactly those, so they don't hide behind the labelled ones. */
+    @Test fun clipsWithoutAnAudienceLabelAreAGroupOfTheirOwn() {
+        fun clip(id: String, audience: List<String>) = Clip(id = id, hd = "https://x/$id.mp4", sd = null, thumb = null, duration = 5.0,
+            width = 1, height = 1, hasAudio = false, user = "", created = 0, sources = setOf("Liked"), sexuality = audience)
+        val s = LibraryState(clips = listOf(clip("a", listOf("Straight")), clip("b", emptyList()), clip("c", listOf("gay", "straight")), clip("d", emptyList())))
+        fun ids(x: String?) = visibleClips(s, Filter.All, "", null, AdvFilters(sort = Sort.Liked, sexuality = x)).map { it.id }
+        assertEquals(listOf("a", "b", "c", "d"), ids(null))
+        assertEquals(listOf("a", "c"), ids("straight"))
+        assertEquals(listOf("b", "d"), ids(AdvFilters.NO_LABEL))
+    }
+
     /** A clip and its edited copies are one entry of a list: the copies are reached through the clip, and listed one by one only under "Edited". */
     @Test fun editedCopiesGoWithTheirOriginal() {
         fun clip(id: String, copyOf: String? = null, made: Long = 0, tags: List<String> = listOf("t")) = Clip(id = id, hd = "https://x/$id.mp4", sd = null, thumb = null, duration = 5.0,

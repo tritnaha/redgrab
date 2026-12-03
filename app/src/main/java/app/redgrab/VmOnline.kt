@@ -25,8 +25,42 @@ fun MainViewModel.openFeed(feed: Feed, order: OnlineOrder = discover.order, star
     // An order the feed doesn't offer becomes its first one. All sites has no choice of order, so none is carried into it.
     val o = if (feed is Feed.AllSites) OnlineOrder.Trending else order.takeIf { feed.orders.isEmpty() || it in feed.orders } ?: feed.orders.first()
     discover = discover.copy(feed = feed, order = o, items = emptyList(), page = first - 1, cursor = null, firstPage = first,
-        pageStarts = emptyList(), pages = 0, hasMore = true, loading = false, error = null, hidden = 0)
+        pageStarts = emptyList(), pages = 0, hasMore = true, loading = false, error = null, hidden = 0, openedAt = System.currentTimeMillis())
     loadMoreDiscover()
+}
+
+/**
+ * What a page that was loaded adds to a list: its clips that aren't [listed] yet, each once. With [unseenOnly], what was
+ * on screen before the list was opened is left out too (that isn't counted as hidden by the content filter).
+ */
+internal fun addedByPage(wanted: List<Clip>, listed: Set<String>, unseenOnly: Boolean, largestFirst: Boolean, isNew: (Clip) -> Boolean): List<Clip> =
+    wanted.filter { it.id !in listed }.filter { !unseenOnly || isNew(it) }.distinctBy { it.id }.let { if (largestFirst) SizeFilter.largestFirst(it) else it }
+
+/** Whether [c] is new to you in the list on screen: not shown before the list was opened, and not on the phone. */
+fun MainViewModel.isNew(c: Clip, openedAt: Long = discover.openedAt): Boolean = c.id !in state.value.saved && !library.seen.before(c.id, openedAt)
+
+fun MainViewModel.changeUnseenOnly(v: Boolean) { if (v == unseenOnly) return; prefs.unseenOnly = v; unseenOnly = v; openFeed(discover.feed) }
+
+/** These clips' tiles have been in view for a moment. Nothing is noted in SFW mode: nothing was shown. */
+fun MainViewModel.noteShown(clips: List<Clip>) {
+    if (sfw || clips.isEmpty()) return
+    viewModelScope.launch(Dispatchers.IO) { runCatching { library.seen.shown(clips); seenCount = library.seen.size } }
+}
+
+/** [clip] has been open in the clip view for a moment. */
+fun MainViewModel.noteOpened(clip: Clip) {
+    if (sfw) return
+    viewModelScope.launch(Dispatchers.IO) { runCatching { library.seen.opened(clip); seenCount = library.seen.size } }
+}
+
+/** The clip that is open played through once more. */
+fun MainViewModel.noteLooped(id: String) {
+    if (sfw) return
+    viewModelScope.launch(Dispatchers.IO) { runCatching { library.seen.looped(id) } }
+}
+
+fun MainViewModel.forgetSeen() {
+    viewModelScope.launch(Dispatchers.IO) { runCatching { library.seen.clear() }; seenCount = 0; say("Forgotten") }
 }
 
 /**
@@ -419,7 +453,7 @@ fun MainViewModel.loadMoreDiscover() {
             }
         }
         val failure = result.exceptionOrNull()
-        // "My niches" with no niche followed: "For you" takes its place until you follow one.
+        // "Following" with no niche followed: "For you" takes its place until you follow one.
         if (d.feed == Feed.MyNiches && failure is NoNichesException) {
             noNiches = true
             discover = discover.copy(loading = false)
@@ -442,7 +476,7 @@ fun MainViewModel.loadMoreDiscover() {
             // RedGifs lists still pictures among its videos; they are left out unless asked for. Other sites' pictures are what those sites are for.
             val wanted = pg.clips.filter(::allowed).filter { SizeFilter.ok(it, minSide) }
                 .filter { SizeFilter.kind(it, redGifsPictures) }.filter { !videosOnly || SizeFilter.video(it) }
-            val fresh = wanted.filter { it.id !in seen }.distinctBy { it.id }.let { if (largestFirst) SizeFilter.largestFirst(it) else it }
+            val fresh = addedByPage(wanted, seen, unseenOnly, largestFirst) { isNew(it, d.openedAt) }
             discover = discover.copy(items = discover.items + fresh, page = next, cursor = pg.cursor, hidden = discover.hidden + pg.clips.size - wanted.size,
                 // A page that added nothing isn't a place you can be.
                 pageStarts = if (fresh.isEmpty()) discover.pageStarts else discover.pageStarts + discover.items.size,

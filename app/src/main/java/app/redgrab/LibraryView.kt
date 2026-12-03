@@ -55,6 +55,11 @@ data class AdvFilters(
     val video: Boolean? = null,
 ) {
     val activeCount get() = listOf(length != Length.Any, vertical != null, sound != null, sexuality != null, video != null).count { it }
+
+    companion object {
+        /** As [sexuality]: the clips RedGifs gave no audience at all. */
+        const val NO_LABEL = ""
+    }
 }
 
 /** One entry per clip: an edited copy whose original is on the same list is reached through it, not listed beside it. */
@@ -93,7 +98,7 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
             (adv.sound == null || c.hasAudio == adv.sound) &&
             (adv.video == null || c.isImage != adv.video) &&
             (!adv.verifiedOnly || c.verified) &&
-            (adv.sexuality == null || c.sexuality.any { it.equals(adv.sexuality, true) }) &&
+            (adv.sexuality == null || (if (adv.sexuality == AdvFilters.NO_LABEL) c.sexuality.isEmpty() else c.sexuality.any { it.equals(adv.sexuality, true) })) &&
             words.all { c.searchText.contains(it) }
     }.let { list ->
         when (adv.sort) {

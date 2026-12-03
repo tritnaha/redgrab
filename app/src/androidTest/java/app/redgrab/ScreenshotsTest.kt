@@ -189,7 +189,8 @@ class ScreenshotsTest {
     }
 
     private fun MainViewModel.showOnline(clips: List<Clip>) {
-        val next = discover.copy(items = clips, page = 1, firstPage = 1, pages = 40, pageStarts = listOf(0), hasMore = false, loading = false, error = null)
+        val next = discover.copy(items = clips, page = 1, firstPage = 1, pages = 40, pageStarts = listOf(0), hasMore = false, loading = false, error = null,
+            openedAt = System.currentTimeMillis())
         discover = next
     }
 
@@ -1064,6 +1065,53 @@ class ScreenshotsTest {
         Thread.sleep(4000)
         shot("v13-sideways")
         scenario.onActivity { it.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    }
+
+    /**
+     * What has been on screen is remembered. A tile that has been in view for a moment counts as shown, one further down
+     * the list doesn't; in the list they were shown in the clips stay marked as new, and in a list opened afterwards
+     * only what hasn't been on screen carries the dot. A clip that is opened is noted as opened. All of it can be forgotten.
+     */
+    @Test fun whatWasOnScreenIsRemembered() = withApp { scenario, vm, _ ->
+        val log = app.library.seen
+        log.clear()
+        val feed = (0 until 60).map { sample(it, "seen", emptySet()) }
+        scenario.onActivity { vm.showOnline(feed) }
+        tab("Online")
+        await("Largest first")
+        // The dot is part of its tile, which says "New" with whatever else it carries.
+        fun dots() = device.findObjects(By.descContains("New")).size
+        check(device.wait(Until.hasObject(By.descContains("New")), 30_000)) { "no clip of a list that was just opened is marked as new" }
+        device.waitForIdle(); Thread.sleep(1500)
+        val before = dots()
+        // In view for well over a second: the first clips are remembered, the last ones (far down the list) are not.
+        val began = System.currentTimeMillis()
+        while (!log.before(feed[0].id, Long.MAX_VALUE)) { check(System.currentTimeMillis() - began < 30_000) { "a clip in view wasn't remembered" }; Thread.sleep(500) }
+        Thread.sleep(2500)
+        check(!log.before(feed.last().id, Long.MAX_VALUE)) { "a clip that was never in view counts as shown" }
+        val shownSoFar = log.size
+        check(shownSoFar in 1 until feed.size) { "$shownSoFar of ${feed.size} clips count as shown, with one screen of them in view" }
+        // In the list they were shown in, they are still the new ones.
+        check(vm.isNew(feed[0]) && dots() >= before) { "a clip stopped being new in the list it was first shown in ($before marked, now ${dots()})" }
+        shot("v13-online-new")
+        // The same clips in a list opened now: the ones that were in view aren't new any more.
+        Thread.sleep(50)
+        scenario.onActivity { vm.showOnline(feed) }
+        device.waitForIdle(); Thread.sleep(1500)
+        check(!vm.isNew(feed[0]) && vm.isNew(feed.last())) { "after opening the list again: first new ${vm.isNew(feed[0])}, last new ${vm.isNew(feed.last())}" }
+        check(dots() < before) { "the dots didn't go from the clips that had been in view: $before before, ${dots()} now" }
+        // "Unseen" would leave exactly those out of a page (the page loader's rule, here on this list).
+        val left = addedByPage(feed, emptySet(), unseenOnly = true, largestFirst = false) { vm.isNew(it) }
+        check(left.size == feed.size - shownSoFar && feed[0] !in left && feed.last() in left) { "Unseen keeps ${left.size} of ${feed.size} with $shownSoFar shown" }
+        // A clip that is opened and stays open is noted as opened.
+        scenario.onActivity { vm.openOnlinePlayer(feed, 40) }
+        Thread.sleep(6000)
+        check(log.before(feed[40].id, Long.MAX_VALUE)) { "a clip that was opened isn't remembered" }
+        scenario.onActivity { vm.closePlayer() }
+        // And all of it can be forgotten.
+        scenario.onActivity { vm.forgetSeen() }
+        Thread.sleep(2000)
+        check(log.size == 0 && vm.isNew(feed[0])) { "\"Forget\" left ${log.size} clips remembered" }
     }
 
     /**

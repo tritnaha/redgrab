@@ -175,6 +175,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     var justSaved by remember(clip.id) { mutableStateOf(false) }
     LaunchedEffect(clip.id, saveProgress != null) { if (saveProgress != null) wasSaving = true }
     LaunchedEffect(clip.id, saved) { if (saved && wasSaving) { justSaved = true; delay(1_800); justSaved = false } }
+    // A clip that stays open for a moment counts as opened (paging past it doesn't).
+    LaunchedEffect(clip.id) { delay(2_000); vm.noteOpened(currentClip) }
 
     var fullscreen by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(true) }
@@ -279,6 +281,10 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = exo.playWhenReady }
             override fun onPlaybackStateChanged(state: Int) { buffering = state == Player.STATE_BUFFERING }
             override fun onRenderedFirstFrame() { firstFrame = true }
+            // A clip that plays through and starts again: noted, as a sign of what is watched.
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) vm.noteLooped(currentClip.id)
+            }
             override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) {
                 if (v.width > 0 && v.height > 0) mediaSize = (v.width * v.pixelWidthHeightRatio).toInt() to v.height
             }

@@ -1,6 +1,7 @@
 package app.redgrab.ui
 
 import app.redgrab.*
+import androidx.compose.material.icons.filled.Visibility
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -289,6 +290,13 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     Slider(vm.volumeLimit.toFloat(), { vm.changeVolumeLimit(it.toInt()) }, valueRange = 10f..80f, steps = 6,
                         modifier = Modifier.padding(horizontal = 16.dp))
                 }
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = { Icon(Icons.Default.Visibility, null) },
+                    headlineContent = { Text("Seen clips") },
+                    supportingContent = { Text("%,d remembered, on this phone only. For “Unseen” and the dot on new clips.".format(vm.seenCount)) },
+                    trailingContent = { TextButton(onClick = { vm.forgetSeen() }, enabled = vm.seenCount > 0) { Text("Forget") } },
+                )
             }
 
             Section("Downloads") {

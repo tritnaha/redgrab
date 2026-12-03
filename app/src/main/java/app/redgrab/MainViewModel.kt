@@ -75,6 +75,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var minSide by mutableStateOf(prefs.minSide)
     var largestFirst by mutableStateOf(prefs.largestFirst)
     var videosOnly by mutableStateOf(prefs.videosOnly)
+    /** Online lists leave out what has been on screen before. */
+    var unseenOnly by mutableStateOf(prefs.unseenOnly)
+    /** How many clips the app remembers having shown (for Settings). */
+    var seenCount by mutableStateOf(0)
     /** Signed in to sex.com (its session cookie is kept). */
     var sexSignedIn by mutableStateOf(prefs.sexCookie != null)
     var sexChecking by mutableStateOf(false)
@@ -377,6 +381,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // So is what a delete still has to take out of your RedGifs account.
         if (prefs.pendingDelete.isNotEmpty() || prefs.pendingUnlist.isNotEmpty()) viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { finishPendingDeletes() }
         refreshFolderInfo()
+        // What was shown long ago is new again. (This is also what reads the record, off the main thread.)
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { library.seen.prune(); seenCount = library.seen.size } }
         // When a download run ends, no Save button is left showing progress.
         viewModelScope.launch {
             var was = false

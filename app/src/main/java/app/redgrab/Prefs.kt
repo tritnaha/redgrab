@@ -196,6 +196,8 @@ class Prefs(context: Context) : RedditStore {
     var largestFirst: Boolean by bool("largestFirst", false)
     /** Online lists leave out GIFs and still pictures, on every site. */
     var videosOnly: Boolean by bool("videosOnly", false)
+    /** Online lists leave out what has been on screen before. */
+    var unseenOnly: Boolean by bool("unseenOnly", false)
 
     /** sex.com's categories as last read ("number=name" a line) and when, so the list is there without asking each time. */
     var sexCategories: String? by text("sexCategories")

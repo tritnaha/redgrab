@@ -50,7 +50,7 @@ class NichesTest {
         assertTrue(NicheMix.plan(1, emptyList()).isEmpty())
         // One from each in turn; a short list doesn't stop the others.
         assertEquals(listOf(1, 10, 100, 2, 20, 3), NicheMix.interleave(listOf(listOf(1, 2, 3), listOf(10, 20), listOf(100))))
-        // My feed by "Newest": the page's clips by upload date, whichever niche they came from; a clip in two niches once.
+        // "Following" by "Newest": the page's clips by upload date, whichever niche they came from; a clip in two niches once.
         fun c(id: String, at: Long) = Clip(id = id, hd = "https://x/$id.mp4", sd = null, thumb = null, duration = 5.0, width = 1, height = 1, hasAudio = false, user = "", created = at, sources = setOf("Online"))
         val lists = listOf(listOf(c("a", 50), c("b", 20)), listOf(c("c", 90), c("a", 50), c("d", 10)))
         assertEquals(listOf("c", "a", "b", "d"), NicheMix.mix(lists, OnlineOrder.New).map { it.id })
@@ -176,7 +176,7 @@ class NichesTest {
         // The filter is about where a clip was found; it says nothing about it not being on the phone.
         assertEquals("From Online", Origin.Online.label)
         assertEquals(Feed.MyNiches, Feed.home(OnlineSource.RedGifs))
-        assertEquals("My feed", Feed.MyNiches.title)
+        assertEquals("Following", Feed.MyNiches.title)
         assertEquals("5.0K", Format.count(5000)); assertEquals("961K", Format.count(961_776)); assertEquals("1.2M", Format.count(1_234_567)); assertEquals("12", Format.count(12))
     }
 

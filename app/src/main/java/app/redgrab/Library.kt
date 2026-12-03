@@ -11,6 +11,8 @@ class Library(internal val ctx: Context) {
     val prefs = Prefs(ctx)
     internal val db = AppDb.open(ctx)
     internal val store = db.store()
+    /** What has been on screen. Read from the database when first used. */
+    val seen by lazy { SeenLog(RoomSeenStore(store)) }
     internal val thumbDir = File(ctx.filesDir, "thumbs")
     internal val previewDir = File(ctx.filesDir, "previews")
     /** Saved file name → (size in bytes, SHA-256), recorded when a download finishes. */
