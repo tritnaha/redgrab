@@ -657,9 +657,7 @@ private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, lik
             SourceIcon(liked = liked, inCollection = inCollection, saved = saved, size = if (compact) 14.dp else 18.dp)
         }
         // New to you: not on screen before this list was opened.
-        if (fresh && !picked) Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(if (compact) 7.dp else 9.dp)
-            .background(Color.Black.copy(alpha = 0.45f), androidx.compose.foundation.shape.CircleShape).padding(1.5.dp)
-            .background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape).semantics { contentDescription = "New" })
+        if (fresh && !picked) NewDot(Modifier.align(Alignment.TopStart).padding(6.dp).semantics { contentDescription = "New" }, small = compact)
         if (picked) Box(Modifier.align(Alignment.TopStart).padding(5.dp).size(22.dp).background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
             Icon(Icons.Default.Check, "Selected", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(15.dp))
         }
