@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Favorite
@@ -109,7 +108,6 @@ private fun BoxScope.PictureMarks(l: Look, m: MarkState, roomy: Boolean) {
     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(30.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))))
     Row(Modifier.align(Alignment.BottomStart).padding(start = if (l.mark == ClipMark.Band) 9.dp else 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(m.length, style = MaterialTheme.typography.labelSmall, color = Color.White, fontSize = 10.sp)
-        if (m.silent) Icon(Icons.AutoMirrored.Filled.VolumeOff, "No sound", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.padding(start = 4.dp).size(11.dp))
     }
     // Edited copies: their number, on label stock.
     if (m.copies > 0) Text("${m.copies}", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = MaterialTheme.colorScheme.onPrimary,
@@ -151,7 +149,6 @@ private fun TileStrip(l: Look, m: MarkState) {
                 Text("${m.copies}", style = style, color = dim, modifier = Modifier.padding(start = 2.dp))
             }
             Spacer(Modifier.weight(1f))
-            if (m.silent) Icon(Icons.AutoMirrored.Filled.VolumeOff, null, tint = dim, modifier = Modifier.padding(end = 4.dp).size(11.dp))
             Text(m.length, style = style, color = dim, modifier = Modifier.padding(end = 4.dp))
         }
         return
@@ -176,7 +173,6 @@ private fun TileStrip(l: Look, m: MarkState) {
             Text("${m.copies}", style = style, color = ink, modifier = Modifier.padding(start = 2.dp))
         }
         Spacer(Modifier.weight(1f))
-        if (m.silent) Icon(Icons.AutoMirrored.Filled.VolumeOff, null, tint = ink, modifier = Modifier.padding(end = 4.dp).size(11.dp))
         Text(m.length, style = style, color = ink)
     }
 }
