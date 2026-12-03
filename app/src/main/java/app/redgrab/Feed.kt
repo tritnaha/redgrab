@@ -61,6 +61,12 @@ sealed interface Feed {
         override val orders get() = listOf(OnlineOrder.New, OnlineOrder.TopAll)
         override val numbered get() = true
     }
+    /** One of your own RedGifs collections, as the site lists it. */
+    data class Collection(val id: String, val name: String) : Feed {
+        override val title get() = name
+        override val source get() = OnlineSource.RedGifs
+        override val numbered get() = true
+    }
     data class Related(val clipId: String, val label: String) : Feed {
         override val title get() = "Related to $label"
         override val source get() = OnlineSource.RedGifs
@@ -161,6 +167,7 @@ sealed interface Feed {
             is Tags -> "tags\t" + f.tags.joinToString("\u001f")
             is Niche -> "niche\t${f.id}\u001f${f.name}"
             is Performer -> "creator\t${f.name}"
+            is Collection -> "col\t${f.id}\u001f${f.name}"
             is ChanThreads -> if (f.query.isBlank() && f.board == FourChanApi.BOARD) null else "chan\t${f.board}\u001f${f.query}"
             is Related -> null
             else -> f.query.trim().takeIf { it.isNotEmpty() }?.let { "q\t$it" }
@@ -174,6 +181,7 @@ sealed interface Feed {
                 "tags" -> parts.filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }?.let(::Tags)
                 "niche" -> if (parts.size == 2 && parts[0].isNotBlank()) Niche(parts[0], parts[1]) else null
                 "creator" -> value.takeIf { it.isNotBlank() }?.let(::Performer)
+                "col" -> if (parts.size == 2 && parts[0].isNotBlank()) Collection(parts[0], parts[1]) else null
                 "chan" -> if (parts.size == 2 && parts[0].isNotBlank()) ChanThreads(parts[1], parts[0]) else null
                 "q" -> value.takeIf { it.isNotBlank() }?.let { fromQuery(s, it) }
                 else -> null

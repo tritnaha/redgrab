@@ -132,6 +132,18 @@ class NichesTest {
         assertEquals(404, (runCatching { refused.api().unlike("clipone") }.exceptionOrNull() as HttpException).code)
     }
 
+    @Test fun aCollectionIsListedPageByPage() = runBlocking {
+        val fake = Fake { 200 to """{"gifs":[],"page":2,"pages":7,"total":260}""" }
+        val page = fake.api().collectionPage("abc 123", 2, FeedExtras())
+        val req = fake.seen.single()
+        assertEquals("GET /v2/me/collections/abc%20123/gifs", req.method + " " + req.url.encodedPath)
+        assertEquals("2", req.url.queryParameter("page"))
+        assertEquals("40", req.url.queryParameter("count"))
+        // The site says how many pages there are, so any of them can be opened.
+        assertEquals(7, page.pages)
+        assertTrue(page.clips.isEmpty())
+    }
+
     @Test fun collectionsAreCreatedAndFilledAsTheSiteDoes() = runBlocking {
         val fake = Fake { req ->
             when {

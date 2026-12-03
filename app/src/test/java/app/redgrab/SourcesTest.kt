@@ -256,7 +256,7 @@ class SourcesTest {
     @Test fun whatWasOpenedCanBeOpenedAgain() {
         val feeds = listOf(Feed.Tags(listOf("Night Sky", "Sunset")), Feed.Niche("slow-dance", "Slow Dance"), Feed.Performer("northlight"), Feed.Search("night sky over water"),
             Feed.Subreddit("gifs"), Feed.FikFapUser("someone"), Feed.FikFapTag("dance"), Feed.SexSearch("yoga"), Feed.EromeSearch("cute girl"), Feed.EromeUser("Some.One"),
-            Feed.ChanThreads("dance", "wsg"), Feed.ChanThreads("", "wsg"), Feed.AllSites("night sky"))
+            Feed.ChanThreads("dance", "wsg"), Feed.ChanThreads("", "wsg"), Feed.AllSites("night sky"), Feed.Collection("abc123", "Evenings out"))
         // Each comes back as the same feed after being written as a line and read again.
         for (f in feeds) {
             val e = HistoryEntry.of(f, 42L) ?: error("nothing kept for $f")

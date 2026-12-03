@@ -312,6 +312,10 @@ class RedGifsApi(private val token: String, private val userAgent: String,
     suspend fun collectionClips(c: RgCollection, extras: FeedExtras): List<Clip> =
         paged("v2/me/collections/${c.id}/gifs?count=100", c.name, extras, 100, onPage = { _, _, _ -> }).map { it.copy(colIds = setOf(c.id)) }
 
+    /** One page of one of your collections, for looking through it online. */
+    suspend fun collectionPage(collectionId: String, page: Int, extras: FeedExtras, count: Int = 40): OnlinePage =
+        onlinePage("v2/me/collections/${enc(collectionId)}/gifs?count=$count&page=$page", page, extras)
+
     /** Fresh copy of one clip (new media URLs if the old ones stopped working). */
     suspend fun clip(id: String): Clip? =
         get("v2/gifs/$id").optJSONObject("gif")?.let { parseClip(it, "") }

@@ -591,7 +591,9 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         s.shelves.filter { it.id in clip.cols }.forEach { shelf ->
                             Text(shelf.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                                 modifier = Modifier.clip(RoundedCornerShape(50)).background(RgRed.copy(alpha = 0.55f))
-                                    .clickable { vm.fromPlayer { vm.browse(Facet(Facet.Kind.Collection, shelf.id)) } }.padding(horizontal = 10.dp, vertical = 4.dp))
+                                    // A collection that is also on RedGifs opens there; one made in the app only is your clips in it.
+                                    .clickable { vm.fromPlayer { shelf.rgId?.takeIf { vm.canBrowseOnline(OnlineSource.RedGifs) }?.let { vm.openCollectionOnline(it, shelf.name) } ?: vm.browse(Facet(Facet.Kind.Collection, shelf.id)) } }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                         clip.niches.forEach { n ->
                             Text("◆ $n", color = Color.White, fontSize = 12.sp,
