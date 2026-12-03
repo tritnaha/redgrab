@@ -6,6 +6,27 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.63 (build 76) · 2026-12-03
+
+### Added
+- Editor: the clip is shown as a strip of its own pictures, with a handle at each end of the part that is kept.
+- Editor: hold a handle still for a moment and it moves finely, one picture of the video at a time.
+- Editor: arrows beside "Start" and "End" move that end by one picture. Times are shown to the hundredth of a second.
+- Online lists mark with a dot what hasn't been on your screen before, and "Unseen" leaves the rest out.
+- A clip counts as seen once its tile has been in view for about a second. The record stays on this phone.
+- Settings → Privacy: "Seen clips" says how many are remembered and forgets them all with one tap.
+- Saved view filters: "Kind" shows only videos, or only GIFs and pictures.
+- Saved view filters: "No label" shows the clips RedGifs gave no audience.
+
+### Changed
+- "My feed" is called "Following": the niches and tags you follow, apart from RedGifs' own "For you".
+- The video player library (Media3) is updated to 1.11.1.
+
+### Fixed
+- Editor: the picture follows the end you drag, start or end, and the play position when you touch the strip in between.
+- Editor: a tap on the picture pauses it even while the clip is still loading.
+- Editor: choosing a look or turning the picture no longer starts a paused clip playing again.
+
 ## 13.61 (build 74) · 2026-12-03
 
 ### Added
@@ -26,6 +47,8 @@ and a link to the code that made it.
 ### Fixed
 - The download card no longer shows a green tick beside a message that says it stopped. It offers Resume or Verify.
 - A clip you unliked is no longer listed under "From Online" as if it had been found there.
+
+[Details](https://github.com/tritnaha/redgrab/commit/fa6d94e)
 
 ## 13.57 (build 70) · 2026-12-02
 
