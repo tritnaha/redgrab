@@ -1411,6 +1411,55 @@ class ScreenshotsTest {
     }
 
     /**
+     * The three layouts move a list's controls and its search: rows of chips and a field (Classic), one row and an icon
+     * (Compact), or nothing but the bar, with everything behind the title and search floating (Open).
+     */
+    @Test fun theLayoutsMoveTheControls() = withApp { scenario, vm, mine ->
+        try {
+            scenario.onActivity { vm.changeLayout(ListLayout.Classic); vm.showOnline(feed(mine)) }
+            tab("Online")
+            await("Largest first")
+            scenario.onActivity { vm.changeLayout(ListLayout.Compact) }
+            await("Filters")
+            device.waitForIdle()
+            check(!device.hasObject(By.text("Largest first"))) { "Compact still shows the row of filters" }
+            check(device.hasObject(By.desc("Search"))) { "Compact has no search icon in the bar" }
+            shot("v13-layout-compact")
+            device.findObject(By.text("Filters")).click()
+            await("Largest first")
+            device.pressBack()
+            check(device.wait(Until.gone(By.text("Largest first")), 5_000)) { "the filters menu didn't close" }
+
+            scenario.onActivity { vm.changeLayout(ListLayout.Open) }
+            check(device.wait(Until.gone(By.text("Filters")), 5_000)) { "Open still shows a row of chips" }
+            device.waitForIdle()
+            check(device.hasObject(By.desc("Search")) && device.hasObject(By.desc("Turn on SFW mode"))) { "Open has no floating search and eye" }
+            shot("v13-layout-open")
+            // The title opens everything that was in the rows.
+            device.findObject(By.desc("Choose source")).click()
+            await("Videos only")
+            check(device.hasObject(By.text("Site")) && device.hasObject(By.text("Size"))) { "the sheet behind the title lacks the site or the sizes" }
+            shot("v13-layout-open-sheet")
+            device.pressBack()
+            check(device.wait(Until.gone(By.text("Videos only")), 5_000)) { "the sheet behind the title didn't close" }
+            // Floating search opens the field at the top.
+            device.findObject(By.desc("Search")).click()
+            check(device.wait(Until.hasObject(By.desc("Close search")), 5_000)) { "floating search opened no field" }
+            device.findObject(By.desc("Close search")).click()
+            check(device.wait(Until.gone(By.desc("Close search")), 5_000)) { "the search field didn't close" }
+
+            tab("Saved")
+            await("All saved")
+            device.waitForIdle()
+            check(!device.hasObject(By.text("Filters"))) { "Open still shows the saved clips' row of chips" }
+            check(device.hasObject(By.desc("Search"))) { "Open has no floating search on the saved clips" }
+            shot("v13-layout-open-saved")
+        } finally {
+            scenario.onActivity { vm.changeLayout(ListLayout.Classic) }
+        }
+    }
+
+    /**
      * What has been on screen is remembered. A tile that has been in view for a moment counts as shown, one further down
      * the list doesn't; in the list they were shown in the clips stay marked as new, and in a list opened afterwards
      * only what hasn't been on screen carries the dot. A clip that is opened is noted as opened. All of it can be forgotten.

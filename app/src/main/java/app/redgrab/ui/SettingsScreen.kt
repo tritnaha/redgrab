@@ -322,6 +322,16 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         }
                     }
                 }
+                // Where the lists keep their controls and search. Each part on its own: "View", in a list's menu.
+                // A theme with a top of its own keeps its own places for them.
+                val ownTop = look.head != Head.Classic
+                Text(if (ownTop) "Layout: set by the theme" else "Layout", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    val layout = app.redgrab.ListLayout.of(vm.controls, vm.searchAt)
+                    app.redgrab.ListLayout.entries.forEachIndexed { i, l ->
+                        SegmentedButton(layout == l && !ownTop, { vm.changeLayout(l) }, SegmentedButtonDefaults.itemShape(i, app.redgrab.ListLayout.entries.size), enabled = !ownTop) { Text(l.label) }
+                    }
+                }
             }
 
             Section("Navigation", SettingsGroup.Browsing) {
