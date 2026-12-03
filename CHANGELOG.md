@@ -6,6 +6,40 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.62 (build 75) · 2026-12-03
+
+### Added
+- "Saved clips first" under Settings → Browsing → Online, off as it comes: a list you open is the site's own.
+- Switched on, your saved clips of a tag, creator, niche or search lead its list, as they did until now.
+- "Saved · N" above a list opens what you have of it, either way.
+
+### Changed
+- Deleting reaches RedGifs and edited copies, linked collection chips open on RedGifs, "saved" follows the files: as in the app's 13.61, below.
+- A collection's chip opens on RedGifs only while Online is on.
+
+## 13.61 (build 74) · 2026-12-03
+
+### Added
+- Deleting a clip also unlikes it on RedGifs and takes it out of your collections there, once the time to undo is over.
+- This goes for every way of deleting. "Undo" still puts everything back, and asks nothing of RedGifs.
+- If RedGifs can't be reached, the unlike is tried again when the app opens and before each sync.
+- A collection's chip in the clip view opens that collection on RedGifs when it is linked there. Others stay your own list.
+- Settings → Sync: "Check saved files" looks at the save folder now. It takes the place of "Forget download history".
+- A clip you unliked on RedGifs that is kept because it is saved has a mark of its own, a broken heart.
+
+### Changed
+- Deleting a clip deletes its edited copies too, and "Undo" brings them back with it.
+- "Saved" follows the files: a clip whose file was deleted or moved with another app counts as not saved.
+- The folder is looked at when the app opens (twice a day at most), in a full sync and from "Check saved files".
+- Such a clip can be saved again like any other; a synced collection fetches it by itself.
+- Browse says "syncing" only while a download is at work. Otherwise it says how many clips are left to save.
+
+### Fixed
+- The download card no longer shows a green tick beside a message that says it stopped. It offers Resume or Verify.
+- A clip you unliked is no longer listed under "From Online" as if it had been found there.
+
+[Details](https://github.com/tritnaha/redgrab/commit/fa6d94e)
+
 ## 13.60 (build 73) · 2026-12-02
 
 ### Added
@@ -16,6 +50,8 @@ and a link to the code that made it.
 - House lights darkens the list behind a clip while it plays.
 - Collections carry the theme's sign in "Add to collection" and in Browse; Settings and the crop frame follow the theme.
 - Chips, menus, cards, dialogs and sheets take the theme's corner.
+
+[Details](https://github.com/tritnaha/redgrab/commit/2a67479)
 
 ## 13.59 (build 72) · 2026-12-02
 
