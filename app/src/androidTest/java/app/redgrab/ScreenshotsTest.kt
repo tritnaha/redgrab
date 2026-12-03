@@ -1140,7 +1140,10 @@ class ScreenshotsTest {
             val frame = device.wait(Until.findObject(By.descStartsWith("Crop frame")), 60_000) ?: error("no picture in the editor")
             val picture = frame.visibleBounds
             frame.click()
-            check(device.wait(Until.hasObject(By.desc("Play")), 20_000)) { "a tap on the picture didn't pause it" }
+            // The play sign is part of the picture's own area, which then says both: the frame and "Play".
+            check(device.wait(Until.hasObject(By.descContains("Play")), 20_000)) {
+                "a tap on the picture didn't pause it; on screen: ${device.findObjects(By.descStartsWith("Crop frame")).map { it.contentDescription }}"
+            }
             /** How bright the picture is, 0 to 255, away from its middle (where the play sign is) and its corners (the crop marks). */
             fun brightness(): Int {
                 device.waitForIdle(); Thread.sleep(2500)
