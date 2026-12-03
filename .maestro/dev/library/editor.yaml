@@ -25,10 +25,16 @@ name: Clip view, crop and an edited copy
 - extendedWaitUntil:
     visible: "Crop frame: whole picture"
     timeout: 60000
+# The trim strip with its two ends, and an arrow that moves an end by one picture of the video.
+- assertVisible: "Trim: 0:00.00 to 0:0[78].*"
+- tapOn: "Start one frame on"
+- assertVisible: "Trim: 0:00.0[1-9] to 0:0[78].*"
+- tapOn: "Start one frame back"
+- assertVisible: "Trim: 0:00.00 to 0:0[78].*"
 # The options under the picture are a short list on a small screen: moved up a little, slowly, so the shapes are in view.
 - swipe:
     start: "50%, 76%"
-    end: "50%, 64%"
+    end: "50%, 58%"
     duration: 2000
 # A square out of the 720×1280 picture: its full width, in the middle.
 - tapOn: "1:1"

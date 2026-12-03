@@ -934,7 +934,8 @@ private fun SavedStates(vm: MainViewModel, s: LibraryState, basic: Boolean) {
     if (a.length != Length.Any) on(a.length.label) { vm.adv = a.copy(length = Length.Any) }
     a.vertical?.let { v -> on(if (v) "Vertical" else "Horizontal") { vm.adv = a.copy(vertical = null) } }
     a.sound?.let { v -> on(if (v) "With sound" else "Silent") { vm.adv = a.copy(sound = null) } }
-    a.sexuality?.let { x -> on(x.replaceFirstChar { it.uppercase() }) { vm.adv = a.copy(sexuality = null) } }
+    a.video?.let { v -> on(if (v) "Videos" else "GIFs and pictures") { vm.adv = a.copy(video = null) } }
+    a.sexuality?.let { x -> on(if (x == AdvFilters.NO_LABEL) "No label" else x.replaceFirstChar { it.uppercase() }) { vm.adv = a.copy(sexuality = null) } }
     // Shown only when there is something: new arrivals, failed downloads, clips the site has deleted.
     if (s.unseen.isNotEmpty()) FilterChip(vm.filter == Filter.Unseen,
         { vm.filter = if (vm.filter == Filter.Unseen) Filter.Saved else Filter.Unseen },

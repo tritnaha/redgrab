@@ -40,6 +40,7 @@ import app.redgrab.visibleClips
 fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
     val a = vm.adv
     fun set(f: AdvFilters) { vm.adv = f }
+    val unlabelled = remember(s.clips) { s.clips.any { it.sexuality.isEmpty() } }
     val audiences = remember(s.clips) { s.clips.flatMap { it.sexuality }.map { it.lowercase() }.distinct().sorted() }
     val matching = remember(s.clips, s.saved, s.failures, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection) { visibleClips(s, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection).size }
 
@@ -55,6 +56,13 @@ fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
                 FilterChip(vm.filter == app.redgrab.Filter.HD, { vm.filter = app.redgrab.Filter.HD }, { Text("Saved in HD") })
                 FilterChip(vm.filter == app.redgrab.Filter.SD, { vm.filter = app.redgrab.Filter.SD }, { Text("Saved in SD") })
                 FilterChip(vm.filter == app.redgrab.Filter.Edited, { vm.filter = app.redgrab.Filter.Edited }, { Text("Edited") })
+            }
+
+            Label("Kind")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(a.video == null, { set(a.copy(video = null)) }, { Text("Any") })
+                FilterChip(a.video == true, { set(a.copy(video = true)) }, { Text("Videos") })
+                FilterChip(a.video == false, { set(a.copy(video = false)) }, { Text("GIFs and pictures") })
             }
 
             Label("Length")
@@ -83,6 +91,8 @@ fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
                     audiences.forEach { x ->
                         FilterChip(a.sexuality.equals(x, true), { set(a.copy(sexuality = x)) }, { Text(x.replaceFirstChar { it.uppercase() }) })
                     }
+                    // Most clips carry no audience at all: they are a group of their own, so they can be found.
+                    if (unlabelled) FilterChip(a.sexuality == AdvFilters.NO_LABEL, { set(a.copy(sexuality = AdvFilters.NO_LABEL)) }, { Text("No label") })
                 }
             }
 

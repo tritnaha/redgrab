@@ -62,6 +62,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AssistChip
 import app.redgrab.NicheInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -211,6 +213,27 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     val sidePx = with(LocalDensity.current) { m.side.roundToPx() }
     val gapPx = with(LocalDensity.current) { m.gap.roundToPx() }
     val even by remember(vm.wall, columns, sidePx, gapPx) { derivedStateOf { if (vm.wall) 0 else evenTile(grid.layoutInfo.viewportSize.width, columns, sidePx, gapPx) } }
+    // A tile that has been in view for about a second counts as shown (at least half of it; not while the clip view,
+    // the editor or another screen is in front, and not behind the lock).
+    val life = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val listed by androidx.compose.runtime.rememberUpdatedState(shown)
+    LaunchedEffect(grid, d.openedAt) {
+        val dwell = Dwell()
+        while (true) {
+            kotlinx.coroutines.delay(250)
+            val front = vm.player == null && vm.editing == null && !vm.sfw && !vm.nicheBrowserOpen && !app.redgrab.AppLock.locked &&
+                life.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+            if (!front) { dwell.pause(); continue }
+            val info = grid.layoutInfo
+            val inView = info.visibleItemsInfo.mapNotNullTo(HashSet()) { item ->
+                val top = item.offset.y
+                val bottom = top + item.size.height
+                (item.key as? String)?.takeIf { (minOf(bottom, info.viewportEndOffset) - maxOf(top, info.viewportStartOffset)) * 2 >= item.size.height }
+            }
+            val due = dwell.tick(inView, android.os.SystemClock.uptimeMillis())
+            if (due.isNotEmpty()) vm.noteShown(listed.filter { it.id in due })
+        }
+    }
     // Counting taps on a preview: which clip, how many so far, and the wait for a further one.
     val tapScope = rememberCoroutineScope()
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -489,7 +512,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             // (The niches and tags you follow are chips in the row above, each with a list to search.)
             if (source == OnlineSource.RedGifs && d.niches.isEmpty() && vm.followedTags.isEmpty() && d.nichesLoaded && home) {
                 item(span = StaggeredGridItemSpan.FullLine) {
-                    Text("Follow niches or tags to fill “My feed”.",
+                    Text("Follow niches or tags to fill “Following”.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = head)
                 }
             }
@@ -558,6 +581,9 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                         }
                         FilterChip(vm.largestFirst, { vm.changeLargestFirst(!vm.largestFirst) }, { Text("Largest first") },
                             leadingIcon = if (vm.largestFirst) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
+                        // What hasn't been on screen before; a list that is opened again starts where the new clips are.
+                        FilterChip(vm.unseenOnly, { vm.changeUnseenOnly(!vm.unseenOnly) }, { Text("Unseen") },
+                            leadingIcon = if (vm.unseenOnly) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
                         // Every site: videos (and WebP) only, without GIFs and still pictures.
                         FilterChip(vm.videosOnly, { vm.changeVideosOnly(!vm.videosOnly) }, { Text("Videos only") },
                             leadingIcon = if (vm.videosOnly) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
@@ -582,7 +608,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             itemsIndexed(shown, key = { _, c -> c.id }) { i, c ->
                 val mine = byId[c.id]
                 OnlineTile(c, wall = vm.wall, corner = m.corner, compact = columns >= 5, even = even, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
-                    saved = c.id in s.saved, sfw = vm.sfw,
+                    saved = c.id in s.saved, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
                     // A clip of yours with edited copies: they are picked in the clip view, as in the library.
                     copies = if (mine != null) s.copiesOf[c.id]?.size ?: 0 else 0,
                     band = mine?.let { look.band(it.cols, shelfOrder, it.liked) }, number = i + 1,
@@ -687,7 +713,7 @@ fun OnlinePill(modifier: Modifier = Modifier) {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, even: Int = 0, liked: Boolean, inCollection: Boolean, saved: Boolean, sfw: Boolean,
+private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, even: Int = 0, liked: Boolean, inCollection: Boolean, saved: Boolean, sfw: Boolean, fresh: Boolean = false,
                        copies: Int = 0, band: Color? = null, number: Int = 0, preview: (@Composable () -> Unit)?, spot: Boolean = false, picked: Boolean = false, sharpMode: String = app.redgrab.ChanFrames.OFF,
                        onLong: () -> Unit = {}, onClick: () -> Unit) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -735,6 +761,10 @@ private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, eve
             if (!compact) { Icon(Icons.Default.ContentCut, null, tint = Color.White, modifier = Modifier.size(10.dp)); Spacer(Modifier.width(3.dp)) }
             Text("$copies", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
+        // New to you: not on screen before this list was opened.
+        if (fresh && !picked) Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(if (compact) 7.dp else 9.dp)
+            .background(Color.Black.copy(alpha = 0.45f), androidx.compose.foundation.shape.CircleShape).padding(1.5.dp)
+            .background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape).semantics { contentDescription = "New" })
         if (picked) Box(Modifier.align(Alignment.TopStart).padding(5.dp).size(22.dp).background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
             Icon(Icons.Default.Check, "Selected", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(15.dp))
         }

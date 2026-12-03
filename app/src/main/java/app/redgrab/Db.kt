@@ -137,6 +137,18 @@ data class SyncRow(@PrimaryKey val time: Long, val total: Int, val added: Int, v
 @Entity(tableName = "unseen")
 data class UnseenRow(@PrimaryKey val id: String)
 
+/**
+ * A clip that has been on screen ([SeenLog]): when first and last, how often its tile was shown, how often it was opened
+ * and how often it played through again while open. Its creator, tags and niches are kept with it ([SeenLog.SEP] between
+ * them), since most of these clips are never in the library.
+ */
+@Entity(tableName = "shown", indices = [Index("lastAt")])
+data class ShownRow(@PrimaryKey val id: String, val firstAt: Long, val lastAt: Long, val times: Int, val opened: Int, val loops: Int,
+                    val user: String, val tags: String, val niches: String)
+
+/** One row of [Store.firstShown]. */
+data class ShownFirst(val id: String, val firstAt: Long)
+
 /** The download queue the worker picks up ("<id>" or "<id> HD"/"<id> SD"). */
 @Entity(tableName = "queue")
 data class QueueRow(@PrimaryKey val pos: Int, val entry: String)
@@ -214,6 +226,15 @@ interface Store {
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putSyncs(rows: List<SyncRow>)
     @Query("DELETE FROM sync_record WHERE time NOT IN (SELECT time FROM sync_record ORDER BY time DESC LIMIT 100)") fun trimSyncs()
 
+    // what has been on screen
+    @Query("SELECT id, firstAt FROM shown") fun firstShown(): List<ShownFirst>
+    @Insert(onConflict = OnConflictStrategy.IGNORE) fun addShown(rows: List<ShownRow>)
+    @Query("UPDATE shown SET lastAt = :now, times = times + 1 WHERE id IN (:ids)") fun shownAgain(ids: List<String>, now: Long)
+    @Query("UPDATE shown SET lastAt = :now, opened = opened + 1 WHERE id = :id") fun shownOpened(id: String, now: Long)
+    @Query("UPDATE shown SET loops = loops + 1 WHERE id = :id") fun shownLooped(id: String)
+    @Query("DELETE FROM shown") fun clearShown()
+    @Query("DELETE FROM shown WHERE lastAt < :limit") fun dropShownBefore(limit: Long)
+
     // download queue
     @Query("SELECT entry FROM queue ORDER BY pos") fun queue(): List<String>
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putQueue(rows: List<QueueRow>)
@@ -221,10 +242,10 @@ interface Store {
 }
 
 @Database(
-    version = 5, exportSchema = false,
+    version = 6, exportSchema = false,
     entities = [ClipRow::class, OverrideRow::class, CopyRow::class, HiddenRow::class, SavedRow::class, FailureRow::class,
         FileRow::class, NicheRow::class, PerformerRow::class, CollectionRow::class, WatchedRow::class, SyncRow::class, QueueRow::class,
-        UnseenRow::class, LocalColRow::class, LocalMemberRow::class],
+        UnseenRow::class, LocalColRow::class, LocalMemberRow::class, ShownRow::class],
 )
 abstract class AppDb : RoomDatabase() {
     abstract fun store(): Store
@@ -289,11 +310,31 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
+        /** 13.61 to 13.63: what has been on screen. */
+        private val V5_6 = object : androidx.room.migration.Migration(5, 6) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `shown` (`id` TEXT NOT NULL, `firstAt` INTEGER NOT NULL, `lastAt` INTEGER NOT NULL, `times` INTEGER NOT NULL, " +
+                    "`opened` INTEGER NOT NULL, `loops` INTEGER NOT NULL, `user` TEXT NOT NULL, `tags` TEXT NOT NULL, `niches` TEXT NOT NULL, PRIMARY KEY(`id`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_shown_lastAt` ON `shown` (`lastAt`)")
+            }
+        }
+
         fun open(ctx: Context): AppDb =
             Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "redgrab.db")
                 // The library is small and is read once at start, like the files were; writes are single rows.
                 .allowMainThreadQueries()
-                .addMigrations(V1_2, V2_3, V3_4, V4_5)
+                .addMigrations(V1_2, V2_3, V3_4, V4_5, V5_6)
                 .build()
     }
+}
+
+/** [SeenLog]'s storage, in the app's database. */
+class RoomSeenStore(private val store: Store) : SeenStore {
+    override fun firstShown(): Map<String, Long> = store.firstShown().associate { it.id to it.firstAt }
+    override fun addShown(rows: List<ShownRow>) = AppDb.sliced(rows) { store.addShown(it) }
+    override fun shownAgain(ids: List<String>, now: Long) = AppDb.sliced(ids) { store.shownAgain(it, now) }
+    override fun opened(id: String, now: Long) = store.shownOpened(id, now)
+    override fun looped(id: String) = store.shownLooped(id)
+    override fun clearShown() = store.clearShown()
+    override fun dropShownBefore(limit: Long) = store.dropShownBefore(limit)
 }

@@ -213,7 +213,8 @@ class ScreenshotsTest {
     }
 
     private fun MainViewModel.showOnline(clips: List<Clip>) {
-        val next = discover.copy(items = clips, page = 1, firstPage = 1, pages = 40, pageStarts = listOf(0), hasMore = false, loading = false, error = null)
+        val next = discover.copy(items = clips, page = 1, firstPage = 1, pages = 40, pageStarts = listOf(0), hasMore = false, loading = false, error = null,
+            openedAt = System.currentTimeMillis())
         discover = next
     }
 
@@ -1407,5 +1408,136 @@ class ScreenshotsTest {
         Thread.sleep(4000)
         shot("v13-sideways")
         scenario.onActivity { it.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    }
+
+    /**
+     * What has been on screen is remembered. A tile that has been in view for a moment counts as shown, one further down
+     * the list doesn't; in the list they were shown in the clips stay marked as new, and in a list opened afterwards
+     * only what hasn't been on screen carries the dot. A clip that is opened is noted as opened. All of it can be forgotten.
+     */
+    @Test fun whatWasOnScreenIsRemembered() = withApp { scenario, vm, _ ->
+        val log = app.library.seen
+        log.clear()
+        val feed = (0 until 60).map { sample(it, "seen", emptySet()) }
+        scenario.onActivity { vm.showOnline(feed) }
+        tab("Online")
+        await("Largest first")
+        // The dot is part of its tile, which says "New" with whatever else it carries.
+        fun dots() = device.findObjects(By.descContains("New")).size
+        check(device.wait(Until.hasObject(By.descContains("New")), 30_000)) { "no clip of a list that was just opened is marked as new" }
+        device.waitForIdle(); Thread.sleep(1500)
+        val before = dots()
+        // In view for well over a second: the first clips are remembered, the last ones (far down the list) are not.
+        val began = System.currentTimeMillis()
+        while (!log.before(feed[0].id, Long.MAX_VALUE)) { check(System.currentTimeMillis() - began < 30_000) { "a clip in view wasn't remembered" }; Thread.sleep(500) }
+        Thread.sleep(2500)
+        check(!log.before(feed.last().id, Long.MAX_VALUE)) { "a clip that was never in view counts as shown" }
+        val shownSoFar = log.size
+        check(shownSoFar in 1 until feed.size) { "$shownSoFar of ${feed.size} clips count as shown, with one screen of them in view" }
+        // In the list they were shown in, they are still the new ones.
+        check(vm.isNew(feed[0]) && dots() >= before) { "a clip stopped being new in the list it was first shown in ($before marked, now ${dots()})" }
+        shot("v13-online-new")
+        // The same clips in a list opened now: the ones that were in view aren't new any more.
+        Thread.sleep(50)
+        scenario.onActivity { vm.showOnline(feed) }
+        device.waitForIdle(); Thread.sleep(1500)
+        check(!vm.isNew(feed[0]) && vm.isNew(feed.last())) { "after opening the list again: first new ${vm.isNew(feed[0])}, last new ${vm.isNew(feed.last())}" }
+        check(dots() < before) { "the dots didn't go from the clips that had been in view: $before before, ${dots()} now" }
+        // "Unseen" would leave exactly those out of a page (the page loader's rule, here on this list).
+        val left = addedByPage(feed, emptySet(), unseenOnly = true, largestFirst = false) { vm.isNew(it) }
+        check(left.size == feed.size - shownSoFar && feed[0] !in left && feed.last() in left) { "Unseen keeps ${left.size} of ${feed.size} with $shownSoFar shown" }
+        // A clip that is opened and stays open is noted as opened.
+        scenario.onActivity { vm.openOnlinePlayer(feed, 40) }
+        Thread.sleep(6000)
+        check(log.before(feed[40].id, Long.MAX_VALUE)) { "a clip that was opened isn't remembered" }
+        scenario.onActivity { vm.closePlayer() }
+        // And all of it can be forgotten.
+        scenario.onActivity { vm.forgetSeen() }
+        Thread.sleep(2000)
+        check(log.size == 0 && vm.isNew(feed[0])) { "\"Forget\" left ${log.size} clips remembered" }
+    }
+
+    /**
+     * The editor's trim strip. The picture follows the end that is dragged and the play position between the ends, a
+     * handle that is held moves finely, and the arrows move an end by one picture of the video. Run on a video whose
+     * brightness tells the time (assets/ramp.mp4: six seconds from black to white, thirty pictures a second, made with
+     * ffmpeg), so what is on screen can be checked against where the handle is.
+     */
+    @Test fun theTrimStripShowsWhatIsCut() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        lib.prefs.folderUri = PrivateDocs.TREE
+        lib.prefs.folderLabel = "Inside the app"
+        val video = File(PrivateDocs.dir(app), Quality.HD.fileName(mine[0].id))
+        try {
+            InstrumentationRegistry.getInstrumentation().context.assets.open("ramp.mp4").use { input -> video.outputStream().use { input.copyTo(it) } }
+            scenario.onActivity { vm.editing = mine[0] }
+            await("Edit clip")
+            fun strip() = device.wait(Until.findObject(By.descStartsWith("Trim: ")), 60_000) ?: error("no trim strip on screen")
+            fun ms(t: String) = t.trim().let { val (m, rest) = it.split(":"); val (sec, c) = rest.split("."); m.toInt() * 60_000 + sec.toInt() * 1000 + c.toInt() * 10 }
+            fun ends() = strip().contentDescription.removePrefix("Trim: ").split(" to ").let { ms(it[0]) to ms(it[1]) }
+            // The clip's length is known once the player has it: the strip then spans all six seconds.
+            val began = System.currentTimeMillis()
+            while (ends().second < 5_900) { check(System.currentTimeMillis() - began < 90_000) { "the editor never got the clip's length: ${ends()}" }; Thread.sleep(500) }
+            check(ends().first == 0) { "the trim doesn't start at the beginning: ${ends()}" }
+            // Paused, so the picture stays where an end puts it.
+            val frame = device.wait(Until.findObject(By.descStartsWith("Crop frame")), 60_000) ?: error("no picture in the editor")
+            val picture = frame.visibleBounds
+            frame.click()
+            // The play sign is part of the picture's own area, which then says both: the frame and "Play".
+            check(device.wait(Until.hasObject(By.descContains("Play")), 20_000)) {
+                "a tap on the picture didn't pause it; on screen: ${device.findObjects(By.descStartsWith("Crop frame")).map { it.contentDescription }}"
+            }
+            /** How bright the picture is, 0 to 255, away from its middle (where the play sign is) and its corners (the crop marks). */
+            fun brightness(): Int {
+                device.waitForIdle(); Thread.sleep(2500)
+                val bmp = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: error("no screenshot")
+                val cx = picture.left + picture.width() / 4; val cy = picture.top + picture.height() / 3
+                var sum = 0
+                for (y in cy - 4..cy + 4) for (x in cx - 4..cx + 4) sum += (bmp.getPixel(x, y) shr 8) and 0xff
+                return sum / 81
+            }
+            val b = strip().visibleBounds
+            val pad = (16 * app.resources.displayMetrics.density).toInt()   // a handle's width; the pictures lie between the two
+            val y = b.centerY()
+            fun x(part: Float) = b.left + pad + ((b.width() - 2 * pad) * part).toInt()
+
+            // The end, dragged to three quarters: the picture is the one from there, a bright one.
+            device.swipe(b.right - pad / 2, y, x(0.75f) + pad / 2, y, 30)
+            val (_, end) = ends()
+            check(end in 4_200..4_800) { "the end was dragged to 4.5 s and is at $end ms" }
+            val atEnd = brightness()
+            // The start, dragged to a quarter: the picture is the one from there, a dark one.
+            device.swipe(b.left + pad / 2, y, x(0.25f) - pad / 2, y, 30)
+            val (start, endAfter) = ends()
+            check(start in 1_200..1_800 && endAfter == end) { "the start was dragged to 1.5 s: now $start to $endAfter ms" }
+            val atStart = brightness()
+            // A touch between the ends puts the play position, and the picture, there.
+            device.click(x(0.5f), y)
+            val between = brightness()
+            check(ends() == start to end) { "a touch between the ends moved one of them: ${ends()}" }
+            check(atStart + 40 < between && between + 40 < atEnd) { "the picture doesn't follow what is dragged: $atStart at the start, $between between, $atEnd at the end" }
+            check(atStart in 20..120 && atEnd in 140..235) { "the pictures aren't the ones at 1.5 s and 4.5 s: brightness $atStart and $atEnd" }
+
+            // The arrows: one picture of the video at a time (a thirtieth of a second here), and the picture goes along.
+            (device.findObject(By.desc("End one frame back")) ?: error("no arrow for the end")).click()
+            device.waitForIdle()
+            val stepped = ends().second
+            check(end - stepped in 10..70) { "one picture back took the end from $end to $stepped ms" }
+            (device.findObject(By.desc("Start one frame on")) ?: error("no arrow for the start")).click()
+            device.waitForIdle()
+            val steppedStart = ends().first
+            check(steppedStart - start in 10..70) { "one picture on took the start from $start to $steppedStart ms" }
+
+            // A handle that is held before it is moved goes finely: the same finger travel moves it far less than before.
+            val from = android.graphics.Point(x(steppedStart / 6000f) - pad / 2, y)
+            val travel = (b.width() - 2 * pad) / 4   // a quarter of the strip: a second and a half when not held
+            device.swipe(arrayOf(from, from, android.graphics.Point(from.x + travel, y)), 140)
+            val fine = ends().first
+            check(fine - steppedStart in 100..900) { "held and moved a quarter of the strip, the start went from $steppedStart to $fine ms" }
+            shot("v13-editor-trim")
+        } finally {
+            scenario.onActivity { vm.closeEditor() }
+            video.delete()
+        }
     }
 }

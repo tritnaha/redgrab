@@ -200,6 +200,8 @@ class Prefs(context: Context) : RedditStore {
     var videosOnly: Boolean by bool("videosOnly", false)
     /** A list you open yourself (a tag, creator, niche or search) starts with your saved clips of it. */
     var savedFirst: Boolean by bool("savedFirst", false)
+    /** Online lists leave out what has been on screen before. */
+    var unseenOnly: Boolean by bool("unseenOnly", false)
 
     /** sex.com's categories as last read ("number=name" a line) and when, so the list is there without asking each time. */
     var sexCategories: String? by text("sexCategories")

@@ -82,6 +82,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var videosOnly by mutableStateOf(prefs.videosOnly)
     var savedFirst by mutableStateOf(prefs.savedFirst)
         internal set
+    /** Online lists leave out what has been on screen before. */
+    var unseenOnly by mutableStateOf(prefs.unseenOnly)
+    /** How many clips the app remembers having shown (for Settings). */
+    var seenCount by mutableStateOf(0)
     /** Signed in to sex.com (its session cookie is kept). */
     var sexSignedIn by mutableStateOf(prefs.sexCookie != null)
     var sexChecking by mutableStateOf(false)
@@ -331,7 +335,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var followBusy by mutableStateOf<Set<String>>(emptySet())
         internal set
 
-    /** Tags you follow (kept in the app; they are part of "My feed"). */
+    /** Tags you follow (kept in the app; they are part of "Following"). */
     var followedTags by mutableStateOf(prefs.followedTags)
         internal set
     // ---- suggestions while typing in the Online search box ------------------------------------
@@ -387,6 +391,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // So is what a delete still has to take out of your RedGifs account.
         if (prefs.pendingDelete.isNotEmpty() || prefs.pendingUnlist.isNotEmpty()) viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { finishPendingDeletes() }
         refreshFolderInfo()
+        // What was shown long ago is new again. (This is also what reads the record, off the main thread.)
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { library.seen.prune(); seenCount = library.seen.size } }
         // When a download run ends, no Save button is left showing progress.
         viewModelScope.launch {
             var was = false

@@ -22,7 +22,7 @@ sealed interface Feed {
     // RedGifs
     /** One feed made from the niches and tags you follow (see NicheMix). */
     data object MyNiches : Feed {
-        override val title get() = "My feed"
+        override val title get() = "Following"
         override val source get() = OnlineSource.RedGifs
         // What a niche can be ordered by; tags take the same three.
         override val orders get() = listOf(OnlineOrder.Trending, OnlineOrder.New, OnlineOrder.TopAll)
@@ -240,6 +240,8 @@ data class DiscoverState(
     val subsLoaded: Boolean = false,
     /** Clips of this feed left out by the content filter so far. */
     val hidden: Int = 0,
+    /** When this list was opened: what was on screen before then is not new in it. */
+    val openedAt: Long = 0,
 )
 
 /** One line in the list under the Online search box: something that exists and what tapping it opens. */

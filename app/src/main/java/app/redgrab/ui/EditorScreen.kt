@@ -40,7 +40,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -105,9 +104,18 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.media3.common.VideoSize
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import app.redgrab.Trim
+import kotlinx.coroutines.isActive
 
 /**
- * Simple clip editor: trim (with live preview looping the selection), crop, looks, fade in/out, mute.
+ * Simple clip editor: trim (a strip of the clip's pictures with a handle at each end; the preview loops the selection
+ * and follows whatever is dragged), crop, looks, fade in/out, mute.
  * Saves either a new linked copy (`<id>-edit-N.mp4`) or, after confirmation, overwrites the file.
  */
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
@@ -121,7 +129,12 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
     var sourceName by remember { mutableStateOf("") }
     var loadError by remember { mutableStateOf<String?>(null) }
     var durationMs by remember { mutableLongStateOf(0L) }
-    var range by remember { mutableStateOf(0f..1f) }       // fraction of duration
+    var trim by remember { mutableStateOf(Trim(0L, 0L, 0L)) } // the part that is kept
+    // The trim strip: its pictures, how long one picture of the video lasts, and what a finger has hold of.
+    val frames = remember { mutableStateListOf<ImageBitmap?>().apply { repeat(STRIP_FRAMES) { add(null) } } }
+    var frameMs by remember { mutableDoubleStateOf(Trim.FRAME_MS) }
+    var held by remember { mutableStateOf<TrimPart?>(null) }
+    var fine by remember { mutableStateOf<TrimPart?>(null) }
     var fadeIn by remember { mutableFloatStateOf(0f) }      // seconds
     var fadeOut by remember { mutableFloatStateOf(0f) }
     var mute by remember { mutableStateOf(!clip.hasAudio) }
@@ -162,7 +175,7 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
     DisposableEffect(exo) {
         val l = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY && durationMs == 0L) durationMs = exo.duration.coerceAtLeast(1)
+                if (state == Player.STATE_READY && durationMs == 0L) { durationMs = exo.duration.coerceAtLeast(1); trim = Trim.whole(durationMs) }
             }
             override fun onVideoSizeChanged(size: VideoSize) {
                 if (size.width > 0 && size.height > 0) playerAspect = size.width * size.pixelWidthHeightRatio / size.height
@@ -187,18 +200,48 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
         onDispose { lifecycle.removeObserver(obs) }
     }
 
-    val startMs = (range.start * durationMs).toLong()
-    val endMs = (range.endInclusive * durationMs).toLong()
+    val startMs = trim.startMs
+    val endMs = trim.endMs
 
-    // Loop playback inside the selected range.
+    // The pictures of the trim strip, each shown as soon as it is there.
+    LaunchedEffect(source) {
+        val src = source ?: return@LaunchedEffect
+        val perFrame = withContext(Dispatchers.IO) {
+            runCatching { Trim.strip(ctx, src, STRIP_FRAMES, STRIP_FRAME_PX) { i, b -> frames[i] = b.asImageBitmap(); isActive } }
+                .onFailure { AppLog.w("No pictures for the trim strip: ${it.message}") }.getOrNull()
+        }
+        if (perFrame != null) frameMs = perFrame
+    }
+
+    // Loop playback inside the selected range. Not while a finger moves an end or the play position, and not while paused:
+    // then the picture stays where it was put.
     val loopStart by rememberUpdatedState(startMs)
     val loopEnd by rememberUpdatedState(endMs)
     LaunchedEffect(durationMs) {
         while (true) {
-            position = exo.currentPosition
-            if (durationMs > 0 && (position >= loopEnd - 50 || position < loopStart - 300)) exo.seekTo(loopStart)
-            delay(100)
+            if (held == null) {
+                position = exo.currentPosition
+                val over = position >= loopEnd - 30 || position < loopStart - 300 || exo.playbackState == Player.STATE_ENDED
+                if (durationMs > 0 && exo.playWhenReady && over) exo.seekTo(loopStart)
+            }
+            delay(30)
         }
+    }
+
+    /** Puts the picture of [ms] on screen. The very end of a file has no picture, so the last one stands in for it. */
+    fun show(ms: Long) {
+        val to = ms.coerceIn(0L, (durationMs - frameMs.toLong()).coerceAtLeast(0L))
+        position = to
+        exo.seekTo(to)
+    }
+    /** The last picture that is kept. */
+    fun lastKept() = (trim.endMs - frameMs.toLong()).coerceAtLeast(trim.startMs)
+    /** One end moved by whole pictures: playback stops there, on the picture that is now the first or the last. */
+    fun nudge(end: Boolean, by: Int) {
+        if (durationMs == 0L) return
+        exo.pause(); playing = false
+        trim = trim.stepped(end, by, frameMs)
+        show(if (end) lastKept() else trim.startMs)
     }
 
     // The frame is written on whole, even pixels (encoders want even sizes). With the picture's size unknown there is no frame.
@@ -282,27 +325,39 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
                 loadError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
                 Section(Icons.Default.ContentCut, "Trim",
-                    "${Format.duration(startMs / 1000.0)} – ${Format.duration(endMs / 1000.0)}  ·  length ${Format.duration((endMs - startMs) / 1000.0)}")
-                RangeSlider(
-                    value = range,
-                    onValueChange = { r ->
-                        // Keep at least half a second selected.
-                        val minFrac = if (durationMs > 0) 500f / durationMs else 0.05f
-                        if (r.endInclusive - r.start >= minFrac) {
-                            if (r.start != range.start) exo.seekTo((r.start * durationMs).toLong())
-                            range = r
+                    "${Trim.clock(startMs)} – ${Trim.clock(endMs)}  ·  ${Trim.clock(endMs - startMs)}")
+                // The picture above follows whatever is dragged: an end, or the play position between the ends.
+                TrimStrip(
+                    frames, trim, position, frameMs, enabled = durationMs > 0 && exporting == null, fineOn = fine,
+                    onGrab = { part -> held = part; exo.isScrubbingModeEnabled = true },
+                    onMove = { part, ms, isFine ->
+                        fine = if (isFine) part else null
+                        when (part) {
+                            TrimPart.Start -> { trim = trim.withStart(if (isFine) Trim.onFrame(ms, frameMs) else ms); show(trim.startMs) }
+                            TrimPart.End -> { trim = trim.withEnd(if (isFine) Trim.onFrame(ms, frameMs) else ms); show(lastKept()) }
+                            TrimPart.Head -> show(ms)
                         }
                     },
-                    enabled = durationMs > 0 && exporting == null,
+                    onRelease = { part ->
+                        exo.isScrubbingModeEnabled = false
+                        // While playing, a new end is followed by the last moments before it; paused, its picture stays.
+                        if (exo.playWhenReady) when (part) {
+                            TrimPart.Start -> exo.seekTo(trim.startMs)
+                            TrimPart.End -> exo.seekTo(maxOf(trim.startMs, trim.endMs - 1500))
+                            TrimPart.Head -> {}
+                        }
+                        fine = null; held = null
+                    },
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FrameStep("Start", durationMs > 0 && exporting == null) { nudge(false, it) }
+                    Spacer(Modifier.weight(1f))
+                    FrameStep("End", durationMs > 0 && exporting == null) { nudge(true, it) }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = {
-                        if (durationMs > 0) range = (position.toFloat() / durationMs).coerceAtMost(range.endInclusive - 0.01f)..range.endInclusive
-                    }, enabled = durationMs > 0) { Text("Start here") }
-                    FilledTonalButton(onClick = {
-                        if (durationMs > 0) range = range.start..(position.toFloat() / durationMs).coerceAtLeast(range.start + 0.01f)
-                    }, enabled = durationMs > 0) { Text("End here") }
-                    TextButton(onClick = { range = 0f..1f }) { Text("Reset") }
+                    FilledTonalButton(onClick = { trim = trim.withStart(position) }, enabled = durationMs > 0 && exporting == null) { Text("Start here") }
+                    FilledTonalButton(onClick = { trim = trim.withEnd(position) }, enabled = durationMs > 0 && exporting == null) { Text("End here") }
+                    TextButton(onClick = { trim = Trim.whole(durationMs) }, enabled = !trim.isWhole && exporting == null) { Text("Reset") }
                 }
 
                 if (fileSize != null) {
@@ -453,6 +508,16 @@ private fun CropFrame(crop: CropRect, lock: Float?, says: String, enabled: Boole
             drawLine(lines.corner, Offset(cx, cy), Offset(cx + if (k.isLeft) arm else -arm, cy), thick, cap)
             drawLine(lines.corner, Offset(cx, cy), Offset(cx, cy + if (k.isTop) arm else -arm), thick, cap)
         }
+    }
+}
+
+/** One end of the trim, a picture of the video back or on at a time. [step] gets -1 or 1. */
+@Composable
+private fun FrameStep(label: String, enabled: Boolean, step: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { step(-1) }, enabled = enabled) { Icon(Icons.Default.ChevronLeft, "$label one frame back") }
+        Text(label, style = MaterialTheme.typography.labelLarge)
+        IconButton(onClick = { step(1) }, enabled = enabled) { Icon(Icons.Default.ChevronRight, "$label one frame on") }
     }
 }
 
