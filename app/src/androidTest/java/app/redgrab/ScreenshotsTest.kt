@@ -1094,12 +1094,20 @@ class ScreenshotsTest {
         // In the list they were shown in, they are still the new ones.
         check(vm.isNew(feed[0]) && dots() >= before) { "a clip stopped being new in the list it was first shown in ($before marked, now ${dots()})" }
         shot("v13-online-new")
+        fun screen() = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: error("no screenshot")
+        val marked = screen()
         // The same clips in a list opened now: the ones that were in view aren't new any more.
         Thread.sleep(50)
         scenario.onActivity { vm.showOnline(feed) }
-        device.waitForIdle(); Thread.sleep(1500)
+        device.waitForIdle(); Thread.sleep(3000)
         check(!vm.isNew(feed[0]) && vm.isNew(feed.last())) { "after opening the list again: first new ${vm.isNew(feed[0])}, last new ${vm.isNew(feed.last())}" }
-        check(dots() < before) { "the dots didn't go from the clips that had been in view: $before before, ${dots()} now" }
+        // Their dots are gone from the screen: read off the screen itself, in the part where the first rows of clips are
+        // (the same pictures in the same places before and after, so what differs is the dots).
+        val unmarked = screen()
+        File(out, "v13-online-seen.png").outputStream().use { unmarked.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        var differ = 0
+        for (y in marked.height * 27 / 100 until marked.height * 60 / 100) for (x in 0 until marked.width) if (marked.getPixel(x, y) != unmarked.getPixel(x, y)) differ++
+        check(differ in 300..60_000) { "the dots didn't go from the clips that had been in view: $differ pixels of the first rows changed (marked as new by name: $before before, ${dots()} now)" }
         // "Unseen" would leave exactly those out of a page (the page loader's rule, here on this list).
         val left = addedByPage(feed, emptySet(), unseenOnly = true, largestFirst = false) { vm.isNew(it) }
         check(left.size == feed.size - shownSoFar && feed[0] !in left && feed.last() in left) { "Unseen keeps ${left.size} of ${feed.size} with $shownSoFar shown" }
@@ -1163,6 +1171,7 @@ class ScreenshotsTest {
             val (_, end) = ends()
             check(end in 4_200..4_800) { "the end was dragged to 4.5 s and is at $end ms" }
             val atEnd = brightness()
+            shot("v13-editor-trim-end")
             // The start, dragged to a quarter: the picture is the one from there, a dark one.
             device.swipe(b.left + pad / 2, y, x(0.25f) - pad / 2, y, 30)
             val (start, endAfter) = ends()

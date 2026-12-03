@@ -495,6 +495,9 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                                 }
                             }
                         }
+                        // What hasn't been on screen before; a list that is opened again starts where the new clips are.
+                        FilterChip(vm.unseenOnly, { vm.changeUnseenOnly(!vm.unseenOnly) }, { Text("Unseen") },
+                            leadingIcon = if (vm.unseenOnly) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
                         // Picture size: what is smaller is left out, and each page can show its largest first. Done in the app, on every site.
                         Box {
                             var sizeMenu by remember { mutableStateOf(false) }
@@ -509,9 +512,6 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                         }
                         FilterChip(vm.largestFirst, { vm.changeLargestFirst(!vm.largestFirst) }, { Text("Largest first") },
                             leadingIcon = if (vm.largestFirst) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
-                        // What hasn't been on screen before; a list that is opened again starts where the new clips are.
-                        FilterChip(vm.unseenOnly, { vm.changeUnseenOnly(!vm.unseenOnly) }, { Text("Unseen") },
-                            leadingIcon = if (vm.unseenOnly) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
                         // Every site: videos (and WebP) only, without GIFs and still pictures.
                         FilterChip(vm.videosOnly, { vm.changeVideosOnly(!vm.videosOnly) }, { Text("Videos only") },
                             leadingIcon = if (vm.videosOnly) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
