@@ -722,12 +722,24 @@ class ScreenshotsTest {
         await("Any size"); await("Largest first")
         shot("v13-online")
         // The row is wider than the screen: its last chips come in with a swipe, and the row goes back after.
+        // (The swipes start well inside the screen: from its edge they are the system's "Back".)
         val row = device.findObject(By.text("Any size")).visibleBounds.centerY()
-        device.swipe(device.displayWidth - 60, row, 60, row, 40)
-        device.waitForIdle(); Thread.sleep(1500); fresh()
-        await("Videos only")
-        device.swipe(60, row, device.displayWidth - 60, row, 40)
-        device.waitForIdle(); Thread.sleep(1500); fresh()
+        val w = device.displayWidth
+        for (attempt in 1..3) {
+            if (device.hasObject(By.text("Videos only"))) break
+            device.swipe(w * 4 / 5, row, w / 10, row, 30)
+            device.waitForIdle(); Thread.sleep(1500); fresh()
+        }
+        check(device.wait(Until.hasObject(By.text("Videos only")), 20_000)) {
+            // What the row shows instead, so a failure says why. (Sample content: the feed is the test's own.)
+            val texts = device.findObjects(By.clazz("android.widget.TextView")).mapNotNull { runCatching { it.text }.getOrNull() }.filter { it.isNotBlank() }.take(14)
+            "\"Videos only\" didn't come in with a swipe; online ${vm.onlineNow}, showing $texts"
+        }
+        for (attempt in 1..3) {
+            if (device.hasObject(By.text("Any size")) && device.hasObject(By.desc("Order"))) break
+            device.swipe(w / 5, row, w * 9 / 10, row, 30)
+            device.waitForIdle(); Thread.sleep(1500); fresh()
+        }
         // Picking clips (a long press does this) turns the bar into "n selected" with one button that saves them all.
         scenario.onActivity { vm.toggleOnlinePick(feed[0].id); vm.toggleOnlinePick(feed[1].id) }
         await("2 selected"); await("Save 2")
