@@ -6,6 +6,39 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.70 (build 83) · 2026-12-05
+
+### Added
+- "Discover" on the online side (RedGifs), as in the app's 13.69, below: picked by what you save, open and replay.
+- "Filter row" and "Floating" under "View", as in the app's 13.69, below. They apply to the classic top.
+- The tiles in Settings say On or Off under their names.
+
+### Changed
+- The lists start in the Compact layout and Settings with its tiles, as in the app's 13.69, below.
+- A theme with a top of its own keeps its own layout and the full row of filters.
+- Settings: "Privacy" says "Lock, SFW mode, alerts"; a failed update check is a few words on the first page.
+
+## 13.69 (build 82) · 2026-12-05
+
+### Added
+- "Discover" on the Online tab (RedGifs): clips from creators, tags and niches you don't follow yet.
+- Discover picks by what you save, open and replay, and by what you pass over. Worked out on the phone only.
+- Discover leaves out clips you saved or have seen, and keeps a place for tags and niches you rarely see.
+- A clip from Discover says what it was picked for in its details ("for #tag").
+- Settings in groups: Accounts, Browsing, Library, Privacy, About and help. Each opens as a page of its own.
+- Settings: a search box that finds a single setting by name, whichever group it is in.
+- Settings starts with four switches as tiles: SFW mode, Start muted, Mobile data, Auto-update. Each says On or Off.
+- "Settings page" in Settings → Browsing → Appearance: Full, Short or Tiles for the first page.
+- "Filter row" under "View" (Classic layout, online): Filters, Full row or Videos first.
+- "Floating" under "View" (floating search): Hides, Stays, or Corner for search alone above the page number.
+
+### Changed
+- The lists start in the Compact layout. A phone that never picked a layout changes too; Classic is under "View".
+- Classic online: the order and one "Filters" chip instead of the long row. "Full row" under "View" brings it back.
+- Buttons that lead to Settings ("Choose folder", Reddit's "Settings") open the group they mean.
+
+[Details](https://github.com/tritnaha/redgrab/commit/a220fde)
+
 ## 13.68 (build 81) · 2026-12-03
 
 ### Added
@@ -14,6 +47,8 @@ and a link to the code that made it.
 - Settings → Browsing → Appearance: "Settings page" shows the first page of Settings as Full, Short or Tiles.
 - Short: three switches, the updates are in "About", and each group says how it stands at the end of its row.
 - Tiles: SFW mode, Start muted, Mobile data and Online as four tiles, lit while on.
+
+[Details](https://github.com/tritnaha/redgrab/commit/881dbb0)
 
 ## 13.67 (build 80) · 2026-12-03
 
