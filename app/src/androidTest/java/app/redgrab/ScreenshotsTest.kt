@@ -181,6 +181,28 @@ class ScreenshotsTest {
         File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    /** What the test remembers of the screen is dropped, so its next look is a fresh one (a list that moved, a bar that changed). */
+    private fun fresh() { InstrumentationRegistry.getInstrumentation().uiAutomation.let { it.serviceInfo = it.serviceInfo } }
+
+    /** What the screen holds, for a failure to say: its texts, and what its buttons without text are called. */
+    private fun onScreen(): String = "texts " + device.findObjects(By.clazz("android.widget.TextView")).mapNotNull { runCatching { it.text }.getOrNull() }.filter { it.isNotBlank() }.take(30) +
+        "; named " + device.findObjects(By.descStartsWith("")).mapNotNull { runCatching { it.contentDescription }.getOrNull() }.filter { it.isNotBlank() }.distinct().take(30) +
+        "; keyboard " + device.executeShellCommand("dumpsys input_method").lineSequence().firstOrNull { "mInputShown" in it }?.trim()
+
+    /**
+     * Brings [text] into view in the row of chips that [anchor] is in: on a small screen the row is wider than the screen.
+     * (The swipes start well inside the screen: from its edge they are the system's "Back".)
+     */
+    private fun along(anchor: String, text: String) {
+        val y = (device.wait(Until.findObject(By.text(anchor)), 60_000) ?: error("no \"$anchor\" on screen")).visibleBounds.centerY()
+        val w = device.displayWidth
+        for (attempt in 1..4) {
+            if (device.hasObject(By.text(text))) return
+            device.swipe(w * 4 / 5, y, w / 10, y, 30)
+            device.waitForIdle(); Thread.sleep(1500); fresh()
+        }
+    }
+
     /** Taps a tab of the bar at the bottom, as a finger would. */
     private fun tab(label: String) {
         device.wait(Until.hasObject(By.text(label)), 20_000)
@@ -623,6 +645,7 @@ class ScreenshotsTest {
         scenario.onActivity { vm.showOnline(feed(mine)) }
         tab("Online")
         await("For you")
+        along("For you", "Browse niches")
         tab("Browse niches")
         await("Most followed")
         shot("v13-niches")
@@ -670,7 +693,8 @@ class ScreenshotsTest {
         try {
             scenario.onActivity { vm.showOnline(feed(mine)); vm.discover = vm.discover.copy(niches = niches, nichesLoaded = true); vm.followedTags = listOf("sunset", "timelapse") }
             tab("Online")
-            check(device.wait(Until.hasObject(By.text("Niches · 3")), 60_000)) { "no chip for the niches that are followed" }
+            along("For you", "Niches · 3")
+            check(device.wait(Until.hasObject(By.text("Niches · 3")), 60_000)) { "no chip for the niches that are followed; ${onScreen()}" }
             check(!device.hasObject(By.text("Niches you follow")) && !device.hasObject(By.text("Tags you follow"))) { "the rows of followed niches or tags are still in the list" }
             device.findObject(By.text("Niches · 3")).click()
             await("Niches you follow · 3"); await("Night Owls"); await("Slow Dance")
@@ -1204,10 +1228,14 @@ class ScreenshotsTest {
             await("Largest first")
             device.pressBack()
             check(device.wait(Until.gone(By.text("Largest first")), 5_000)) { "Classic's filters menu didn't close" }
+            device.waitForIdle()
+            val afterBack = onScreen()
 
             scenario.onActivity { vm.changeLayout(ListLayout.Compact) }
             // ("Filters" is on screen already, from Classic: what tells that Compact is drawn is its search icon.)
-            check(device.wait(Until.hasObject(By.desc("Search")), 20_000)) { "Compact has no search icon in the bar" }
+            check((1..40).any { Thread.sleep(500); fresh(); device.hasObject(By.desc("Search")) }) {
+                "Compact has no search icon in the bar; SFW ${vm.sfw}, picked ${vm.onlinePicked.size}, controls ${vm.controls}, search ${vm.searchAt}; ${onScreen()}; after Back in Classic: $afterBack"
+            }
             await("Filters")
             device.waitForIdle()
             check(!device.hasObject(By.text("Largest first"))) { "Compact still shows the row of filters" }
