@@ -49,6 +49,9 @@ fun MainViewModel.changeWall(v: Boolean) { prefs.wall = v; wall = v }
 fun MainViewModel.changeControls(v: Int) { prefs.controls = v; controls = v }
 fun MainViewModel.changeSearchAt(v: Int) { prefs.searchAt = v; searchAt = v }
 fun MainViewModel.changeLayout(l: ListLayout) { changeControls(l.controls); changeSearchAt(l.searchAt) }
+fun MainViewModel.changeFilterRow(v: Int) { prefs.filterRow = v; filterRow = v }
+fun MainViewModel.changeFloating(v: Int) { prefs.floating = v; floating = v }
+fun MainViewModel.changeSettingsFront(v: Int) { prefs.settingsFront = v; settingsFront = v }
 
 fun MainViewModel.changePreviews(v: Boolean) { prefs.previews = v; previews = v }
 

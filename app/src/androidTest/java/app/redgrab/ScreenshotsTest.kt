@@ -1,5 +1,6 @@
 package app.redgrab
 
+import app.redgrab.ui.SettingsGroup
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -194,12 +195,21 @@ class ScreenshotsTest {
         discover = next
     }
 
-    /** Opens the app with the sample library and hands over its view model once the first screen is up. */
-    private fun withApp(block: (ActivityScenario<MainActivity>, MainViewModel, List<Clip>) -> Unit) {
+    /**
+     * Opens the app with the sample library and hands over its view model once the first screen is up. Most checks here read
+     * the Classic layout with its full row of filters and Settings in its full form, so that is what they start from;
+     * [asShipped] leaves the layout and the Settings page as a first start has them.
+     */
+    private fun withApp(asShipped: Boolean = false, block: (ActivityScenario<MainActivity>, MainViewModel, List<Clip>) -> Unit) {
         val mine = seed()
+        if (asShipped) app.getSharedPreferences("redgrab", android.content.Context.MODE_PRIVATE).edit()
+            .apply { listOf("controls", "searchAt", "filterRow", "floating", "settingsFront").forEach { remove(it) } }.commit()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             lateinit var vm: MainViewModel
-            scenario.onActivity { vm = ViewModelProvider(it)[MainViewModel::class.java] }
+            scenario.onActivity {
+                vm = ViewModelProvider(it)[MainViewModel::class.java]
+                if (!asShipped) { vm.changeLayout(ListLayout.Classic); vm.changeFilterRow(ListLayout.FULL_ROW); vm.changeFloating(ListLayout.HIDES); vm.changeSettingsFront(0) }
+            }
             // A busy emulator can take a while to draw the first screen, and may put one of its own dialogs
             // ("... isn't responding") on top: that one is answered with "Wait".
             var up = false
@@ -628,14 +638,14 @@ class ScreenshotsTest {
         device.waitForIdle()
         val before = vm.savedGrid.firstVisibleItemIndex
         check(before > 0) { "the grid didn't scroll (at $before)" }
-        tab("Settings"); await("Account")
+        tab("Settings"); await("Accounts")
         // The Saved tab's own title line ("17 on phone · …") stays put while the grid is scrolled.
         fun awaitSaved() = check(device.wait(Until.hasObject(By.textContains("on phone")), 120_000)) { "the Saved tab didn't come up" }
         tab("Saved"); awaitSaved()
         Thread.sleep(1500)
         check(vm.savedGrid.firstVisibleItemIndex == before) { "place lost: was at $before, now at ${vm.savedGrid.firstVisibleItemIndex}" }
         // Back: from Settings to Saved, not out of the app.
-        tab("Settings"); await("Account")
+        tab("Settings"); await("Accounts")
         device.pressBack()
         awaitSaved()
         check(vm.savedGrid.firstVisibleItemIndex == before) { "place lost after Back: was at $before, now at ${vm.savedGrid.firstVisibleItemIndex}" }
@@ -1053,10 +1063,84 @@ class ScreenshotsTest {
         shot("v13-whats-new")
     }
 
-    @Test fun settings() = withApp { _, _, _ ->
+    /** Settings: the switches used most, a short list of groups that each open as a page, and a search that finds single rows. */
+    @Test fun settings() = withApp { scenario, vm, _ ->
+        fun onMain(f: () -> Unit) = scenario.onActivity { f() }
+        // Looks for a text, scrolling down a few times if it isn't on screen yet.
+        fun seen(text: String): Boolean {
+            repeat(4) {
+                if (device.hasObject(By.text(text))) return true
+                // The page itself is scrolled (a swipe at a fixed place can land on something else).
+                device.findObject(By.scrollable(true))?.scroll(androidx.test.uiautomator.Direction.DOWN, 0.6f)
+                    ?: device.swipe(device.displayWidth / 2, device.displayHeight / 2, device.displayWidth / 2, device.displayHeight / 4, 25)
+                Thread.sleep(800)
+                device.waitForIdle()
+                // The page moved (the picture shows it) while the test kept reading the list as it was before:
+                // what it remembers of the screen is dropped, so the next look is a fresh one.
+                InstrumentationRegistry.getInstrumentation().uiAutomation.let { it.serviceInfo = it.serviceInfo }
+            }
+            return device.hasObject(By.text(text))
+        }
+        // What the screen holds when something isn't found: the app's own labels and whether the keyboard is up.
+        fun screen(): String = "on screen: " + device.findObjects(By.clazz("android.widget.TextView")).mapNotNull { runCatching { it.text }.getOrNull() }.take(40) +
+            "; keyboard " + device.executeShellCommand("dumpsys input_method").lineSequence().firstOrNull { "mInputShown" in it }?.trim() +
+            "; scrollable: " + device.findObjects(By.scrollable(true)).map { "${it.className.substringAfterLast('.')} ${it.visibleBounds.toShortString()}" } +
+            "; windows: " + device.executeShellCommand("dumpsys window windows").lineSequence().filter { "Window #" in it }.map { it.trim().substringAfter("Window{").substringBefore("}").substringAfterLast(' ') }.toList()
+        // The same page moved by the accessibility action instead of a finger: tells a page that can't scroll from touches that don't arrive.
+        fun scrolledByAction(): Boolean {
+            fun find(n: android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo? {
+                if (n == null) return null
+                if (n.isScrollable) return n
+                for (i in 0 until n.childCount) find(n.getChild(i))?.let { return it }
+                return null
+            }
+            val node = find(InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow) ?: return false
+            return node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD).also { Thread.sleep(1000) }
+        }
         tab("Settings")
-        await("Account")
+        await("Accounts")
+        // On top: the quick switches. No row of a group is on this list.
+        check(device.hasObject(By.text("Update automatically")) && device.hasObject(By.text("Start clips muted")) && device.hasObject(By.text("SFW mode")) && device.hasObject(By.text("Use mobile data"))) { "the quick switches aren't on top of Settings" }
+        check(!device.hasObject(By.text("App lock")) && !device.hasObject(By.text("Fill the screen"))) { "rows of a group are on the list of groups" }
         shot("v13-settings")
+        check(vm.settingsQuery.isEmpty()) { "something was typed into the search by itself; ${screen()}" }
+        for (g in SettingsGroup.entries) if (!seen(g.title)) {
+            shot("v13-settings-after-scrolling")
+            val before = screen()
+            val byAction = scrolledByAction()
+            shot("v13-settings-after-action")
+            error("\"${g.title}\" isn't on the list of groups; $before; scrolled by the accessibility action: $byAction, found then: ${device.hasObject(By.text(g.title))}")
+        }
+        // A group opens as a page under its own name; Back leads to the list again, not out of Settings.
+        onMain { vm.settingsPage = SettingsGroup.Privacy }
+        await("App lock"); await("SFW mode")
+        check(!device.hasObject(By.text("Fill the screen")) && !device.hasObject(By.text("Update automatically"))) { "the Privacy page shows rows of other groups" }
+        shot("v13-settings-page")
+        device.pressBack()
+        await("Accounts")
+        check(vm.settingsPage == null && device.currentPackageName == app.packageName) { "Back from a group left Settings" }
+        // The rarely used sections of a group are behind "More".
+        onMain { vm.settingsPage = SettingsGroup.About }
+        await("What's new")
+        check(!device.hasObject(By.text("Activity log"))) { "Troubleshooting isn't folded away" }
+        check(seen("More")) { "no More row on the About page; ${screen()}" }
+        device.findObject(By.text("More")).click()
+        check(seen("Activity log") && seen("Report a problem")) { "More didn't open Troubleshooting" }
+        // The search finds a single row by its name, whichever group it is in, and shows only that row, ready to change.
+        onMain { vm.settingsPage = null; vm.settingsQuery = "muted" }
+        await("Start clips muted")
+        check(device.hasObject(By.text("Browsing · Player"))) { "the found row doesn't say where it is" }
+        check(!device.hasObject(By.text("Fill the screen")) && !device.hasObject(By.text("App lock"))) { "the search shows more than the row it found" }
+        onMain { vm.settingsQuery = "4chan" }
+        await("Full-size 4chan previews")
+        shot("v13-settings-search")
+        onMain { vm.settingsQuery = "activity log" }
+        await("Activity log")
+        onMain { vm.settingsQuery = "zzzz" }
+        await("Nothing found.")
+        // Back clears the search first.
+        device.pressBack()
+        check((1..20).any { Thread.sleep(250); vm.settingsQuery.isEmpty() } && device.wait(Until.hasObject(By.text("Accounts")), 20_000)) { "Back didn't clear the search" }
     }
 
     /** Turned sideways: more clips per row. */
@@ -1068,14 +1152,59 @@ class ScreenshotsTest {
     }
 
     /**
+     * The first page of Settings in its shorter forms: the updates are left to "About" and each group says how it stands
+     * at the end of its row, with what is in it under its name in full; as tiles, the switches still switch and each
+     * says whether it is on.
+     */
+    @Test fun theSettingsPageHasShorterForms() = withApp { scenario, vm, _ ->
+        try {
+            scenario.onActivity { vm.settingsQuery = ""; vm.settingsPage = null; vm.changeSettingsFront(1) }
+            tab("Settings")
+            await("About and help")
+            device.waitForIdle()
+            check(!device.hasObject(By.text("Update automatically"))) { "the short page still has the update switch" }
+            check(device.hasObject(By.text("SFW mode")) && device.hasObject(By.text("Use mobile data"))) { "the short page lacks its switches" }
+            check(device.hasObject(By.text("Updates, what's new, log")) && device.hasObject(By.text("Lock, SFW mode, alerts"))) { "a group doesn't say what is in it" }
+            check(device.hasObject(By.textStartsWith("Lock o"))) { "a group doesn't say how it stands" }
+            shot("v13-settings-short")
+            scenario.onActivity { vm.changeSettingsFront(2) }
+            await("Start muted")
+            device.waitForIdle()
+            check(!device.hasObject(By.text("Use mobile data")) && device.hasObject(By.text("Auto-update")) && device.hasObject(By.text("Mobile data"))) { "the tiles aren't the four switches" }
+            check(device.findObjects(By.text("On")).size + device.findObjects(By.text("Off")).size == 4) { "a tile doesn't say whether it is on" }
+            val was = vm.startMuted
+            device.findObject(By.text("Start muted")).click()
+            val began = System.currentTimeMillis()
+            while (vm.startMuted == was) { check(System.currentTimeMillis() - began < 5_000) { "a tile didn't switch" }; Thread.sleep(200) }
+            shot("v13-settings-tiles")
+            scenario.onActivity { vm.changePlayMuted(was) }
+        } finally {
+            scenario.onActivity { vm.changeSettingsFront(0) }
+        }
+    }
+
+    /**
      * The three layouts move a list's controls and its search: rows of chips and a field (Classic), one row and an icon
-     * (Compact), or nothing but the bar, with everything behind the title and search floating (Open).
+     * (Compact), or nothing but the bar, with everything behind the title and search floating (Open). Classic's row of
+     * filters and the floating search each come three ways.
      */
     @Test fun theLayoutsMoveTheControls() = withApp { scenario, vm, mine ->
         try {
             scenario.onActivity { vm.changeLayout(ListLayout.Classic); vm.showOnline(feed(mine)) }
             tab("Online")
             await("Largest first")
+            // Classic's row of filters: every filter a chip (as here), the same with the kind of clip up front, or one chip for them all.
+            scenario.onActivity { vm.changeFilterRow(ListLayout.VIDEOS_FIRST) }
+            check(device.wait(Until.hasObject(By.text("Videos only")), 10_000)) { "\"Videos first\" doesn't put the kind of clip where it is seen without a swipe" }
+            scenario.onActivity { vm.changeFilterRow(ListLayout.FILTERS) }
+            check(device.wait(Until.gone(By.text("Videos only")), 10_000) && !device.hasObject(By.text("Largest first"))) { "\"Filters\" still shows the filters as chips" }
+            await("Filters")
+            shot("v13-layout-classic-filters")
+            device.findObject(By.text("Filters")).click()
+            await("Largest first")
+            device.pressBack()
+            check(device.wait(Until.gone(By.text("Largest first")), 5_000)) { "Classic's filters menu didn't close" }
+
             scenario.onActivity { vm.changeLayout(ListLayout.Compact) }
             await("Filters")
             device.waitForIdle()
@@ -1104,6 +1233,18 @@ class ScreenshotsTest {
             check(device.wait(Until.hasObject(By.desc("Close search")), 5_000)) { "floating search opened no field" }
             device.findObject(By.desc("Close search")).click()
             check(device.wait(Until.gone(By.desc("Close search")), 5_000)) { "the search field didn't close" }
+            // Floating search as a round button in the corner: search alone, the eye is back in the bar. "Stays" is the pill again.
+            val w = device.displayWidth
+            fun searchAt() = device.findObject(By.desc("Search"))?.visibleBounds?.centerX() ?: -1
+            check(searchAt() in w / 4..w * 3 / 4) { "the floating search isn't in the middle (at ${searchAt()} of $w)" }
+            scenario.onActivity { vm.changeFloating(ListLayout.CORNER) }
+            check((1..20).any { Thread.sleep(250); searchAt() > w * 3 / 4 }) { "\"Corner\" didn't move search to the corner (at ${searchAt()} of $w)" }
+            val eye = device.findObject(By.desc("Turn on SFW mode"))?.visibleBounds
+            check(eye != null && eye.centerY() < device.displayHeight / 4) { "with search in the corner the eye isn't in the bar" }
+            shot("v13-layout-open-corner")
+            scenario.onActivity { vm.changeFloating(ListLayout.STAYS) }
+            check((1..20).any { Thread.sleep(250); searchAt() in w / 4..w * 3 / 4 }) { "\"Stays\" isn't the pill in the middle (at ${searchAt()} of $w)" }
+            scenario.onActivity { vm.changeFloating(ListLayout.HIDES) }
 
             tab("Saved")
             await("All saved")
@@ -1112,8 +1253,29 @@ class ScreenshotsTest {
             check(device.hasObject(By.desc("Search"))) { "Open has no floating search on the saved clips" }
             shot("v13-layout-open-saved")
         } finally {
-            scenario.onActivity { vm.changeLayout(ListLayout.Classic) }
+            scenario.onActivity { vm.changeLayout(ListLayout.Classic); vm.changeFilterRow(ListLayout.FULL_ROW); vm.changeFloating(ListLayout.HIDES) }
         }
+    }
+
+    /** A first start: the lists in the Compact layout, and Settings as tiles above its groups. */
+    @Test fun aFirstStartIsCompactWithTiles() = withApp(asShipped = true) { scenario, vm, mine ->
+        check(ListLayout.of(vm.controls, vm.searchAt) == ListLayout.Compact) { "a first start isn't Compact: controls ${vm.controls}, search ${vm.searchAt}" }
+        check(vm.filterRow == ListLayout.FILTERS && vm.floating == ListLayout.HIDES && vm.settingsFront == 2) {
+            "a first start has filter row ${vm.filterRow}, floating ${vm.floating}, Settings page ${vm.settingsFront}"
+        }
+        scenario.onActivity { vm.showOnline(feed(mine)) }
+        tab("Online")
+        await("Filters")
+        device.waitForIdle()
+        check(!device.hasObject(By.text("Largest first")) && device.hasObject(By.desc("Search"))) { "the Online list isn't in the Compact layout" }
+        shot("v13-first-start-online")
+        tab("Saved")
+        check(device.wait(Until.hasObject(By.textContains("on phone")), 60_000)) { "the Saved tab didn't come up" }
+        shot("v13-first-start-saved")
+        tab("Settings")
+        await("Start muted"); await("Accounts")
+        check(device.hasObject(By.text("Auto-update")) && !device.hasObject(By.text("Update automatically"))) { "Settings doesn't start as tiles" }
+        shot("v13-first-start-settings")
     }
 
     /**

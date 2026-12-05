@@ -136,6 +136,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var controls by mutableStateOf(prefs.controls)
     var searchAt by mutableStateOf(prefs.searchAt)
         internal set
+    var filterRow by mutableStateOf(prefs.filterRow)
+        internal set
+    var floating by mutableStateOf(prefs.floating)
+        internal set
+    /** Settings: the group that is open (none: the first page), what is searched for, and the form of the first page. */
+    var settingsPage by mutableStateOf<app.redgrab.ui.SettingsGroup?>(null)
+    var settingsQuery by mutableStateOf("")
+    var settingsFront by mutableStateOf(prefs.settingsFront)
+        internal set
     var autoSyncHours by mutableStateOf(prefs.autoSyncHours)
         internal set
     var syncWifiOnly by mutableStateOf(prefs.syncWifiOnly)

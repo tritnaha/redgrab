@@ -146,9 +146,15 @@ class Prefs(context: Context) : RedditStore {
     /** Previews per row (2..6). */
     var columns: Int by int("columns", 3, within = 2..6)
     /** Where a list's controls are: [ListLayout.ROWS], [ListLayout.ONE_ROW] or [ListLayout.TITLE]. */
-    var controls: Int by int("controls", 0, within = 0..2)
+    var controls: Int by int("controls", 1, within = 0..2)
     /** Where search is: [ListLayout.FIELD], [ListLayout.ICON] or [ListLayout.FLOATING]. */
-    var searchAt: Int by int("searchAt", 0, within = 0..2)
+    var searchAt: Int by int("searchAt", 1, within = 0..2)
+    /** What the row of filters shows where the controls are rows: [ListLayout.FILTERS], [ListLayout.FULL_ROW] or [ListLayout.VIDEOS_FIRST]. */
+    var filterRow: Int by int("filterRow", 0, within = 0..2)
+    /** How a floating search behaves: [ListLayout.HIDES], [ListLayout.STAYS] or [ListLayout.CORNER]. */
+    var floating: Int by int("floating", 0, within = 0..2)
+    /** The first page of Settings: 0 the full list of switches, 1 a short one, 2 tiles. */
+    var settingsFront: Int by int("settingsFront", 2, within = 0..2)
     /** The order of the Saved grid ([Sort] name); null = last saved first. */
     var sort: String? by text("sort")
     /** What Save does with an online clip: see SaveMode. Unset = just save. */
