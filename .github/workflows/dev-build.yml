@@ -1,0 +1,269 @@
+# The dev build: "RedGrab test" (app.redgrab.test, -PsideBySide), which installs next to the app with
+# its own data. Built from the dev branch, tried on an emulator, and published as a pre-release of
+# this repository whose file is ENCRYPTED.
+#
+# This repository is public, so nothing runnable of the dev build is left on it: the published file
+# can't be installed or read, and no APK is uploaded as an artifact. Only the dev build can open it,
+# with a key that is built into it. The key is worked out from the signing key the workflow already
+# has (.github/scripts/dev-key.sh), so there is no further secret to set up.
+#
+# The two builds never meet. The app asks for the "latest release", which is never a pre-release,
+# and takes only a plain APK. The dev build takes only an encrypted file from a pre-release tagged
+# "dev-…" (see Updater.parseDevRelease).
+#
+# Jobs:
+#   dev      the signing key; builds, encrypts, starts the dev build on an emulator, runs the on-device tests
+#            and the touch flows (Maestro, .github/scripts/flows.sh: the signing key is gone from the job by then).
+#            Hands on only the encrypted file and the tests' pictures.
+#   publish  write access, no keys: the pre-release with the encrypted file, for a build that isn't published yet
+#   screenshots  write access, no keys: the pictures the on-device tests took go to the branch ci-screenshots-dev
+#   updater  after publishing: the dev build before this one is installed on an emulator and has to update itself
+#            to this one through its own updater (find it, download, open with its key, install). Can't hold a build up.
+name: Dev build
+
+on:
+  push:
+    branches: ['claude/nice-sagan-1655ln']
+    paths: ['app/build.gradle.kts', '.github/workflows/dev-build.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-build
+  cancel-in-progress: false
+
+jobs:
+  dev:
+    runs-on: ${{ vars.EMULATOR_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      build: ${{ steps.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Read the version
+        id: version
+        run: |
+          name=$(sed -n 's/^ *versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
+          build=$(sed -n 's/^ *versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts | head -1)
+          test -n "$name" && test -n "$build"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "Dev build $name (build $build)"
+
+      - name: Signing key
+        env:
+          KEY: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::The repository secret SIGNING_KEYSTORE_B64 is not set. Without the signing key a dev build could not update the one before it, so none is made."
+            exit 1
+          fi
+          mkdir -p signing
+          echo "$KEY" | base64 -d > signing/release.keystore
+          chmod 600 signing/release.keystore
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ github.sha }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Build
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          REDDIT_CLIENT_ID: ${{ vars.REDDIT_CLIENT_ID }}
+          NAME: ${{ steps.version.outputs.name }}
+          BUILD: ${{ steps.version.outputs.build }}
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          # The on-device tests run against the ordinary debug build (the same code under the app's own name).
+          ./gradlew --no-daemon --build-cache testDebugUnitTest assembleDebug assembleDebugAndroidTest
+          # The key the dev build opens its updates with. Kept out of the log, and gone with this step.
+          DEV_KEY=$(bash .github/scripts/dev-key.sh signing/release.keystore)
+          echo "::add-mask::$DEV_KEY"
+          export DEV_KEY
+          # What is published: the release build under its own name, so it installs next to the app.
+          ./gradlew --no-daemon --build-cache -PsideBySide assembleRelease
+          apk=app/build/outputs/apk/release/app-release.apk
+          # The key in the finished APK has to be the one its updates are encrypted with, or it could never open one.
+          if ! unzip -p "$apk" 'classes*.dex' | grep -a -q "$DEV_KEY"; then echo "::error::The dev build doesn't carry the key its updates are encrypted with."; exit 1; fi
+          bash .github/scripts/dev-encrypt.sh "$apk" "dev/RedGrab-dev-$NAME-$BUILD.apk.enc"
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -rf signing
+
+      # What leaves this job must not be something that can be installed or unpacked.
+      - name: Only the encrypted file is handed on
+        run: |
+          f=$(ls dev/*.apk.enc)
+          test "$(ls dev | wc -l)" = 1
+          if unzip -tq "$f" > /dev/null 2>&1; then echo "::error::The file to publish opens as an archive: it is not encrypted."; exit 1; fi
+          test "$(head -c 4 "$f")" = "RGD1"
+          echo "To publish: $(basename "$f")"
+
+      - name: Allow the emulator to use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # The dev build has to install and start; a build that doesn't is not published. The on-device tests
+      # are reported but, as for the app's releases, can't hold a build up.
+      - name: Start-up check and on-device tests on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            bash .github/scripts/test-smoke.sh app/build/outputs/apk/release/app-release.apk
+            bash .github/scripts/flows.sh dev release app/build/outputs/apk/release/app-release.apk app.redgrab.test || echo "::warning::The touch flows on the dev build's own file did not all pass (see the log above). The dev build is published all the same."
+            bash .github/scripts/behaviour-tests.sh || echo "::warning::The on-device tests did not all pass (see the log above). The dev build is published all the same."
+            bash .github/scripts/flows.sh dev library || echo "::warning::The touch flows with the sample library did not all pass (see the log above). The dev build is published all the same."
+
+      # Pictures only (the sample library the tests draw): nothing that can be installed.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: screenshots
+          retention-days: 7
+          if-no-files-found: ignore
+          path: shots/
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dev-encrypted
+          retention-days: 3
+          if-no-files-found: error
+          path: dev/*.apk.enc
+
+  publish:
+    needs: dev
+    if: github.ref == 'refs/heads/claude/nice-sagan-1655ln'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dev-encrypted
+          path: dev
+      - name: Publish as a pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.dev.outputs.name }}
+          BUILD: ${{ needs.dev.outputs.build }}
+        run: |
+          tag="dev-$NAME-$BUILD"
+          if gh release view "$tag" > /dev/null 2>&1; then echo "Already published: $tag"; exit 0; fi
+          file="dev/RedGrab-dev-$NAME-$BUILD.apk.enc"
+          test -s "$file"
+          awk -v v="$NAME" '/^## /{on = ($2 == v)} on && !/^## / && !/^\[Details\]/' CHANGELOG.md | sed -e '/./,$!d' > notes.md
+          if [ ! -s notes.md ]; then echo "::error::CHANGELOG.md has no entry for version $NAME"; exit 1; fi
+          gh release create "$tag" "$file" --prerelease --title "RedGrab dev $NAME (build $BUILD)" --notes-file notes.md --target "$GITHUB_SHA"
+          echo "Published $tag"
+
+  # The pictures the on-device tests took (the sample library the tests draw; nothing that can be installed),
+  # on the branch ci-screenshots-dev, replaced each time. Its own job: it writes to the repository, and the
+  # job with the emulator and the signing key must not be able to.
+  screenshots:
+    needs: dev
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: screenshots
+          path: shots
+      - name: Push them to ci-screenshots-dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir out && cd out
+          # Pictures only, whatever else the artifact holds.
+          find ../shots -name '*.png' -exec cp {} . \;
+          ls -la
+          test -n "$(ls *.png 2> /dev/null)"
+          git init -q -b ci-screenshots-dev
+          git add -- *.png
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Dev screenshots from run $GITHUB_RUN_ID ($GITHUB_SHA)"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-screenshots-dev
+
+  updater:
+    needs: [dev, publish]
+    runs-on: ${{ vars.EMULATOR_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      # The published file of the dev build before this one, opened with the key: what a device that has it runs.
+      - name: The dev build before this one
+        id: old
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          BUILD: ${{ needs.dev.outputs.build }}
+        run: |
+          prev=$(gh release list --limit 40 --json tagName --jq '.[].tagName' | grep '^dev-' | awk -F- -v b="$BUILD" '$NF + 0 < b + 0' | sort -t- -k3,3n | tail -1)
+          if [ -z "$prev" ]; then
+            echo "No earlier dev build is published: nothing to update from."
+            echo "have=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p old signing
+          gh release download "$prev" --pattern '*.apk.enc' --dir old
+          echo "$KEY" | base64 -d > signing/release.keystore
+          DEV_KEY=$(bash .github/scripts/dev-key.sh signing/release.keystore)
+          echo "::add-mask::$DEV_KEY"
+          export DEV_KEY
+          rm -rf signing
+          bash .github/scripts/dev-decrypt.sh "$(ls old/*.apk.enc | head -1)" old/old.apk
+          rm -f old/*.apk.enc
+          echo "have=true" >> "$GITHUB_OUTPUT"
+          echo "Updating from $prev to build $BUILD"
+      - name: Allow the emulator to use hardware acceleration
+        if: steps.old.outputs.have == 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: The dev build updates itself on an emulator
+        if: steps.old.outputs.have == 'true'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: PKG=app.redgrab.test ACT=app.redgrab.test/app.redgrab.MainActivity OLD_APK=old/old.apk WANT=${{ needs.dev.outputs.build }} bash .github/scripts/updater-e2e.sh

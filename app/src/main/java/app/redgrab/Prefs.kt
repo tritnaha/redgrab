@@ -62,6 +62,8 @@ class Prefs(context: Context) : RedditStore {
     var hd: Boolean by bool("hd", true)
     var includeCollections: Boolean by bool("collections", true)
     /** A download run lost its connection and is waiting to continue with the saved queue. */
+    /** The Online switch: what sites have is shown together with what is saved. */
+    var onlineMode: Boolean by bool("onlineMode", true)
     var downloadWaiting: Boolean by bool("downloadWaiting", false)
     /** Clips saved since the download queue was last empty: one total across the runs a queue takes (interrupted, continued, chained). */
     var downloadSaved: Int by int("downloadSaved", 0)
@@ -208,6 +210,8 @@ class Prefs(context: Context) : RedditStore {
     var largestFirst: Boolean by bool("largestFirst", false)
     /** Online lists leave out GIFs and still pictures, on every site. */
     var videosOnly: Boolean by bool("videosOnly", false)
+    /** A list you open yourself (a tag, creator, niche or search) starts with your saved clips of it. */
+    var savedFirst: Boolean by bool("savedFirst", false)
     /** Online lists leave out what has been on screen before. */
     var unseenOnly: Boolean by bool("unseenOnly", false)
 

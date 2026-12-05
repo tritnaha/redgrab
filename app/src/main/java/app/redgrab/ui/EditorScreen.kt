@@ -457,6 +457,8 @@ private fun CropFrame(crop: CropRect, lock: Float?, says: String, enabled: Boole
     val keep by rememberUpdatedState(lock)
     val change by rememberUpdatedState(onChange)
     val reach = with(LocalDensity.current) { 36.dp.toPx() }
+    // The frame, its guides and its corners in the theme's own line (a grease pencil, a chart's hairlines).
+    val lines = editorLines
     Canvas(
         Modifier.fillMaxSize().semantics { contentDescription = says }
             .then(if (!enabled) Modifier else Modifier.pointerInput(Unit) {
@@ -493,21 +495,21 @@ private fun CropFrame(crop: CropRect, lock: Float?, says: String, enabled: Boole
             drawRect(shade, Offset(0f, b), Size(size.width, size.height - b))
             drawRect(shade, Offset(0f, t), Size(l, b - t))
             drawRect(shade, Offset(r, t), Size(size.width - r, b - t))
-            drawRect(Color.White, Offset(l, t), Size(r - l, b - t), style = Stroke(1.5.dp.toPx()))
+            drawRect(lines.frame, Offset(l, t), Size(r - l, b - t), style = Stroke(lines.width.dp.toPx()))
             // Thirds, as a guide.
-            val thin = Color.White.copy(alpha = 0.35f)
             for (i in 1..2) {
-                drawLine(thin, Offset(l + (r - l) * i / 3f, t), Offset(l + (r - l) * i / 3f, b), 1.dp.toPx())
-                drawLine(thin, Offset(l, t + (b - t) * i / 3f), Offset(r, t + (b - t) * i / 3f), 1.dp.toPx())
+                drawLine(lines.guide, Offset(l + (r - l) * i / 3f, t), Offset(l + (r - l) * i / 3f, b), lines.guideWidth.dp.toPx())
+                drawLine(lines.guide, Offset(l, t + (b - t) * i / 3f), Offset(r, t + (b - t) * i / 3f), lines.guideWidth.dp.toPx())
             }
         }
         // The corners to drag: always there, so the frame is found before anything is cut.
-        val arm = 18.dp.toPx(); val thick = 4.dp.toPx(); val inset = thick / 2f
+        val arm = 18.dp.toPx(); val thick = lines.cornerWidth.dp.toPx(); val inset = thick / 2f
+        val cap = if (lines.round) androidx.compose.ui.graphics.StrokeCap.Round else androidx.compose.ui.graphics.StrokeCap.Butt
         for (k in CropRect.Corner.entries) {
             val cx = if (k.isLeft) l + inset else r - inset
             val cy = if (k.isTop) t + inset else b - inset
-            drawLine(Color.White, Offset(cx, cy), Offset(cx + if (k.isLeft) arm else -arm, cy), thick)
-            drawLine(Color.White, Offset(cx, cy), Offset(cx, cy + if (k.isTop) arm else -arm), thick)
+            drawLine(lines.corner, Offset(cx, cy), Offset(cx + if (k.isLeft) arm else -arm, cy), thick, cap)
+            drawLine(lines.corner, Offset(cx, cy), Offset(cx, cy + if (k.isTop) arm else -arm), thick, cap)
         }
     }
 }

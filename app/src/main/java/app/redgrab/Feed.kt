@@ -222,6 +222,8 @@ sealed interface Feed {
 
 data class DiscoverState(
     val feed: Feed = Feed.Search(""),
+    /** Opened from the clip view (a tag, niche or creator that was tapped there): the site's clips only, your saved ones of it aren't put first. */
+    val onlineOnly: Boolean = false,
     val order: OnlineOrder = OnlineOrder.Trending,
     val items: List<Clip> = emptyList(),
     val page: Int = 0,

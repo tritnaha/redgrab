@@ -45,8 +45,8 @@ android {
         minSdk = 36 // Android 16; nothing older is supported or tested
         targetSdk = 36
         // The build number has to go up with every release: the updater compares it.
-        versionCode = 84
-        versionName = "13.71"
+        versionCode = 85
+        versionName = "13.72"
         // Only used by the screenshot test (app/src/androidTest), which runs on a phone or emulator.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GITHUB_REPO", "\"tritnaha/redgrab\"")
@@ -55,6 +55,12 @@ android {
         val redditId = ((findProperty("redditClientId") as String?) ?: System.getenv("REDDIT_CLIENT_ID") ?: "").filter { it.isLetterOrDigit() || it == '_' || it == '-' }
         buildConfigField("String", "REDDIT_CLIENT_ID", "\"$redditId\"")
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
+        // The side-by-side build is the dev build. Its updates are pre-releases of this repository whose file is
+        // encrypted (see DevFile); the key to open them is built in here. It comes from the environment (DEV_KEY,
+        // 64 hex digits, printed by .github/scripts/dev-key.sh from the signing key) and is never written to the repository.
+        val devKey = (System.getenv("DEV_KEY") ?: "").takeIf { sideBySide && it.length == 64 && it.all { c -> c in "0123456789abcdef" } } ?: ""
+        buildConfigField("boolean", "DEV_CHANNEL", sideBySide.toString())
+        buildConfigField("String", "DEV_KEY", "\"$devKey\"")
         buildConfigField("String", "BUILD_DATE", "\"${LocalDate.now()}\"")
         if (sideBySide) {
             applicationIdSuffix = ".test"
@@ -97,7 +103,8 @@ android {
     }
 
     // Unit tests run on the computer: Android's own classes (logging) just do nothing there.
-    testOptions { unitTests.isReturnDefaultValues = true }
+    // The looks test (LooksTest) draws screens on the computer and needs the app's fonts for it.
+    testOptions { unitTests { isReturnDefaultValues = true; isIncludeAndroidResources = true } }
 }
 
 dependencies {
@@ -135,6 +142,11 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517") // the JSON classes Android has built in
+    // For LooksTest only: draws the themes' screens on the computer, without a phone or emulator.
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.79.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.79.0")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
     // For the screenshot test only; not part of the app or of the unit tests.
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")

@@ -40,6 +40,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,9 +114,11 @@ fun CollectionSheet(vm: MainViewModel, c: MainViewModel.Collecting) {
                 // RedGifs' own collections take RedGifs clips only.
                 val theirs = if (anyRedGifs) s.shelves.filter { !it.local } else emptyList()
                 if (own.isNotEmpty()) Label("On this phone")
-                own.forEach { shelf -> ShelfRow(shelf, stateOf(shelf.id), sizes[shelf.id] ?: 0) { toggle(shelf.id) } }
+                val l = look
+                val order = remember(s.shelves) { s.shelves.map { it.id } }
+                own.forEach { shelf -> ShelfRow(shelf, stateOf(shelf.id), sizes[shelf.id] ?: 0, l.band(setOf(shelf.id), order, false)) { toggle(shelf.id) } }
                 if (theirs.isNotEmpty()) Label("On RedGifs · changes your account")
-                theirs.forEach { shelf -> ShelfRow(shelf, stateOf(shelf.id), sizes[shelf.id] ?: 0) { toggle(shelf.id) } }
+                theirs.forEach { shelf -> ShelfRow(shelf, stateOf(shelf.id), sizes[shelf.id] ?: 0, l.band(setOf(shelf.id), order, false)) { toggle(shelf.id) } }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 // For clips that are on the phone: delete them from here. One tap, with "Undo" on the message that follows.
@@ -148,10 +153,14 @@ private fun Label(text: String) = Text(text, style = MaterialTheme.typography.la
     modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 2.dp))
 
 @Composable
-private fun ShelfRow(shelf: Shelf, state: ToggleableState, size: Int, onToggle: () -> Unit) {
+private fun ShelfRow(shelf: Shelf, state: ToggleableState, size: Int, band: Color?, onToggle: () -> Unit) {
+    val l = look
     Row(Modifier.fillMaxWidth().clickable(onClickLabel = shelf.name, onClick = onToggle).padding(start = 8.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
         TriStateCheckbox(state, onClick = onToggle)
-        Text(shelf.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // The collection's own sign, where the theme gives it one; Spines sets the name as it is on its label.
+        if (l.signsShelves) ShelfSign(shelf.name, band, Modifier.padding(end = 10.dp))
+        if (l.mark == ClipMark.Band) Text(l.text(shelf.name), Modifier.weight(1f).semantics { contentDescription = shelf.name }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+        else Text(shelf.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         // A collection made in the app that is kept on RedGifs as well.
         if (shelf.local && shelf.rgId != null) Icon(Icons.Default.Cloud, "Also on RedGifs", Modifier.padding(horizontal = 8.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("%,d".format(size), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

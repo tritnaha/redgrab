@@ -61,18 +61,36 @@ object Updater {
     private val lock = Mutex()
     private const val API = "https://api.github.com/repos/${BuildConfig.GITHUB_REPO}"
     const val PAGE = "https://github.com/${BuildConfig.GITHUB_REPO}"
-    private val ASSET_BUILD = Regex("-(\\d+)\\.apk$", RegexOption.IGNORE_CASE)
+    private val ASSET_BUILD = Regex("-(\\d+)\\.apk(\\.enc)?$", RegexOption.IGNORE_CASE)
+    /** A dev build's file as it is published: encrypted (see DevFile). */
+    private const val ENCRYPTED = ".enc"
+    /** Releases of the dev build are pre-releases tagged like this. */
+    private const val DEV_TAG = "dev-"
 
     /** The build number in an APK's file name ("RedGrab-13.1-14.apk" → 14), or null. */
     fun buildOf(assetName: String): Int? = ASSET_BUILD.find(assetName)?.groupValues?.get(1)?.toIntOrNull()
 
-    /** Reads GitHub's "latest release" answer. Null when it has no APK with a build number. */
-    fun parseRelease(json: String): Release? {
+    /**
+     * The newest dev build in GitHub's list of releases: pre-releases tagged "dev-…" that carry an encrypted file.
+     * The app's own releases in that list are not for the dev build, however new they are.
+     */
+    fun parseDevRelease(json: String): Release? {
+        val all = org.json.JSONArray(json)
+        return (0 until all.length()).mapNotNull { all.optJSONObject(it) }.filter { it.optString("tag_name").startsWith(DEV_TAG) }
+            .mapNotNull { parseRelease(it.toString(), dev = true) }.maxByOrNull { it.build }
+    }
+
+    /**
+     * Reads one release. Null when it has no file with a build number for this kind of build: the app takes
+     * a plain APK and never an encrypted one, the dev build ([dev]) an encrypted one and never a plain APK.
+     */
+    fun parseRelease(json: String, dev: Boolean = BuildConfig.DEV_CHANNEL): Release? {
         val j = JSONObject(json)
         val assets = j.optJSONArray("assets") ?: return null
         for (i in 0 until assets.length()) {
             val a = assets.optJSONObject(i) ?: continue
             val build = buildOf(a.optString("name")) ?: continue
+            if (a.optString("name").endsWith(ENCRYPTED, ignoreCase = true) != dev) continue
             // The file is only ever fetched from this repository's own release assets (the token goes along with the request).
             if (!a.optString("url").startsWith("$API/releases/assets/")) continue
             return Release(
@@ -100,7 +118,9 @@ object Updater {
         _state.value = State.Checking
         try {
             val http = RedGifsApi.clientFor(ctx.userAgent)
-            http.newCall(request("$API/releases/latest", "application/vnd.github+json").build()).execute().use { r ->
+            // The app asks for the latest release, which is never a pre-release. The dev build reads the list and takes only its own.
+            val from = if (BuildConfig.DEV_CHANNEL) "$API/releases?per_page=30" else "$API/releases/latest"
+            http.newCall(request(from, "application/vnd.github+json").build()).execute().use { r ->
                 val body = r.text()
                 if (r.code == 404) {
                     // "Not found" for the latest release of a repository anyone can read: nothing has been published yet.
@@ -111,13 +131,13 @@ object Updater {
                 }
                 if (!r.isSuccessful) throw HttpException(r.code, explain(r.code))
                 prefs.lastUpdateCheck = System.currentTimeMillis()
-                val release = parseRelease(body)
+                val release = if (BuildConfig.DEV_CHANNEL) parseDevRelease(body) else parseRelease(body)
                 if (release == null || release.build <= BuildConfig.VERSION_CODE) {
                     _state.value = State.UpToDate
                     return@withContext null
                 }
                 AppLog.i("Update available: ${release.version} (build ${release.build}); this is build ${BuildConfig.VERSION_CODE}")
-                _state.value = if (file(ctx, release).let { it.exists() && it.length() == release.size }) State.Ready(release) else State.Available(release)
+                _state.value = if (ready(ctx, release)) State.Ready(release) else State.Available(release)
                 release
             }
         } catch (e: Exception) {
@@ -129,11 +149,19 @@ object Updater {
 
     private fun file(ctx: Context, r: Release) = File(File(ctx.cacheDir, "update"), "RedGrab-${r.build}.apk")
 
+    /** Which download the stored APK came from: a dev build's file is encrypted, so the APK's own size says nothing. */
+    private fun note(ctx: Context, r: Release) = File(file(ctx, r).path + ".from")
+
+    /** The release's APK is already here, complete. */
+    private fun ready(ctx: Context, r: Release): Boolean = file(ctx, r).let { f ->
+        f.exists() && if (BuildConfig.DEV_CHANNEL) runCatching { note(ctx, r).readText() }.getOrNull() == r.size.toString() else f.length() == r.size
+    }
+
     /** Downloads the release's APK (once). True when it is there and complete. */
     suspend fun download(ctx: Context, r: Release): Boolean = withContext(Dispatchers.IO) {
         lock.withLock {
             val out = file(ctx, r)
-            if (out.exists() && out.length() == r.size) { _state.value = State.Ready(r); return@withLock true }
+            if (ready(ctx, r)) { _state.value = State.Ready(r); return@withLock true }
             // A file that was fetched and found unusable is not fetched again and again; a new release (or a replaced file) is.
             val mark = "${r.build}/${r.size}"
             if (ctx.library.prefs.updateRejected == mark) { _state.value = State.Failed("This build's file isn't usable."); return@withLock false }
@@ -161,24 +189,30 @@ object Updater {
                         }
                     }
                     if (r.size > 0 && part.length() != r.size) throw java.io.IOException("The download was cut short")
+                    // A dev build's file is opened with this build's key first; what comes out is checked like any update.
+                    val apk = if (!BuildConfig.DEV_CHANNEL) part else File(out.path + ".dec").also { plain ->
+                        try { DevFile.decrypt(part, plain, BuildConfig.DEV_KEY) } catch (e: java.io.IOException) { ctx.library.prefs.updateRejected = mark; throw e }
+                        part.delete()
+                    }
                     // It must be this app, and a newer build, before it is offered to the installer.
-                    val info = ctx.packageManager.getPackageArchiveInfo(part.path, 0)
+                    val info = ctx.packageManager.getPackageArchiveInfo(apk.path, 0)
                     val wrong = when {
                         info == null || info.packageName != ctx.packageName -> "The file isn't a RedGrab build"
                         // Android's installer refuses an older build or another signer anyway; checking here avoids handing it one again and again.
                         androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info) <= BuildConfig.VERSION_CODE -> "The file isn't newer than this build"
-                        signedDifferently(ctx, part.path) -> "The file is signed with a different key"
+                        signedDifferently(ctx, apk.path) -> "The file is signed with a different key"
                         else -> null
                     }
                     if (wrong != null) { ctx.library.prefs.updateRejected = mark; throw java.io.IOException(wrong) }
-                    if (!part.renameTo(out)) throw java.io.IOException("Couldn't store the update")
+                    if (!apk.renameTo(out)) throw java.io.IOException("Couldn't store the update")
+                    if (BuildConfig.DEV_CHANNEL) note(ctx, r).writeText(r.size.toString())
                 }
                 AppLog.i("Update ${r.version} downloaded (${Format.size(out.length())})")
                 _state.value = State.Ready(r)
                 true
             } catch (e: Exception) {
                 AppLog.w("Update download failed: ${e.message}")
-                File(out.path + ".part").delete()
+                File(out.path + ".part").delete(); File(out.path + ".dec").delete()
                 _state.value = State.Failed(if (e is HttpException) e.message ?: "GitHub returned an error." else "Download failed: ${e.message}")
                 false
             }

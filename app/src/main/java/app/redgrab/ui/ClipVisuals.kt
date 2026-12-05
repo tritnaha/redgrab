@@ -97,18 +97,21 @@ fun ViewSheet(vm: MainViewModel, onClose: () -> Unit) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp).navigationBarsPadding()) {
             Text("View", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(12.dp))
-            // Three ready-made layouts; the two rows under them set each part on its own.
-            val layout = ListLayout.of(vm.controls, vm.searchAt)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                ListLayout.entries.forEachIndexed { i, l ->
-                    SegmentedButton(layout == l, { vm.changeLayout(l) }, SegmentedButtonDefaults.itemShape(i, ListLayout.entries.size)) { Text(l.label) }
+            // Three ready-made layouts; the two rows under them set each part on its own. A theme with a top of its own keeps its own.
+            if (look.head != Head.Classic) Text("Layout: set by the theme.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else {
+                val layout = ListLayout.of(vm.controls, vm.searchAt)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    ListLayout.entries.forEachIndexed { i, l ->
+                        SegmentedButton(layout == l, { vm.changeLayout(l) }, SegmentedButtonDefaults.itemShape(i, ListLayout.entries.size)) { Text(l.label) }
+                    }
                 }
+                ViewPart("Controls", ListLayout.CONTROLS, vm.controls, vm::changeControls)
+                ViewPart("Search", ListLayout.SEARCH, vm.searchAt, vm::changeSearchAt)
+                // What only one of those places has: the row of filters online, and how a floating search behaves.
+                if (vm.controls == ListLayout.ROWS) ViewPart("Filter row", ListLayout.FILTER_ROW, vm.filterRow, vm::changeFilterRow)
+                if (vm.searchAt == ListLayout.FLOATING) ViewPart("Floating", ListLayout.FLOATING_STYLE, vm.floating, vm::changeFloating)
             }
-            ViewPart("Controls", ListLayout.CONTROLS, vm.controls, vm::changeControls)
-            ViewPart("Search", ListLayout.SEARCH, vm.searchAt, vm::changeSearchAt)
-            // What only one of those places has: the row of filters online, and how a floating search behaves.
-            if (vm.controls == ListLayout.ROWS) ViewPart("Filter row", ListLayout.FILTER_ROW, vm.filterRow, vm::changeFilterRow)
-            if (vm.searchAt == ListLayout.FLOATING) ViewPart("Floating", ListLayout.FLOATING_STYLE, vm.floating, vm::changeFloating)
             Spacer(Modifier.height(16.dp))
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 SegmentedButton(!vm.wall, { vm.changeWall(false) }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Grid") }
@@ -161,6 +164,7 @@ fun gridColumns(chosen: Int): Int {
  */
 @androidx.compose.runtime.Composable
 fun followClipView(vm: app.redgrab.MainViewModel, grid: androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState, ids: List<String>,
+                   /** Rows the grid has after the clips (a "load more" line), which are not rows before them. */ trailing: Int = 0,
     place: ((at: Int, total: Int) -> Int)? = null): String? {
     val current = vm.player?.let { it.ids.getOrNull(it.index) }
     var spot by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
@@ -173,7 +177,7 @@ fun followClipView(vm: app.redgrab.MainViewModel, grid: androidx.compose.foundat
         val at = list.indexOf(current)
         if (at < 0 || grid.layoutInfo.visibleItemsInfo.any { it.key == current }) return@LaunchedEffect
         val total = grid.layoutInfo.totalItemsCount
-        grid.scrollToItem(placed?.invoke(at, total)?.coerceIn(0, (total - 1).coerceAtLeast(0)) ?: ((total - list.size).coerceAtLeast(0) + at))
+        grid.scrollToItem(placed?.invoke(at, total)?.coerceIn(0, (total - 1).coerceAtLeast(0)) ?: ((total - list.size - trailing).coerceAtLeast(0) + at))
     }
     return spot
 }
