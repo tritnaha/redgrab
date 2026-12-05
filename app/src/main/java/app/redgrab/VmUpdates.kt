@@ -6,17 +6,7 @@ import kotlinx.coroutines.launch
 
 // Updates, problem reports and "What's new". Part of MainViewModel, kept in a file of its own.
 
-fun MainViewModel.checkRepoVisibility() { viewModelScope.launch { repoPublic = Updater.repoIsPublic(getApplication()) } }
-
 fun MainViewModel.changeAutoUpdate(v: Boolean) { prefs.autoUpdate = v; autoUpdate = v; UpdateWorker.schedule(getApplication()) }
-
-fun MainViewModel.changeGithubToken(v: String) {
-    val t = v.trim()
-    prefs.githubToken = t.ifEmpty { null }
-    githubToken = t
-    AppLog.i(if (t.isEmpty()) "GitHub token removed" else "GitHub token set")
-    if (t.isNotEmpty()) checkForUpdate()
-}
 
 fun MainViewModel.checkForUpdate() { viewModelScope.launch { Updater.check(getApplication()) } }
 
@@ -64,21 +54,6 @@ fun MainViewModel.changeNotifyDone(v: Boolean) { prefs.notifyDone = v; notifyDon
 fun MainViewModel.copyReport(description: String) {
     app.redgrab.ui.copyText(getApplication(), "RedGrab report", BugReport.build(getApplication(), description))
     say("Report copied")
-}
-
-/** Files the report as an issue on the app's GitHub repository. */
-fun MainViewModel.sendReport(description: String) {
-    if (sendingReport) return
-    sendingReport = true
-    viewModelScope.launch {
-        val app = getApplication<Application>()
-        val title = description.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
-            ?: "Report: RedGrab ${BuildConfig.VERSION_NAME} on ${android.os.Build.MODEL}"
-        runCatching { Updater.sendReport(app, title, BugReport.build(app, description)) }
-            .onSuccess { AppLog.i("Report sent: $it"); say("Report sent") }
-            .onFailure { AppLog.w("Report not sent: ${it.message}"); say(it.message ?: "The report couldn't be sent.") }
-        sendingReport = false
-    }
 }
 
 internal fun MainViewModel.keepSessionAlive() {

@@ -1,0 +1,72 @@
+# RedGrab: what a Claude session needs to know
+
+A personal Android app (Kotlin, Compose). This repository is public.
+
+## Ask first: which build?
+
+Before any work that changes code, a version or a release, ALWAYS ask the owner which build it is for:
+the dev build ("RedGrab test", branch `claude/nice-sagan-1655ln`) or the regular public build (branch
+`online-sources`, then `main`). Ask every time, at the start of each new piece of work, even when the
+request seems to make it obvious, and don't start until the owner has answered. Only work on the build
+that was named; say so if a fix would be needed in the other one too, and ask before putting it there.
+
+## Two builds, kept apart
+
+|  | Regular | Dev |
+|---|---|---|
+| Name on the phone | RedGrab | RedGrab test |
+| Package | `app.redgrab` | `app.redgrab.test` (built with `-PsideBySide`) |
+| Branch | `online-sources` (merged to `main` when the owner asks) | `claude/nice-sagan-1655ln` |
+| Workflow | Release (`.github/workflows/release.yml`) | Dev build (`.github/workflows/dev-build.yml`) |
+| Published as | a release of this repository, tag `vX.Y`, with the APK | a pre-release of this repository, tag `dev-X.Y-N`, with the APK **encrypted** (`.apk.enc`) |
+| Updates from | the "latest release" (never a pre-release), plain APK only | pre-releases tagged `dev-…`, encrypted file only |
+| Data | its own | its own; the two never share anything |
+
+Rules that must keep holding:
+
+- Neither build ever updates from the other's releases (`Updater.parseRelease` / `parseDevRelease`, and the unit
+  test `theAppAndTheDevBuildNeverTakeEachOthersUpdates`). A dev build updates only when a newer dev build is published.
+- Nothing runnable of the dev build is put on this public repository: no plain APK in a release, pre-release or
+  artifact. What is published is encrypted (`DevFile.kt`, `.github/scripts/dev-encrypt.sh`) and only the dev build
+  can open it. Pictures (the tests' screenshots) are fine.
+- The key for that is worked out from the signing key (`.github/scripts/dev-key.sh`) and built into the dev app
+  through the environment variable `DEV_KEY`. It is never written into the repository or a log. A dev build made
+  without it can't update itself, so build one locally with
+  `DEV_KEY=$(bash .github/scripts/dev-key.sh signing/release.keystore) ./gradlew -PsideBySide assembleRelease`.
+- The dev build needs no private repository, token or extra secret; the owner asked for a setup with nothing to do by hand.
+- The first install of a dev build on a device is from an APK handed over directly; after that it updates itself.
+- The dev branch goes into `online-sources` or `main` only when the owner asks. So does `online-sources` into `main`.
+- Both builds are signed with the same key. It is a repository secret; `signing/` and every `*.apk` are
+  git-ignored and are never committed.
+- This kind of session can't create, edit or delete releases or tags, can't write repository secrets and can't
+  create repositories or tokens. Releases are made by the workflows; the rest is the owner's to do.
+
+What the dev build is for at the moment: one "Clips" tab for saved and online clips with an Online switch
+(`Unified.kt`), tried on a second device before it goes into the regular app.
+
+## Releasing
+
+- The version is `versionName` and `versionCode` in `app/build.gradle.kts`; `CHANGELOG.md` needs an entry for it
+  (first entry = that version; older entries end with a `[Details]` link to their commit; one line per change,
+  8 to 190 characters). `ChangelogTest` checks this.
+- Before a commit: `./gradlew testDebugUnitTest compileDebugAndroidTestKotlin`.
+- A push that changes `app/build.gradle.kts` starts the branch's workflow. Don't push again before its publish step is done.
+- Features that can't be checked here are held back until the emulator run has passed; say plainly what was
+  compiled but not run, and what was never tried on a phone.
+
+## Touch flows (Maestro)
+
+- `.maestro/app/` are the flows for the app, `.maestro/dev/` those for the dev build (their tabs differ). `release/` runs on
+  the published file from a first start; `library/` on the debug build after `ScreenshotsTest.seedForFlows` has put the
+  sample library in place. `.github/scripts/flows.sh` runs them; the workflows call it. They report and hold nothing up.
+- The flows stay off the online side (it shows real sites), and nothing Maestro records of the screen is printed or kept.
+- The Maestro version is set in `flows.sh`; its checksum belongs in `.github/maestro.sha256`.
+
+## Standing rules from the owner
+
+- Text in the app is short and functional: no background, no explanations.
+- Sharing goes to WhatsApp only.
+- Sign-ins happen inside the app, by the owner. Never type passwords or sign-in codes, never create accounts,
+  never get round a CAPTCHA or bot check. A site that refuses is reported as blocked, not worked around.
+- Tests against real sites print shapes and counts only: no titles, names, addresses, IDs or cookies.
+- Commit messages, pull requests and code carry no model name.

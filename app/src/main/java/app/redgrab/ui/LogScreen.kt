@@ -111,8 +111,11 @@ fun LogScreen(snack: SnackbarHostState, onBack: () -> Unit) {
     }
 }
 
+/** Copies a report or crash text: without sign-ins, and marked as sensitive so the keyboard and clipboard previews don't show it. */
 fun copyText(ctx: Context, label: String, text: String) {
-    ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, text))
+    val clip = ClipData.newPlainText(label, app.redgrab.BugReport.redact(text, app.redgrab.BugReport.secrets(ctx)))
+    clip.description.extras = android.os.PersistableBundle().apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
 }
 
 /** The log without sign-ins, marked as sensitive so the keyboard and clipboard previews don't show it. */

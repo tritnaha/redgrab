@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.HeartBroken
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Favorite
@@ -39,6 +40,10 @@ import androidx.compose.foundation.border
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.lerp
 import app.redgrab.Clip
 import app.redgrab.Library
 import app.redgrab.LibraryState
@@ -51,15 +56,17 @@ import kotlin.math.ceil
  *
  *   heart     = in your likes          bookmark = only in one of your collections
  *   globe     = found online (any site)    folder   = a file you imported
+ *   broken heart = was in your likes or RedGifs collections and no longer is (kept because it is saved)
  *   outline, white = not on the phone   filled, green = saved on the phone
  */
 @Composable
-fun SourceIcon(liked: Boolean, inCollection: Boolean, saved: Boolean, size: Dp = 20.dp, imported: Boolean = false) {
+fun SourceIcon(liked: Boolean, inCollection: Boolean, saved: Boolean, size: Dp = 20.dp, imported: Boolean = false, unliked: Boolean = false) {
     val tint = if (saved) RgGreen else Color.White
     val (icon, what) = when {
         imported -> Icons.Default.Folder to "Imported"
         liked -> (if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder) to "Liked"
         inCollection -> (if (saved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder) to "In a collection"
+        unliked -> Icons.Default.HeartBroken to "No longer liked"
         else -> Icons.Default.Public to "Online only"
     }
     Icon(icon, "$what, ${if (saved) "saved on this phone" else "not saved"}", tint = tint, modifier = Modifier.size(size))
@@ -90,6 +97,19 @@ fun ViewSheet(vm: MainViewModel, onClose: () -> Unit) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp).navigationBarsPadding()) {
             Text("View", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(12.dp))
+            // Three ready-made layouts; the two rows under them set each part on its own.
+            val layout = ListLayout.of(vm.controls, vm.searchAt)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                ListLayout.entries.forEachIndexed { i, l ->
+                    SegmentedButton(layout == l, { vm.changeLayout(l) }, SegmentedButtonDefaults.itemShape(i, ListLayout.entries.size)) { Text(l.label) }
+                }
+            }
+            ViewPart("Controls", ListLayout.CONTROLS, vm.controls, vm::changeControls)
+            ViewPart("Search", ListLayout.SEARCH, vm.searchAt, vm::changeSearchAt)
+            // What only one of those places has: the row of filters online, and how a floating search behaves.
+            if (vm.controls == ListLayout.ROWS) ViewPart("Filter row", ListLayout.FILTER_ROW, vm.filterRow, vm::changeFilterRow)
+            if (vm.searchAt == ListLayout.FLOATING) ViewPart("Floating", ListLayout.FLOATING_STYLE, vm.floating, vm::changeFloating)
+            Spacer(Modifier.height(16.dp))
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 SegmentedButton(!vm.wall, { vm.changeWall(false) }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Grid") }
                 SegmentedButton(vm.wall, { vm.changeWall(true) }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Wall") }
@@ -140,17 +160,20 @@ fun gridColumns(chosen: Int): Int {
  * [ids] are the grid's clips in order; the grid's first items are headers, not clips.
  */
 @androidx.compose.runtime.Composable
-fun followClipView(vm: app.redgrab.MainViewModel, grid: androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState, ids: List<String>): String? {
+fun followClipView(vm: app.redgrab.MainViewModel, grid: androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState, ids: List<String>,
+    place: ((at: Int, total: Int) -> Int)? = null): String? {
     val current = vm.player?.let { it.ids.getOrNull(it.index) }
     var spot by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     val list by androidx.compose.runtime.rememberUpdatedState(ids)
+    // Where in the grid clip number [at] is, for a grid with rows among or after its clips; without it, the clips are the grid's last rows.
+    val placed by androidx.compose.runtime.rememberUpdatedState(place)
     androidx.compose.runtime.LaunchedEffect(current) {
         if (current == null) { kotlinx.coroutines.delay(3500); spot = null; return@LaunchedEffect }
         spot = current
         val at = list.indexOf(current)
         if (at < 0 || grid.layoutInfo.visibleItemsInfo.any { it.key == current }) return@LaunchedEffect
-        val headers = (grid.layoutInfo.totalItemsCount - list.size).coerceAtLeast(0)
-        grid.scrollToItem(headers + at)
+        val total = grid.layoutInfo.totalItemsCount
+        grid.scrollToItem(placed?.invoke(at, total)?.coerceIn(0, (total - 1).coerceAtLeast(0)) ?: ((total - list.size).coerceAtLeast(0) + at))
     }
     return spot
 }
@@ -158,3 +181,27 @@ fun followClipView(vm: app.redgrab.MainViewModel, grid: androidx.compose.foundat
 /** The mark on the tile of the clip that is (or was just) open: a bright frame. */
 fun androidx.compose.ui.Modifier.spotlit(on: Boolean, shape: androidx.compose.ui.graphics.Shape, color: androidx.compose.ui.graphics.Color): androidx.compose.ui.Modifier =
     if (on) this.then(androidx.compose.ui.Modifier.border(androidx.compose.foundation.BorderStroke(3.dp, color), shape)) else this
+
+/** One part of the layout: its name and the places it can be in. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ViewPart(name: String, options: List<String>, value: Int, onChange: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(84.dp))
+        SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
+            options.forEachIndexed { i, o ->
+                SegmentedButton(value == i, { onChange(i) }, SegmentedButtonDefaults.itemShape(i, options.size), icon = {}) { Text(o, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+            }
+        }
+    }
+}
+
+/**
+ * New to you: a small dot in a corner of a clip, the same on saved and online clips. Quiet on purpose: the theme's colour
+ * taken halfway to grey, inside a dark ring that keeps it readable on a bright picture.
+ */
+@Composable
+fun NewDot(modifier: Modifier = Modifier, small: Boolean = false) {
+    Box(modifier.size(if (small) 7.dp else 8.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape).padding(1.5.dp)
+        .background(lerp(MaterialTheme.colorScheme.primary, Color(0xFF8A8A95), 0.5f), CircleShape))
+}

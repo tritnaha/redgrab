@@ -121,12 +121,38 @@ class SecurityTest {
         assertFalse(syncIsFresh(now + hour, 6, now))    // the clock was set back
     }
 
+    /** What the sex.com report prints of an address from a signed-in answer: its shape, never a name or an ID in it. */
+    @Test fun signedInAddressesAreReducedToTheirShape() {
+        assertEquals("/portal/api/user/current", SexAccount.shape("/portal/api/user/current"))
+        assertEquals("/en/users/*/playlists/*", SexAccount.shape("/en/users/some_name/playlists/88213-evening?page=2"))
+        assertEquals("/portal/api/users/*/favorites", SexAccount.shape("https://www.sex.com/portal/api/users/Some.Name/favorites"))
+        assertEquals("/portal/api/playlists/:id/pins", SexAccount.shape("/portal/api/playlists/:id/pins"))
+        assertEquals("(another site)", SexAccount.shape("https://elsewhere.example/u/some_name"))
+        assertNull(SexAccount.shape(null))
+    }
+
+    /** Account names are taken out of a report by their place in a line too: short ones, and ones the app no longer has stored. */
+    @Test fun accountNamesLeaveAReportWhateverTheirLength() {
+        assertEquals("Signed in to Reddit as #", BugReport.redact("Signed in to Reddit as abc"))
+        assertEquals("HTTP 403 for reddit /user/#/saved: no", BugReport.redact("HTTP 403 for reddit /user/Some_Name/saved: no"))
+        assertEquals("posts of u/# were opened", BugReport.redact("posts of u/abcd were opened"))
+        assertEquals("menu/abcd stays", BugReport.redact("menu/abcd stays"))
+    }
+
     @Test fun deletedClipsAreNotRetriedOrCountedAsFailed() {
         val gone = Failure(DownloadWorker.reasonFor(GoneException("RedGifs")), 1, 1, 1, dead = true)
         assertEquals("No longer on RedGifs", gone.reason)
         assertTrue(gone.gaveUp)
-        val s = LibraryState(failures = mapOf("a" to gone, "b" to Failure("Connection lost", 1, 1, 1)))
+        fun clip(id: String) = Clip(id = id, hd = "https://x/$id.mp4", sd = null, thumb = null, duration = 5.0, width = 1, height = 1,
+            hasAudio = false, user = "", created = 0, sources = setOf("Liked"))
+        // "c" and "d" failed once and have left the library since: they are in no count.
+        val s = LibraryState(clips = listOf(clip("a"), clip("b"), clip("e")), failures = mapOf("a" to gone, "b" to Failure("Connection lost", 1, 1, 1),
+            "c" to Failure("Connection lost", 1, 1, 1), "d" to gone))
         assertEquals(setOf("b"), s.failed)
         assertEquals(setOf("a"), s.dead)
+        // "To save" and the "Not saved" filter name the same clips: what can still be saved.
+        assertEquals(listOf("b", "e"), s.pending.map { it.id })
+        assertEquals(2, s.newCount)
+        assertEquals(listOf("b", "e"), visibleClips(s, Filter.New, "", null).map { it.id })
     }
 }

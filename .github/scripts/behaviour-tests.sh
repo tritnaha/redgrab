@@ -30,6 +30,8 @@ run() {
   adb logcat -c
   adb logcat -b crash -c > /dev/null 2>&1 || true
   adb shell am instrument -w "$PKG.test/androidx.test.runner.AndroidJUnitRunner" | tee instrument.log
+  # What the tests noted on the way (sizes and counts, such as the previews made from real 4chan files).
+  adb logcat -d -s RedGrabTest:I 2> /dev/null | grep "RedGrabTest" | sed 's/^.*RedGrabTest: /Noted: /' | tail -10 || true
   grep -q "^OK (" instrument.log
 }
 why() {

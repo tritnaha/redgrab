@@ -11,6 +11,8 @@ class Library(internal val ctx: Context) {
     val prefs = Prefs(ctx)
     internal val db = AppDb.open(ctx)
     internal val store = db.store()
+    /** What has been on screen. Read from the database when first used. */
+    val seen by lazy { SeenLog(RoomSeenStore(store)) }
     internal val thumbDir = File(ctx.filesDir, "thumbs")
     internal val previewDir = File(ctx.filesDir, "previews")
     /** Saved file name → (size in bytes, SHA-256), recorded when a download finishes. */
@@ -30,6 +32,9 @@ class Library(internal val ctx: Context) {
     internal var copies: List<EditCopy> = emptyList()
     internal var hidden: Set<String> = emptySet()
     internal var nicheNames: Map<String, String> = emptyMap()
+    /** Collections made in the app, and which of them each clip is in (clip ID → collection IDs). */
+    internal var localCols: List<LocalCollection> = emptyList()
+    internal var members: Map<String, Set<String>> = emptyMap()
 
     internal val _state = MutableStateFlow(LibraryState())
     val state: StateFlow<LibraryState> = _state
@@ -43,15 +48,26 @@ class Library(internal val ctx: Context) {
         try {
             raw = store.clips(ClipRow.LIBRARY).map { it.toClip() }
             extras = store.clips(ClipRow.EXTRA).map { it.toClip() }
-            imports = store.clips(ClipRow.IMPORTED).map { it.toClip() }
+            imports = store.clips(ClipRow.IMPORTED).let { rows ->
+                val (kept, gone) = repairImports(rows)
+                if (kept != rows) {
+                    gone.chunked(500).forEach(store::deleteClips)
+                    store.putClips(kept.filter { it !in rows })
+                    gone.forEach { thumbFile(it).delete(); previewFile(it).delete() }
+                    AppLog.w("Saved files: ${kept.count { it !in rows }} record(s) put right, ${gone.size} double entr${if (gone.size == 1) "y" else "ies"} removed")
+                }
+                kept
+            }.map { it.toClip() }
             extras.forEach { if (OnlineSource.of(it.id) == OnlineSource.FikFap) SourceHeaders.learnFikFap(it.hd) }
             overrides = store.overrides().associate { it.id to it.toOverride() }
+            localCols = store.localCollections().map { it.toLocal() }
+            members = store.localMembers().groupBy({ it.clipId }, { it.colId }).mapValues { it.value.toSet() }
             copies = store.copies().map { it.toCopy() }
             hidden = store.hidden().toSet()
             nicheNames = store.niches().associate { it.id to it.name }
             fileIndex = store.files().associate { it.name to (it.size to it.sha) }
             _state.value = LibraryState(
-                clips = compose(), qualities = readHistory(), lastSynced = prefs.lastSynced,
+                clips = compose(), qualities = readHistory(), savedAt = readSavedAt(), localCollections = localCols, lastSynced = prefs.lastSynced,
                 failures = store.failures().associate { it.id to Failure(it.reason, it.firstAt, it.lastAt, it.attempts, it.dead) },
                 history = store.syncs().map { SyncRecord(it.time, it.total, it.added, it.removed, it.saved) },
                 performers = store.performers().associate { it.key to it.toPerformer() },
@@ -64,6 +80,8 @@ class Library(internal val ctx: Context) {
                 unseen = store.unseen().toSet(),
             )
             // A queue left over from a stopped or interrupted run: offer to resume it.
+            // (With what was asked for during a run that never got to finish.)
+            (prefs.downloadNext + prefs.downloadNextWifi).let { n -> if (n.isNotEmpty() && !DownloadWorker.active) { setQueue((readQueue() + n).distinct()); prefs.downloadNext = emptyList(); prefs.downloadNextWifi = emptyList() } }
             readQueue().size.let { n -> if (n > 0) _download.value = DownloadProgress(paused = true, left = n, message = "$n clip(s) waiting from last time.") }
         } catch (e: Exception) {
             AppLog.e("Could not read the library database", e)
@@ -87,8 +105,6 @@ class Library(internal val ctx: Context) {
 
     fun override(id: String): MetaOverride? = synchronized(lock) { overrides[id] }
 
-    /** Puts a clip in one of your categories, keeping its other edits. */
-    fun setCategory(id: String, category: String) = setOverrides(mapOf(id to (override(id) ?: MetaOverride()).copy(category = category.trim())))
 
     // ---- edited copies -------------------------------------------------------------
 
@@ -125,6 +141,25 @@ class Library(internal val ctx: Context) {
         internal val UNSAFE_NAME = Regex("[^A-Za-z0-9_-]")
         /** Subfolder of the save folder that holds imported files. */
         const val IMPORT_DIR = "imported"
+        /**
+         * 13.14 to 13.17 recorded the place of imported and online-saved files with a broken prefix
+         * ("…Library$Companion@1a2b.IMPORT_DIR/x.gif"), so the files were there but not found. The right
+         * place for such a record, or null when the record is fine.
+         */
+        fun repairedImportPath(file: String?): String? =
+            file?.takeIf { !it.startsWith("$IMPORT_DIR/") && ".IMPORT_DIR/" in it }?.let { "$IMPORT_DIR/" + it.substringAfterLast(".IMPORT_DIR/") }
+
+        /**
+         * Puts those records right. The same fault listed every file again at each start, so of several
+         * entries for one file one is kept: the clip as saved from its site, else the first.
+         * Returns the entries to keep (in order) and the IDs to remove.
+         */
+        fun repairImports(rows: List<ClipRow>): Pair<List<ClipRow>, List<String>> {
+            val fixed = rows.map { r -> repairedImportPath(r.file)?.let { r.copy(file = it) } ?: r }
+            val keep = fixed.filter { it.file != null }.groupBy { it.file }.mapValues { (_, same) -> (same.firstOrNull { !it.id.startsWith("imp-") } ?: same.first()).id }
+            val gone = fixed.filter { it.file != null && keep[it.file] != it.id }.map { it.id }
+            return fixed.filter { it.id !in gone.toSet() } to gone
+        }
         internal val LEGACY_FILES = listOf("library.json", "extras.json", "overrides.json", "copies.json", "hidden.txt",
             "downloaded.txt", "queue.txt", "sync_history.json", "collections.json", "watched.txt", "files.json",
             "failures.json", "niches.json", "performers.json")

@@ -18,6 +18,9 @@ import java.io.File
  * FileProvider. That works no matter where the save folder is, and WhatsApp only ever gets
  * access to exactly those files. Copies are removed after a few hours.
  */
+/** The blurred copy couldn't be made; nothing is sent then. */
+class BlurFailed(cause: Throwable) : Exception("Couldn't blur the clip: ${cause.message}", cause)
+
 object WhatsAppShare {
     val PACKAGES = mapOf("com.whatsapp" to "WhatsApp", "com.whatsapp.w4b" to "WhatsApp Business")
     const val MAX_CLIPS = 30
@@ -37,8 +40,9 @@ object WhatsAppShare {
     /**
      * Makes a shareable copy of each clip: from the saved file when there is one, otherwise a
      * temporary download. Returns content URIs WhatsApp is allowed to read.
+     * With [blur], each video's copy opens on a blurred placeholder; pictures are copied as they are.
      */
-    suspend fun prepare(ctx: Context, clips: List<Clip>): List<Uri> = withContext(Dispatchers.IO) {
+    suspend fun prepare(ctx: Context, clips: List<Clip>, blur: Boolean = false): List<Uri> = withContext(Dispatchers.IO) {
         cleanUp(ctx)
         val lib = ctx.library
         // A fresh folder per share: a clip WhatsApp is still reading is never overwritten by the next share.
@@ -72,7 +76,14 @@ object WhatsAppShare {
                     }
                 }
             }
-            FileProvider.getUriForFile(ctx, "${ctx.packageName}.share", out)
+            // Blurred: the chat's picture of a clip is made from its opening, so the copy sent opens on a placeholder (and is checked to). Pictures go as they are.
+            val sent = if (!blur || ext in Clip.IMAGE_EXT) out else File(dir, out.nameWithoutExtension + "-b.mp4").also { b ->
+                try { ClipExporter.hideOpening(ctx, out, b) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { out.delete(); b.delete(); throw BlurFailed(e) }
+                out.delete()
+            }
+            FileProvider.getUriForFile(ctx, "${ctx.packageName}.share", sent)
         }
     }
 

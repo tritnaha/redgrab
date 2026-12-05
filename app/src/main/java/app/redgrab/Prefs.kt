@@ -18,6 +18,8 @@ class Prefs(context: Context) : RedditStore {
         // Versions before 13.5 kept them with the settings: move them over once.
         val moved = s.adopt(sp, SECRET_NAMES)
         if (moved > 0) AppLog.i("Moved $moved stored sign-in(s) into encrypted storage")
+        // A GitHub token could be stored up to 13.44. Nothing uses one any more: one that is still there is deleted.
+        if (s["githubToken"] != null) { s["githubToken"] = null; AppLog.i("Removed a stored GitHub token that is no longer used") }
     }
 
     // ---- how a setting is stored ----
@@ -32,6 +34,7 @@ class Prefs(context: Context) : RedditStore {
         stored({ sp.getInt(key, default) }) { v -> sp.edit { putInt(key, if (within != null) v.coerceIn(within) else v) } }
     private fun long(key: String) = stored({ sp.getLong(key, 0) }) { v -> sp.edit { putLong(key, v) } }
     private fun float(key: String) = stored({ sp.getFloat(key, 0f) }) { v -> sp.edit { putFloat(key, v) } }
+    private fun lines(key: String) = stored({ (sp.getString(key, "") ?: "").split('\n').filter { it.isNotBlank() } }) { v: List<String> -> sp.edit { putString(key, v.joinToString("\n")) } }
     private fun text(key: String) = stored<String?>({ sp.getString(key, null) }) { v -> sp.edit { putString(key, v) } }
     private fun secret(key: String) = stored<String?>({ secrets[key] }) { v -> secrets[key] = v }
 
@@ -60,10 +63,22 @@ class Prefs(context: Context) : RedditStore {
     var includeCollections: Boolean by bool("collections", true)
     /** A download run lost its connection and is waiting to continue with the saved queue. */
     var downloadWaiting: Boolean by bool("downloadWaiting", false)
+    /** Clips saved since the download queue was last empty: one total across the runs a queue takes (interrupted, continued, chained). */
+    var downloadSaved: Int by int("downloadSaved", 0)
+    /** An update file that was downloaded and found unusable ("build/size"): not fetched again. */
+    var updateRejected: String? by text("updateRejected")
+    /** The stored download queue waits for Wi-Fi. */
+    var downloadWifiOnly: Boolean by bool("downloadWifiOnly", false)
+    /** Asked for while a download run was working: saved next, on any connection ([downloadNextWifi]: on Wi-Fi only). */
+    var downloadNext: List<String> by lines("downloadNext")
+    var downloadNextWifi: List<String> by lines("downloadNextWifi")
+    /** Clips deleted with "Undo" on offer, whose files are still there: the delete is finished when the time to undo is over, or at the next start. */
+    var pendingDelete: List<String> by lines("pendingDelete")
+    /** Deleted clips that are still in your RedGifs likes or collections: taken out there when RedGifs can be reached. */
+    var pendingUnlist: List<String> by lines("pendingUnlist")
     /** True when a download run was paused by a human check and should continue after it. */
     var resumeAfterVerify: Boolean by bool("resumeAfterVerify", false)
     /** Ask which category an online clip goes into when saving it. */
-    var askCategory: Boolean by bool("askCategory", true)
     /** Post a notification when a download run finishes or sync needs you. (The one shown while saving is required by Android.) */
     var notifyDone: Boolean by bool("notifyDone", true)
     /** A clip RedGifs says is deleted is also taken out of your RedGifs collections, so it stops coming back with every sync. */
@@ -109,6 +124,8 @@ class Prefs(context: Context) : RedditStore {
     var previews: Boolean by bool("previews", true)
     /** Also animate clips that aren't saved, by streaming them (uses data). */
     var previewUnsaved: Boolean by bool("previewUnsaved", false)
+    /** Full-size preview pictures for 4chan, taken from the files themselves: on Wi-Fi only, always, or never (see ChanFrames). */
+    var chanSharp: String? by text("chanSharp")
     /** Make and play small preview copies of saved clips (see PreviewMaker). */
     var previewCopies: Boolean by bool("previewCopies", true)
     /** How many previews may play at the same time: 2, 4 or 6, or 0 for everything on screen. */
@@ -118,10 +135,36 @@ class Prefs(context: Context) : RedditStore {
      * clip opens as a larger view over the grid, which stays visible around it.
      */
     var playerFill: Boolean by bool("playerFill", false)
+    /** Clip view: the details (size, site, description, qualities) are shown. Off = only name, tags and buttons. */
+    var playerInfo: Boolean by bool("playerInfo", false)
+    /** Online: three quick taps on a preview save it. A single tap then opens a moment later, once it is clear no more follow. */
+    var tripleTapSave: Boolean by bool("tripleTapSave", true)
+    /** Online (RedGifs): where a list ends, a few clips picked by what its own clips are of and what you like. */
+    var endSuggestions: Boolean by bool("endSuggestions", true)
+    /** Clips go to WhatsApp with a blurred opening (the chat's picture of a clip is its first frame). */
+    var blurShare: Boolean by bool("blurShare", false)
     /** Library layout: false = even grid, true = wall (each preview keeps its own shape). */
     var wall: Boolean by bool("wall", false)
     /** Previews per row (2..6). */
     var columns: Int by int("columns", 3, within = 2..6)
+    /** Where a list's controls are: [ListLayout.ROWS], [ListLayout.ONE_ROW] or [ListLayout.TITLE]. */
+    var controls: Int by int("controls", 1, within = 0..2)
+    /** Where search is: [ListLayout.FIELD], [ListLayout.ICON] or [ListLayout.FLOATING]. */
+    var searchAt: Int by int("searchAt", 1, within = 0..2)
+    /** What the row of filters shows where the controls are rows: [ListLayout.FILTERS], [ListLayout.FULL_ROW] or [ListLayout.VIDEOS_FIRST]. */
+    var filterRow: Int by int("filterRow", 0, within = 0..2)
+    /** How a floating search behaves: [ListLayout.HIDES], [ListLayout.STAYS] or [ListLayout.CORNER]. */
+    var floating: Int by int("floating", 0, within = 0..2)
+    /** The first page of Settings: 0 the full list of switches, 1 a short one, 2 tiles. */
+    var settingsFront: Int by int("settingsFront", 2, within = 0..2)
+    /** The order of the Saved grid ([Sort] name); null = last saved first. */
+    var sort: String? by text("sort")
+    /** What Save does with an online clip: see SaveMode. Unset = just save. */
+    var saveMode: String? by text("saveMode")
+    /** The category or collection chosen last when saving ("cat\nName" / "col\nID"). */
+    var lastSaveTo: String? by text("lastSaveTo")
+    /** sex.com: fetch the original GIF instead of the smaller WebP. */
+    var sexGif: Boolean by bool("sexGif", false)
     /** Selected design theme ID. */
     var theme: String? by text("theme")
     /** Where the page indicator was dragged to, in pixels from its usual place (bottom right). */
@@ -156,6 +199,35 @@ class Prefs(context: Context) : RedditStore {
         if (q.isEmpty()) return
         sp.edit { putString("recent.$source", (listOf(q) + recent(source).filter { !it.equals(q, ignoreCase = true) }).take(12).joinToString("\n")) }
     }
+
+    /** RedGifs: its still pictures are listed too. Off = videos only (the site's feeds mix both). */
+    var redGifsPictures: Boolean by bool("redGifsPictures", false)
+
+    /** Online: the shorter side a clip must have at least (0 = any), and whether each page shows its largest first. */
+    var minSide: Int by int("minSide", 0)
+    var largestFirst: Boolean by bool("largestFirst", false)
+    /** Online lists leave out GIFs and still pictures, on every site. */
+    var videosOnly: Boolean by bool("videosOnly", false)
+    /** Online lists leave out what has been on screen before. */
+    var unseenOnly: Boolean by bool("unseenOnly", false)
+
+    /** sex.com's categories as last read ("number=name" a line) and when, so the list is there without asking each time. */
+    var sexCategories: String? by text("sexCategories")
+    var sexCategoriesAt: Long by long("sexCategoriesAt")
+
+    /** When an update was handed to Android while the app was in front (epoch ms; 0 = not): the new version opens itself again then. */
+    var reopenAfterUpdate: Long
+        get() = sp.getLong("reopenAfterUpdate", 0)
+        // Written at once: the app is closed by the update moments later.
+        set(v) { sp.edit(commit = true) { putLong("reopenAfterUpdate", v) } }
+
+    /** What was opened on the Online tab, newest first (see HistoryEntry). */
+    var history: List<HistoryEntry>
+        get() = sp.getString("history", "")!!.split('\n').mapNotNull { HistoryEntry.parse(it) }
+        set(v) = sp.edit { putString("history", v.joinToString("\n") { it.line() }) }
+
+    /** A move or export that hasn't finished: "kind\nfolder\nlabel" (see StorageJob); null = none. */
+    var storageJob: String? by text("storageJob")
 
     /** Where and when plain copies were last exported to ("Movies/backup · 2026-11-28"); null = never. */
     var lastExport: String? by text("lastExport")
@@ -199,10 +271,10 @@ class Prefs(context: Context) : RedditStore {
         sp.edit { remove("redditAccessExp"); remove("redditUser") }
     }
 
-    // ---- updates and reports through GitHub ----
+    // ---- updates through GitHub ----
 
-    /** A GitHub token: needed for updates only while the repository is private, and to file reports from the app. */
-    var githubToken: String? by secret("githubToken")
+    /** sex.com's session cookie, as its sign-in page in the app left it; null = not signed in there. */
+    var sexCookie: String? by secret("sexCookie")
     /** Look for new releases in the background and install them when the app isn't in use. */
     var autoUpdate: Boolean by bool("autoUpdate", true)
     /** When GitHub was last asked for the latest release, epoch millis. */
@@ -213,10 +285,11 @@ class Prefs(context: Context) : RedditStore {
     /** Ask for the phone's own unlock (fingerprint, face, PIN, pattern, password) before showing the app. */
     var appLock: Boolean by bool("appLock", false)
     /** Lock again after the app has been out of sight this many seconds; 0 = straight away. */
-    var appLockAfterSec: Int by int("appLockAfterSec", 60, within = 0..3600)
+    var appLockAfterSec: Int by int("appLockAfterSec", 0, within = 0..3600)
 
     private companion object {
         /** What must never be stored readable: anything that lets someone act as you on a site. */
+        // ("githubToken" stays in the list only so that one left with the settings by a very old version is moved, and then deleted above.)
         val SECRET_NAMES = listOf("token", "redditAccess", "redditRefresh", "githubToken")
     }
 }

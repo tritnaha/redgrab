@@ -13,12 +13,21 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.CreateNewFolder
+import kotlin.math.roundToInt
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +37,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
@@ -52,8 +63,6 @@ import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Downloading
 import androidx.compose.material.icons.filled.Hd
-import androidx.compose.material.icons.outlined.Hd
-import androidx.compose.material.icons.outlined.Sd
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Sd
@@ -77,7 +86,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.SwipeDown
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -161,21 +169,30 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
 
-    val shown = remember(s.clips, s.qualities, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv, vm.origin) {
-        visibleClips(s, vm.filter, vm.query, vm.facet, vm.adv, vm.origin)
+    val shown = remember(s.clips, s.qualities, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection, s.savedAt) {
+        visibleClips(s, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
     }
-    // Per-origin counts for the chips, within the current state filter and search.
-    val originCounts = remember(s.clips, s.qualities, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.adv) {
-        val base = visibleClips(s, vm.filter, vm.query, null, vm.adv)
-        Origin.entries.associateWith { o -> base.count { o.matches(s, it) } }
+    // Counts for the title's menu, within the current state filter, search, tag and filters.
+    val scopeBase = remember(s.clips, s.qualities, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv) {
+        visibleClips(s, vm.filter, vm.query, vm.facet, vm.adv)
     }
+    // The two numbers under the title are for what the title names: one collection, a kind of clip, a tag or a search,
+    // and the whole library only when nothing narrows it. (Whichever state filter is on: they are about what is on the phone.)
+    val narrowedTo = vm.collection != null || vm.origin != Origin.All || vm.facet != null || vm.query.isNotBlank()
+    val titled = remember(s.clips, s.qualities, s.failures, vm.query, vm.facet, vm.origin, vm.collection, narrowedTo) {
+        if (!narrowedTo) null else visibleClips(s, Filter.All, vm.query, vm.facet, AdvFilters(), vm.origin, vm.collection).filter { !it.isCopy }
+    }
+    val onPhone = titled?.count { it.id in s.saved } ?: s.savedCount
+    val toSave = titled?.count { it.id !in s.saved && it.id !in s.dead } ?: s.newCount
+    val originCounts = remember(scopeBase) { Origin.entries.associateWith { o -> scopeBase.count { o.matches(s, it) } } }
+    val collectionCounts = remember(scopeBase) { scopeBase.flatMap { it.cols }.groupingBy { it }.eachCount() }
+    var scopeMenu by remember { mutableStateOf(false) }
     val has = remember(s.clips, s.watched, s.collections) {
         mapOf(
             Origin.Collections to s.collections.isNotEmpty(), Origin.Synced to s.watched.isNotEmpty(),
             Origin.Imported to s.clips.any { Origin.Imported.matches(s, it) }, Origin.Online to s.clips.any { Origin.Online.matches(s, it) },
         )
     }
-    var colMenu by remember { mutableStateOf(false) }
     // Download progress updates several times a second; only these three derived values touch this screen.
     val dlState = vm.download.collectAsStateWithLifecycle()
     val dlRunning by remember { derivedStateOf { dlState.value.running } }
@@ -184,19 +201,27 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     var showFilters by remember { mutableStateOf(false) }
     var showView by remember { mutableStateOf(false) }
     var confirmSfwOff by remember { mutableStateOf(false) }
+    val confirmIdentity = LocalConfirmIdentity.current
+    val unlockSfw: () -> Unit = { confirmIdentity("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } }
     var confirmSaveAll by remember { mutableStateOf(false) }
     var selMenu by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     // Search lives in the top bar: closed it's an icon, open it replaces the title.
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     val searching = searchOpen || vm.query.isNotEmpty()
-    BackHandler(searching && !selecting) { vm.query = ""; searchOpen = false }
+    // Where the controls and search are (see ListLayout). This tab's search has always been an icon; "Floating" moves it and the eye.
+    val inTitle = vm.controls == ListLayout.TITLE
+    val floating = vm.searchAt == ListLayout.FLOATING
+    BackHandler(searching && !selecting && vm.returnStack.isEmpty()) { vm.query = ""; searchOpen = false }
+    // Back with clips picked puts the picking away, nothing else.
+    BackHandler(selecting) { vm.selection = emptySet() }
     // Chip counts follow the current search/tag/performer filter.
-    val narrowed = remember(s.clips, s.qualities, vm.query, vm.facet, vm.adv) { visibleClips(s, Filter.All, vm.query, vm.facet, vm.adv) }
+    val narrowed = remember(s.clips, s.qualities, vm.query, vm.facet, vm.adv) { visibleClips(s, Filter.All, vm.query, vm.facet, vm.adv, fold = false) }
     val counts = remember(narrowed, s.qualities) {
+        // As many as there are tiles under each filter: a clip and its edited copies are one, except under "Edited".
         intArrayOf(
-            narrowed.count { it.id !in s.saved },
-            narrowed.count { it.id in s.saved },
+            narrowed.count { !it.isCopy && it.id !in s.saved && it.id !in s.dead },
+            foldCopies(narrowed.filter { it.id in s.saved }).size,
             narrowed.count { Quality.HD in (s.qualities[it.id] ?: emptySet()) },
             narrowed.count { Quality.SD in (s.qualities[it.id] ?: emptySet()) },
             narrowed.count { it.isCopy || it.metaEdited },
@@ -233,7 +258,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         modifier = Modifier.nestedScroll(bars.nestedScrollConnection),
-        topBar = {
+        topBar = { Column(Modifier.background(MaterialTheme.colorScheme.background)) {
             if (selecting) {
                 val toSave = vm.selection.count { it !in s.saved }
                 TopAppBar(
@@ -249,6 +274,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                                 Icon(Icons.Default.Download, "Save the $toSave selected clips that aren't on this phone")
                             }
                         }
+                        IconButton(onClick = { vm.collectSelected() }) { Icon(Icons.Default.CreateNewFolder, "Add to collection") }
                         IconButton(onClick = { vm.shareSelectedToWhatsApp() }) { Icon(Icons.AutoMirrored.Filled.Send, "Share to WhatsApp") }
                         IconButton(onClick = { vm.requestDelete(vm.selection) }) { Icon(Icons.Default.DeleteOutline, "Delete selected") }
                         Box {
@@ -274,30 +300,68 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                         if (searching) {
                             BarSearchField(vm.query, { vm.query = it }, "Search tags, performers, IDs…",
                                 autoFocus = vm.query.isEmpty(), onClose = { vm.query = ""; searchOpen = false })
-                        } else Column {
-                            Text("Saved", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        } else Box {
+                          Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Choose what to show") { scopeMenu = true }.padding(end = 4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    vm.collection?.let { id -> s.shelves.firstOrNull { it.id == id }?.name ?: "Collection" }
+                                        ?: if (vm.origin == Origin.All) (if (vm.filter == Filter.Saved) "All saved" else "All clips") else vm.origin.label,
+                                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false))
+                                Icon(Icons.Default.ArrowDropDown, null, Modifier.size(22.dp))
+                            }
                             // The three big number cards, folded into one line.
                             Text(
                                 when {
                                     s.refreshing -> s.refreshMessage.ifEmpty { "Syncing…" }
                                     s.clips.isEmpty() -> if (vm.offline) "Offline" else "On this phone"
-                                    else -> (if (vm.offline) "Offline · " else "") + "%,d on phone".format(s.savedCount) +
-                                        (if (s.newCount > 0) " · %,d to save".format(s.newCount) else " · all saved")
+                                    else -> (if (vm.offline) "Offline · " else "") + "%,d on phone".format(onPhone) +
+                                        (if (toSave > 0) " · %,d to save".format(toSave) else " · all saved")
                                 },
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
+                          }
+                          // What the tab shows: everything, a kind of clip, or one collection. A tag or the filters still apply on top.
+                          val scopes: @Composable () -> Unit = {
+                            @Composable fun entry(label: String, count: Int, on: Boolean, pick: () -> Unit) = DropdownMenuItem(
+                                text = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, onClick = { scopeMenu = false; pick() },
+                                leadingIcon = { if (on) Icon(Icons.Default.Check, "Shown") else Spacer(Modifier.size(24.dp)) },
+                                trailingIcon = { Text("%,d".format(count), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) })
+                            val one = vm.collection != null
+                            entry(if (vm.filter == Filter.Saved) "All saved" else "All clips", originCounts[Origin.All] ?: 0, !one && vm.origin == Origin.All) { vm.showScope(Origin.All) }
+                            entry("Unsorted", originCounts[Origin.Unsorted] ?: 0, !one && vm.origin == Origin.Unsorted) { vm.showScope(Origin.Unsorted) }
+                            entry("Liked", originCounts[Origin.Liked] ?: 0, !one && vm.origin == Origin.Liked) { vm.showScope(Origin.Liked) }
+                            if (s.shelves.isNotEmpty()) {
+                                androidx.compose.material3.HorizontalDivider()
+                                s.shelves.forEach { c -> entry(c.name, collectionCounts[c.id] ?: 0, vm.collection == c.id) { vm.showScope(Origin.All, c.id) } }
+                            }
+                            val more = listOf(Origin.Synced, Origin.Imported, Origin.Online).filter { has[it] == true }
+                            if (more.isNotEmpty()) {
+                                androidx.compose.material3.HorizontalDivider()
+                                more.forEach { o -> entry(o.label, originCounts[o] ?: 0, !one && vm.origin == o) { vm.showScope(o) } }
+                            }
+                            if (s.localCollections.isNotEmpty()) {
+                                androidx.compose.material3.HorizontalDivider()
+                                DropdownMenuItem(text = { Text("Manage collections…") }, leadingIcon = { Icon(Icons.Default.Edit, null) },
+                                    onClick = { scopeMenu = false; vm.managingCollections = true })
+                            }
+                          }
+                          // With the controls "in the title", the order and the filters are in the same place as what to show.
+                          if (!inTitle) DropdownMenu(scopeMenu, { scopeMenu = false }) { scopes() }
+                          else if (scopeMenu) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { scopeMenu = false },
+                            sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+                            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 12.dp).navigationBarsPadding()) {
+                                if (s.clips.isNotEmpty()) SavedRow(vm, s, 10.dp) { scopeMenu = false; showFilters = true }
+                                scopes()
+                            }
+                          }
                         }
                     },
                     actions = {
-                        if (!searching) IconButton(onClick = { searchOpen = true }) { Icon(Icons.Default.Search, "Search") }
-                        // "Save all": a small icon with the number waiting, instead of a button over the previews.
-                        if (!dlRunning && s.newCount > 0 && vm.signedIn) IconButton(onClick = { confirmSaveAll = true }) {
-                            BadgedBox(badge = { androidx.compose.material3.Badge(containerColor = MaterialTheme.colorScheme.primary) { Text(shortCount(s.newCount)) } }) {
-                                Icon(Icons.Default.CloudDownload, "Save all %,d clips that aren't on this phone yet".format(s.newCount))
-                            }
-                        }
-                        IconButton(onClick = { if (vm.sfw) confirmSfwOff = true else vm.changeSfw(true) }) {
+                        if (!searching && !floating) IconButton(onClick = { searchOpen = true }) { Icon(Icons.Default.Search, "Search") }
+                        // With floating search the eye is down there too; while SFW is on it shows here, where it can't slide away.
+                        if (!floating || vm.sfw || vm.floating == ListLayout.CORNER) IconButton(onClick = { if (vm.sfw) unlockSfw() else vm.changeSfw(true) }) {
                             Icon(if (vm.sfw) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                 if (vm.sfw) "SFW mode on (tap to turn off)" else "Turn on SFW mode",
                                 tint = if (vm.sfw) RgAmber else LocalContentColor.current)
@@ -305,6 +369,11 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "View and sync") }
                             DropdownMenu(menu, { menu = false }) {
+                                // Everything that isn't on the phone yet, in one go.
+                                if (!dlRunning && s.newCount > 0 && vm.signedIn) DropdownMenuItem(
+                                    text = { Text("Save all %,d not on this phone".format(s.newCount)) },
+                                    leadingIcon = { Icon(Icons.Default.CloudDownload, null) },
+                                    onClick = { menu = false; confirmSaveAll = true })
                                 DropdownMenuItem(
                                     text = { Column { Text("View"); Text(if (vm.wall) "Wall · ${vm.columns} per row" else "Grid · ${vm.columns} per row",
                                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
@@ -320,7 +389,9 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                     },
                 )
             }
-        },
+            // The order and the filters stay with the bar: they slide away with it and come back with it.
+            if (s.clips.isNotEmpty() && !searching && !inTitle) Box(Modifier.collapseWith { bars.state.collapsedFraction }) { SavedRow(vm, s, m.head) { showFilters = true } }
+        } },
     ) { pad ->
         PullToRefreshBox(
             isRefreshing = s.refreshing,
@@ -366,79 +437,6 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                 if (dlRunning || dlHasMessage) {
                     item(span = StaggeredGridItemSpan.FullLine) { Box(head) { DownloadCard(dlState.value, s.failed.size, vm) } }
                 }
-                if (s.clips.isNotEmpty()) {
-                    item(span = StaggeredGridItemSpan.FullLine) {
-                        // One slim row: the tag/performer you're browsing (if any), then the filters.
-                        CompactTouch {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = m.head)) {
-                                vm.facet?.let { f ->
-                                    InputChip(
-                                        selected = true,
-                                        onClick = { vm.facet = null },
-                                        label = {
-                                            val name = if (f.kind == Facet.Kind.Collection)
-                                                (if (f.value == app.redgrab.Library.WATCH_LIKES) "Likes" else s.collections.firstOrNull { it.id == f.value }?.name ?: f.value)
-                                            else f.value
-                                            Text("${f.kind.label}: $name")
-                                        },
-                                        leadingIcon = { Icon(if (f.kind == Facet.Kind.Tag) Icons.Default.Sell else Icons.Default.Person, null, Modifier.size(18.dp)) },
-                                        trailingIcon = { Icon(Icons.Default.Close, "Remove filter", Modifier.size(18.dp)) },
-                                    )
-                                }
-                                FilterChip(
-                                    selected = vm.adv.activeCount > 0 || vm.adv.sort != Sort.Liked,
-                                    onClick = { showFilters = true },
-                                    label = { Text(if (vm.adv.activeCount > 0) "${vm.adv.activeCount}" else "Filters") },
-                                    leadingIcon = { Icon(Icons.Default.Tune, null, Modifier.size(18.dp)) },
-                                )
-                                // On by default: only what's on the phone. Off: everything, saved or not.
-                                FilterChip(vm.filter == Filter.Saved, { vm.filter = if (vm.filter == Filter.Saved) Filter.All else Filter.Saved },
-                                    { Text("On phone") },
-                                    leadingIcon = if (vm.filter == Filter.Saved) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
-                                // A state picked in the Filters sheet shows here, so it's visible and one tap clears it.
-                                when (vm.filter) { Filter.New -> "Not saved"; Filter.HD -> "HD"; Filter.SD -> "SD"; Filter.Edited -> "Edited"; else -> null }?.let { label ->
-                                    InputChip(selected = true, onClick = { vm.filter = Filter.Saved }, label = { Text(label) },
-                                        trailingIcon = { Icon(Icons.Default.Close, "Clear", Modifier.size(16.dp)) })
-                                }
-                                // Where from. Only the kinds you actually have are offered.
-                                Origin.entries.filter { it == Origin.All || it == Origin.Liked || has[it] == true }.forEach { o ->
-                                    if (o == Origin.Collections) Box {
-                                        FilterChip(vm.origin == o, { colMenu = true }, { Text("Collections · %,d".format(originCounts[o] ?: 0)) },
-                                            trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
-                                        DropdownMenu(colMenu, { colMenu = false }) {
-                                            DropdownMenuItem(text = { Text("All collections") }, onClick = {
-                                                colMenu = false; vm.origin = o
-                                                if (vm.facet?.kind == Facet.Kind.Collection) vm.facet = null
-                                            })
-                                            s.collections.forEach { c ->
-                                                DropdownMenuItem(text = { Text("${c.name} · ${c.count}") }, onClick = {
-                                                    colMenu = false; vm.origin = o; vm.facet = Facet(Facet.Kind.Collection, c.id)
-                                                })
-                                            }
-                                        }
-                                    } else FilterChip(vm.origin == o, {
-                                        vm.origin = o
-                                        if (vm.facet?.kind == Facet.Kind.Collection) vm.facet = null
-                                    }, { Text(if (o == Origin.All) "All" else "${o.label} · %,d".format(originCounts[o] ?: 0)) })
-                                }
-                                // Shown only when there is something: new arrivals and failed downloads.
-                                if (s.unseen.isNotEmpty()) FilterChip(vm.filter == Filter.Unseen,
-                                    { vm.filter = if (vm.filter == Filter.Unseen) Filter.Saved else Filter.Unseen },
-                                    { Text("New · %,d".format(s.unseen.size)) })
-                                if (s.failed.isNotEmpty()) FilterChip(vm.filter == Filter.Failed,
-                                    { vm.filter = if (vm.filter == Filter.Failed) Filter.Saved else Filter.Failed },
-                                    { Text("Failed · %,d".format(s.failed.size)) },
-                                    leadingIcon = { Icon(Icons.Default.ErrorOutline, null, Modifier.size(16.dp), tint = RgAmber) })
-                                // Clips the site has deleted: kept in the list, never downloaded again.
-                                if (s.dead.isNotEmpty()) FilterChip(vm.filter == Filter.Dead,
-                                    { vm.filter = if (vm.filter == Filter.Dead) Filter.Saved else Filter.Dead },
-                                    { Text("Removed · %,d".format(s.dead.size)) },
-                                    leadingIcon = { Icon(Icons.Default.LinkOff, null, Modifier.size(16.dp)) })
-                            }
-                        }
-                    }
-                }
                 if (vm.filter == Filter.Unseen && s.unseen.isNotEmpty()) {
                     item(span = StaggeredGridItemSpan.FullLine) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = head.fillMaxWidth()) {
@@ -477,7 +475,8 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                         compact = gridColumns(vm.columns) >= 5,
                         preview = if (isPreviewing(moving, clip.id)) ({ VideoPreview(vm, clip, streamOk, Modifier.fillMaxSize()) }) else null,
                         saved = clip.id in s.saved,
-                        qualities = s.qualities[clip.id] ?: emptySet(),
+                        // Its edited copies are reached through it (the clip view lists them), unless they are listed here themselves.
+                        copies = if (vm.filter == Filter.Edited) 0 else s.copiesOf[clip.id]?.size ?: 0,
                         partial = clip.id in s.partial,
                         sfw = vm.sfw,
                         failed = clip.id in s.failed,
@@ -487,6 +486,8 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                         selected = clip.id in vm.selection,
                         selecting = selecting,
                         onClick = { if (selecting) vm.toggle(clip.id) else vm.openPlayer(shown, shown.indexOf(clip)) },
+                        // In SFW mode a double tap asks for the phone's unlock and then shows the clips again.
+                        onDoubleClick = if (vm.sfw) unlockSfw else null,
                         onLongClick = { vm.toggle(clip.id) },
                     )
                 }
@@ -497,11 +498,15 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                     item(span = StaggeredGridItemSpan.FullLine) {
                         Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(when {
-                                vm.query.isNotBlank() || vm.facet != null || vm.adv.activeCount > 0 || vm.origin != Origin.All -> "No clips match."
+                                vm.query.isNotBlank() || vm.facet != null || vm.adv.activeCount > 0 || vm.origin != Origin.All || vm.collection != null -> "No clips match."
                                 vm.filter == Filter.New -> "Everything is saved."
                                 vm.filter == Filter.Saved -> "Nothing is saved on this phone yet."
                                 else -> "Nothing here."
                             }, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (vm.facet != null || vm.adv.activeCount > 0 || vm.adv.verifiedOnly || vm.origin != Origin.All || vm.collection != null) {
+                                Spacer(Modifier.height(12.dp))
+                                FilledTonalButton(onClick = vm::clearFilters) { Text("Clear filters") }
+                            }
                             // The Saved view is empty but there are liked clips waiting: point to them.
                             if (vm.filter == Filter.Saved && newHere > 0) {
                                 Spacer(Modifier.height(12.dp))
@@ -519,9 +524,10 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
             }
             val atTop by remember { derivedStateOf { gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0 } }
             val pages = pageCount(shown.size)
+            if (floating && !selecting && !searching) FloatingTools(vm, navPad, { bars.state.collapsedFraction }) { searchOpen = true }
             if (pages > 1 && !selecting) {
                 val jumps = rememberCoroutineScope()
-                PositionPill(page, pages, more = false, reach = pages, atTop = atTop,
+                PositionPill(page, pages, more = false, reach = pages, atTop = atTop, scrolling = gridState.isScrollInProgress,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = navPad + 8.dp),
                     offset = vm.pillOffset, onMoved = vm::changePillOffset,
                     onTop = { jumps.launch { gridState.scrollToItem(0) } },
@@ -576,7 +582,11 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
             confirmButton = { TextButton(onClick = { confirmSaveAll = false; vm.downloadAllNew() }) { Text("Save all") } },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { confirmSaveAll = false; vm.skipPending() }) { Text("Clear all") }
+                    // Sets every waiting clip aside for good, so it asks once more.
+                    var sure by remember { mutableStateOf(false) }
+                    TextButton(onClick = { if (sure) { confirmSaveAll = false; vm.skipPending() } else sure = true }) {
+                        Text(if (sure) "Really clear?" else "Clear all", color = if (sure) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified)
+                    }
                     TextButton(onClick = { confirmSaveAll = false }) { Text("Close") }
                 }
             },
@@ -621,7 +631,8 @@ private fun DownloadCard(p: DownloadProgress, failedCount: Int, vm: MainViewMode
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             buildString {
-                                append("%,d of %,d saved".format(p.done, p.queued))
+                                // How far the run is (failed and removed ones count as done with), and what is saved so far.
+                                append("%,d of %,d · %,d saved".format(p.done, p.queued, p.saved))
                                 append(if (p.bytesPerSec > 0) " · " + Format.speed(p.bytesPerSec) else " · starting…")
                                 if (p.etaSec >= 0) append(" · ${Format.eta(p.etaSec)} left")
                                 if (p.failed > 0) append(" · ${p.failed} failed")
@@ -651,11 +662,15 @@ private fun DownloadCard(p: DownloadProgress, failedCount: Int, vm: MainViewMode
                     TextButton(onClick = vm::clearDownloadQueue) { Text("Clear queue") }
                 }
                 else -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (p.failed > 0) Icons.Default.ErrorOutline else Icons.Default.CheckCircle, null,
-                        tint = if (p.failed > 0) RgAmber else RgGreen)
+                    // The tick is for a run that ended well: not beside a message that says it stopped, or that clips failed.
+                    val trouble = p.problem || p.failed > 0
+                    Icon(if (trouble) Icons.Default.ErrorOutline else Icons.Default.CheckCircle, null, tint = if (trouble) RgAmber else RgGreen)
                     Spacer(Modifier.width(12.dp))
                     Text(p.message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    if (failedCount > 0) TextButton(onClick = { vm.retryFailed() }) { Text("Retry $failedCount") }
+                    if (p.problem && p.left > 0) {
+                        if (vm.checkWaiting) TextButton(onClick = vm::openCheck) { Text("Verify") } else TextButton(onClick = vm::resumeDownload) { Text("Resume") }
+                    }
+                    else if (failedCount > 0) TextButton(onClick = { vm.retryFailed() }) { Text("Retry $failedCount") }
                     IconButton(onClick = vm::dismissDownloadMessage) { Icon(Icons.Default.Close, "Dismiss") }
                 }
             }
@@ -666,8 +681,8 @@ private fun DownloadCard(p: DownloadProgress, failedCount: Int, vm: MainViewMode
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ClipTile(
-    clip: Clip, unseen: Boolean, thumb: Any?, wall: Boolean, corner: Dp, compact: Boolean, preview: (@Composable () -> Unit)?, saved: Boolean, qualities: Set<Quality>, partial: Boolean, sfw: Boolean, failed: Boolean, dead: Boolean = false, spot: Boolean = false, downloading: Boolean,
-    selected: Boolean, selecting: Boolean, onClick: () -> Unit, onLongClick: () -> Unit,
+    clip: Clip, unseen: Boolean, thumb: Any?, wall: Boolean, corner: Dp, compact: Boolean, preview: (@Composable () -> Unit)?, saved: Boolean, copies: Int, partial: Boolean, sfw: Boolean, failed: Boolean, dead: Boolean = false, spot: Boolean = false, downloading: Boolean,
+    selected: Boolean, selecting: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, onDoubleClick: (() -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val scale by animateFloatAsState(if (selected) 0.92f else 1f, label = "sel")
@@ -684,6 +699,7 @@ private fun ClipTile(
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onLongClick() },
+                onDoubleClick = onDoubleClick,
             ),
     ) {
         AsyncImage(
@@ -695,20 +711,15 @@ private fun ClipTile(
         )
         // Moving preview on top of the still (never in SFW mode).
         if (!sfw) preview?.invoke()
-        // Length and "no sound" along the bottom: only in the roomy grid. The wall is all picture.
+        // The length along the bottom: only in the roomy grid. The wall is all picture.
         if (!wall && !compact) {
             Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(32.dp)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
             )
-            Row(Modifier.align(Alignment.BottomStart).padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (clip.isImage) clip.fileExt.uppercase() else Format.duration(clip.duration),
-                    color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                if (!clip.hasAudio && !clip.isImage) {
-                    Spacer(Modifier.width(4.dp))
-                    Icon(Icons.AutoMirrored.Filled.VolumeOff, "No sound", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(12.dp))
-                }
-            }
+            Text(if (clip.isImage) clip.fileExt.uppercase() else Format.duration(clip.duration),
+                color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.align(Alignment.BottomStart).padding(5.dp))
         }
         Box(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().height(28.dp)
@@ -726,20 +737,22 @@ private fun ClipTile(
                     modifier = Modifier.size(20.dp))
                 dead && !saved -> Icon(Icons.Default.LinkOff, "Removed from the site", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
                 failed && !saved -> Icon(Icons.Default.ErrorOutline, "Failed", tint = RgAmber, modifier = Modifier.size(20.dp))
-                else -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Saved quality as plain icons (hidden when previews are very small).
-                    if (saved && !compact) {
-                        if (Quality.HD in qualities) Icon(Icons.Outlined.Hd, "Saved in HD", tint = Color.White, modifier = Modifier.size(18.dp))
-                        if (Quality.SD in qualities) Icon(Icons.Outlined.Sd, "Saved in SD", tint = Color.White, modifier = Modifier.size(18.dp))
-                    }
-                    // One icon for source + saved state: heart/bookmark/globe, outline = not saved, green = saved.
-                    SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = if (compact) 14.dp else 18.dp, imported = "Imported" in clip.sources)
-                }
+                // One mark for where it came from and whether it is on the phone: heart, bookmark or globe; outline = not saved,
+                // green = saved. Quality and sound are in the clip view.
+                else -> SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = if (compact) 14.dp else 18.dp, imported = "Imported" in clip.sources, unliked = Clip.UNLIKED in clip.sources)
             }
         }
+        // Edited copies of this clip (bottom-right): a count. They are picked in the clip view.
+        if (copies > 0) Row(
+            Modifier.align(Alignment.BottomEnd).padding(4.dp).background(RgPurple, RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 2.dp)
+                .semantics(mergeDescendants = true) { contentDescription = if (copies == 1) "1 edited copy" else "$copies edited copies" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (!compact) { Icon(Icons.Default.ContentCut, null, tint = Color.White, modifier = Modifier.size(10.dp)); Spacer(Modifier.width(3.dp)) }
+            Text("$copies", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
         // New since the last sync and not opened yet: a small dot.
-        if (unseen && !selecting) Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(9.dp).background(MaterialTheme.colorScheme.primary, CircleShape)
-            .border(1.dp, Color.White, CircleShape))
+        if (unseen && !selecting) NewDot(Modifier.align(Alignment.TopStart).padding(6.dp), small = compact)
         // Selection tick (top-left).
         AnimatedVisibility(selecting, Modifier.align(Alignment.TopStart).padding(6.dp), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
             Box(
@@ -794,3 +807,57 @@ private fun EmptyHint(neverSynced: Boolean) {
 
 /** The IDs as a set, for telling a clip's tile from the grid's header items. */
 private fun shownIdSet(ids: List<String>): Set<String> = ids.toHashSet()
+
+/** Under the Saved bar: the order by name, the filters, and every filter that is on as a chip that removes it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SavedRow(vm: MainViewModel, s: LibraryState, side: Dp, onFilters: () -> Unit) {
+    val a = vm.adv
+    @Composable fun on(label: String, clear: () -> Unit) = InputChip(selected = true, onClick = clear, label = { Text(label, maxLines = 1) },
+        trailingIcon = { Icon(Icons.Default.Close, "Remove", Modifier.size(16.dp)) })
+    CompactTouch {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = side + 2.dp)) {
+            Box {
+                var sortMenu by remember { mutableStateOf(false) }
+                androidx.compose.material3.AssistChip(onClick = { sortMenu = true }, label = { Text(a.sort.label) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, "Order", Modifier.size(18.dp)) },
+                    trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
+                DropdownMenu(sortMenu, { sortMenu = false }) {
+                    Sort.entries.forEach { o ->
+                        DropdownMenuItem(text = { Text(o.label) }, onClick = { sortMenu = false; vm.changeSort(o) },
+                            trailingIcon = { if (o == a.sort) Icon(Icons.Default.Check, "Selected") })
+                    }
+                }
+            }
+            // How many are on shows here, since their own chips may be further along the row than the screen is wide.
+            androidx.compose.material3.AssistChip(onClick = onFilters, label = { Text(if (a.activeCount > 0) "Filters · ${a.activeCount}" else "Filters") },
+                leadingIcon = { Icon(Icons.Default.Tune, null, Modifier.size(18.dp)) })
+            // Right beside "Filters", so it is in view however many chips follow.
+            if (vm.facet != null || a.activeCount > 0 || vm.filter !in setOf(Filter.Saved, Filter.All)) TextButton(onClick = vm::clearFilters) { Text("Clear") }
+            // On by default: only what's on the phone. Off: everything, saved or not.
+            FilterChip(vm.filter == Filter.Saved, { vm.filter = if (vm.filter == Filter.Saved) Filter.All else Filter.Saved },
+                { Text("On phone") },
+                leadingIcon = if (vm.filter == Filter.Saved) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
+            vm.facet?.let { f -> on("${f.kind.label}: ${f.value}") { vm.facet = null } }
+            when (vm.filter) { Filter.New -> "Not saved"; Filter.HD -> "HD"; Filter.SD -> "SD"; Filter.Edited -> "Edited"; else -> null }?.let { on(it) { vm.filter = Filter.Saved } }
+            if (a.length != Length.Any) on(a.length.label) { vm.adv = a.copy(length = Length.Any) }
+            a.vertical?.let { v -> on(if (v) "Vertical" else "Horizontal") { vm.adv = a.copy(vertical = null) } }
+            a.sound?.let { v -> on(if (v) "With sound" else "Silent") { vm.adv = a.copy(sound = null) } }
+            a.video?.let { v -> on(if (v) "Videos" else "GIFs and pictures") { vm.adv = a.copy(video = null) } }
+            a.sexuality?.let { x -> on(if (x == AdvFilters.NO_LABEL) "No label" else x.replaceFirstChar { it.uppercase() }) { vm.adv = a.copy(sexuality = null) } }
+            // Shown only when there is something: new arrivals, failed downloads, clips the site has deleted.
+            if (s.unseen.isNotEmpty()) FilterChip(vm.filter == Filter.Unseen,
+                { vm.filter = if (vm.filter == Filter.Unseen) Filter.Saved else Filter.Unseen },
+                { Text("New · %,d".format(s.unseen.size)) })
+            if (s.failed.isNotEmpty()) FilterChip(vm.filter == Filter.Failed,
+                { vm.filter = if (vm.filter == Filter.Failed) Filter.Saved else Filter.Failed },
+                { Text("Failed · %,d".format(s.failed.size)) },
+                leadingIcon = { Icon(Icons.Default.ErrorOutline, null, Modifier.size(16.dp), tint = RgAmber) })
+            if (s.dead.isNotEmpty()) FilterChip(vm.filter == Filter.Dead,
+                { vm.filter = if (vm.filter == Filter.Dead) Filter.Saved else Filter.Dead },
+                { Text("Removed · %,d".format(s.dead.size)) },
+                leadingIcon = { Icon(Icons.Default.LinkOff, null, Modifier.size(16.dp)) })
+        }
+    }
+}

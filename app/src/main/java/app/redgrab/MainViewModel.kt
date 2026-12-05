@@ -10,6 +10,28 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
+/** A short message at the foot of the screen, with at most one thing to tap. */
+/** A message at the foot of the screen. [millis]: how long it stays, when that isn't the usual time (an "Undo" is given longer). */
+class Message(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null, val millis: Long? = null)
+
+/** What Save does with an online clip. */
+object SaveMode {
+    const val JUST = "save"; const val LAST = "last"; const val ASK = "ask"
+    /**
+     * Where "last used" puts a clip. [last] is "col\nID" (or, from before collections, "cat\nName").
+     * Null when nothing is remembered, the collection is gone, or it is one that exists only on
+     * RedGifs and the clip can't go there ([canCollect]).
+     */
+    fun lastTarget(last: String?, shelves: List<Shelf>, canCollect: Boolean): Shelf? {
+        val (kind, value) = last?.split('\n', limit = 2)?.takeIf { it.size == 2 && it[1].isNotBlank() } ?: return null
+        return when (kind) {
+            "cat" -> shelves.firstOrNull { it.local && it.name.equals(value, ignoreCase = true) }
+            "col" -> shelves.firstOrNull { it.id == value }?.takeIf { it.local || canCollect }
+            else -> null
+        }
+    }
+}
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val library = app.library
@@ -18,22 +40,53 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val download = library.download
 
     /** One-off messages for the snackbar. */
-    internal val _messages = Channel<String>(Channel.BUFFERED)
+    internal val _messages = Channel<Message>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
 
     /** The Saved tab opens on what's actually on the phone. */
     var filter by mutableStateOf(Filter.Saved)
     /** Where from: likes, collections, synced, imported… */
     var origin by mutableStateOf(Origin.All)
+    /** The one collection the Saved tab shows (its ID); null = not narrowed to one. Chosen from the tab's title. */
+    var collection by mutableStateOf<String?>(null)
     /** Progress text while a folder is being imported; null when idle. */
     var importStatus by mutableStateOf<String?>(null)
         internal set
-    var adv by mutableStateOf(AdvFilters())
+    var adv by mutableStateOf(AdvFilters(sort = Sort.entries.firstOrNull { it.name == prefs.sort } ?: Sort.Saved))
     var discover by mutableStateOf(DiscoverState(feed = Feed.home(
         startViewOf(prefs.startView).second ?: OnlineSource.entries.firstOrNull { it.name == prefs.onlineSource } ?: OnlineSource.RedGifs)))
         internal set
     /** Recently opened subreddits / hashtags / searches of the source on screen. */
     var recents by mutableStateOf(prefs.recent(discover.feed.source.name))
+    /** RedGifs' still pictures are listed among its videos. */
+    var redGifsPictures by mutableStateOf(prefs.redGifsPictures)
+    /**
+     * Where Back leads after a tag, creator or niche was opened from the clip view: the clip that was
+     * on screen, with the list it came from as it was. One entry for each such step, oldest first.
+     */
+    data class ReturnPoint(val tab: Int, val discover: DiscoverState, val facet: Facet?, val query: String, val filter: Filter,
+                           val origin: Origin, val collection: String?, val player: PlayerSession)
+    var returnStack by mutableStateOf<List<ReturnPoint>>(emptyList())
+    /** Set while a step out of the clip view is being taken, so that step doesn't count as "going somewhere else". */
+    internal var leavingPlayer = false
+    /** The tab on screen (0 Saved, 4 Online…), noted by the main screen. */
+    var tabShown = 0
+    /** Online: the smallest picture size shown (see SizeFilter) and whether each page puts its largest first. */
+    var minSide by mutableStateOf(prefs.minSide)
+    var largestFirst by mutableStateOf(prefs.largestFirst)
+    var videosOnly by mutableStateOf(prefs.videosOnly)
+    /** Online lists leave out what has been on screen before. */
+    var unseenOnly by mutableStateOf(prefs.unseenOnly)
+    /** How many clips the app remembers having shown (for Settings). */
+    var seenCount by mutableStateOf(0)
+    /** Signed in to sex.com (its session cookie is kept). */
+    var sexSignedIn by mutableStateOf(prefs.sexCookie != null)
+    var sexChecking by mutableStateOf(false)
+    /** The categories of the sites, as one list (see Topics); empty until asked for. */
+    var topics by mutableStateOf<List<Topic>>(emptyList())
+    var topicsLoading by mutableStateOf(false)
+    /** What was opened on the Online tab, newest first, across every site. */
+    var history by mutableStateOf(prefs.history)
         internal set
     var redditClientId by mutableStateOf(prefs.redditClientId ?: "")
         internal set
@@ -62,6 +115,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** How many previews may really play at once: the chosen number, or as many as the phone can decode. */
     val previewLimit: Int get() = if (previewCount == 0) app.redgrab.ui.maxPreviews else previewCount
     var playerFill by mutableStateOf(prefs.playerFill)
+    var playerInfo by mutableStateOf(prefs.playerInfo)
+    // Full-size previews are on unless switched off: 4chan's own are too small to see anything in.
+    var chanSharp by mutableStateOf(prefs.chanSharp ?: ChanFrames.ALWAYS)
+    /** Pages loaded a short while ago, so they aren't asked for again (see PageCache). */
+    internal val pageCache by lazy { PageCache(java.io.File(getApplication<Application>().cacheDir, "pages")) }
+    var tripleTapSave by mutableStateOf(prefs.tripleTapSave)
         internal set
     /**
      * Whether tiles may animate right now: switched on, not in SFW mode, nothing covering the
@@ -73,6 +132,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var wall by mutableStateOf(prefs.wall)
         internal set
     var columns by mutableStateOf(prefs.columns)
+    /** Where a list's controls are and where search is: see [ListLayout]. */
+    var controls by mutableStateOf(prefs.controls)
+    var searchAt by mutableStateOf(prefs.searchAt)
+        internal set
+    var filterRow by mutableStateOf(prefs.filterRow)
+        internal set
+    var floating by mutableStateOf(prefs.floating)
+        internal set
+    /** Settings: the group that is open (none: the first page), what is searched for, and the form of the first page. */
+    var settingsPage by mutableStateOf<app.redgrab.ui.SettingsGroup?>(null)
+    var settingsQuery by mutableStateOf("")
+    var settingsFront by mutableStateOf(prefs.settingsFront)
         internal set
     var autoSyncHours by mutableStateOf(prefs.autoSyncHours)
         internal set
@@ -109,10 +180,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var facet by mutableStateOf<Facet?>(null)
     var player by mutableStateOf<PlayerSession?>(null)
         internal set
+    /** The setting "Start clips muted". */
+    var startMuted by mutableStateOf(prefs.playMuted)
+    /** Sound off in the clip view that is open; starts as [startMuted] each time a view opens. */
     var playMuted by mutableStateOf(prefs.playMuted)
         internal set
     /** Set when both WhatsApp and WhatsApp Business are installed and the user must pick. */
-    var shareChoice by mutableStateOf<Pair<List<Clip>, Map<String, String>>?>(null)
+    /** What is about to go to WhatsApp, and the WhatsApp apps installed (package to name). */
+    data class ShareChoice(val clips: List<Clip>, val apps: Map<String, String>)
+    var shareChoice by mutableStateOf<ShareChoice?>(null)
+    /** Clips made ready for WhatsApp while the app was left or locked: sent when you say so. */
+    class ShareReady(val pkg: String, val uris: List<android.net.Uri>)
+    var shareReady by mutableStateOf<ShareReady?>(null)
+    /** The switch asked before sending, kept: clips go to WhatsApp opening on a blurred placeholder, which is the picture the chat shows. */
+    var blurShare by mutableStateOf(prefs.blurShare)
         internal set
     var sharing by mutableStateOf(false)
         internal set
@@ -155,13 +236,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- updates and problem reports ---------------------------------------------------
 
     var autoUpdate by mutableStateOf(prefs.autoUpdate)
-        internal set
-    var githubToken by mutableStateOf(prefs.githubToken ?: "")
-        internal set
-    var sendingReport by mutableStateOf(false)
-        internal set
-    /** Whether the app's GitHub repository is public (then anyone can read a report sent there); null = not known. */
-    var repoPublic by mutableStateOf<Boolean?>(null)
         internal set
 
     // ---- what's new ---------------------------------------------------------------------
@@ -208,10 +282,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- player & sharing --------------------------------------------------------
 
     /** An online clip waiting for "which category?" before it is saved. */
-    data class SaveRequest(val clip: Clip, val quality: Quality?)
-    var saveRequest by mutableStateOf<SaveRequest?>(null)
+    /**
+     * The "which collections" sheet is open for these clips. [save]: the one clip is an online clip
+     * that is saved once the answer is in ([quality] null = the usual one).
+     */
+    data class Collecting(val clips: List<Clip>, val save: Boolean = false, val quality: Quality? = null)
+    var collecting by mutableStateOf<Collecting?>(null)
+    var managingCollections by mutableStateOf(false)
+    /** Online clips picked by a long press, to be saved together. */
+    var onlinePicked by mutableStateOf<Set<String>>(emptySet())
         internal set
-    var askCategory by mutableStateOf(prefs.askCategory)
+    var saveMode by mutableStateOf(prefs.saveMode ?: SaveMode.JUST)
+    var sexGif by mutableStateOf(prefs.sexGif)
         internal set
     /** Clips whose save was asked for in this run and hasn't finished: their Save button shows the progress. */
     var saveRequested by mutableStateOf<Set<String>>(emptySet())
@@ -224,6 +306,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     internal var emptyPages = 0
 
+    /** "Discover": what you like as it stood when the list on screen was opened (by that time), and why each of its clips is in it. */
+    internal var tasteFor: Pair<Long, Taste>? = null
+    var discoverWhy by mutableStateOf<Map<String, String>>(emptyMap())
+        internal set
+    /** Where a RedGifs list ends: clips picked for it (see [loadEndPicks]), and whether they are shown at all. */
+    var endPicks by mutableStateOf<EndPicks?>(null)
+        internal set
+    var endSuggestions by mutableStateOf(prefs.endSuggestions)
+        internal set
     /** RedGifs refused "For you" or had nothing in it: the general feed is the home for the rest of this run. */
     internal var forYouUnavailable by mutableStateOf(false)
     /** You follow no niches (yet), so there is nothing to mix: "For you" is the home until you follow one. */
@@ -302,18 +393,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         internal set
 
     init {
+        // Moves and exports run in the background; their progress and outcome are shown here.
+        viewModelScope.launch { StorageJob.status.collect { storageStatus = it } }
+        viewModelScope.launch { StorageJob.finished.collect { m -> if (m != null) { StorageJob.finished.value = null; storageFinished(m) } } }
         // No save folder chosen (a new install): clips are kept inside the app from the start.
         if (prefs.folderUri == null) { prefs.folderUri = PrivateDocs.TREE; prefs.folderLabel = "Inside the app"; privateStorage = true; hasFolder = true; folderLabel = prefs.folderLabel }
+        // A delete whose "Undo" was still on offer when the app was closed: it wasn't undone, so it is finished now.
+        // So is what a delete still has to take out of your RedGifs account.
+        if (prefs.pendingDelete.isNotEmpty() || prefs.pendingUnlist.isNotEmpty()) viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { finishPendingDeletes() }
         refreshFolderInfo()
+        // What was shown long ago is new again. (This is also what reads the record, off the main thread.)
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { library.seen.prune(); seenCount = library.seen.size } }
         // When a download run ends, no Save button is left showing progress.
         viewModelScope.launch {
             var was = false
-            library.download.collect { p -> if (was && !p.running && !p.waiting) saveRequested = emptySet(); was = p.running }
+            library.download.collect { p ->
+                // (Clips asked for during the run are saved right after it: theirs stay.)
+                if (was && !p.running && !p.waiting) saveRequested = (prefs.downloadNext + prefs.downloadNextWifi).mapTo(HashSet()) { it.substringBefore(' ') }.let { n -> saveRequested.filterTo(HashSet()) { it in n } }
+                was = p.running
+            }
         }
-        // Re-check the save folder on every launch so files added, moved or deleted outside
-        // the app (or saved by older versions) are reflected without a sync.
         watchNetwork()
-        // Housekeeping off the main thread: re-check the folder, drop stale partial downloads,
+        // Housekeeping off the main thread: look at the save folder again when the last look is half a day old (files added,
+        // moved or deleted outside the app are then reflected without a sync), drop stale partial downloads,
         // and make sure every saved clip has a thumbnail stored on the phone.
         rescanFolder(force = false)
         lookForUpdate()

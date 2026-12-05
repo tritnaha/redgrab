@@ -49,7 +49,10 @@ object SessionRenewer {
         // After a failure, don't load the site again for every request that follows.
         if (now - failedAt < 120_000) return@withLock false
         AppLog.i("Renewing the RedGifs session in the background")
+        val had = prefs.token
         val fresh = withTimeoutOrNull(35_000) { capture(app, ua) }
+        // Signed out (or signed in afresh) while this ran: what it found is not put in place of that.
+        if (prefs.token != had) { AppLog.i("The sign-in changed meanwhile; the renewed session is not kept"); return@withLock false }
         if (fresh == null) {
             failedAt = System.currentTimeMillis()
             AppLog.w("The RedGifs session couldn't be renewed in the background; signing in again is needed")
@@ -124,13 +127,16 @@ object SessionRenewer {
     }
 }
 
+/** Only the on-device tests set this: a client that answers from canned replies, so nothing they do reaches an account. */
+@Volatile internal var redGifsClientForTests: okhttp3.OkHttpClient? = null
+
 /**
  * Runs [block] with the RedGifs API as the signed-in user. A session that has run out (or that
  * RedGifs no longer accepts) is renewed in the background once and [block] is tried again.
  */
 suspend fun <T> withRedGifs(ctx: Context, block: suspend (RedGifsApi) -> T): T {
     val prefs = ctx.library.prefs
-    fun api() = RedGifsApi(prefs.token ?: throw AuthException(), prefs.userAgent ?: throw AuthException())
+    fun api() = RedGifsApi(prefs.token ?: throw AuthException(), prefs.userAgent ?: throw AuthException(), redGifsClientForTests)
     if (Session.state(prefs) == Session.State.Expired) SessionRenewer.renew(ctx)
     return try {
         block(api())

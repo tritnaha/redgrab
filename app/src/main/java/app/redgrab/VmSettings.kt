@@ -20,7 +20,11 @@ fun MainViewModel.changeSfw(v: Boolean) {
     prefs.sfw = v; sfw = v
     if (v) {
         player = null
-        // Drop what was loaded online so no thumbnails stay in memory or on screen.
+        // Nothing to go back to either: a remembered clip view would open again without the unlock that turning SFW off asks for.
+        returnStack = emptyList()
+        onlinePicked = emptySet()
+        // Drop what was loaded online so no thumbnails stay in memory or on screen, and no list of them on the phone.
+        pageCache.clear()
         discoverJob?.cancel()
         discover = DiscoverState(feed = discover.feed, order = discover.order)
     }
@@ -42,6 +46,12 @@ fun MainViewModel.changeVolumeLimit(v: Int) { prefs.volumeLimit = v; volumeLimit
 fun MainViewModel.changeTheme(id: String) { prefs.theme = id; themeId = id }
 
 fun MainViewModel.changeWall(v: Boolean) { prefs.wall = v; wall = v }
+fun MainViewModel.changeControls(v: Int) { prefs.controls = v; controls = v }
+fun MainViewModel.changeSearchAt(v: Int) { prefs.searchAt = v; searchAt = v }
+fun MainViewModel.changeLayout(l: ListLayout) { changeControls(l.controls); changeSearchAt(l.searchAt) }
+fun MainViewModel.changeFilterRow(v: Int) { prefs.filterRow = v; filterRow = v }
+fun MainViewModel.changeFloating(v: Int) { prefs.floating = v; floating = v }
+fun MainViewModel.changeSettingsFront(v: Int) { prefs.settingsFront = v; settingsFront = v }
 
 fun MainViewModel.changePreviews(v: Boolean) { prefs.previews = v; previews = v }
 
@@ -133,10 +143,25 @@ fun MainViewModel.signOut() {
     android.webkit.CookieManager.getInstance().removeAllCookies(null)
     android.webkit.WebStorage.getInstance().deleteAllData()
     signedIn = false
+    pageCache.clear()
     AppLog.i("Signed out")
 }
 
-fun MainViewModel.forgetHistory() = viewModelScope.launch(Dispatchers.IO) { library.forgetHistory() }
+/** Looks at the save folder now: a clip whose file is gone counts as not saved from here on. */
+fun MainViewModel.checkSavedFiles() {
+    if (storageStatus != null) return say("Wait for the move or export to finish.")
+    viewModelScope.launch(Dispatchers.IO) {
+        val before = library.state.value.qualities.keys
+        val read = runCatching { library.rescan() }.getOrDefault(false)
+        val gone = (before - library.state.value.qualities.keys).size
+        say(when {
+            !read -> "Can't read the save folder."
+            gone == 0 -> "Every saved file is there."
+            gone == 1 -> "1 clip is no longer on this phone"
+            else -> "%,d clips are no longer on this phone".format(gone)
+        })
+    }
+}
 
 fun MainViewModel.dismissCrash() { lastCrash = null }
 
@@ -194,13 +219,15 @@ internal fun MainViewModel.labelFor(uri: Uri): String = runCatching {
     if (path.isEmpty()) volName else "$volName/$path"
 }.getOrElse { DocumentFile.fromTreeUri(getApplication(), uri)?.name ?: uri.toString() }
 
-internal fun MainViewModel.say(msg: String) { _messages.trySend(msg) }
+internal fun MainViewModel.say(msg: String, action: String? = null, millis: Long? = null, onAction: (() -> Unit)? = null) { _messages.trySend(Message(msg, action, onAction, millis)) }
+fun MainViewModel.changeSexGif(v: Boolean) { prefs.sexGif = v; sexGif = v }
 
 internal fun MainViewModel.friendly(e: Throwable, source: OnlineSource = OnlineSource.RedGifs): String = when (e) {
     is AuthException -> "Your RedGifs session expired. Tap Renew to sign in again."
     is VerificationRequiredException -> "RedGifs wants a quick human check before continuing."
     is RedditAuthException -> e.message ?: "Reddit sign-in failed."
     is SiteBlockedException -> e.message ?: "${source.label} is blocking the app."
+    is NoTasteException -> e.message ?: "Nothing to go on yet."
     is UnknownHostException -> "No internet connection."
     is SSLException -> "Secure connection failed. A network filter may be blocking ${source.label}."
     is HttpException -> when {
@@ -222,7 +249,7 @@ internal fun MainViewModel.usePrivateStorage() {
 /**
  * "Keep clips inside the app": moves everything from the save folder (or, already inside, from
  * another folder of RedGrab clips: [from]) into the app's own storage in one go, then uses that
- * from now on. Started again after an interruption, it carries on.
+ * from now on. It runs in the background (see StorageJob): closing the app doesn't stop it.
  */
 fun MainViewModel.moveIntoApp(from: Uri? = null) {
     if (storageStatus != null || (privateStorage && from == null)) return
@@ -230,59 +257,38 @@ fun MainViewModel.moveIntoApp(from: Uri? = null) {
     val source = from ?: prefs.folderUri
     if (source == null) { usePrivateStorage(); rescanFolder(force = true); return }
     if (PrivateDocs.isPrivate(source)) return
-    storageStatus = "Starting"
+    val app = getApplication<Application>()
+    if (from != null) runCatching { app.contentResolver.takePersistableUriPermission(from, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
     viewModelScope.launch(Dispatchers.IO) {
-        try {
-            if (from != null) runCatching { getApplication<Application>().contentResolver.takePersistableUriPermission(from, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
-            // The folder has to be there and readable; an unreachable one is not an empty one.
-            if (from == null && library.folder() == null) { say("Can't reach the save folder. Nothing was changed."); return@launch }
-            val (moved, failed) = library.moveTreeIntoApp(source) { storageStatus = "Moving $it" }
-            val saved = state.value.saved.size
-            when {
-                failed > 0 -> say("%,d moved, %,d couldn't be (see the log). Nothing is lost; run it again.".format(moved, failed))
-                // Nothing found although the library has saved clips: the folder isn't the one they are in.
-                moved == 0 && from == null && saved > 0 && library.listNames().isEmpty() && PrivateDocs.dir(getApplication()).list().isNullOrEmpty() ->
-                    say("No files were found in the save folder. Nothing was changed.")
-                else -> {
-                    // From here on the app uses its own storage; only then is the old folder tidied.
-                    withContext(Dispatchers.Main) { usePrivateStorage() }
-                    val empty = library.tidyMovedFolder(source)
-                    withContext(Dispatchers.Main) { rescanFolder(force = true) }
-                    say("%,d file(s) moved into the app.".format(moved) + if (empty) "" else " Some files are still in the old folder.")
-                }
-            }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            AppLog.e("Moving into the app failed", e); say("Couldn't move: ${e.message}. Nothing is lost.")
-        } finally {
-            storageStatus = null
-            if (from != null) runCatching { getApplication<Application>().contentResolver.releasePersistableUriPermission(from, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
-        }
+        // The folder has to be there and readable; an unreachable one is not an empty one.
+        if (from == null && library.folder() == null) return@launch say("Can't reach the save folder. Nothing was changed.")
+        StorageJob.start(app, StorageJob.IN, source)
     }
 }
 
 /** Copies every saved file into [to] as ordinary files. The folder gets a marker that keeps galleries from showing them. */
-fun MainViewModel.exportAll(to: Uri) {
+fun MainViewModel.exportAll(to: Uri) = startStorage(StorageJob.EXPORT, to)
+
+/** "Use a visible folder": everything is copied out to [to] and checked, [to] becomes the save folder, and the copies inside the app are removed. */
+fun MainViewModel.moveOutOfApp(to: Uri) { if (privateStorage) startStorage(StorageJob.OUT, to) }
+
+private fun MainViewModel.startStorage(kind: String, to: Uri) {
     if (storageStatus != null) return
-    storageStatus = "Starting"
-    viewModelScope.launch(Dispatchers.IO) {
-        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        val resolver = getApplication<Application>().contentResolver
-        runCatching { resolver.takePersistableUriPermission(to, flags) }
-        try {
-            val (copied, failed) = library.exportTo(to) { storageStatus = "Exporting $it" }
-            prefs.lastExport = "${labelFor(to)} · ${java.time.LocalDate.now()}"
-            lastExport = prefs.lastExport
-            say("%,d file(s) exported".format(copied) + if (failed > 0) ", %,d failed (see the log).".format(failed) else ". They are ordinary files now: other apps can open them.")
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            AppLog.e("Export failed", e); say("Export failed: ${e.message}")
-        } finally {
-            storageStatus = null
-            // The app keeps no hold on the folder it exported to.
-            runCatching { resolver.releasePersistableUriPermission(to, flags) }
-        }
-    }
+    if (DownloadWorker.active || importStatus != null) return say("Wait for the download or import to finish first.")
+    val app = getApplication<Application>()
+    runCatching { app.contentResolver.takePersistableUriPermission(to, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+    StorageJob.start(app, kind, to, labelFor(to))
 }
+
+/** A move or export ended (possibly while the app was closed): show what it said and pick up where the clips are now. */
+internal fun MainViewModel.storageFinished(message: String) {
+    privateStorage = PrivateDocs.isPrivate(prefs.folderUri)
+    lastExport = prefs.lastExport
+    refreshFolderInfo()
+    rescanFolder(force = true)
+    say(message)
+}
+
+/** The order of the Saved grid; remembered. */
+fun MainViewModel.changeSort(o: Sort) { prefs.sort = o.name; adv = adv.copy(sort = o) }
+

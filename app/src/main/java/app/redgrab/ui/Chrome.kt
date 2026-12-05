@@ -1,5 +1,8 @@
 package app.redgrab.ui
 
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.fillMaxSize
 import app.redgrab.*
 import androidx.compose.foundation.background
@@ -46,6 +49,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -96,6 +102,13 @@ fun rememberChromeScroll(grid: LazyStaggeredGridState, pinned: Boolean): TopAppB
     LaunchedEffect(pinned) { if (pinned) top.heightOffset = 0f }
     LaunchedEffect(top) { snapshotFlow { top.collapsedFraction }.collect { chrome.hidden = it } }
     return behavior
+}
+
+/** Shrinks to nothing as the top bar slides away ([fraction] 0 → 1) and comes back with it: on any scroll up, wherever the list is. */
+internal fun Modifier.collapseWith(fraction: () -> Float) = clipToBounds().layout { measurable, constraints ->
+    val p = measurable.measure(constraints)
+    val h = (p.height * (1f - fraction().coerceIn(0f, 1f))).roundToInt()
+    layout(p.width, h) { p.place(0, h - p.height) }
 }
 
 /**
@@ -223,3 +236,38 @@ fun Notice(modifier: Modifier = Modifier, icon: androidx.compose.ui.graphics.vec
 fun CompactTouch(content: @Composable () -> Unit) =
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalMinimumInteractiveComponentSize provides 40.dp, content = content)
 
+/**
+ * Search and the SFW eye near the thumb, for the layout that keeps them out of the bar: small, in the middle so neither hand
+ * is favoured and the page pill keeps its corner. Three ways of it ([app.redgrab.ListLayout.FLOATING_STYLE]): gone with the bars
+ * while the list is read, always there, or search alone as a round button above the page pill, where a tile shows neither its
+ * length nor its mark. [fraction]: how far the bars are hidden.
+ */
+@Composable
+fun androidx.compose.foundation.layout.BoxScope.FloatingTools(vm: app.redgrab.MainViewModel, navPad: androidx.compose.ui.unit.Dp, fraction: () -> Float, onSearch: () -> Unit) {
+    val style = vm.floating
+    val hides = style == app.redgrab.ListLayout.HIDES
+    val gone by remember(hides) { androidx.compose.runtime.derivedStateOf { hides && fraction() > 0.95f } }
+    if (gone) return
+    if (style == app.redgrab.ListLayout.CORNER) {
+        Box(
+            Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = navPad + 56.dp)
+                .shadow(6.dp, androidx.compose.foundation.shape.CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh, androidx.compose.foundation.shape.CircleShape),
+        ) { androidx.compose.material3.IconButton(onClick = onSearch) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.Search, "Search") } }
+        return
+    }
+    Row(
+        Modifier.align(Alignment.BottomCenter).padding(bottom = navPad + 12.dp)
+            .graphicsLayer { val f = if (hides) fraction() else 0f; alpha = 1f - f; translationY = f * 72.dp.toPx() }
+            .shadow(6.dp, androidx.compose.foundation.shape.CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, androidx.compose.foundation.shape.CircleShape)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.IconButton(onClick = onSearch) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.Search, "Search") }
+        // Turning SFW on is here; while it is on, the eye is in the bar, where it stays in view.
+        if (!vm.sfw) androidx.compose.material3.IconButton(onClick = { vm.changeSfw(true) }) {
+            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.Visibility, "Turn on SFW mode")
+        }
+    }
+}

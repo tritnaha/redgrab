@@ -111,10 +111,183 @@ class SourcesTest {
         assertEquals(1706659200L, c.created) // 2024-01-31 00:00 UTC
         assertTrue(c.isImage)
         assertEquals("", page.clips[1].description)
-        // Saving tries the real GIF behind a WebP first, then the WebP.
-        assertEquals(listOf("https://imagex1.sx.cdn.live/images/pinporn/2024/01/31/31415926.gif", c.hd), SexComApi.files(c))
-        assertEquals(listOf(page.clips[1].hd), SexComApi.files(page.clips[1]))
+        // Saving takes the file as listed; with "original GIFs" on, the real GIF behind a WebP first and then the WebP.
+        assertEquals(listOf(c.hd), SexComApi.files(c, gif = false))
+        assertEquals(listOf("https://imagex1.sx.cdn.live/images/pinporn/2024/01/31/31415926.gif", c.hd), SexComApi.files(c, gif = true))
+        assertEquals(listOf(page.clips[1].hd), SexComApi.files(page.clips[1], gif = true))
         assertFalse(SexComApi(Fake { 200 to """{"data":[],"paging":{"numberOfPages":3}}""" }.http).search("bed", 3).hasMore)
+    }
+
+    @Test fun sexComListsItsMostLikedWithoutASearch() {
+        val item = { n: Int -> """{"id":${1000 + n},"uri":"/images/pinporn/2020/02/0${1 + n % 9}/$n.webp","title":"t","width":4,"height":3}""" }
+        val full = Fake { 200 to """{"data":[${(0 until 40).joinToString(",", transform = item)}]}""" }
+        val page = SexComApi(full.http).popular(2, SexComApi.orientation(setOf("gay", "trans", "animated")))
+        val url = full.seen.single().url
+        // The site wants exactly these four, and no search.
+        assertEquals("/portal/api/gifs", url.encodedPath)
+        assertEquals(setOf("order", "sexual-orientation", "page", "limit"), url.queryParameterNames)
+        assertEquals("likeCount", url.queryParameter("order"))
+        assertEquals("gay", url.queryParameter("sexual-orientation"))
+        assertEquals("2", url.queryParameter("page"))
+        assertEquals(40, page.clips.size)
+        // It doesn't say how many pages there are: a full page means there may be more, a short one is the end.
+        assertTrue(page.hasMore)
+        assertFalse(SexComApi(Fake { 200 to """{"data":[${(0 until 7).joinToString(",", transform = item)}]}""" }.http).popular(3).hasMore)
+        // The site knows three orientations; anything else in the content filter means its default.
+        assertEquals("straight", SexComApi.orientation(setOf("straight", "lesbian", "gay")))
+        assertEquals("trans", SexComApi.orientation(setOf("lesbian", "trans")))
+        assertEquals("straight", SexComApi.orientation(setOf("lesbian", "bisexual")))
+        // No search: the most liked. One letter: the site refuses it, so nothing is asked.
+        assertEquals("Most liked", Feed.home(OnlineSource.SexCom).title)
+        assertTrue(Feed.SexSearch("a").needsQuery)
+        assertFalse(Feed.SexSearch("ab").needsQuery)
+    }
+
+    @Test fun sexComCategoriesAreItsNumberedTags() {
+        val html = """<div><a class="x" href="/en/categories/2"><img alt="Night Sky" src="a.webp"/><span>Night Sky</span></a>
+            <a href="/en/categories/3656" data-x="1"><img alt="Sun &amp; Sea" src="b.webp"/></a><a href="/en/categories/2">Night Sky</a>
+            <a href="/en/categories/all-tags">All</a><a href="/en/categories/77"><svg></svg></a><a href="/en/gifs?search=x">x</a></div>"""
+        // Each numbered link once, named by its text or, without text, its picture's description. No number or no name: not a category.
+        assertEquals(listOf(SexCategory("2", "Night Sky"), SexCategory("3656", "Sun & Sea")), SexComApi.parseCategories(html))
+    }
+
+    @Test fun categoriesOfTheSitesAreOneList() {
+        // Same name whatever the spelling: capitals, spaces, hyphens, "&", a plural, an age mark.
+        assertEquals(Topics.key("Group Sex"), Topics.key("Groupsex")); assertEquals(Topics.key("Redhead"), Topics.key("Red Head"))
+        assertEquals(Topics.key("Step-Mom"), Topics.key("step mom")); assertEquals(Topics.key("Toys"), Topics.key("Toy")); assertEquals(Topics.key("Teen"), Topics.key("Teen +18"))
+        assertFalse(Topics.key("Ass") == Topics.key("As")); assertFalse(Topics.key("Glass") == Topics.key("Glas"))
+        // Different words for one thing only where the reviewed list says so; words that merely overlap stay apart.
+        assertEquals(Topics.canon("Masturbating"), Topics.canon("Masturbation")); assertEquals(Topics.canon("Foot Fetish"), Topics.canon("Feet Fetish"))
+        assertFalse(Topics.canon("Orgasm") == Topics.canon("Female Orgasm")); assertFalse(Topics.canon("Trans") == Topics.canon("Transgender"))
+        // No entry of that list points at a word that is itself pointed elsewhere.
+        assertTrue(Topics.ALIASES.values.none { it in Topics.ALIASES.keys })
+
+        val rg = listOf(Known("Amateur", 900), Known("Teen", 800), Known("Teens", 20), Known("Masturbating", 700), Known("Redhead", 50), Known("Titty Fuck", 40), Known("Tit Fuck", 10),
+            Known("OnlyFans", 600), Known("Cute", 500), Known("Rare Tag", 1))
+        val sx = listOf(SexCategory("4", "Amateur"), SexCategory("9", "Teen +18"), SexCategory("12", "Masturbation"), SexCategory("15", "Red Head"), SexCategory("20", "Titty Fucking"), SexCategory("31", "Interactive"))
+        val topics = Topics.merge(rg, sx, extra = 2)
+        // Every sex.com category, joined with the RedGifs tag of the same meaning and listed under RedGifs' spelling; then RedGifs' most used others; sex.com's own last.
+        assertEquals(listOf("Amateur", "Teen", "Masturbating", "OnlyFans", "Cute", "Redhead", "Titty Fuck", "Interactive"), topics.map { it.name })
+        val teen = topics.single { it.name == "Teen" }
+        assertEquals("Teen", teen.redGifs); assertEquals("Teen", teen.sexCom); assertEquals(800L, teen.count)
+        assertEquals("Masturbation", topics.single { it.name == "Masturbating" }.sexCom)
+        assertEquals(listOf(OnlineSource.SexCom), topics.single { it.name == "Interactive" }.sites)
+        assertNull(topics.single { it.name == "OnlyFans" }.sexCom)
+        // A category opens as each site wants it: RedGifs by its tag, sex.com by its own word, the others by the name.
+        val m = topics.single { it.name == "Masturbating" }
+        assertEquals(Feed.Tags(listOf("Masturbating")), Topics.feed(m, OnlineSource.RedGifs))
+        assertEquals(Feed.SexSearch("Masturbation"), Topics.feed(m, OnlineSource.SexCom))
+        assertEquals(Feed.AllSites("Masturbating"), Topics.feed(m, OnlineSource.All))
+        assertEquals(Feed.SexSearch("Cute"), Topics.feed(topics.single { it.name == "Cute" }, OnlineSource.SexCom))
+    }
+
+    @Test fun smallPicturesCanBeLeftOutAndTheLargestPutFirst() {
+        fun clip(id: String, w: Int, h: Int) = Clip(id = id, hd = "https://x/$id.webp", sd = null, thumb = null, duration = 0.0, width = w, height = h, hasAudio = false, user = "", created = 0, sources = emptySet())
+        val clips = listOf(clip("small", 428, 338), clip("tall", 720, 1280), clip("unknown", 0, 0), clip("wide", 1920, 1080), clip("mid", 640, 480))
+        // The shorter side counts, so a tall and a wide clip are judged alike. What the site gives no size for is kept.
+        assertEquals(listOf("tall", "unknown", "wide", "mid"), clips.filter { SizeFilter.ok(it, 480) }.map { it.id })
+        assertEquals(listOf("tall", "unknown", "wide"), clips.filter { SizeFilter.ok(it, 720) }.map { it.id })
+        assertEquals(listOf("unknown", "wide"), clips.filter { SizeFilter.ok(it, 1080) }.map { it.id })
+        assertEquals(clips, clips.filter { SizeFilter.ok(it, 0) })
+        // Most pixels first; the unknown one last.
+        assertEquals(listOf("wide", "tall", "mid", "small", "unknown"), SizeFilter.largestFirst(clips).map { it.id })
+        assertEquals("Any size", SizeFilter.label(0)); assertEquals("720p or more", SizeFilter.label(720))
+    }
+
+    @Test fun fullSizePreviewsAreScaledNotEnlarged() {
+        // The longer side comes down to the limit, the shape is kept, and a small picture is left as it is.
+        assertEquals(1080 to 607, ChanFrames.fit(1920, 1080)); assertEquals(607 to 1080, ChanFrames.fit(1080, 1920))
+        assertEquals(480 to 360, ChanFrames.fit(480, 360)); assertEquals(1080 to 1080, ChanFrames.fit(0, 0)); assertEquals(1080 to 1, ChanFrames.fit(4000, 2))
+        assertEquals(720 to 405, ChanFrames.fit(1920, 1080, 720))
+    }
+
+    @Test fun redGifsPicturesAreLeftOutUnlessAskedFor() {
+        fun clip(id: String, file: String) = Clip(id = id, hd = "https://x/$file", sd = null, thumb = null, duration = 0.0, width = 10, height = 10, hasAudio = false, user = "", created = 0, sources = emptySet())
+        val clips = listOf(clip("brightwave", "brightwave.mp4"), clip("stillone", "stillone.jpg"), clip("sx-12", "12.webp"), clip("4c-gif-9", "9.gif"), clip("ff-3", "3.mp4"))
+        // Videos only on RedGifs by default; other sites' pictures stay, since that is what those sites hold.
+        assertEquals(listOf("brightwave", "sx-12", "4c-gif-9", "ff-3"), clips.filter { SizeFilter.kind(it, redGifsPictures = false) }.map { it.id })
+        assertEquals(clips, clips.filter { SizeFilter.kind(it, redGifsPictures = true) })
+    }
+
+    /** A page loaded a short while ago is shown again without asking the site: kept for ten minutes, also across the app being closed. */
+    @Test fun loadedPagesAreKeptForAWhile() {
+        fun clip(id: String) = Clip(id = id, hd = "https://x/$id.mp4", sd = null, thumb = "https://x/$id.jpg", duration = 3.0, width = 10, height = 20, hasAudio = true, user = "u", created = 5,
+            sources = setOf("Discover"), tags = listOf("a", "b"), nicheIds = listOf("n1"))
+        val dir = java.io.File(System.getProperty("java.io.tmpdir"), "rg-pages-" + System.nanoTime())
+        try {
+            var time = 1_000_000L
+            val cache = PageCache(dir) { time }
+            val feed = Feed.Tags(listOf("Sunset"))
+            val key = cache.key(feed, OnlineOrder.Trending, 1, null, "salt")
+            assertNull(cache.get(key))
+            val page = OnlinePage(listOf(clip("one"), clip("two")), 1, 40, cursor = "next", more = true)
+            cache.put(key, page)
+            assertEquals(page, cache.get(key))
+            // Another order, page, place to continue from, feed, or anything else the answer depends on: another page.
+            for (other in listOf(cache.key(feed, OnlineOrder.New, 1, null, "salt"), cache.key(feed, OnlineOrder.Trending, 2, null, "salt"), cache.key(feed, OnlineOrder.Trending, 1, "c", "salt"),
+                cache.key(Feed.Tags(listOf("Sunrise")), OnlineOrder.Trending, 1, null, "salt"), cache.key(feed, OnlineOrder.Trending, 1, null, "other"))) assertNull(cache.get(other))
+            // The app closed and opened again: still there, as it was.
+            val again = PageCache(dir) { time }
+            assertEquals(page, again.get(key)); assertEquals(1, again.hits)
+            // A page without a place to continue from or a "more" keeps that.
+            val plain = OnlinePage(listOf(clip("three")), 2, 0)
+            val key2 = cache.key(feed, OnlineOrder.Trending, 2, null, "salt")
+            cache.put(key2, plain); assertEquals(plain, PageCache(dir) { time }.get(key2))
+            // Ten minutes on: asked for again, in memory and from the folder alike.
+            time += PageCache.KEEP_MS
+            assertNull(cache.get(key)); assertNull(PageCache(dir) { time }.get(key2))
+            // "Refresh" (and SFW mode, and signing out) forget everything at once.
+            time += 1; cache.put(key, page); cache.clear()
+            assertNull(cache.get(key)); assertNull(PageCache(dir) { time }.get(key)); assertTrue(dir.listFiles().isNullOrEmpty())
+            // Without a folder it still works in memory.
+            val mem = PageCache(null) { time }; mem.put(key, page); assertEquals(page, mem.get(key))
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun videosOnlyKeepsVideosAndWebpOnEverySite() {
+        fun clip(id: String, file: String?) = Clip(id = id, hd = file?.let { "https://x/$it" }, sd = null, thumb = null, duration = 0.0, width = 10, height = 10, hasAudio = false, user = "", created = 0, sources = emptySet())
+        val clips = listOf(clip("brightwave", "brightwave.mp4"), clip("stillone", "stillone.jpg"), clip("sx-12", "12.webp"), clip("4c-gif-9", "9.gif"), clip("4c-gif-10", "10.webm"),
+            clip("er-1", "1.png"), clip("rd-2", "2.gif?format=mp4"), clip("fromreddit", null), clip("mv", "a.MOV?x=1"), clip("jp", "b.jpeg"))
+        // Video files and WebP stay; GIFs and still pictures go, whichever site they are from. Reddit's MP4 copy of a GIF,
+        // and a clip whose video is only looked up when it is opened, are videos.
+        assertEquals(listOf("brightwave", "sx-12", "4c-gif-10", "rd-2", "fromreddit", "mv"), clips.filter(SizeFilter::video).map { it.id })
+    }
+
+    @Test fun whatWasOpenedCanBeOpenedAgain() {
+        val feeds = listOf(Feed.Tags(listOf("Night Sky", "Sunset")), Feed.Niche("slow-dance", "Slow Dance"), Feed.Performer("northlight"), Feed.Search("night sky over water"),
+            Feed.Subreddit("gifs"), Feed.FikFapUser("someone"), Feed.FikFapTag("dance"), Feed.SexSearch("yoga"), Feed.EromeSearch("cute girl"), Feed.EromeUser("Some.One"),
+            Feed.ChanThreads("dance", "wsg"), Feed.ChanThreads("", "wsg"), Feed.AllSites("night sky"), Feed.Collection("abc123", "Evenings out"))
+        // Each comes back as the same feed after being written as a line and read again.
+        for (f in feeds) {
+            val e = HistoryEntry.of(f, 42L) ?: error("nothing kept for $f")
+            assertEquals(f, HistoryEntry.parse(e.line())?.feed())
+            assertEquals(f.title, HistoryEntry.parse(e.line())?.label)
+        }
+        // A site's own start list is nothing to come back to.
+        for (f in listOf(Feed.MyNiches, Feed.ForYou, Feed.Search(""), Feed.SexSearch(""), Feed.EromeExplore(false), Feed.ChanThreads(""), Feed.AllSites(""), Feed.Related("abc", "x")))
+            assertNull(HistoryEntry.of(f, 1L))
+        // The newest first; opening the same thing again moves it up instead of listing it twice; old entries fall off the end.
+        var list = emptyList<HistoryEntry>()
+        list = HistoryEntry.add(list, HistoryEntry.of(Feed.SexSearch("yoga"), 1L)!!)
+        list = HistoryEntry.add(list, HistoryEntry.of(Feed.Tags(listOf("Sunset")), 2L)!!)
+        list = HistoryEntry.add(list, HistoryEntry.of(Feed.SexSearch("Yoga"), 3L)!!)
+        assertEquals(listOf("Yoga", "#Sunset"), list.map { it.label })
+        repeat(HistoryEntry.KEEP + 5) { list = HistoryEntry.add(list, HistoryEntry.of(Feed.Search("q$it"), 10L + it)!!) }
+        assertEquals(HistoryEntry.KEEP, list.size)
+        // Lines that aren't entries are skipped.
+        assertNull(HistoryEntry.parse("")); assertNull(HistoryEntry.parse("1\tNoSuchSite\tx\tq\tx")); assertNull(HistoryEntry.parse("x\tRedGifs\tx\tq\tx"))
+    }
+
+    @Test fun saveToLastUsedOnlyWhereItStillFits() {
+        val shelves = Shelf.all(listOf(LocalCollection("lc-1", "Outdoor", 0, 0)), listOf(RgCollection("c1", "Loops", 3, null)))
+        // One of the app's own takes a clip from any site. A choice from before collections was a category: now the collection of that name.
+        assertEquals("lc-1", SaveMode.lastTarget("col\nlc-1", shelves, canCollect = false)?.id)
+        assertEquals("lc-1", SaveMode.lastTarget("cat\noutdoor", shelves, canCollect = false)?.id)
+        assertEquals("c1", SaveMode.lastTarget("col\nc1", shelves, canCollect = true)?.id)
+        // A collection that is only on RedGifs is no place for a clip from another site, and one that is gone is no place at all.
+        assertNull(SaveMode.lastTarget("col\nc1", shelves, canCollect = false))
+        assertNull(SaveMode.lastTarget("col\ngone", shelves, canCollect = true))
+        assertNull(SaveMode.lastTarget(null, shelves, true)); assertNull(SaveMode.lastTarget("cat\n ", shelves, true)); assertNull(SaveMode.lastTarget("nonsense", shelves, true))
     }
 
     @Test fun sexComTagsComeFromTheDetailPage() {
@@ -185,9 +358,13 @@ class SourcesTest {
 
     @Test fun siteErrorsCarryTheStatusCode() {
         try {
-            FikFapApi(Fake { 404 to """{"message":"Not Found"}""" }.http).tagPosts("nope", null, 1)
+            FikFapApi(Fake { 404 to """{"message":"Not Found"}""" }.http).userPosts("nope", null, 1)
             fail("expected an error")
         } catch (e: HttpException) { assertEquals(404, e.code) }
+        // A hashtag the site doesn't have (it answers 404) is an empty list, not an error.
+        val none = FikFapApi(Fake { 404 to """{"message":"Not Found"}""" }.http).tagPosts("nope", null, 1)
+        assertTrue(none.clips.isEmpty() && !none.hasMore)
+        try { FikFapApi(Fake { 500 to "{}" }.http).tagPosts("x", null, 1); fail("expected an error") } catch (e: HttpException) { assertEquals(500, e.code) }
     }
 
     // ---- Reddit --------------------------------------------------------------------------
@@ -196,7 +373,8 @@ class SourcesTest {
       {"kind":"t3","data":{"id":"1AbC","title":"A RedGifs link","author":"poster1","subreddit":"clips","created_utc":1700000000.0,"ups":50,
         "is_video":false,"url":"https://www.redgifs.com/watch/HappyBlueWhale","domain":"redgifs.com",
         "preview":{"images":[{"source":{"url":"https://external-preview.redd.it/big.jpg","width":1080,"height":1920},
-          "resolutions":[{"url":"https://external-preview.redd.it/108.jpg","width":108,"height":192},{"url":"https://external-preview.redd.it/320.jpg","width":320,"height":569}]}],
+          "resolutions":[{"url":"https://external-preview.redd.it/108.jpg","width":108,"height":192},{"url":"https://external-preview.redd.it/320.jpg","width":320,"height":569},
+            {"url":"https://external-preview.redd.it/640.jpg","width":640,"height":1138},{"url":"https://external-preview.redd.it/960.jpg","width":960,"height":1707}]}],
           "reddit_video_preview":{"fallback_url":"https://v.redd.it/prev/DASH_480.mp4","duration":9,"width":480,"height":854}}}},
       {"kind":"t3","data":{"id":"2def","title":"Hosted video","author":"poster2","subreddit":"videos","created_utc":1700000100.0,"ups":7,
         "is_video":true,"url":"https://v.redd.it/xyz",
@@ -243,7 +421,8 @@ class SourcesTest {
         assertFalse(page.hasMore)
         val rg = page.clips[0]
         assertNull(rg.hd); assertNull(rg.sd)
-        assertEquals("https://external-preview.redd.it/320.jpg", rg.thumb)
+        // The preview for a tile: the smallest that is at least 600 px wide, not the 320 px one.
+        assertEquals("https://external-preview.redd.it/640.jpg", rg.thumb)
         assertEquals("A RedGifs link", rg.description)
         assertEquals(setOf("Reddit"), rg.sources)
         val video = page.clips[1]
@@ -532,7 +711,6 @@ class SourcesTest {
         assertFalse(Feed.home(OnlineSource.FourChan).needsQuery)
         assertTrue(Feed.home(OnlineSource.FikFap).needsQuery)
         assertFalse(Feed.home(OnlineSource.SexCom).needsQuery)
-        assertEquals("Popular", Feed.SexSearch("").title)
         // 4chan: a board other than /gif/ is part of the feed and of its title.
         assertEquals("/gif/", Feed.ChanThreads("").title)
         assertEquals("/wsg/ dance", Feed.ChanThreads("dance", "wsg").title)
@@ -593,7 +771,9 @@ class SourcesTest {
     @Test fun redGifsOpensOnYourNichesWithForYouBehindIt() {
         // The home is the mix of followed niches; "For you" is what takes over when you follow none.
         assertEquals(Feed.MyNiches, Feed.home(OnlineSource.RedGifs))
-        assertTrue(Feed.MyNiches.orders.isEmpty() && !Feed.MyNiches.numbered && !Feed.MyNiches.needsQuery)
+        // It takes the three orders a niche has.
+        assertEquals(listOf(OnlineOrder.Trending, OnlineOrder.New, OnlineOrder.TopAll), Feed.MyNiches.orders)
+        assertTrue(!Feed.MyNiches.numbered && !Feed.MyNiches.needsQuery)
         assertEquals(OnlineSource.RedGifs, Feed.ForYou.source)
         // One order only, pages numbered, nothing to type first.
         assertTrue(Feed.ForYou.orders.isEmpty() && Feed.ForYou.numbered && !Feed.ForYou.needsQuery)
