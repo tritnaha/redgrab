@@ -180,4 +180,36 @@ class TasteTest {
         assertEquals("◆ Seaside", DiscoverMix.reason(Taste.Source(Taste.Kind.Niche, "Seaside")))
         assertEquals("ann", DiscoverMix.reason(Taste.Source(Taste.Kind.Creator, "ann")))
     }
+
+    @Test
+    fun whereAListEndsItsOwnTagsAreAskedWeighedByWhatYouWant() {
+        val t = sample()
+        // A creator's list: every clip has "city" (passed over forty times), half have "beach" (always saved), a few "dune" (new to you).
+        val list = (0 until 20).map { clip("l$it", "zed", listOfNotNull("city", "beach".takeIf { _ -> it % 2 == 0 }, "dune".takeIf { _ -> it < 3 }, "Solo")) }
+        val own = setOf(Taste.key(Taste.Kind.Tag, "solo"))
+        val runs = (1L..40L).map { DiscoverMix.after(list, own, t, it, count = 2) }
+        // What the list is of itself is never asked again; nothing twice; what you want is there far more often than what you pass over.
+        assertTrue(runs.all { r -> r.none { it.label.equals("solo", ignoreCase = true) } && r.map { it.label.lowercase() }.distinct().size == r.size })
+        fun turns(label: String) = runs.count { r -> r.any { it.label == label } }
+        assertTrue("beach ${turns("beach")}, city ${turns("city")}", turns("beach") >= 36 && turns("beach") > turns("city") * 2)
+        // What has hardly been on screen gets the turn kept for it now and then.
+        assertTrue("dune ${turns("dune")}", turns("dune") >= 3)
+        // The same list gives the same picks.
+        assertEquals(DiscoverMix.after(list, own, t, 5), DiscoverMix.after(list, own, t, 5))
+        // A tag and a niche of one name are one pick; a list without tags gets what Discover would pick.
+        val twins = (0 until 4).map { clip("t$it", "zed", listOf("Dune"), listOf("dune")) }
+        assertEquals(1, DiscoverMix.after(twins, emptySet(), t, 1).size)
+        assertTrue(DiscoverMix.after(listOf(clip("n", "zed")), emptySet(), t, 1).isNotEmpty())
+    }
+
+    @Test
+    fun theClipsWhereAListEndsAreNoneOfTheListAndNoMoreThanAsked() {
+        val t = sample()
+        val beach = (0 until 10).map { clip("b$it", "maker$it", listOf("beach")) }
+        val city = (0 until 10).map { clip("c$it", "other$it", listOf("city")) }
+        val picks = DiscoverMix.afterPage(listOf(beach, city), t, listed = setOf("b0", "c0"), count = 12) { it.id == "b1" }
+        assertEquals(12, picks.size)
+        assertTrue(picks.none { it.clip.id in setOf("b0", "c0", "b1") })
+        assertTrue(picks.take(6).all { it.clip.id.startsWith("b") })
+    }
 }

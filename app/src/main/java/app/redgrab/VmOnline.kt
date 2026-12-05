@@ -510,6 +510,69 @@ fun MainViewModel.loadMoreDiscover() {
     }
 }
 
+/** The clips shown where the list [of] ends ([DiscoverMix.after]); [loading] while they are asked for. */
+data class EndPicks(val of: String, val clips: List<Clip> = emptyList(), val loading: Boolean = false)
+
+/** Which list the [EndPicks] belong to: a list opened again draws anew. */
+internal fun endKey(d: DiscoverState) = "${d.feed}|${d.order}|${d.openedAt}"
+
+/** Whether the list on screen is one that gets clips where it ends: a RedGifs list, other than Discover itself, that has run out. */
+fun MainViewModel.endsWithPicks(d: DiscoverState = discover): Boolean = endSuggestions && !sfw && prefs.signedIn && d.feed.source == OnlineSource.RedGifs &&
+    d.feed !is Feed.Discover && !d.feed.needsQuery && !d.loading && !d.hasMore && d.error == null && d.items.isNotEmpty()
+
+/**
+ * Asks for the clips shown where the list on screen ends, once per list. They come from a few of the tags and niches
+ * its own clips have, weighed by what you like; a failure shows nothing, the list is complete without them.
+ */
+fun MainViewModel.loadEndPicks() {
+    val d = discover
+    if (!endsWithPicks(d)) return
+    val key = endKey(d)
+    if (endPicks?.of == key) return
+    endPicks = EndPicks(key, loading = true)
+    viewModelScope.launch {
+        val picks = withContext(Dispatchers.IO) { runCatching { fetchEndPicks(d) }.onFailure { AppLog.w("Suggestions: ${it.message}") }.getOrDefault(emptyList()) }
+        if (endPicks?.of == key) endPicks = EndPicks(key, picks)
+    }
+}
+
+private suspend fun MainViewModel.fetchEndPicks(d: DiscoverState): List<Clip> {
+    val s = state.value
+    val now = System.currentTimeMillis()
+    val taste = tasteFor?.takeIf { it.first == d.openedAt }?.second ?: Taste.of(Taste.events(s.clips, s.savedAt, library.seen.rows(), now), now).also { tasteFor = d.openedAt to it }
+    // What the list is of has just run out: asking it again would bring the same clips.
+    val own = when (val f = d.feed) {
+        is Feed.Tags -> f.tags
+        is Feed.Niche -> listOf(f.name)
+        is Feed.Search -> listOf(f.query)
+        else -> emptyList()
+    }.flatMap { listOf(Taste.key(Taste.Kind.Tag, it), Taste.key(Taste.Kind.Niche, it)) }.toSet()
+    val sources = DiscoverMix.after(d.items, own, taste, d.openedAt)
+    if (sources.isEmpty()) return emptyList()
+    val extras = FeedExtras()
+    val lists = withRedGifs(getApplication()) { api ->
+        sources.map { source ->
+            try {
+                when (source.kind) {
+                    Taste.Kind.Creator -> api.performerClips(source.label, OnlineOrder.New, 1, extras).clips.take(DiscoverMix.PER_SOURCE)
+                    Taste.Kind.Niche -> (library.nicheId(source.label)?.let { api.nicheClips(it, OnlineOrder.Trending, 1, extras, count = DiscoverMix.PER_SOURCE) }
+                        ?: api.searchClips(source.label, OnlineOrder.Trending, 1, extras, count = DiscoverMix.PER_SOURCE)).clips
+                    Taste.Kind.Tag -> (searchIndex.tagNames[Suggest.norm(source.label)]?.let { api.tagClips(listOf(it), OnlineOrder.Trending, 1, extras, count = DiscoverMix.PER_SOURCE) }
+                        ?: api.searchClips(source.label, OnlineOrder.Trending, 1, extras, count = DiscoverMix.PER_SOURCE)).clips
+                }
+            } catch (e: HttpException) { AppLog.w("Suggestions: ${source.kind}: ${e.message}"); emptyList() }
+        }
+    }
+    library.learn(extras)
+    val mine = s.clips.mapTo(HashSet()) { it.id }
+    // The same filters as the list above them.
+    val wanted = lists.map { l -> l.map(library::resolveNiches).filter(::allowed).filter { SizeFilter.ok(it, minSide) }.filter { SizeFilter.kind(it, redGifsPictures) }.filter { !videosOnly || SizeFilter.video(it) } }
+    val scored = DiscoverMix.afterPage(wanted, taste, d.items.mapTo(HashSet()) { it.id }) { it.id in mine || library.seen.before(it.id, d.openedAt) }
+    val why = scored.mapNotNull { p -> p.why?.let { p.clip.id to DiscoverMix.reason(it) } }
+    if (why.isNotEmpty()) withContext(Dispatchers.Main) { discoverWhy = discoverWhy + why }
+    return scored.map { it.clip }
+}
+
 /** Page [next] of the feed on screen, from whichever site it belongs to. */
 internal suspend fun MainViewModel.fetchPage(d: DiscoverState, next: Int): OnlinePage {
     suspend fun redgifs(load: suspend (RedGifsApi, FeedExtras) -> OnlinePage): OnlinePage {
@@ -731,6 +794,8 @@ fun MainViewModel.changePlayerInfo(v: Boolean) { prefs.playerInfo = v; playerInf
 fun MainViewModel.changeChanSharp(v: String) { prefs.chanSharp = v; chanSharp = v }
 
 fun MainViewModel.changeTripleTapSave(v: Boolean) { prefs.tripleTapSave = v; tripleTapSave = v }
+
+fun MainViewModel.changeEndSuggestions(v: Boolean) { prefs.endSuggestions = v; endSuggestions = v; if (!v) endPicks = null }
 
 fun MainViewModel.changePillOffset(o: androidx.compose.ui.geometry.Offset) { prefs.pillX = o.x; prefs.pillY = o.y; pillOffset = o }
 
