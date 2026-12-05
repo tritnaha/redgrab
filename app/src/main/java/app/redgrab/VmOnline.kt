@@ -559,7 +559,7 @@ internal suspend fun MainViewModel.fetchPage(d: DiscoverState, next: Int): Onlin
             // What is followed has its own feed.
             var followed = d.niches
             if (followed.isEmpty() && !d.nichesLoaded) {
-                followed = runCatching { withRedGifs(getApplication()) { it.followedNiches() } }.getOrElse { if (it is AuthException) throw it; emptyList() }
+                followed = withRedGifs(getApplication()) { it.followedNiches() }
                 withContext(Dispatchers.Main) { discover = discover.copy(niches = followed, nichesLoaded = true) }
             }
             val skip = (followedTags.map { Taste.key(Taste.Kind.Tag, it) } + followed.map { Taste.key(Taste.Kind.Niche, it.name) }).toSet()
