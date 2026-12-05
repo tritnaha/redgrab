@@ -6,6 +6,24 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.72 (build 85) · 2026-12-05
+
+### Added
+- "Suggested" where a RedGifs list ends, as in the app's 13.71, below. With "Saved clips first", it follows the site's clips.
+- Settings → Browsing → Online filter: "Suggestions where a list ends". On to begin with.
+
+## 13.71 (build 84) · 2026-12-05
+
+### Added
+- "Suggested" where a RedGifs list ends: up to twelve clips by the list's own tags and niches and by what you like.
+- Suggested leaves out the list's own clips and puts what you saved or have seen last. "Discover" beside it opens that feed.
+- Settings → Browsing → Online filter: "Suggestions where a list ends". On to begin with.
+
+### Fixed
+- Online, back from the clip view: the list comes back to the row of the clip you left (it could be the row below).
+
+[Details](https://github.com/tritnaha/redgrab/commit/f5e6f57)
+
 ## 13.70 (build 83) · 2026-12-05
 
 ### Added
@@ -17,6 +35,8 @@ and a link to the code that made it.
 - The lists start in the Compact layout and Settings with its tiles, as in the app's 13.69, below.
 - A theme with a top of its own keeps its own layout and the full row of filters.
 - Settings: "Privacy" says "Lock, SFW mode, alerts"; a failed update check is a few words on the first page.
+
+[Details](https://github.com/tritnaha/redgrab/commit/d2b3dca)
 
 ## 13.69 (build 82) · 2026-12-05
 
