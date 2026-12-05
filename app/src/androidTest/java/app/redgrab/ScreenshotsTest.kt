@@ -472,7 +472,7 @@ class ScreenshotsTest {
         val feed = feed(mine)
         scenario.onActivity { vm.showOnline(feed) }
         tab("Online")
-        await("For you")
+        await("For you"); await("Discover")
         // Picture size: a filter and "largest first", offered on every site.
         await("Any size"); await("Largest first")
         shot("v13-online")

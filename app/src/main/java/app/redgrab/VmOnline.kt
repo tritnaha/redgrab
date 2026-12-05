@@ -427,7 +427,8 @@ fun MainViewModel.openPerformerOnline(name: String, source: OnlineSource = Onlin
 internal fun MainViewModel.pageSalt(d: DiscoverState): String = listOf(
     contentPrefs.sorted().joinToString(","), prefs.signedIn.toString(), redditUser.orEmpty(),
     // The mixed feeds are made from what you follow.
-    if (d.feed is Feed.MyNiches || d.feed is Feed.AllSites) (followedTags + d.niches.map { it.id } + siteFollows.toSortedMap().map { "${it.key}=${it.value}" }).joinToString(",") else "",
+    // "Discover" draws anew each time it is opened.
+    if (d.feed is Feed.Discover) d.openedAt.toString() else if (d.feed is Feed.MyNiches || d.feed is Feed.AllSites) (followedTags + d.niches.map { it.id } + siteFollows.toSortedMap().map { "${it.key}=${it.value}" }).joinToString(",") else "",
 ).joinToString("|")
 
 /** The feed on screen again, asked from the site whatever was loaded before. */
@@ -540,6 +541,51 @@ internal suspend fun MainViewModel.fetchPage(d: DiscoverState, next: Int): Onlin
                 failed?.let { if (parts.all { p -> p == null }) throw it }
                 OnlinePage(NicheMix.mix(parts.map { it?.clips ?: emptyList() }, order), next, 0, more = parts.any { it != null && it.hasMore })
             }
+        }
+        is Feed.Discover -> {
+            // What you like, as it stood when the list was opened: one list keeps to one reading of it.
+            val taste = tasteFor?.takeIf { it.first == d.openedAt }?.second ?: run {
+                val s = state.value
+                val now = System.currentTimeMillis()
+                Taste.of(Taste.events(s.clips, s.savedAt, library.seen.rows(), now), now).also {
+                    tasteFor = d.openedAt to it
+                    withContext(Dispatchers.Main) { discoverWhy = emptyMap() }
+                }
+            }
+            // What is followed has its own feed.
+            var followed = d.niches
+            if (followed.isEmpty() && !d.nichesLoaded) {
+                followed = runCatching { withRedGifs(getApplication()) { it.followedNiches() } }.getOrElse { if (it is AuthException) throw it; emptyList() }
+                withContext(Dispatchers.Main) { discover = discover.copy(niches = followed, nichesLoaded = true) }
+            }
+            val skip = (followedTags.map { Taste.key(Taste.Kind.Tag, it) } + followed.map { Taste.key(Taste.Kind.Niche, it.name) }).toSet()
+            val plan = DiscoverMix.plan(next, taste, skip, d.openedAt)
+            if (plan.isEmpty()) throw NoTasteException()
+            val mine = state.value.clips.mapTo(HashSet()) { it.id }
+            var lists = emptyList<List<Clip>>()
+            val page = redgifs { api, x ->
+                // A few clips from each. One of them failing doesn't spoil the page; a lapsed sign-in still does.
+                var failed: HttpException? = null
+                val parts = plan.map { (source, p) ->
+                    try {
+                        when (source.kind) {
+                            Taste.Kind.Creator -> api.performerClips(source.label, OnlineOrder.New, p, x).let { it.copy(clips = it.clips.take(DiscoverMix.PER_SOURCE)) }
+                            Taste.Kind.Niche -> library.nicheId(source.label)?.let { api.nicheClips(it, OnlineOrder.Trending, p, x, count = DiscoverMix.PER_SOURCE) }
+                                ?: api.searchClips(source.label, OnlineOrder.Trending, p, x, count = DiscoverMix.PER_SOURCE)
+                            Taste.Kind.Tag -> searchIndex.tagNames[Suggest.norm(source.label)]?.let { api.tagClips(listOf(it), OnlineOrder.Trending, p, x, count = DiscoverMix.PER_SOURCE) }
+                                ?: api.searchClips(source.label, OnlineOrder.Trending, p, x, count = DiscoverMix.PER_SOURCE)
+                        }
+                    } catch (e: HttpException) { AppLog.w("Discover: ${source.kind} page $p: ${e.message}"); failed = failed ?: e; null }
+                }
+                failed?.let { if (parts.all { p -> p == null }) throw it }
+                lists = parts.map { it?.clips ?: emptyList() }
+                OnlinePage(emptyList(), next, 0, more = parts.any { it != null && it.hasMore })
+            }
+            // Scored once the niches met on this page have their names, which is how the taste knows them.
+            val scored = DiscoverMix.page(lists.map { it.map(library::resolveNiches) }, taste) { it.id in mine || library.seen.before(it.id, d.openedAt) }
+            val why = scored.mapNotNull { s -> s.why?.let { s.clip.id to DiscoverMix.reason(it) } }
+            if (why.isNotEmpty()) withContext(Dispatchers.Main) { discoverWhy = discoverWhy + why }
+            page.copy(clips = scored.map { it.clip })
         }
         is Feed.ForYou -> redgifs { api, x -> api.forYou(next, x) }
         is Feed.Search -> redgifs { api, x -> api.searchClips(f.query, d.order, next, x) }

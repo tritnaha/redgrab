@@ -144,6 +144,9 @@ fun startViewOf(setting: String): Pair<Int, OnlineSource?> = when {
 /** "My niches" was asked for, but you follow none. */
 class NoNichesException : java.io.IOException("You follow no niches yet")
 
+/** "Discover" has nothing to pick by: no RedGifs clip saved, opened or shown yet. */
+class NoTasteException : java.io.IOException("Nothing to go on yet. Save or open a few clips first.")
+
 /** What the delete screen is asking about. */
 data class DeleteRequest(val originals: List<Clip>, val copies: List<Clip>, val selectedCopies: Set<String>)
 

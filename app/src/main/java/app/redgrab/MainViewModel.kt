@@ -306,6 +306,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     internal var emptyPages = 0
 
+    /** "Discover": what you like as it stood when the list on screen was opened (by that time), and why each of its clips is in it. */
+    internal var tasteFor: Pair<Long, Taste>? = null
+    var discoverWhy by mutableStateOf<Map<String, String>>(emptyMap())
+        internal set
     /** RedGifs refused "For you" or had nothing in it: the general feed is the home for the rest of this run. */
     internal var forYouUnavailable by mutableStateOf(false)
     /** You follow no niches (yet), so there is nothing to mix: "For you" is the home until you follow one. */

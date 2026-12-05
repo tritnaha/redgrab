@@ -36,6 +36,9 @@ class SeenLog(private val store: SeenStore, private val clock: () -> Long = Syst
     /** [id], open in the clip view, played through once more. */
     fun looped(id: String) = store.looped(id)
 
+    /** Everything that is kept, for working out what you like ([Taste]). Reads the phone's storage: not for the main thread. */
+    fun rows(): List<ShownRow> = store.shownRows()
+
     /** Forgets everything. */
     fun clear() { synchronized(lock) { first.clear() }; store.clearShown() }
 
@@ -58,6 +61,7 @@ class SeenLog(private val store: SeenStore, private val clock: () -> Long = Syst
 /** The part of the database [SeenLog] uses. */
 interface SeenStore {
     fun firstShown(): Map<String, Long>
+    fun shownRows(): List<ShownRow>
     fun addShown(rows: List<ShownRow>)
     fun shownAgain(ids: List<String>, now: Long)
     fun opened(id: String, now: Long)
