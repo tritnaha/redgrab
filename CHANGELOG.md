@@ -6,6 +6,25 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.69 (build 82) · 2026-12-05
+
+### Added
+- "Discover" on the Online tab (RedGifs): clips from creators, tags and niches you don't follow yet.
+- Discover picks by what you save, open and replay, and by what you pass over. Worked out on the phone only.
+- Discover leaves out clips you saved or have seen, and keeps a place for tags and niches you rarely see.
+- A clip from Discover says what it was picked for in its details ("for #tag").
+- Settings in groups: Accounts, Browsing, Library, Privacy, About and help. Each opens as a page of its own.
+- Settings: a search box that finds a single setting by name, whichever group it is in.
+- Settings starts with four switches as tiles: SFW mode, Start muted, Mobile data, Auto-update. Each says On or Off.
+- "Settings page" in Settings → Browsing → Appearance: Full, Short or Tiles for the first page.
+- "Filter row" under "View" (Classic layout, online): Filters, Full row or Videos first.
+- "Floating" under "View" (floating search): Hides, Stays, or Corner for search alone above the page number.
+
+### Changed
+- The lists start in the Compact layout. A phone that never picked a layout changes too; Classic is under "View".
+- Classic online: the order and one "Filters" chip instead of the long row. "Full row" under "View" brings it back.
+- Buttons that lead to Settings ("Choose folder", Reddit's "Settings") open the group they mean.
+
 ## 13.67 (build 80) · 2026-12-03
 
 ### Added
@@ -13,6 +32,8 @@ and a link to the code that made it.
 - Compact: search is an icon in the bar, and feeds, order and filters share one row above the clips.
 - Open: only the bar above the clips. Its title opens site, feed, order and filters; search and SFW float at the bottom.
 - "Controls" and "Search" under "View" set each part on its own, for a mix of the three.
+
+[Details](https://github.com/tritnaha/redgrab/commit/0386ca5)
 
 ## 13.65 (build 78) · 2026-12-03
 
