@@ -265,7 +265,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     val shortcuts = remember(source, d.subs, vm.recents, vm.redditUser) {
         val mine = if (source == OnlineSource.Reddit && vm.redditUser != null) listOf(Feed.RedditSaved, Feed.RedditUpvoted) else emptyList()
         val recent = when (source) {
-            OnlineSource.RedGifs -> listOf(Feed.MyNiches, Feed.ForYou, Feed.Search(""))
+            OnlineSource.RedGifs -> listOf(Feed.MyNiches, Feed.Discover, Feed.ForYou, Feed.Search(""))
             // What these sites list by themselves, then what you opened recently.
             OnlineSource.EroMe -> listOf(Feed.EromeExplore(false), Feed.EromeExplore(true)) + vm.recents.map { Feed.fromQuery(source, it) }
             OnlineSource.SexCom -> listOf(Feed.SexSearch("")) + vm.recents.map { Feed.fromQuery(source, it) }

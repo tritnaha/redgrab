@@ -10,6 +10,7 @@ class SeenTest {
     private class Rows : SeenStore {
         val rows = LinkedHashMap<String, ShownRow>()
         override fun firstShown() = rows.mapValues { it.value.firstAt }
+        override fun shownRows() = rows.values.toList()
         override fun addShown(rows: List<ShownRow>) { rows.forEach { this.rows.putIfAbsent(it.id, it) } }
         override fun shownAgain(ids: List<String>, now: Long) { ids.forEach { id -> rows[id]?.let { rows[id] = it.copy(lastAt = now, times = it.times + 1) } } }
         override fun opened(id: String, now: Long) { rows[id]?.let { rows[id] = it.copy(lastAt = now, opened = it.opened + 1) } }

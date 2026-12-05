@@ -227,6 +227,7 @@ internal fun MainViewModel.friendly(e: Throwable, source: OnlineSource = OnlineS
     is VerificationRequiredException -> "RedGifs wants a quick human check before continuing."
     is RedditAuthException -> e.message ?: "Reddit sign-in failed."
     is SiteBlockedException -> e.message ?: "${source.label} is blocking the app."
+    is NoTasteException -> e.message ?: "Nothing to go on yet."
     is UnknownHostException -> "No internet connection."
     is SSLException -> "Secure connection failed. A network filter may be blocking ${source.label}."
     is HttpException -> when {

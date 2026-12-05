@@ -27,6 +27,11 @@ sealed interface Feed {
         // What a niche can be ordered by; tags take the same three.
         override val orders get() = listOf(OnlineOrder.Trending, OnlineOrder.New, OnlineOrder.TopAll)
     }
+    /** Clips from creators, tags and niches you don't follow, picked by what you save and open (see DiscoverMix). */
+    data object Discover : Feed {
+        override val title get() = "Discover"
+        override val source get() = OnlineSource.RedGifs
+    }
     /** What the site's home page shows you when signed in. */
     data object ForYou : Feed {
         override val title get() = "For you"

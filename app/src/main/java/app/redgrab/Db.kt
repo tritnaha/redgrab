@@ -228,6 +228,7 @@ interface Store {
 
     // what has been on screen
     @Query("SELECT id, firstAt FROM shown") fun firstShown(): List<ShownFirst>
+    @Query("SELECT * FROM shown") fun shownRows(): List<ShownRow>
     @Insert(onConflict = OnConflictStrategy.IGNORE) fun addShown(rows: List<ShownRow>)
     @Query("UPDATE shown SET lastAt = :now, times = times + 1 WHERE id IN (:ids)") fun shownAgain(ids: List<String>, now: Long)
     @Query("UPDATE shown SET lastAt = :now, opened = opened + 1 WHERE id = :id") fun shownOpened(id: String, now: Long)
@@ -331,6 +332,7 @@ abstract class AppDb : RoomDatabase() {
 /** [SeenLog]'s storage, in the app's database. */
 class RoomSeenStore(private val store: Store) : SeenStore {
     override fun firstShown(): Map<String, Long> = store.firstShown().associate { it.id to it.firstAt }
+    override fun shownRows(): List<ShownRow> = store.shownRows()
     override fun addShown(rows: List<ShownRow>) = AppDb.sliced(rows) { store.addShown(it) }
     override fun shownAgain(ids: List<String>, now: Long) = AppDb.sliced(ids) { store.shownAgain(it, now) }
     override fun opened(id: String, now: Long) = store.shownOpened(id, now)

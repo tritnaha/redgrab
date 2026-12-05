@@ -590,6 +590,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                                     if (clip.width <= 0) null else if (clip.isImage) "${clip.width}×${clip.height}" else "${clip.height}p",
                                     "no sound".takeIf { !clip.hasAudio && !clip.isImage },
                                     "%,d views".format(clip.views).takeIf { clip.views > 0 },
+                                    // From "Discover": what it was picked for.
+                                    vm.discoverWhy[clip.id]?.let { "for $it" },
                                 ).joinTo(this, " · ")
                             },
                             color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp,
