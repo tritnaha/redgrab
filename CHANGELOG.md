@@ -6,6 +6,16 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.71 (build 84) · 2026-12-05
+
+### Added
+- "Suggested" where a RedGifs list ends: up to twelve clips by the list's own tags and niches and by what you like.
+- Suggested leaves out the list's own clips and puts what you saved or have seen last. "Discover" beside it opens that feed.
+- Settings → Browsing → Online filter: "Suggestions where a list ends". On to begin with.
+
+### Fixed
+- Online, back from the clip view: the list comes back to the row of the clip you left (it could be the row below).
+
 ## 13.69 (build 82) · 2026-12-05
 
 ### Added
@@ -24,6 +34,8 @@ and a link to the code that made it.
 - The lists start in the Compact layout. A phone that never picked a layout changes too; Classic is under "View".
 - Classic online: the order and one "Filters" chip instead of the long row. "Full row" under "View" brings it back.
 - Buttons that lead to Settings ("Choose folder", Reddit's "Settings") open the group they mean.
+
+[Details](https://github.com/tritnaha/redgrab/commit/a220fde)
 
 ## 13.67 (build 80) · 2026-12-03
 
