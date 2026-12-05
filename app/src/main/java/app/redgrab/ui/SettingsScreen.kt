@@ -760,7 +760,7 @@ enum class SettingsGroup(val title: String, val icon: ImageVector, val more: Str
         Accounts -> if (vm.onlineMode) "RedGifs, Reddit, sex.com" else "RedGifs"
         Browsing -> "Theme, previews, player"
         Library -> "Saving, sync, storage"
-        Privacy -> "App lock, SFW mode, notifications"
+        Privacy -> "Lock, SFW mode, alerts"
         About -> "Updates, what's new, log"
     }
 
@@ -854,7 +854,8 @@ private fun UpdateRow(vm: MainViewModel, compact: Boolean = false) {
         is Updater.State.Downloading -> "Downloading ${u.release.version} · ${u.percent}%" to null
         is Updater.State.Ready -> "Version ${u.release.version} is ready" to "Install"
         is Updater.State.Installing -> "Installing ${u.release.version}…" to null
-        is Updater.State.Failed -> u.message to "Try again"
+        // On the first page there is room for a few words only; the reason is in "About and help".
+        is Updater.State.Failed -> (if (compact) "Update check failed" else u.message) to "Try again"
     }
     ListItem(
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -883,7 +884,7 @@ private fun QuickSwitch(icon: ImageVector, title: String, checked: Boolean, onCh
     )
 }
 
-/** A switch as a tile, as in the phone's own quick settings: lit while on. */
+/** A switch as a tile, as in the phone's own quick settings: lit while on, and saying so under its name. */
 @Composable
 private fun QuickTile(icon: ImageVector, title: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
@@ -895,7 +896,10 @@ private fun QuickTile(icon: ImageVector, title: String, on: Boolean, modifier: M
         Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, Modifier.size(22.dp))
             Spacer(Modifier.width(10.dp))
-            Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Column {
+                Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(if (on) "On" else "Off", style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }

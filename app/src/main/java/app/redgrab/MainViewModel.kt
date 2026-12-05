@@ -144,6 +144,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var searchAt by mutableStateOf(prefs.searchAt)
     var settingsFront by mutableStateOf(prefs.settingsFront)
         internal set
+    var filterRow by mutableStateOf(prefs.filterRow)
+        internal set
+    var floating by mutableStateOf(prefs.floating)
+        internal set
     var autoSyncHours by mutableStateOf(prefs.autoSyncHours)
         internal set
     var syncWifiOnly by mutableStateOf(prefs.syncWifiOnly)

@@ -108,6 +108,9 @@ fun ViewSheet(vm: MainViewModel, onClose: () -> Unit) {
                 }
                 ViewPart("Controls", ListLayout.CONTROLS, vm.controls, vm::changeControls)
                 ViewPart("Search", ListLayout.SEARCH, vm.searchAt, vm::changeSearchAt)
+                // What only one of those places has: the row of filters online, and how a floating search behaves.
+                if (vm.controls == ListLayout.ROWS) ViewPart("Filter row", ListLayout.FILTER_ROW, vm.filterRow, vm::changeFilterRow)
+                if (vm.searchAt == ListLayout.FLOATING) ViewPart("Floating", ListLayout.FLOATING_STYLE, vm.floating, vm::changeFloating)
             }
             Spacer(Modifier.height(16.dp))
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {

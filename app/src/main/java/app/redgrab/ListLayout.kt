@@ -18,6 +18,13 @@ enum class ListLayout(val label: String, val controls: Int, val searchAt: Int) {
         val CONTROLS = listOf("Rows", "One row", "In the title")
         val SEARCH = listOf("Field", "Icon", "Floating")
 
+        /** The row of filters, where the controls are rows: one chip that opens them all, every chip in a row that scrolls, or that row with "Videos only" up front. */
+        const val FILTERS = 0; const val FULL_ROW = 1; const val VIDEOS_FIRST = 2
+        val FILTER_ROW = listOf("Filters", "Full row", "Videos first")
+        /** A floating search: out of the way while the list moves down, always there, or a round button in the corner. */
+        const val HIDES = 0; const val STAYS = 1; const val CORNER = 2
+        val FLOATING_STYLE = listOf("Hides", "Stays", "Corner")
+
         /** The ready-made layout these two parts amount to, or null for a mix of one's own. */
         fun of(controls: Int, searchAt: Int): ListLayout? = entries.firstOrNull { it.controls == controls && it.searchAt == searchAt }
     }

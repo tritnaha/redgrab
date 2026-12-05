@@ -1,4 +1,4 @@
-# The file that is published, started from nothing: the first question, the tabs, Settings, and that the answer is kept.
+# The file that is published, started from nothing: the first question, the tabs, Settings in its groups, and that the answer is kept.
 # The Online tab is left alone: what it shows comes from real sites.
 appId: ${APP_ID}
 name: First start
@@ -16,14 +16,33 @@ name: First start
 - tapOn: "Tags · 0"
 - assertVisible: "Sync your likes first.*"
 - tapOn: "Settings"
+# A first start has Settings as tiles: four switches that say how they stand, then the groups, each a page of its own.
+- assertVisible: "Auto-update"
+- assertVisible: "Start muted"
+- assertVisible: "Signed out"
+- tapOn: "Accounts"
 - assertVisible: "Not signed in"
+- back
+- assertVisible: "Start muted"
+- scrollUntilVisible:
+    element: "About and help"
+    direction: DOWN
+    timeout: 120000
+- tapOn: "About and help"
+- assertVisible: "What's new"
+# The rarely used rows of a group are behind "More".
+- assertNotVisible: "Activity log"
+- scrollUntilVisible:
+    element: "More"
+    direction: DOWN
+    timeout: 120000
+- tapOn: "More"
 - scrollUntilVisible:
     element: "Activity log"
     direction: DOWN
     timeout: 180000
-- tapOn: "Activity log"
-- assertVisible: "Activity log"
 - back
+- assertVisible: "Accounts"
 - tapOn: "Saved"
 - assertVisible: "Sign in to RedGifs"
 # Started again: the question isn't asked twice.

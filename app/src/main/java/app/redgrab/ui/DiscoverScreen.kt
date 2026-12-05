@@ -248,6 +248,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     // A theme with a top of its own keeps its own places for them.
     val controls = if (themed) ListLayout.ROWS else vm.controls
     val searchAt = if (themed) ListLayout.FIELD else vm.searchAt
+    // A theme with a top of its own keeps the row it was drawn with: every filter a chip.
+    val filterRow = if (themed) ListLayout.FULL_ROW else vm.filterRow
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     val searchShown = searchAt == ListLayout.FIELD || searchOpen
     BackHandler(searchOpen && searchAt != ListLayout.FIELD) { searchOpen = false; vm.suggest("") }
@@ -342,7 +344,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
         OnlineSwitch(vm)
         if (searchAt == ListLayout.ICON && !held) IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) vm.suggest("") }) { Icon(Icons.Default.Search, "Search") }
         // SFW in the same place as on the Saved tab. Turning it off asks for the phone's unlock. (Floating search takes it along; while it is on it shows here.)
-        if (searchAt != ListLayout.FLOATING || vm.sfw) IconButton(onClick = { if (vm.sfw) confirmIdentity("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } else vm.changeSfw(true) }) {
+        if (searchAt != ListLayout.FLOATING || vm.sfw || vm.floating == ListLayout.CORNER) IconButton(onClick = { if (vm.sfw) confirmIdentity("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } else vm.changeSfw(true) }) {
             Icon(if (vm.sfw) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                 if (vm.sfw) "SFW mode on (tap to turn off)" else "Turn on SFW mode", tint = if (vm.sfw) RgAmber else LocalContentColor.current)
         }
@@ -587,27 +589,35 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = m.head), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         // The site's own order, first in the row so it is seen without scrolling.
                         OrderChip(vm)
-                        UnseenChip(vm)
-                        // Picture size: what is smaller is left out, and each page can show its largest first. Done in the app, on every site.
-                        Box {
-                            var sizeMenu by remember { mutableStateOf(false) }
-                            FilterChip(vm.minSide > 0, { sizeMenu = true }, { Text(SizeFilter.label(vm.minSide)) },
-                                trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
-                            DropdownMenu(sizeMenu, { sizeMenu = false }) {
-                                SizeFilter.STEPS.forEach { step ->
-                                    DropdownMenuItem(text = { Text(SizeFilter.label(step)) }, onClick = { sizeMenu = false; vm.changeMinSide(step) },
-                                        trailingIcon = { if (step == vm.minSide) Icon(Icons.Default.Check, "Selected") })
+                        // The rest of the row, three ways (View → Filter row): one chip that opens the filters, so the row fits the
+                        // screen; every filter as a chip of its own in a row that scrolls; or that row with "Videos only" up front.
+                        if (filterRow == ListLayout.FILTERS) { FiltersChip(vm, source); UnseenChip(vm) } else {
+                            val size: @Composable () -> Unit = {
+                                // Picture size: what is smaller is left out, and each page can show its largest first. Done in the app, on every site.
+                                Box {
+                                    var sizeMenu by remember { mutableStateOf(false) }
+                                    FilterChip(vm.minSide > 0, { sizeMenu = true }, { Text(SizeFilter.label(vm.minSide)) },
+                                        trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
+                                    DropdownMenu(sizeMenu, { sizeMenu = false }) {
+                                        SizeFilter.STEPS.forEach { step ->
+                                            DropdownMenuItem(text = { Text(SizeFilter.label(step)) }, onClick = { sizeMenu = false; vm.changeMinSide(step) },
+                                                trailingIcon = { if (step == vm.minSide) Icon(Icons.Default.Check, "Selected") })
+                                        }
+                                    }
                                 }
+                                FilterChip(vm.largestFirst, { vm.changeLargestFirst(!vm.largestFirst) }, { Text("Largest first") },
+                                    leadingIcon = if (vm.largestFirst) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
                             }
+                            val kinds: @Composable () -> Unit = {
+                                // Every site: videos (and WebP) only, without GIFs and still pictures.
+                                FilterChip(vm.videosOnly, { vm.changeVideosOnly(!vm.videosOnly) }, { Text("Videos only") },
+                                    leadingIcon = if (vm.videosOnly) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
+                                // RedGifs mixes still pictures into its feeds; they are left out unless this is on. (With "Videos only" there are none to show.)
+                                if ((source == OnlineSource.RedGifs || source == OnlineSource.All) && !vm.videosOnly) FilterChip(vm.redGifsPictures, { vm.changeRedGifsPictures(!vm.redGifsPictures) }, { Text("Pictures") },
+                                    leadingIcon = if (vm.redGifsPictures) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
+                            }
+                            if (filterRow == ListLayout.VIDEOS_FIRST) { kinds(); UnseenChip(vm); size() } else { UnseenChip(vm); size(); kinds() }
                         }
-                        FilterChip(vm.largestFirst, { vm.changeLargestFirst(!vm.largestFirst) }, { Text("Largest first") },
-                            leadingIcon = if (vm.largestFirst) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
-                        // Every site: videos (and WebP) only, without GIFs and still pictures.
-                        FilterChip(vm.videosOnly, { vm.changeVideosOnly(!vm.videosOnly) }, { Text("Videos only") },
-                            leadingIcon = if (vm.videosOnly) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
-                        // RedGifs mixes still pictures into its feeds; they are left out unless this is on. (With "Videos only" there are none to show.)
-                        if ((source == OnlineSource.RedGifs || source == OnlineSource.All) && !vm.videosOnly) FilterChip(vm.redGifsPictures, { vm.changeRedGifsPictures(!vm.redGifsPictures) }, { Text("Pictures") },
-                            leadingIcon = if (vm.redGifsPictures) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
                     }
                 }
             }

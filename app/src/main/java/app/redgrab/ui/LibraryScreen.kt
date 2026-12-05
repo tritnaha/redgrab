@@ -314,7 +314,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     val tools: @Composable RowScope.() -> Unit = {
         if (!searching || themed) OnlineSwitch(vm)
         // With floating search the eye is down there too; while SFW is on it shows here, where it can't slide away.
-        if (!floating || vm.sfw) IconButton(onClick = { if (vm.sfw) unlockSfw() else vm.changeSfw(true) }) {
+        if (!floating || vm.sfw || vm.floating == ListLayout.CORNER) IconButton(onClick = { if (vm.sfw) unlockSfw() else vm.changeSfw(true) }) {
             Icon(if (vm.sfw) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                 if (vm.sfw) "SFW mode on (tap to turn off)" else "Turn on SFW mode",
                 tint = if (vm.sfw) RgAmber else LocalContentColor.current)

@@ -218,12 +218,21 @@ class ScreenshotsTest {
         discover = next
     }
 
-    /** Opens the app with the sample library and hands over its view model once the first screen is up. */
-    private fun withApp(block: (ActivityScenario<MainActivity>, MainViewModel, List<Clip>) -> Unit) {
+    /**
+     * Opens the app with the sample library and hands over its view model once the first screen is up. Most checks here read
+     * the Classic layout with its full row of filters and Settings in its full form, so that is what they start from;
+     * [asShipped] leaves the layout and the Settings page as a first start has them.
+     */
+    private fun withApp(asShipped: Boolean = false, block: (ActivityScenario<MainActivity>, MainViewModel, List<Clip>) -> Unit) {
         val mine = seed()
+        if (asShipped) app.getSharedPreferences("redgrab", android.content.Context.MODE_PRIVATE).edit()
+            .apply { listOf("controls", "searchAt", "filterRow", "floating", "settingsFront").forEach { remove(it) } }.commit()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             lateinit var vm: MainViewModel
-            scenario.onActivity { vm = ViewModelProvider(it)[MainViewModel::class.java] }
+            scenario.onActivity {
+                vm = ViewModelProvider(it)[MainViewModel::class.java]
+                if (!asShipped) { vm.changeLayout(ListLayout.Classic); vm.changeFilterRow(ListLayout.FULL_ROW); vm.changeFloating(ListLayout.HIDES); vm.changeSettingsFront(0) }
+            }
             theVm = vm
             // Every test starts on the library, with the Online switch on as it is on a new install.
             onMain { if (!vm.onlineMode) vm.changeOnlineMode(true); vm.libraryOpen = true }
@@ -1431,7 +1440,8 @@ class ScreenshotsTest {
 
     /**
      * The first page of Settings in its shorter forms: the updates are left to "About" and each group says how it stands
-     * at the end of its row; as tiles, the switches still switch.
+     * at the end of its row, with what is in it under its name in full; as tiles, the switches still switch and each
+     * says whether it is on.
      */
     @Test fun theSettingsPageHasShorterForms() = withApp { scenario, vm, _ ->
         try {
@@ -1441,13 +1451,14 @@ class ScreenshotsTest {
             device.waitForIdle()
             check(!device.hasObject(By.text("Update automatically"))) { "the short page still has the update switch" }
             check(device.hasObject(By.text("SFW mode")) && device.hasObject(By.text("Use mobile data"))) { "the short page lacks its switches" }
-            check(device.hasObject(By.text("Updates, what's new, log"))) { "a group doesn't say what is in it" }
+            check(device.hasObject(By.text("Updates, what's new, log")) && device.hasObject(By.text("Lock, SFW mode, alerts"))) { "a group doesn't say what is in it" }
             check(device.hasObject(By.textStartsWith("Lock o"))) { "a group doesn't say how it stands" }
             shot("v13-settings-short")
             scenario.onActivity { vm.changeSettingsFront(2) }
             await("Start muted")
             device.waitForIdle()
-            check(!device.hasObject(By.text("Use mobile data")) && device.hasObject(By.text("Online"))) { "the tiles aren't the four switches" }
+            check(!device.hasObject(By.text("Use mobile data")) && device.hasObject(By.text("Online")) && device.hasObject(By.text("Mobile data"))) { "the tiles aren't the four switches" }
+            check(device.findObjects(By.text("On")).size + device.findObjects(By.text("Off")).size == 4) { "a tile doesn't say whether it is on" }
             val was = vm.startMuted
             device.findObject(By.text("Start muted")).click()
             val began = System.currentTimeMillis()
@@ -1461,13 +1472,26 @@ class ScreenshotsTest {
 
     /**
      * The three layouts move a list's controls and its search: rows of chips and a field (Classic), one row and an icon
-     * (Compact), or nothing but the bar, with everything behind the title and search floating (Open).
+     * (Compact), or nothing but the bar, with everything behind the title and search floating (Open). Classic's row of
+     * filters and the floating search each come three ways.
      */
     @Test fun theLayoutsMoveTheControls() = withApp { scenario, vm, mine ->
         try {
             scenario.onActivity { vm.changeLayout(ListLayout.Classic); vm.showOnline(feed(mine)) }
             tab("Online")
             await("Largest first")
+            // Classic's row of filters: every filter a chip (as here), the same with the kind of clip up front, or one chip for them all.
+            scenario.onActivity { vm.changeFilterRow(ListLayout.VIDEOS_FIRST) }
+            check(device.wait(Until.hasObject(By.text("Videos only")), 10_000)) { "\"Videos first\" doesn't put the kind of clip where it is seen without a swipe" }
+            scenario.onActivity { vm.changeFilterRow(ListLayout.FILTERS) }
+            check(device.wait(Until.gone(By.text("Videos only")), 10_000) && !device.hasObject(By.text("Largest first"))) { "\"Filters\" still shows the filters as chips" }
+            await("Filters")
+            shot("v13-layout-classic-filters")
+            device.findObject(By.text("Filters")).click()
+            await("Largest first")
+            device.pressBack()
+            check(device.wait(Until.gone(By.text("Largest first")), 5_000)) { "Classic's filters menu didn't close" }
+
             scenario.onActivity { vm.changeLayout(ListLayout.Compact) }
             await("Filters")
             device.waitForIdle()
@@ -1496,6 +1520,18 @@ class ScreenshotsTest {
             check(device.wait(Until.hasObject(By.desc("Close search")), 5_000)) { "floating search opened no field" }
             device.findObject(By.desc("Close search")).click()
             check(device.wait(Until.gone(By.desc("Close search")), 5_000)) { "the search field didn't close" }
+            // Floating search as a round button in the corner: search alone, the eye is back in the bar. "Stays" is the pill again.
+            val w = device.displayWidth
+            fun searchAt() = device.findObject(By.desc("Search"))?.visibleBounds?.centerX() ?: -1
+            check(searchAt() in w / 4..w * 3 / 4) { "the floating search isn't in the middle (at ${searchAt()} of $w)" }
+            scenario.onActivity { vm.changeFloating(ListLayout.CORNER) }
+            check((1..20).any { Thread.sleep(250); searchAt() > w * 3 / 4 }) { "\"Corner\" didn't move search to the corner (at ${searchAt()} of $w)" }
+            val eye = device.findObject(By.desc("Turn on SFW mode"))?.visibleBounds
+            check(eye != null && eye.centerY() < device.displayHeight / 4) { "with search in the corner the eye isn't in the bar" }
+            shot("v13-layout-open-corner")
+            scenario.onActivity { vm.changeFloating(ListLayout.STAYS) }
+            check((1..20).any { Thread.sleep(250); searchAt() in w / 4..w * 3 / 4 }) { "\"Stays\" isn't the pill in the middle (at ${searchAt()} of $w)" }
+            scenario.onActivity { vm.changeFloating(ListLayout.HIDES) }
 
             tab("Saved")
             await("All saved")
@@ -1504,8 +1540,29 @@ class ScreenshotsTest {
             check(device.hasObject(By.desc("Search"))) { "Open has no floating search on the saved clips" }
             shot("v13-layout-open-saved")
         } finally {
-            scenario.onActivity { vm.changeLayout(ListLayout.Classic) }
+            scenario.onActivity { vm.changeLayout(ListLayout.Classic); vm.changeFilterRow(ListLayout.FULL_ROW); vm.changeFloating(ListLayout.HIDES) }
         }
+    }
+
+    /** A first start: the lists in the Compact layout, and Settings as tiles above its groups. */
+    @Test fun aFirstStartIsCompactWithTiles() = withApp(asShipped = true) { scenario, vm, mine ->
+        check(ListLayout.of(vm.controls, vm.searchAt) == ListLayout.Compact) { "a first start isn't Compact: controls ${vm.controls}, search ${vm.searchAt}" }
+        check(vm.filterRow == ListLayout.FILTERS && vm.floating == ListLayout.HIDES && vm.settingsFront == 2) {
+            "a first start has filter row ${vm.filterRow}, floating ${vm.floating}, Settings page ${vm.settingsFront}"
+        }
+        scenario.onActivity { vm.showOnline(feed(mine)) }
+        tab("Online")
+        await("Filters")
+        device.waitForIdle()
+        check(!device.hasObject(By.text("Largest first")) && device.hasObject(By.desc("Search"))) { "the Online list isn't in the Compact layout" }
+        shot("v13-first-start-online")
+        tab("Saved")
+        check(device.wait(Until.hasObject(By.textContains("on phone")), 60_000)) { "the Saved tab didn't come up" }
+        shot("v13-first-start-saved")
+        tab("Settings")
+        await("Start muted"); await("Accounts")
+        check(device.hasObject(By.text("Mobile data")) && !device.hasObject(By.text("Update automatically"))) { "Settings doesn't start as tiles" }
+        shot("v13-first-start-settings")
     }
 
     /**

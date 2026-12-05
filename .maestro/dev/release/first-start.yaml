@@ -15,13 +15,14 @@ name: First start (dev build)
 - tapOn: "Tags · 0"
 - assertVisible: "Sync your likes first.*"
 - tapOn: "Settings"
-# On top: what is changed most. Below: the groups, each a page of its own.
-- assertVisible: "Update automatically"
-- assertVisible: "Start clips muted"
+# A first start has Settings as tiles: four switches that say how they stand, then the groups, each a page of its own.
+- assertVisible: "Mobile data"
+- assertVisible: "Start muted"
+- assertVisible: "Signed out"
 - tapOn: "Accounts"
 - assertVisible: "Not signed in"
 - back
-- assertVisible: "Update automatically"
+- assertVisible: "Start muted"
 - scrollUntilVisible:
     element: "About and help"
     direction: DOWN
