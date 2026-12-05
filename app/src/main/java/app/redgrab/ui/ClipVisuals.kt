@@ -160,17 +160,20 @@ fun gridColumns(chosen: Int): Int {
  * [ids] are the grid's clips in order; the grid's first items are headers, not clips.
  */
 @androidx.compose.runtime.Composable
-fun followClipView(vm: app.redgrab.MainViewModel, grid: androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState, ids: List<String>): String? {
+fun followClipView(vm: app.redgrab.MainViewModel, grid: androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState, ids: List<String>,
+    place: ((at: Int, total: Int) -> Int)? = null): String? {
     val current = vm.player?.let { it.ids.getOrNull(it.index) }
     var spot by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     val list by androidx.compose.runtime.rememberUpdatedState(ids)
+    // Where in the grid clip number [at] is, for a grid with rows among or after its clips; without it, the clips are the grid's last rows.
+    val placed by androidx.compose.runtime.rememberUpdatedState(place)
     androidx.compose.runtime.LaunchedEffect(current) {
         if (current == null) { kotlinx.coroutines.delay(3500); spot = null; return@LaunchedEffect }
         spot = current
         val at = list.indexOf(current)
         if (at < 0 || grid.layoutInfo.visibleItemsInfo.any { it.key == current }) return@LaunchedEffect
-        val headers = (grid.layoutInfo.totalItemsCount - list.size).coerceAtLeast(0)
-        grid.scrollToItem(headers + at)
+        val total = grid.layoutInfo.totalItemsCount
+        grid.scrollToItem(placed?.invoke(at, total)?.coerceIn(0, (total - 1).coerceAtLeast(0)) ?: ((total - list.size).coerceAtLeast(0) + at))
     }
     return spot
 }

@@ -139,6 +139,8 @@ class Prefs(context: Context) : RedditStore {
     var playerInfo: Boolean by bool("playerInfo", false)
     /** Online: three quick taps on a preview save it. A single tap then opens a moment later, once it is clear no more follow. */
     var tripleTapSave: Boolean by bool("tripleTapSave", true)
+    /** Online (RedGifs): where a list ends, a few clips picked by what its own clips are of and what you like. */
+    var endSuggestions: Boolean by bool("endSuggestions", true)
     /** Clips go to WhatsApp with a blurred opening (the chat's picture of a clip is its first frame). */
     var blurShare: Boolean by bool("blurShare", false)
     /** Library layout: false = even grid, true = wall (each preview keeps its own shape). */

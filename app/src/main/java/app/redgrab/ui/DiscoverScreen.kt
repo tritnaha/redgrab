@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.material.icons.filled.CloudOff
@@ -152,12 +153,25 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     // Load the next page shortly before the end of the list.
     val nearEnd by remember { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= grid.layoutInfo.totalItemsCount - 9 } }
     LaunchedEffect(nearEnd, d.items.size) { if (nearEnd && d.items.isNotEmpty()) vm.loadMoreDiscover() }
+    LaunchedEffect(nearEnd, vm.endsWithPicks(d), d.openedAt) { if (nearEnd) vm.loadEndPicks() }
     // A different feed, order or page starts at the top; coming back to the same one doesn't.
     LaunchedEffect(d.feed, d.order, d.firstPage) {
         val key = Triple(d.feed, d.order, d.firstPage)
         if (vm.onlineGridFor != key) { if (vm.onlineGridFor != null) grid.scrollToItem(0); vm.onlineGridFor = key }
     }
-    val spot = followClipView(vm, grid, remember(d.items) { d.items.map { it.id } })
+    // Where a RedGifs list ends, a few clips picked for it follow (none of them in the list itself).
+    val ends = vm.endsWithPicks(d)
+    val picks = remember(vm.endPicks, d.items, ends) {
+        val own = d.items.mapTo(HashSet()) { it.id }
+        vm.endPicks?.takeIf { ends && it.of == app.redgrab.endKey(d) }?.clips?.filter { it.id !in own } ?: emptyList()
+    }
+    // The grid's rows after the list's own clips: the line that says how the list stands, then the picks under their heading.
+    val picksWait = ends && vm.endPicks?.takeIf { it.of == app.redgrab.endKey(d) }?.loading == true
+    val afterRows = 1 + (if (picksWait) 1 else 0) + (if (picks.isNotEmpty()) 1 + picks.size else 0)
+    val spot = followClipView(vm, grid, remember(d.items, picks) { (d.items + picks).map { it.id } }) { at, total ->
+        val head = (total - d.items.size - afterRows).coerceAtLeast(0)
+        if (at < d.items.size) head + at else head + d.items.size + (afterRows - picks.size) + (at - d.items.size)
+    }
 
     // Not while Back leads to a clip you left (see MainActivity): that comes first, whichever handler was set up last.
     BackHandler(enabled = !home && vm.returnStack.isEmpty()) { vm.openFeed(vm.homeFeed(source)) }
@@ -184,7 +198,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     // A tile that has been in view for about a second counts as shown (at least half of it; not while the clip view,
     // the editor or another screen is in front, and not behind the lock).
     val life = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    val listed by androidx.compose.runtime.rememberUpdatedState(d.items)
+    val listed by androidx.compose.runtime.rememberUpdatedState(d.items + picks)
     LaunchedEffect(grid, d.openedAt) {
         val dwell = Dwell()
         while (true) {
@@ -235,7 +249,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 navigationIcon = { IconButton(onClick = { vm.onlinePicked = emptySet() }) { Icon(Icons.Default.Close, "Cancel selection") } },
                 title = { Text("%,d selected".format(vm.onlinePicked.size), style = MaterialTheme.typography.titleMedium) },
                 actions = {
-                    Button(onClick = { val ids = vm.onlinePicked; vm.saveOnlineMany(d.items.filter { it.id in ids }) }, modifier = Modifier.padding(end = 8.dp)) {
+                    Button(onClick = { val ids = vm.onlinePicked; vm.saveOnlineMany((d.items + picks).filter { it.id in ids }) }, modifier = Modifier.padding(end = 8.dp)) {
                         Text("Save %,d".format(vm.onlinePicked.size))
                     }
                 },
@@ -547,33 +561,30 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     }
                 }
             }
-            itemsIndexed(d.items, key = { _, c -> c.id }) { i, c ->
+            // A tap on a preview opens it in its list. With "Triple-tap to save", three quick taps save the clip;
+            // fewer open it, once it is clear that no more are coming.
+            fun tap(c: Clip, among: List<Clip>) {
+                if (!vm.tripleTapSave) { vm.openOnlinePlayer(among, among.indexOfFirst { it.id == c.id }.coerceAtLeast(0)); return }
+                if (tapId != c.id) { tapId = c.id; tapCount = 0 }
+                tapCount++
+                tapJob?.cancel()
+                if (tapCount >= 3) {
+                    tapCount = 0
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                    if (c.id in s.saved) vm.organise(c) else vm.saveOnline(c)
+                } else tapJob = tapScope.launch {
+                    kotlinx.coroutines.delay(TRIPLE_TAP_MS)
+                    tapCount = 0
+                    vm.openOnlinePlayer(among, among.indexOfFirst { it.id == c.id }.coerceAtLeast(0))
+                }
+            }
+            itemsIndexed(d.items, key = { _, c -> c.id }) { _, c ->
                 val mine = byId[c.id]
                 OnlineTile(c, wall = vm.wall, corner = m.corner, compact = gridColumns(vm.columns) >= 5, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
                     saved = c.id in s.saved, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
                     preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                     spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
-                ) {
-                    when {
-                        picking -> vm.toggleOnlinePick(c.id)
-                        !vm.tripleTapSave -> vm.openOnlinePlayer(d.items, i)
-                        // Three quick taps save the clip; fewer open it, once it is clear that no more are coming.
-                        else -> {
-                            if (tapId != c.id) { tapId = c.id; tapCount = 0 }
-                            tapCount++
-                            tapJob?.cancel()
-                            if (tapCount >= 3) {
-                                tapCount = 0
-                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                if (c.id in s.saved) vm.organise(c) else vm.saveOnline(c)
-                            } else tapJob = tapScope.launch {
-                                kotlinx.coroutines.delay(TRIPLE_TAP_MS)
-                                tapCount = 0
-                                vm.openOnlinePlayer(d.items, d.items.indexOfFirst { it.id == c.id }.coerceAtLeast(0))
-                            }
-                        }
-                    }
-                }
+                ) { if (picking) vm.toggleOnlinePick(c.id) else tap(c, d.items) }
             }
             item(span = StaggeredGridItemSpan.FullLine) {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -595,6 +606,28 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                         d.hasMore -> { if (d.page > 0) TextButton(onClick = { vm.loadMoreDiscover() }) { Text("Load more") } }
                         d.items.isEmpty() -> Text("Nothing found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         else -> Text("That's everything.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            // After the end of a RedGifs list: clips from what its own clips are of, picked by what you like.
+            if (ends) {
+                if (picksWait) item(key = "suggested-wait", span = StaggeredGridItemSpan.FullLine) {
+                    Box(Modifier.fillMaxWidth().padding(bottom = 24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
+                }
+                if (picks.isNotEmpty()) {
+                    item(key = "suggested", span = StaggeredGridItemSpan.FullLine) {
+                        Row(Modifier.fillMaxWidth().padding(start = m.head, end = m.head, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Suggested", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { vm.openFeed(Feed.Discover) }) { Text("Discover") }
+                        }
+                    }
+                    items(picks, key = { it.id }) { c ->
+                        val mine = byId[c.id]
+                        OnlineTile(c, wall = vm.wall, corner = m.corner, compact = gridColumns(vm.columns) >= 5, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
+                            saved = c.id in s.saved, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
+                            preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
+                            spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
+                        ) { if (picking) vm.toggleOnlinePick(c.id) else tap(c, picks) }
                     }
                 }
             }
@@ -622,7 +655,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     val at = d.pageStarts.getOrNull(n - d.firstPage)
                     when {
                         // Already loaded: scroll there. The rows above the clips come first in the grid; one row follows them.
-                        at != null -> jumps.launch { grid.scrollToItem(if (n == d.firstPage) 0 else (grid.layoutInfo.totalItemsCount - d.items.size - 1).coerceAtLeast(0) + at) }
+                        at != null -> jumps.launch { grid.scrollToItem(if (n == d.firstPage) 0 else (grid.layoutInfo.totalItemsCount - d.items.size - afterRows).coerceAtLeast(0) + at) }
                         d.feed.numbered -> vm.jumpToOnlinePage(n)
                     }
                 })

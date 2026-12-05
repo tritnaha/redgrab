@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.activity.compose.BackHandler
@@ -263,6 +264,9 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     modifier = Modifier.clickable { showPrefs = true },
                 )
                 }
+                SwitchRow(Icons.Default.AutoAwesome, "Suggestions where a list ends",
+                    "RedGifs. By the list's tags and what you save.",
+                    vm.endSuggestions, onChange = vm::changeEndSuggestions)
             }
 
             Section(if (vm.privateStorage) "Storage" else "Save folder", SettingsGroup.Library, find = "storage save folder inside the app visible folder export all bring in import a folder hide from gallery new subfolder") {

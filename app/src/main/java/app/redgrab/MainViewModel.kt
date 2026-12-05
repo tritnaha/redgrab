@@ -310,6 +310,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal var tasteFor: Pair<Long, Taste>? = null
     var discoverWhy by mutableStateOf<Map<String, String>>(emptyMap())
         internal set
+    /** Where a RedGifs list ends: clips picked for it (see [loadEndPicks]), and whether they are shown at all. */
+    var endPicks by mutableStateOf<EndPicks?>(null)
+        internal set
+    var endSuggestions by mutableStateOf(prefs.endSuggestions)
+        internal set
     /** RedGifs refused "For you" or had nothing in it: the general feed is the home for the rest of this run. */
     internal var forYouUnavailable by mutableStateOf(false)
     /** You follow no niches (yet), so there is nothing to mix: "For you" is the home until you follow one. */

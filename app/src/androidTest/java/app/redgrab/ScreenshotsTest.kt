@@ -684,6 +684,45 @@ class ScreenshotsTest {
     }
 
     /**
+     * Where a RedGifs list ends, a few clips follow under "Suggested": asked from the site by what the list's own clips are
+     * tagged with, without the list's clips, and with what is saved already after what is new.
+     */
+    @Test fun aListThatEndsSuggestsMore() = withApp { scenario, vm, mine ->
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        // A short list, so its end is on screen at once. (The second sample of the library isn't in it.)
+        val list = (0 until 5).map { sample(it, "online", emptySet()) }
+        fun gif(id: String, user: String) = """{"id":"$id","urls":{"hd":"https://example.invalid/$id.mp4"},"width":1080,"height":1920,"duration":9,"userName":"$user","tags":["sunset"],"createDate":1760000000}"""
+        redGifs = { req ->
+            val path = req.url.encodedPath
+            if ("/gifs/search" in path || path.endsWith("/gifs")) {
+                asked += "$path?${req.url.encodedQuery}"
+                200 to """{"gifs":[${gif("pickone", "farshore")},${gif(list[0].id, list[0].user)},${gif(mine[2].id, mine[2].user)},${gif("picktwo", "lowtide")}],"pages":1}"""
+            } else 200 to "{}"
+        }
+        try {
+            scenario.onActivity { vm.showOnline(list) }
+            tab("Online")
+            fun picks() = vm.endPicks?.takeIf { !it.loading }?.clips?.map { it.id }
+            check((1..80).any { Thread.sleep(250); picks()?.isNotEmpty() == true }) { "no clips for the end of the list: ${vm.endPicks}; feed ${vm.discover.feed}; asked $asked" }
+            val got = picks()!!
+            check(got.take(2).toSet() == setOf("pickone", "picktwo") && got.drop(2) == listOf(mine[2].id)) { "the clips for the end of the list: $got" }
+            check(asked.isNotEmpty() && asked.size <= DiscoverMix.AFTER_SOURCES && asked.all { "count=${DiscoverMix.PER_SOURCE}" in it }) { "what RedGifs was asked: $asked" }
+            check((1..40).any { Thread.sleep(250); fresh(); device.hasObject(By.text("Suggested")) }) { "no \"Suggested\" under the list; ${onScreen()}" }
+            shot("v13-online-suggested")
+            // A list opened again asks anew; with the setting off nothing is asked or shown.
+            scenario.onActivity { vm.changeEndSuggestions(false) }
+            check(device.wait(Until.gone(By.text("Suggested")), 10_000) && vm.endPicks == null) { "\"Suggested\" stays with the setting off" }
+            val before = asked.size
+            scenario.onActivity { vm.showOnline(list) }
+            Thread.sleep(3000)
+            check(asked.size == before && vm.endPicks == null) { "asked with the setting off: ${asked.drop(before)}" }
+        } finally {
+            redGifs = null
+            scenario.onActivity { vm.changeEndSuggestions(true) }
+        }
+    }
+
+    /**
      * The niches you follow are one chip in the row of feeds, not a row of their own: it opens a list that narrows
      * as you type, and a tap on a niche opens it. (The tags you follow have the same.)
      */
