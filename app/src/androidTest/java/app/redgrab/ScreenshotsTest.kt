@@ -1544,7 +1544,10 @@ class ScreenshotsTest {
             scenario.onActivity { vm.changeFilterRow(ListLayout.VIDEOS_FIRST) }
             check(device.wait(Until.hasObject(By.text("Videos only")), 10_000)) { "\"Videos first\" doesn't put the kind of clip where it is seen without a swipe" }
             scenario.onActivity { vm.changeFilterRow(ListLayout.FILTERS) }
-            check(device.wait(Until.gone(By.text("Videos only")), 10_000) && !device.hasObject(By.text("Largest first"))) { "\"Filters\" still shows the filters as chips" }
+            // (A fresh look each time: chips that left the row can stay in what the test remembers of the screen.)
+            check((1..40).any { Thread.sleep(250); fresh(); !device.hasObject(By.text("Videos only")) && !device.hasObject(By.text("Largest first")) }) {
+                "\"Filters\" still shows the filters as chips (filter row ${vm.filterRow}, controls ${vm.controls}); ${onScreen()}"
+            }
             await("Filters")
             shot("v13-layout-classic-filters")
             device.findObject(By.text("Filters")).click()
