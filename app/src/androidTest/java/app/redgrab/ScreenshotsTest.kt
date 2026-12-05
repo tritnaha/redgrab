@@ -1493,10 +1493,11 @@ class ScreenshotsTest {
             check(device.wait(Until.gone(By.text("Largest first")), 5_000)) { "Classic's filters menu didn't close" }
 
             scenario.onActivity { vm.changeLayout(ListLayout.Compact) }
+            // ("Filters" is on screen already, from Classic: what tells that Compact is drawn is its search icon.)
+            check(device.wait(Until.hasObject(By.desc("Search")), 20_000)) { "Compact has no search icon in the bar" }
             await("Filters")
             device.waitForIdle()
             check(!device.hasObject(By.text("Largest first"))) { "Compact still shows the row of filters" }
-            check(device.hasObject(By.desc("Search"))) { "Compact has no search icon in the bar" }
             shot("v13-layout-compact")
             device.findObject(By.text("Filters")).click()
             await("Largest first")
@@ -1526,8 +1527,9 @@ class ScreenshotsTest {
             check(searchAt() in w / 4..w * 3 / 4) { "the floating search isn't in the middle (at ${searchAt()} of $w)" }
             scenario.onActivity { vm.changeFloating(ListLayout.CORNER) }
             check((1..20).any { Thread.sleep(250); searchAt() > w * 3 / 4 }) { "\"Corner\" didn't move search to the corner (at ${searchAt()} of $w)" }
-            val eye = device.findObject(By.desc("Turn on SFW mode"))?.visibleBounds
-            check(eye != null && eye.centerY() < device.displayHeight / 4) { "with search in the corner the eye isn't in the bar" }
+            check((1..20).any { Thread.sleep(250); device.findObject(By.desc("Turn on SFW mode"))?.visibleBounds?.let { it.centerY() < device.displayHeight / 4 } == true }) {
+                "with search in the corner the eye isn't in the bar"
+            }
             shot("v13-layout-open-corner")
             scenario.onActivity { vm.changeFloating(ListLayout.STAYS) }
             check((1..20).any { Thread.sleep(250); searchAt() in w / 4..w * 3 / 4 }) { "\"Stays\" isn't the pill in the middle (at ${searchAt()} of $w)" }
