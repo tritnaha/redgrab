@@ -1551,20 +1551,23 @@ class ScreenshotsTest {
             fun searchAt() = device.findObject(By.desc("Search"))?.visibleBounds?.centerX() ?: -1
             check(searchAt() in w / 4..w * 3 / 4) { "the floating search isn't in the middle (at ${searchAt()} of $w)" }
             scenario.onActivity { vm.changeFloating(ListLayout.CORNER) }
-            check((1..20).any { Thread.sleep(250); searchAt() > w * 3 / 4 }) { "\"Corner\" didn't move search to the corner (at ${searchAt()} of $w)" }
-            check((1..20).any { Thread.sleep(250); device.findObject(By.desc("Turn on SFW mode"))?.visibleBounds?.let { it.centerY() < device.displayHeight / 4 } == true }) {
-                "with search in the corner the eye isn't in the bar"
+            check((1..20).any { Thread.sleep(500); fresh(); searchAt() > w * 3 / 4 }) { "\"Corner\" didn't move search to the corner (at ${searchAt()} of $w)" }
+            // (A fresh look each time: an icon that joins the bar isn't in what the test remembers of the screen.)
+            fun eyes() = device.findObjects(By.desc("Turn on SFW mode")).map { it.visibleBounds.centerY() }
+            check((1..20).any { Thread.sleep(500); fresh(); eyes().any { it < device.displayHeight / 4 } }) {
+                "with search in the corner the eye isn't in the bar (eyes at ${eyes()} of ${device.displayHeight}; floating ${vm.floating}, search ${vm.searchAt}, SFW ${vm.sfw}); ${onScreen()}"
             }
             shot("v13-layout-open-corner")
             scenario.onActivity { vm.changeFloating(ListLayout.STAYS) }
-            check((1..20).any { Thread.sleep(250); searchAt() in w / 4..w * 3 / 4 }) { "\"Stays\" isn't the pill in the middle (at ${searchAt()} of $w)" }
+            check((1..20).any { Thread.sleep(500); fresh(); searchAt() in w / 4..w * 3 / 4 }) { "\"Stays\" isn't the pill in the middle (at ${searchAt()} of $w)" }
             scenario.onActivity { vm.changeFloating(ListLayout.HIDES) }
 
             tab("Saved")
             await("All saved")
             device.waitForIdle()
+            fresh()
             check(!device.hasObject(By.text("Filters"))) { "Open still shows the saved clips' row of chips" }
-            check(device.hasObject(By.desc("Search"))) { "Open has no floating search on the saved clips" }
+            check(device.wait(Until.hasObject(By.desc("Search")), 5_000)) { "Open has no floating search on the saved clips" }
             shot("v13-layout-open-saved")
         } finally {
             scenario.onActivity { vm.changeLayout(ListLayout.Classic); vm.changeFilterRow(ListLayout.FULL_ROW); vm.changeFloating(ListLayout.HIDES) }
