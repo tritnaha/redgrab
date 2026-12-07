@@ -6,11 +6,31 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.74 (build 87) · 2026-12-07
+
+### Fixed
+- RedGifs sign-in renews itself out of sight and in the background, as in the app's 13.73, below.
+- With "Online" on, a list that stopped because the session expired shows "Renew" (as Settings does), not "Try again".
+
+## 13.73 (build 86) · 2026-12-07
+
+### Fixed
+- RedGifs sign-in: renewing out of sight now also reads the token the site keeps, as "Renew session" in Settings does.
+- RedGifs sign-in: also renewed every few hours in the background, not only when the app is opened.
+- Online: a list that stopped because the session expired shows "Renew" (as Settings does), not "Try again".
+- Online: after renewing, the list that had stopped loads on by itself.
+- Sync you start yourself tries to renew the session again, even right after a failed try.
+- Activity log: a renewal that failed says in numbers what the site gave.
+
+[Details](https://github.com/tritnaha/redgrab/commit/072aee3)
+
 ## 13.72 (build 85) · 2026-12-05
 
 ### Added
 - "Suggested" where a RedGifs list ends, as in the app's 13.71, below. With "Saved clips first", it follows the site's clips.
 - Settings → Browsing → Online filter: "Suggestions where a list ends". On to begin with.
+
+[Details](https://github.com/tritnaha/redgrab/commit/b4d855b)
 
 ## 13.71 (build 84) · 2026-12-05
 

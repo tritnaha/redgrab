@@ -682,7 +682,9 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                         d.error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(d.error, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
                             Spacer(Modifier.height(8.dp))
-                            Button(onClick = { vm.loadMoreDiscover() }) { Text("Try again") }
+                            // The same step as "Renew" on the Saved tab and "Renew session" in Settings.
+                            if (d.signIn) Button(onClick = onSignIn) { Text("Renew") }
+                            else Button(onClick = { vm.loadMoreDiscover() }) { Text("Try again") }
                         }
                         d.feed.needsQuery -> Text(when (source) {
                                 OnlineSource.FikFap -> "Enter a hashtag or @user."

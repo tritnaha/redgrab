@@ -33,7 +33,8 @@
 # the first attempt.
 #
 # "Run workflow" with "smoke" ticked builds and tests without publishing anything; with "updater"
-# ticked it runs the in-app update test against the two latest releases.
+# ticked it runs the in-app update test against the two latest releases; with "renewal" ticked the
+# emulator tests also open redgifs.com out of sight, as a visitor, and note counts (RenewalLookTest).
 name: Release
 
 on:
@@ -48,6 +49,10 @@ on:
         default: false
       updater:
         description: Run the in-app update test against the two latest published releases
+        type: boolean
+        default: false
+      renewal:
+        description: With "smoke" - also load redgifs.com out of sight on the emulator, as a visitor, and note in numbers what the renewal meets there
         type: boolean
         default: false
 
@@ -238,7 +243,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: bash .github/scripts/behaviour-tests.sh
+          script: LIVE_RENEWAL=${{ inputs.renewal && '1' || '' }} bash .github/scripts/behaviour-tests.sh
       # The screenshots the tests took, to put in the README.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()

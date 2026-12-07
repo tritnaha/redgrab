@@ -64,6 +64,7 @@ internal fun MainViewModel.keepSessionAlive() {
         renewing = false
         sessionState = Session.state(prefs)
         sessionText = Session.describe(prefs)
-        if (ok) needsSignIn = false else if (sessionState == Session.State.Expired) needsSignIn = true
+        // Renewed: a list that had stopped for the sign-in loads on by itself.
+        if (ok) { needsSignIn = false; afterSignIn() } else if (sessionState == Session.State.Expired) needsSignIn = true
     }
 }

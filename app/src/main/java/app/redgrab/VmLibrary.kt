@@ -59,7 +59,7 @@ fun MainViewModel.refresh(quiet: Boolean = false, full: Boolean = false) {
     viewModelScope.launch {
         // What a delete still has to take out of your account goes first: the sync then reads the account as it should be.
         withContext(Dispatchers.IO) { runCatching { unlistOnRedGifs() } }
-        library.refresh(full).also { sessionState = Session.state(prefs); sessionText = Session.describe(prefs) }.onSuccess {
+        library.refresh(full, asked = !quiet).also { sessionState = Session.state(prefs); sessionText = Session.describe(prefs) }.onSuccess {
             needsSignIn = false
             val s = state.value
             // Auto-sync: anything new in the collections you marked gets downloaded right away.

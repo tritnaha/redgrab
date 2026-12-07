@@ -447,7 +447,7 @@ fun MainViewModel.loadMoreDiscover() {
     // The Online tab asks for it on screen; loading starts by itself once it's there.
     if (source == OnlineSource.RedGifs && !prefs.signedIn) return
     if (source == OnlineSource.Reddit && prefs.redditClientId.isNullOrBlank()) return
-    discover = d.copy(loading = true, error = null)
+    discover = d.copy(loading = true, error = null, signIn = false)
     discoverJob = viewModelScope.launch {
         val next = d.page + 1
         val result = withContext(Dispatchers.IO) {
@@ -505,9 +505,14 @@ fun MainViewModel.loadMoreDiscover() {
             if (e is VerificationRequiredException) { prefs.pendingVerification = e.subject; verifyNeeded = true }
             AppLog.e("Online failed (${source.label}, ${d.feed.title}): ${e.message}",
                 e.takeUnless { it is AuthException || it is HttpException || it is RedditAuthException || it is SiteBlockedException })
-            discover = discover.copy(loading = false, error = friendly(e, source).replace("Sync failed", "Couldn't load"))
+            discover = discover.copy(loading = false, error = friendly(e, source).replace("Sync failed", "Couldn't load"), signIn = e is AuthException)
         }
     }
+}
+
+/** After signing in again: a list that had stopped for the sign-in loads on. */
+fun MainViewModel.afterSignIn() {
+    if (discover.signIn) loadMoreDiscover()
 }
 
 /** The clips shown where the list [of] ends ([DiscoverMix.after]); [loading] while they are asked for. */

@@ -238,6 +238,8 @@ data class DiscoverState(
     val hasMore: Boolean = true,
     val loading: Boolean = false,
     val error: String? = null,
+    /** The list stopped because RedGifs no longer takes the sign-in: what helps is renewing it, not trying again. */
+    val signIn: Boolean = false,
     val niches: List<NicheInfo> = emptyList(),
     val nichesLoaded: Boolean = false,
     /** Subreddits the Reddit account has joined. */
