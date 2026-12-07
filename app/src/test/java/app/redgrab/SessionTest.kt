@@ -33,6 +33,6 @@ class SessionTest {
     /** The log line about a renewal that failed carries numbers and nothing of a token. */
     @Test fun whatAVisitMetIsToldInNumbers() {
         val seen = SessionRenewer.Seen().apply { onRequests = 2; inStorage = 1; refused = 2; stale = 1; page = "hidden" }
-        assertEquals("tokens on requests 2, in storage 1; old 1, not signed in 2, no answer 0; page hidden, not in a window", seen.describe())
+        assertEquals("tokens on requests 2, in storage 1; old 1, not signed in 2, no answer 0; page hidden", seen.describe())
     }
 }

@@ -41,22 +41,6 @@ object SessionRenewer {
     /** Forgets what was tried a moment ago (tests start each case from nothing). */
     internal fun forget() { renewedAt = 0; failedAt = 0 }
 
-    /** The screen of the app that is in front, if one is: the page is put in its window (out of sight) so that it runs as a page on show does. */
-    @Volatile internal var front: java.lang.ref.WeakReference<android.app.Activity>? = null
-
-    /** Keeps track of the screen in front. Call once from the application. */
-    fun install(app: android.app.Application) {
-        app.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
-            override fun onActivityResumed(a: android.app.Activity) { front = java.lang.ref.WeakReference(a) }
-            override fun onActivityPaused(a: android.app.Activity) { if (front?.get() === a) front = null }
-            override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
-            override fun onActivityStarted(a: android.app.Activity) {}
-            override fun onActivityStopped(a: android.app.Activity) {}
-            override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
-            override fun onActivityDestroyed(a: android.app.Activity) {}
-        })
-    }
-
     private fun isRedgifs(host: String?) = host != null && (host == "redgifs.com" || host.endsWith(".redgifs.com"))
 
     /**
@@ -125,12 +109,11 @@ object SessionRenewer {
         @Volatile var stale = 0
         @Volatile var refused = 0
         @Volatile var unanswered = 0
-        /** Whether the page was put in a window, and what it says of itself: "visible" or "hidden". */
-        @Volatile var inWindow = false
+        /** What the page says of itself: "visible" or "hidden". */
         @Volatile var page = "?"
         @Volatile var firstAfterMs = -1L
         fun describe() = "tokens on requests $onRequests, in storage $inStorage; old $stale, not signed in $refused, no answer $unanswered; page $page" +
-            (if (inWindow) ", in a window" else ", not in a window") + if (firstAfterMs >= 0) "; first after $firstAfterMs ms" else ""
+            if (firstAfterMs >= 0) "; first after $firstAfterMs ms" else ""
     }
 
     /**
@@ -139,7 +122,7 @@ object SessionRenewer {
      * With [check] off nothing is checked or returned: the visit only counts what it meets, until it is cancelled.
      */
     @SuppressLint("SetJavaScriptEnabled")
-    internal suspend fun capture(app: Context, ua: String, seen: Seen = Seen(), host: android.app.Activity? = front?.get(), check: Boolean = true): String? {
+    internal suspend fun capture(app: Context, ua: String, seen: Seen = Seen(), check: Boolean = true): String? {
         val onRequests = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
         var web: WebView? = null
         val started = android.os.SystemClock.elapsedRealtime()
@@ -175,24 +158,11 @@ object SessionRenewer {
                     override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean =
                         req.isForMainFrame && !(req.url.scheme == "https" && isRedgifs(req.url.host))
                 }
-                // Nothing of it is for the eye, a finger, the keyboard or a screen reader.
-                w.isFocusable = false
-                w.isFocusableInTouchMode = false
-                w.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                // In the window of the screen in front, far off to the side: there the page runs as one on show does (a page
-                // in no window is "hidden" to itself, and sites put work off for that). With no screen in front, as in a
-                // background job, it is given a size so the page lays out as on a phone.
-                val placed = host != null && !host.isFinishing && !host.isDestroyed && runCatching {
-                    w.translationX = -20_000f
-                    host.addContentView(w, android.view.ViewGroup.LayoutParams(1080, 1920))
-                }.isSuccess
-                seen.inWindow = placed
-                if (!placed) {
-                    w.translationX = 0f
-                    w.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
-                        android.view.View.MeasureSpec.makeMeasureSpec(1920, android.view.View.MeasureSpec.EXACTLY))
-                    w.layout(0, 0, 1080, 1920)
-                }
+                // Never attached to a window, so nothing of it is on screen. Given a size so the page lays out as on a phone.
+                // (Looked at on the real site as a visitor, 2026-12: the page counts itself visible like this, and has its token within seconds.)
+                w.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(1920, android.view.View.MeasureSpec.EXACTLY))
+                w.layout(0, 0, 1080, 1920)
                 w.onResume()
                 w.resumeTimers()
                 w.loadUrl("https://www.redgifs.com/")
@@ -228,7 +198,7 @@ object SessionRenewer {
             }
         } finally {
             withContext(NonCancellable + Dispatchers.Main) {
-                web?.let { w -> runCatching { w.stopLoading(); (w.parent as? android.view.ViewGroup)?.removeView(w); w.destroy() } }
+                web?.let { w -> runCatching { w.stopLoading(); w.destroy() } }
             }
         }
     }
