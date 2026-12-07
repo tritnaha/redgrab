@@ -6,6 +6,16 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.73 (build 86) · 2026-12-07
+
+### Fixed
+- RedGifs sign-in: renewing out of sight now also reads the token the site keeps, as "Renew session" in Settings does.
+- RedGifs sign-in: also renewed every few hours in the background, not only when the app is opened.
+- Online: a list that stopped because the session expired shows "Renew" (as Settings does), not "Try again".
+- Online: after renewing, the list that had stopped loads on by itself.
+- Sync you start yourself tries to renew the session again, even right after a failed try.
+- Activity log: a renewal that failed says in numbers what the site gave.
+
 ## 13.71 (build 84) · 2026-12-05
 
 ### Added
@@ -15,6 +25,8 @@ and a link to the code that made it.
 
 ### Fixed
 - Online, back from the clip view: the list comes back to the row of the clip you left (it could be the row below).
+
+[Details](https://github.com/tritnaha/redgrab/commit/f5e6f57)
 
 ## 13.69 (build 82) · 2026-12-05
 
