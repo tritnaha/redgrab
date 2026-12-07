@@ -28,6 +28,12 @@ object Session {
         else -> State.Valid
     }
 
+    /** Whether the session should be renewed now: signed in, and run out or with less than [within] seconds left. One without a readable end is left alone. */
+    fun due(prefs: Prefs, within: Long = RENEW_MARGIN_S, nowS: Long = System.currentTimeMillis() / 1000): Boolean =
+        due(prefs.signedIn, prefs.tokenExp, within, nowS)
+
+    fun due(signedIn: Boolean, exp: Long, within: Long, nowS: Long): Boolean = signedIn && exp > 0 && nowS >= exp - within
+
     /** Human description, e.g. "Valid for 21 h" or "Expired 2 h ago". */
     fun describe(prefs: Prefs, nowS: Long = System.currentTimeMillis() / 1000): String {
         val exp = prefs.tokenExp

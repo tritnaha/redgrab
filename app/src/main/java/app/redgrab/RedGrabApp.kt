@@ -40,7 +40,9 @@ class RedGrabApp : Application(), SingletonImageLoader.Factory {
         AppLog.init(this)
         library = Library(this)
         AppLock.install(this, library.prefs)
+        SessionRenewer.install(this)
         runCatching { SyncWorker.schedule(this) }
+        runCatching { RenewWorker.schedule(this) }
         runCatching { UpdateWorker.schedule(this) }
         // A move or export that was cut short carries on.
         runCatching { StorageJob.resume(this) }

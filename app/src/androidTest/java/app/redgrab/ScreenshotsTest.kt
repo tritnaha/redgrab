@@ -127,6 +127,9 @@ class ScreenshotsTest {
     private fun seed(): List<Clip> {
         val lib = app.library
         redGifs = null
+        // No test opens the real site to renew the sign-in: the visit finds nothing unless a test says what it finds.
+        visitForTests = { null }
+        SessionRenewer.forget()
         redGifsClientForTests = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
             val req = chain.request()
             val (code, body) = redGifs?.invoke(req) ?: throw java.io.IOException("no route to RedGifs in these tests")
@@ -719,6 +722,57 @@ class ScreenshotsTest {
         } finally {
             redGifs = null
             scenario.onActivity { vm.changeEndSuggestions(true) }
+        }
+    }
+
+    /**
+     * A session that has run out is renewed out of sight: the token is replaced and nothing asks you to sign in.
+     * When RedGifs' own login has ended, a list that stops for it offers "Renew" (the step Settings offers), and
+     * loads on by itself once the session is there again.
+     */
+    @Test fun aSessionThatRanOutIsRenewedAndAListThatStoppedOffersRenew() = withApp { scenario, vm, _ ->
+        val prefs = app.library.prefs
+        fun now() = System.currentTimeMillis() / 1000
+        // A token as RedGifs' are: the end of its time is in its middle part.
+        fun token(exp: Long) = "x." + android.util.Base64.encodeToString("""{"exp":$exp}""".toByteArray(), android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP) + ".y"
+        fun gif(id: String) = """{"id":"$id","urls":{"hd":"https://example.invalid/$id.mp4"},"width":1080,"height":1920,"duration":9,"userName":"farshore","tags":["sunset"],"createDate":1760000000}"""
+        try {
+            // Run out, and RedGifs' own login still stands: the visit comes back with a new token.
+            val first = token(now() + 20 * 3600)
+            visitForTests = { first }
+            prefs.tokenExp = now() - 600
+            scenario.onActivity { vm.onResume() }
+            check((1..40).any { Thread.sleep(250); prefs.token == first }) { "the token wasn't replaced: state ${vm.sessionState}" }
+            check(prefs.tokenExp == Session.expiryOf(first) && Session.state(prefs) == Session.State.Valid) { "the renewed session ends ${prefs.tokenExp}" }
+            check((1..20).any { Thread.sleep(250); vm.sessionState == Session.State.Valid && !vm.needsSignIn }) { "after renewing: ${vm.sessionState}, asks to sign in ${vm.needsSignIn}" }
+
+            // RedGifs no longer takes the sign-in and the visit finds nothing: the list stops and offers "Renew".
+            SessionRenewer.forget()
+            visitForTests = { null }
+            redGifs = { 401 to "{}" }
+            scenario.onActivity { vm.openFeed(Feed.Search("far shore")) }
+            tab("Online")
+            check((1..60).any { Thread.sleep(250); vm.discover.signIn }) { "the list didn't stop for the sign-in: ${vm.discover.error}, loading ${vm.discover.loading}" }
+            check((1..40).any { Thread.sleep(250); fresh(); device.hasObject(By.text("Renew")) }) { "no \"Renew\" under the list; ${onScreen()}" }
+            check(!device.hasObject(By.text("Try again"))) { "\"Try again\" beside \"Renew\"; ${onScreen()}" }
+            check(prefs.token == first) { "a visit that found nothing changed the token" }
+
+            // The session is there again (renewed out of sight on coming back to the app): the list loads on by itself.
+            SessionRenewer.forget()
+            val second = token(now() + 30 * 3600)
+            visitForTests = { second }
+            redGifs = { req -> if ("gifs" in req.url.encodedPath) 200 to """{"gifs":[${gif("renewedone")},${gif("renewedtwo")}],"pages":1}""" else 200 to "{}" }
+            prefs.tokenExp = now() - 60
+            scenario.onActivity { vm.onResume() }
+            check((1..60).any { Thread.sleep(250); vm.discover.items.isNotEmpty() }) { "the list didn't load on: ${vm.discover.error}, sign-in ${vm.discover.signIn}, token renewed ${prefs.token == second}" }
+            check(prefs.token == second && !vm.discover.signIn && vm.discover.error == null) { "after renewing: ${vm.discover.error}" }
+            check((1..40).any { Thread.sleep(250); fresh(); !device.hasObject(By.text("Renew")) }) { "\"Renew\" stays under a list that loaded; ${onScreen()}" }
+        } finally {
+            redGifs = null
+            visitForTests = { null }
+            SessionRenewer.forget()
+            prefs.token = "sample"
+            prefs.tokenExp = now() + 20 * 3600
         }
     }
 

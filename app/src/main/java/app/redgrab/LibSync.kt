@@ -58,12 +58,12 @@ internal fun Library.copyClip(e: EditCopy, orig: Clip?) = Clip(
 
 /** Re-reads likes and collections from RedGifs and re-checks the folder. */
 /** Syncs with RedGifs. Quick unless [full] is asked for or due (see [SyncPlan]). */
-suspend fun Library.refresh(full: Boolean = false): Result<Unit> = refreshLock.withLock {
-    // A session that has run out, or is about to, is renewed out of sight first.
-    if (prefs.signedIn && Session.state(prefs).let { it == Session.State.Expired || it == Session.State.ExpiringSoon }) SessionRenewer.renew(ctx)
+suspend fun Library.refresh(full: Boolean = false, asked: Boolean = false): Result<Unit> = refreshLock.withLock {
+    // A session that has run out, or is about to, is renewed out of sight first. [asked]: you started this sync yourself.
+    if (Session.due(prefs)) SessionRenewer.renew(ctx, asked)
     val first = sync(full)
     // RedGifs turned the session down mid-way (it also does when the network changed): renew once and start over.
-    if (first.exceptionOrNull() is AuthException && SessionRenewer.renew(ctx)) sync(full) else first
+    if (first.exceptionOrNull() is AuthException && SessionRenewer.renew(ctx, asked)) sync(full) else first
 }
 
 internal suspend fun Library.sync(asked: Boolean): Result<Unit> =

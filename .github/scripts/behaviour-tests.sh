@@ -29,9 +29,10 @@ echo "In front before the tests: $(adb shell dumpsys activity activities 2> /dev
 run() {
   adb logcat -c
   adb logcat -b crash -c > /dev/null 2>&1 || true
-  adb shell am instrument -w "$PKG.test/androidx.test.runner.AndroidJUnitRunner" | tee instrument.log
+  # LIVE_RENEWAL=1: the one look at the real site (RenewalLookTest) runs too; it notes counts and nothing else.
+  adb shell am instrument -w ${LIVE_RENEWAL:+-e liveRenewal 1} "$PKG.test/androidx.test.runner.AndroidJUnitRunner" | tee instrument.log
   # What the tests noted on the way (sizes and counts, such as the previews made from real 4chan files).
-  adb logcat -d -s RedGrabTest:I 2> /dev/null | grep "RedGrabTest" | sed 's/^.*RedGrabTest: /Noted: /' | tail -10 || true
+  adb logcat -d -s RedGrabTest:I 2> /dev/null | grep "RedGrabTest" | sed 's/^.*RedGrabTest: /Noted: /' | tail -12 || true
   grep -q "^OK (" instrument.log
 }
 why() {

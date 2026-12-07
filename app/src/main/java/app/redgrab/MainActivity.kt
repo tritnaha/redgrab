@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val signIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         vm.onResume()
-        if (it.resultCode == RESULT_OK) vm.refresh()
+        if (it.resultCode == RESULT_OK) { vm.refresh(); vm.afterSignIn() }
     }
 
     /** Android's unlock prompt (fingerprint, face, PIN, pattern or password, whatever the phone has). */
