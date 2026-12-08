@@ -6,6 +6,18 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.77 (build 90) · 2026-12-08
+
+### Added
+- Four themes with a look of their own: Spines, Contact sheet, House lights and Night atlas (Settings → Browsing → Appearance).
+- Each has its own lettering, its own mark on clips for saved, liked and in a collection, and its own top for the lists.
+- Spines has the search above the tabs, Contact sheet beside them; both stay above the keyboard while you type.
+- Spines gives every collection a colour: a band on its clips, on its label and on its chip in the clip view.
+
+### Changed
+- With one of these themes on, the lists are laid out by the theme; "Layout" in Settings and in "View" says so.
+- Grid: every tile has the same height to the pixel, so rows stay in order.
+
 ## 13.75 (build 88) · 2026-12-08
 
 ### Fixed
@@ -15,6 +27,8 @@ and a link to the code that made it.
 - RedGifs sign-in: renewing opens RedGifs as the browser the login was made in (the login is tied to it).
 - Online: a RedGifs list that stopped with the session run out shows "Renew", whatever RedGifs answered.
 - Activity log: a sign-in notes what the login is made of, in names only.
+
+[Details](https://github.com/tritnaha/redgrab/commit/48de3a6)
 
 ## 13.73 (build 86) · 2026-12-07
 
