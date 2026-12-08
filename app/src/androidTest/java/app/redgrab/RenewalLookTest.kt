@@ -89,11 +89,26 @@ class RenewalLookTest {
             val pressed = js(press)
             Thread.sleep(6000)
             note("after pressing $pressed: ${js(fields)}")
-            for (path in listOf("/login", "/signin")) {
-                open("https://www.redgifs.com$path")
-                Thread.sleep(9000)
-                note("opened $path: ${js(fields)}; buttons ${js(buttons)}")
-            }
+            // The form's own address, opened as the app's sign-in screen opens it; and the name filled in as the app does it.
+            open("about:blank"); Thread.sleep(1000)
+            open(LoginActivity.SIGN_IN_PAGE)
+            Thread.sleep(10_000)
+            note("opened the form's address: ${js(fields)}")
+            val filled = js(SessionRenewer.nameFieldJs("sample-name"))
+            Thread.sleep(1500)
+            note("filling in a sample name: ${filled.take(2)}, the field then holds it: ${js("JSON.stringify([String((document.querySelector('input[name=\"login\"]')||{}).value === 'sample-name')])")}")
+            // How the site's own code speaks of signing in and renewing: addresses and words from its scripts, nothing of anyone.
+            val code = js("""(function(){ window.__found = window.__found || null; if (window.__found) return JSON.stringify(window.__found);
+                var srcs = [].map.call(document.querySelectorAll('script[src]'), function(x){ return x.src; }).filter(function(u){ try { return /redgifs\.com${'$'}/.test(new URL(u).host); } catch(e){ return false; } }).slice(0, 40);
+                var out = {}; var left = srcs.length; if (!left) { window.__found = ['no scripts']; return JSON.stringify([]); }
+                srcs.forEach(function(u){ fetch(u).then(function(r){ return r.text(); }).then(function(t){
+                    var m, re = /["'`]([^"'`\s]{0,50}(?:auth|token|refresh|signin|session|oauth)[^"'`\s]{0,40})["'`]/gi;
+                    while ((m = re.exec(t)) && Object.keys(out).length < 120) { var v = m[1]; if (/^(\/|https?:|v[0-9]\/)/.test(v) || /refresh|grant|oauth/i.test(v)) out[v.slice(0, 90)] = 1; }
+                }).catch(function(){}).then(function(){ if (--left <= 0) window.__found = ['scripts ' + srcs.length].concat(Object.keys(out).sort()); }); });
+                return JSON.stringify([]); })()""")
+            var words = code
+            for (i in 1..25) { if (words.isNotEmpty()) break; Thread.sleep(1000); words = js("JSON.stringify(window.__found || [])") }
+            words.chunked(12).forEachIndexed { i, part -> note("the site's code on signing in (${i + 1}): $part") }
         } finally {
             inst.runOnMainSync { web.stopLoading(); web.destroy() }
         }

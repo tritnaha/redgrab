@@ -757,6 +757,15 @@ class ScreenshotsTest {
             check(!device.hasObject(By.text("Try again"))) { "\"Try again\" beside \"Renew\"; ${onScreen()}" }
             check(prefs.token == first) { "a visit that found nothing changed the token" }
 
+            // Whatever RedGifs answers: with a session past its time, the list offers "Renew" too.
+            SessionRenewer.forget()
+            redGifs = { 500 to "{}" }
+            prefs.tokenExp = now() - 60
+            scenario.onActivity { vm.openFeed(Feed.Search("low tide")) }
+            check((1..60).any { Thread.sleep(250); vm.discover.error != null }) { "the list didn't stop: loading ${vm.discover.loading}" }
+            check(vm.discover.signIn) { "a list that stopped with the session run out doesn't offer the sign-in: ${vm.discover.error}" }
+            check((1..40).any { Thread.sleep(250); fresh(); device.hasObject(By.text("Renew")) && !device.hasObject(By.text("Try again")) }) { "no \"Renew\" under the list; ${onScreen()}" }
+
             // The session is there again (renewed out of sight on coming back to the app): the list loads on by itself.
             SessionRenewer.forget()
             val second = token(now() + 30 * 3600)

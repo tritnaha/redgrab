@@ -66,6 +66,44 @@ object SessionRenewer {
           all(localStorage, 'local:'); all(sessionStorage, 'session:'); return JSON.stringify(o); })()
     """.trimIndent()
 
+    /** The names of what the site's stored session holds (never the values), one level into what is nested: "token", "user{id,name}". */
+    internal val SESSION_SHAPE_JS = """
+        (function(){ try { var j = JSON.parse(localStorage.getItem('session_data')||'null'); if (!j || typeof j !== 'object') return JSON.stringify([]);
+          return JSON.stringify(Object.keys(j).slice(0, 24).map(function(k){ var v = j[k];
+            return k.replace(/[0-9]/g,'#').slice(0,28) + (v && typeof v === 'object' ? '{' + Object.keys(v).slice(0,12).map(function(n){ return n.replace(/[0-9]/g,'#').slice(0,20); }).join(',') + '}' : ''); }));
+        } catch(e){ return JSON.stringify([]); } })()
+    """.trimIndent()
+
+    /**
+     * For RedGifs' log-in form. Its name field, seen on the site (2026-12): one text input named "login" on /auth/signin.
+     * Puts [name] into that field when it is empty (as typing would, so the page notices), and from then on notes what is
+     * typed there. Answers [has the field: "field" or "none", "filled" when it was filled in now, what the field holds].
+     * A password field is never touched or read, whatever its name.
+     */
+    internal fun nameFieldJs(name: String?) = """
+        (function(){
+          var f = document.querySelector('input[name="login"]');
+          if (!f || f.type === 'password') return JSON.stringify(['none', '', '']);
+          var did = '';
+          var name = ${org.json.JSONObject.quote(name ?: "")};
+          if (name && !f.value) {
+            var set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            set.call(f, name);
+            f.dispatchEvent(new Event('input', { bubbles: true }));
+            f.dispatchEvent(new Event('change', { bubbles: true }));
+            did = 'filled';
+          }
+          if (!window.__redgrabName) { window.__redgrabName = 1;
+            document.addEventListener('input', function(e){ var t = e.target; if (t && t.name === 'login' && t.type !== 'password') window.__redgrabTyped = t.value; }, true); }
+          return JSON.stringify(['field', did, window.__redgrabTyped || f.value || '']);
+        })()
+    """.trimIndent()
+
+    /** The names of the cookies the site's page can see (never their values), digits masked. */
+    internal fun cookieNames(): List<String> = runCatching {
+        (CookieManager.getInstance().getCookie("https://www.redgifs.com") ?: "").split(';').map { it.substringBefore('=').trim().replace(Regex("[0-9]"), "#") }.filter { it.isNotEmpty() }
+    }.getOrDefault(emptyList())
+
     /** What [STORED_TOKENS_JS] (or another script that answers with a JSON list of strings) came back with. */
     internal fun parseList(raw: String?): List<String> = runCatching {
         (org.json.JSONTokener(raw ?: "").nextValue() as? String)?.let { org.json.JSONArray(it).strings() }
@@ -95,7 +133,7 @@ object SessionRenewer {
         if (fresh == null) {
             failedAt = System.currentTimeMillis()
             // Counts only, to tell a page that never got going from a login the site no longer keeps.
-            AppLog.w("The RedGifs session couldn't be renewed out of sight (${seen.describe()})")
+            AppLog.w("The RedGifs session couldn't be renewed out of sight (${seen.describe()}; the site keeps ${seen.keys})")
             return@withLock false
         }
         val exp = Session.expiryOf(fresh)
@@ -189,7 +227,7 @@ object SessionRenewer {
                 val requested = synchronized(onRequests) { onRequests.toList() }
                 seen.page = page
                 (requested + stored).firstOrNull()?.let { seen.fields = Session.fieldsOf(it) }
-                if (!check) seen.keys = withContext(Dispatchers.Main) { parseList(evaluate(w, STORAGE_KEYS_JS)) }
+                seen.keys = withContext(Dispatchers.Main) { if (isRedgifs(runCatching { android.net.Uri.parse(w.url ?: "").host }.getOrNull())) parseList(evaluate(w, STORAGE_KEYS_JS)) else emptyList() }
                 seen.onRequests = requested.size
                 counted += stored
                 seen.inStorage = counted.size
