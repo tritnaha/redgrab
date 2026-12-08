@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.input.pointer.pointerInput
@@ -196,8 +197,11 @@ class MainActivity : ComponentActivity() {
                                 else -> SettingsScreen(vm, onSignIn = openSignIn, onOpenLog = { tab = 2 }, logHasErrors = hasNewErrors)
                             }
                         }
-                        CompactNavBar(nav, selected = if (tab == 2) 3 else tab, systemInset = navInset, onSelect = { goTo(it) },
-                            modifier = Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, (chrome.hidden * navPx).roundToInt()) })
+                        // With the search in this bar (a theme has it there), the bar rises above the keyboard while something is typed.
+                        val lead = chrome.lead
+                        val keys = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+                        CompactNavBar(nav, selected = if (tab == 2) 3 else tab, systemInset = if (lead != null) maxOf(navInset, keys) else navInset, onSelect = { goTo(it) },
+                            modifier = Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, (chrome.hidden * navPx).roundToInt()) }, lead = lead)
                     }
                 }
 
@@ -216,7 +220,7 @@ class MainActivity : ComponentActivity() {
                 val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 Box(Modifier.fillMaxSize()) {
                     SnackbarHost(snack, if (vm.player != null) Modifier.align(Alignment.TopCenter).padding(top = statusInset + 56.dp)
-                        else Modifier.align(Alignment.BottomCenter).padding(bottom = navPad))
+                        else Modifier.align(Alignment.BottomCenter).padding(bottom = navPad + chrome.dock))
                 }
                 vm.editing?.let { EditorScreen(vm, it) }
                 vm.editingInfo?.let { InfoEditor(vm, it) }

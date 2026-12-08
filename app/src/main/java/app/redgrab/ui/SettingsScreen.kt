@@ -349,11 +349,13 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     }
                 }
                 // Where the lists keep their controls and search. Each part on its own: "View", in a list's menu.
-                Text("Layout", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
+                // A theme with a top of its own keeps its own places for them.
+                val ownTop = look.head != Head.Classic
+                Text(if (ownTop) "Layout: set by the theme" else "Layout", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                     val layout = app.redgrab.ListLayout.of(vm.controls, vm.searchAt)
                     app.redgrab.ListLayout.entries.forEachIndexed { i, l ->
-                        SegmentedButton(layout == l, { vm.changeLayout(l) }, SegmentedButtonDefaults.itemShape(i, app.redgrab.ListLayout.entries.size)) { Text(l.label) }
+                        SegmentedButton(layout == l && !ownTop, { vm.changeLayout(l) }, SegmentedButtonDefaults.itemShape(i, app.redgrab.ListLayout.entries.size), enabled = !ownTop) { Text(l.label) }
                     }
                 }
                 // The first page of Settings itself.
@@ -884,7 +886,7 @@ private fun QuickTile(icon: ImageVector, title: String, on: Boolean, modifier: M
     val c = MaterialTheme.colorScheme
     androidx.compose.material3.Surface(
         checked = on, onCheckedChange = { onClick() }, modifier = modifier.height(56.dp).semantics { role = androidx.compose.ui.semantics.Role.Switch },
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(look.corner?.times(2f) ?: 16.dp),
         color = if (on) c.primaryContainer else c.surfaceContainer, contentColor = if (on) c.onPrimaryContainer else c.onSurfaceVariant,
     ) {
         Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {

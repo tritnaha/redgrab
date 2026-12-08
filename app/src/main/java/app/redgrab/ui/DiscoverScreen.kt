@@ -82,6 +82,9 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -132,6 +135,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     val keyboard = LocalSoftwareKeyboardController.current
     var query by rememberSaveable(d.feed) { mutableStateOf(d.feed.query) }
     val byId = remember(s.clips) { s.clips.associateBy { it.id } }
+    // For the themes' marks: the order collections are listed in gives each its colour.
+    val shelfOrder = remember(s.shelves) { s.shelves.map { it.id } }
     val home = d.feed == vm.homeFeed(source)
     // What each site needs before anything can load: RedGifs a sign-in, Reddit a client ID.
     val ready = when (source) {
@@ -193,8 +198,18 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     if (showHistory) HistorySheet(vm) { showHistory = false }
     if (showPrefs) ContentPrefsDialog(vm) { showPrefs = false }
 
-    val m = gridMetrics(vm.wall)
-    val navPad = LocalNavPad.current
+    val l = look
+    val m = gridMetrics(vm.wall, l)
+    // A theme with a top of its own lays the same parts out its own way (see HeadParts), some of them above the tabs.
+    val themed = l.head != Head.Classic
+    val basePad = LocalNavPad.current
+    var dockPx by remember { mutableIntStateOf(0) }
+    val navPad = basePad + with(LocalDensity.current) { dockPx.toDp() }
+    // The even grid: one height for every tile, whatever pixel its column got (see evenTile).
+    val columns = gridColumns(vm.columns)
+    val sidePx = with(LocalDensity.current) { m.side.roundToPx() }
+    val gapPx = with(LocalDensity.current) { m.gap.roundToPx() }
+    val even by remember(vm.wall, columns, sidePx, gapPx) { derivedStateOf { if (vm.wall) 0 else evenTile(grid.layoutInfo.viewportSize.width, columns, sidePx, gapPx) } }
     // A tile that has been in view for about a second counts as shown (at least half of it; not while the clip view,
     // the editor or another screen is in front, and not behind the lock).
     val life = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -226,8 +241,11 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     val picking = vm.onlinePicked.isNotEmpty()
     BackHandler(picking) { vm.onlinePicked = emptySet() }
     // Where the controls and search are (see ListLayout). Search that isn't a field is opened from its icon and closed again.
-    val controls = vm.controls
-    val searchAt = vm.searchAt
+    // A theme with a top of its own keeps its own places for them.
+    val controls = if (themed) ListLayout.ROWS else vm.controls
+    val searchAt = if (themed) ListLayout.FIELD else vm.searchAt
+    // A theme with a top of its own keeps the row it was drawn with: every filter a chip.
+    val filterRow = if (themed) ListLayout.FULL_ROW else vm.filterRow
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     val searchShown = searchAt == ListLayout.FIELD || searchOpen
     BackHandler(searchOpen && searchAt != ListLayout.FIELD) { searchOpen = false; vm.suggest("") }
@@ -237,6 +255,123 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     var barMenu by remember { mutableStateOf(false) }
     var showView by remember { mutableStateOf(false) }
     if (showView) ViewSheet(vm) { showView = false }
+
+    // Shortcuts: on RedGifs "For you" and the general feed; on Reddit your saved and upvoted posts and the
+    // subreddits you joined; elsewhere what you opened recently.
+    val shortcuts = remember(source, d.subs, vm.recents, vm.redditUser) {
+        val mine = if (source == OnlineSource.Reddit && vm.redditUser != null) listOf(Feed.RedditSaved, Feed.RedditUpvoted) else emptyList()
+        val recent = when (source) {
+            OnlineSource.RedGifs -> listOf(Feed.MyNiches, Feed.Discover, Feed.ForYou, Feed.Search(""))
+            // What these sites list by themselves, then what you opened recently.
+            OnlineSource.EroMe -> listOf(Feed.EromeExplore(false), Feed.EromeExplore(true)) + vm.recents.map { Feed.fromQuery(source, it) }
+            OnlineSource.SexCom -> listOf(Feed.SexSearch("")) + vm.recents.map { Feed.fromQuery(source, it) }
+            else -> vm.recents.map { Feed.fromQuery(source, it) }
+        }
+        (mine + recent + d.subs.map { Feed.Subreddit(it) }).distinctBy { it.title.lowercase() }.filter { !it.needsQuery }
+    }
+    val hint = when (source) {
+        OnlineSource.All -> "Search all sites"
+        OnlineSource.RedGifs -> "Search RedGifs (tags, words)…"
+        OnlineSource.Reddit -> "Subreddit, or u/name"
+        OnlineSource.FikFap -> "Hashtag, or @user"
+        OnlineSource.SexCom -> "Search GIFs"
+        OnlineSource.EroMe -> "Search, or @user"
+        OnlineSource.FourChan -> "Search /${(d.feed as? Feed.ChanThreads)?.board ?: "gif"}/ threads"
+    }
+    val search: () -> Unit = { keyboard?.hide(); vm.suggest(""); vm.openFeed(vm.feedFor(source, query)) }
+    val searchTools: @Composable RowScope.() -> Unit = {
+        if (vm.history.isNotEmpty()) IconButton(onClick = { showHistory = true }) { Icon(Icons.Default.History, "History") }
+        IconButton(onClick = { vm.loadTopics(); showTopics = true }) { Icon(Icons.Default.Category, "Categories") }
+    }
+    // While typing: things that exist and match (tags and niches from the lists kept on the phone).
+    val suggestions: @Composable () -> Unit = {
+        if (vm.suggestions.isNotEmpty()) {
+            Column(Modifier.padding(horizontal = m.head).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                vm.suggestions.forEach { sug ->
+                    Row(Modifier.fillMaxWidth().clickable { keyboard?.hide(); vm.suggest(""); searchOpen = false; vm.openFeed(sug.feed) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(sug.label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(listOf(sug.kind.word, sug.detail).filter { it.isNotEmpty() }.joinToString(" · "), style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.padding(start = 12.dp))
+                    }
+                }
+            }
+        }
+    }
+    val followsNiches = source == OnlineSource.RedGifs && d.niches.isNotEmpty()
+    val onNiche = d.niches.any { it.id == (d.feed as? Feed.Niche)?.id }
+    val followsTags = source == OnlineSource.RedGifs && vm.followedTags.isNotEmpty()
+    val onTag = (d.feed is Feed.Search || d.feed is Feed.Tags) && vm.followedTags.any { it.equals(d.feed.query, ignoreCase = true) }
+    val feedChips: @Composable () -> Unit = {
+        CompactTouch {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(horizontal = m.head)) {
+                items(shortcuts, key = { it.title }) { f -> FilterChip(d.feed == f, { vm.openFeed(f) }, { Text(f.title, maxLines = 1) }) }
+                // What you follow, each as one chip that opens a list to search (a long row of them was no way to find one).
+                if (followsNiches) item(key = "followed-niches") {
+                    FilterChip(onNiche, { followedOpen = "niches" }, { Text("Niches · %,d".format(d.niches.size), maxLines = 1) },
+                        trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
+                }
+                if (followsTags) item(key = "followed-tags") {
+                    FilterChip(onTag, { followedOpen = "tags" },
+                        { Text("Tags · %,d".format(vm.followedTags.size), maxLines = 1) }, trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
+                }
+                // Every niche on RedGifs, to look through, search and follow.
+                if (source == OnlineSource.RedGifs) item(key = "browse-niches") {
+                    AssistChip(onClick = vm::openNicheBrowser, label = { Text("Browse niches") }, leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(16.dp)) })
+                }
+            }
+        }
+    }
+    val inNiches = vm.nicheBrowserOpen && source == OnlineSource.RedGifs
+    // Nothing to search or pick while the feed is held back, or while the list of niches (with a search of its own) is open.
+    val held = !ready || vm.sfw || vm.offline || inNiches
+    val name = if (inNiches) "Niches" else if (home) source.label else d.feed.title
+    val sub = listOfNotNull(if (home) "Online" else source.label, d.order.label.takeIf { d.feed.orders.isNotEmpty() }).joinToString(" · ")
+    val sourceItems: @Composable (close: () -> Unit) -> Unit = { close ->
+        OnlineSource.entries.forEach { o ->
+            DropdownMenuItem(
+                text = { Text(o.label) },
+                onClick = { close(); vm.changeSource(o) },
+                trailingIcon = { if (o == source) Icon(Icons.Default.Check, "Selected") },
+            )
+        }
+    }
+    val tools: @Composable RowScope.() -> Unit = {
+        if (searchAt == ListLayout.ICON && !vm.sfw) IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) vm.suggest("") }) { Icon(Icons.Default.Search, "Search") }
+        // SFW in the same place as on the Saved tab. Turning it off asks for the phone's unlock. (Floating search takes it along; while it is on it shows here.)
+        if (searchAt != ListLayout.FLOATING || vm.sfw || vm.floating == ListLayout.CORNER) IconButton(onClick = { if (vm.sfw) confirmIdentity("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } else vm.changeSfw(true) }) {
+            Icon(if (vm.sfw) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                if (vm.sfw) "SFW mode on (tap to turn off)" else "Turn on SFW mode", tint = if (vm.sfw) RgAmber else LocalContentColor.current)
+        }
+        Box {
+            IconButton(onClick = { barMenu = true }) { Icon(Icons.Default.MoreVert, "Filter and view") }
+            DropdownMenu(barMenu, { barMenu = false }) {
+                // The content filter: applies to every site, and is the same setting as in Settings.
+                if (!vm.sfw) DropdownMenuItem(text = { Text(if (themed && d.hidden > 0) "Filter: what to show · %,d hidden".format(d.hidden) else "Filter: what to show") },
+                    leadingIcon = { Icon(Icons.Default.Tune, null) }, onClick = { barMenu = false; showPrefs = true })
+                DropdownMenuItem(text = { Text("View") }, leadingIcon = { Icon(Icons.Default.GridView, null) }, onClick = { barMenu = false; showView = true })
+                // Pages loaded in the last ten minutes are shown again as they were; this asks the site.
+                if (!vm.sfw) DropdownMenuItem(text = { Text("Refresh") }, leadingIcon = { Icon(Icons.Default.Refresh, null) }, onClick = { barMenu = false; vm.refreshDiscover() })
+            }
+        }
+    }
+    // The feeds to pick from stand at the top as labels where the theme has labels; elsewhere they are its row of chips.
+    val asLabels = l.head == Head.Labels || l.head == Head.Slim
+    val parts = if (!themed) null else HeadParts(
+        name = name, sub = if (d.hidden > 0 && !vm.sfw) "$sub · %,d hidden".format(d.hidden) else sub, online = true,
+        back = if (inNiches) vm::closeNicheBrowser else if (!home) ({ vm.openFeed(vm.homeFeed(source)) }) else null, backLabel = if (inNiches) "Back" else "Back to all",
+        nameLeads = true, nameMenu = { open, close -> DropdownMenu(open, close) { sourceItems(close) } },
+        labels = if (!asLabels || held) emptyList() else buildList {
+            shortcuts.forEach { f -> add(HeadLabel(f.title, on = d.feed == f) { vm.openFeed(f) }) }
+            if (followsNiches) add(HeadLabel("Niches", d.niches.size, on = onNiche, menu = true) { followedOpen = "niches" })
+            if (followsTags) add(HeadLabel("Tags", vm.followedTags.size, on = onTag, menu = true) { followedOpen = "tags" })
+            if (source == OnlineSource.RedGifs) add(HeadLabel("Browse niches") { vm.openNicheBrowser() })
+        },
+        actions = tools,
+        searchable = !held, query = query, onQuery = { query = it; vm.suggest(it) }, hint = hint, onSearch = search, onCloseSearch = { vm.suggest("") },
+        searchTools = searchTools, suggestions = suggestions,
+        chips = if (asLabels || held || shortcuts.isEmpty()) null else feedChips,
+    )
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -253,8 +388,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                         Text("Save %,d".format(vm.onlinePicked.size))
                     }
                 },
-            ) else
-            TopAppBar(
+            ) else if (parts != null) ListHead(parts, bars.state)
+            else TopAppBar(
                 expandedHeight = TopBarHeight, scrollBehavior = bars,
                 // Accent-coloured header: you always know this is the online side.
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -264,24 +399,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     navigationIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     actionIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ),
-                actions = {
-                    if (searchAt == ListLayout.ICON && !vm.sfw) IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) vm.suggest("") }) { Icon(Icons.Default.Search, "Search") }
-                    // SFW in the same place as on the Saved tab. Turning it off asks for the phone's unlock. (Floating search takes it along.)
-                    if (searchAt != ListLayout.FLOATING || vm.sfw || vm.floating == ListLayout.CORNER) IconButton(onClick = { if (vm.sfw) confirmIdentity("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } else vm.changeSfw(true) }) {
-                        Icon(if (vm.sfw) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            if (vm.sfw) "SFW mode on (tap to turn off)" else "Turn on SFW mode", tint = if (vm.sfw) RgAmber else LocalContentColor.current)
-                    }
-                    Box {
-                        IconButton(onClick = { barMenu = true }) { Icon(Icons.Default.MoreVert, "Filter and view") }
-                        DropdownMenu(barMenu, { barMenu = false }) {
-                            // The content filter: applies to every site, and is the same setting as in Settings.
-                            if (!vm.sfw) DropdownMenuItem(text = { Text("Filter: what to show") }, leadingIcon = { Icon(Icons.Default.Tune, null) }, onClick = { barMenu = false; showPrefs = true })
-                            DropdownMenuItem(text = { Text("View") }, leadingIcon = { Icon(Icons.Default.GridView, null) }, onClick = { barMenu = false; showView = true })
-                            // Pages loaded in the last ten minutes are shown again as they were; this asks the site.
-                            if (!vm.sfw) DropdownMenuItem(text = { Text("Refresh") }, leadingIcon = { Icon(Icons.Default.Refresh, null) }, onClick = { barMenu = false; vm.refreshDiscover() })
-                        }
-                    }
-                },
+                actions = tools,
                 navigationIcon = {
                     if (vm.nicheBrowserOpen && source == OnlineSource.RedGifs) IconButton(onClick = vm::closeNicheBrowser) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                     else if (!home) IconButton(onClick = { vm.openFeed(vm.homeFeed(source)) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to all") }
@@ -296,11 +414,11 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                         Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = if (inTitle) "Site, feed, order and filters" else "Choose site") { if (inTitle) showList = true else menu = true },
                             verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f, fill = false)) {
-                                Text(if (vm.nicheBrowserOpen && source == OnlineSource.RedGifs) "Niches" else if (home && !inTitle) source.label else d.feed.title.ifBlank { source.label }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                                Text(if (inTitle && !inNiches) d.feed.title.ifBlank { source.label } else name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(listOfNotNull(if (home && !inTitle) "Online" else source.label, d.order.label.takeIf { d.feed.orders.isNotEmpty() },
-                                        (if (set == 1) "1 filter" else "$set filters").takeIf { inTitle && set > 0 }).joinToString(" · "),
+                                    Text(if (!inTitle) sub else listOfNotNull(source.label, d.order.label.takeIf { d.feed.orders.isNotEmpty() },
+                                        (if (set == 1) "1 filter" else "$set filters").takeIf { set > 0 }).joinToString(" · "),
                                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
                                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                     // Clips the filter left out of this feed: said here, in no row of its own. A tap opens the filter.
@@ -312,15 +430,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                             }
                             Icon(Icons.Default.ArrowDropDown, "Choose source")
                         }
-                        DropdownMenu(menu, { menu = false }) {
-                            OnlineSource.entries.forEach { o ->
-                                DropdownMenuItem(
-                                    text = { Text(o.label) },
-                                    onClick = { menu = false; vm.changeSource(o) },
-                                    trailingIcon = { if (o == source) Icon(Icons.Default.Check, "Selected") },
-                                )
-                            }
-                        }
+                        DropdownMenu(menu, { menu = false }) { sourceItems { menu = false } }
                     }
                 },
             )
@@ -348,67 +458,31 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
         val moving = rememberActivePreviews(grid, vm.previewsActive, vm.previewLimit, changeKey = s.saved.size,
             cost = { id -> previewCost(byId[id] ?: onlineById[id], s.qualities[id], vm.previewCopies && id in s.localPreviews) }) { id -> id in s.saved || streamOk }
         val head = Modifier.padding(horizontal = m.head)
-        // Shortcuts: on RedGifs "For you" and the general feed; on Reddit your saved and upvoted posts and the
-        // subreddits you joined; elsewhere what you opened recently.
         // The niche list takes the place of the feed while it is open.
         if (source == OnlineSource.RedGifs && vm.nicheBrowserOpen) {
             Box(Modifier.padding(pad).fillMaxSize()) { NicheBrowser(vm, navPad) }
             return@Scaffold
         }
-        val shortcuts = remember(source, d.subs, vm.recents, vm.redditUser) {
-            val mine = if (source == OnlineSource.Reddit && vm.redditUser != null) listOf(Feed.RedditSaved, Feed.RedditUpvoted) else emptyList()
-            val recent = when (source) {
-                OnlineSource.RedGifs -> listOf(Feed.MyNiches, Feed.Discover, Feed.ForYou, Feed.Search(""))
-                // What these sites list by themselves, then what you opened recently.
-                OnlineSource.EroMe -> listOf(Feed.EromeExplore(false), Feed.EromeExplore(true)) + vm.recents.map { Feed.fromQuery(source, it) }
-                OnlineSource.SexCom -> listOf(Feed.SexSearch("")) + vm.recents.map { Feed.fromQuery(source, it) }
-                else -> vm.recents.map { Feed.fromQuery(source, it) }
-            }
-            (mine + recent + d.subs.map { Feed.Subreddit(it) }).distinctBy { it.title.lowercase() }.filter { !it.needsQuery }
-        }
         // The feeds to pick from, as one list: for the one chip and for the sheet behind the title.
         val feeds = shortcuts.map { f -> FeedEntry(f.title, d.feed == f, opens = false) { vm.openFeed(f) } } + listOfNotNull(
-            FeedEntry("Niches · %,d".format(d.niches.size), d.niches.any { it.id == (d.feed as? Feed.Niche)?.id }, opens = true) { followedOpen = "niches" }
-                .takeIf { source == OnlineSource.RedGifs && d.niches.isNotEmpty() },
-            FeedEntry("Tags · %,d".format(vm.followedTags.size), (d.feed is Feed.Search || d.feed is Feed.Tags) && vm.followedTags.any { it.equals(d.feed.query, ignoreCase = true) }, opens = true) { followedOpen = "tags" }
-                .takeIf { source == OnlineSource.RedGifs && vm.followedTags.isNotEmpty() },
+            FeedEntry("Niches · %,d".format(d.niches.size), onNiche, opens = true) { followedOpen = "niches" }.takeIf { followsNiches },
+            FeedEntry("Tags · %,d".format(vm.followedTags.size), onTag, opens = true) { followedOpen = "tags" }.takeIf { followsTags },
             FeedEntry("Browse niches", false, opens = true, pick = vm::openNicheBrowser).takeIf { source == OnlineSource.RedGifs },
         )
         if (showList) OnlineListSheet(vm, source, feeds) { showList = false }
         Column(Modifier.padding(pad).fillMaxSize()) {
         // Search and the feeds to pick from stay with the bar: they slide away while the list is read and are
         // back with it on any scroll up, without going to the top of the list first.
-        Column(Modifier.collapseWith { bars.state.collapsedFraction }.padding(start = m.side, end = m.side, top = 6.dp), verticalArrangement = Arrangement.spacedBy(m.gap)) {
-            val hint = when (source) {
-                OnlineSource.All -> "Search all sites"
-                OnlineSource.RedGifs -> "Search RedGifs (tags, words)…"
-                OnlineSource.Reddit -> "Subreddit, or u/name"
-                OnlineSource.FikFap -> "Hashtag, or @user"
-                OnlineSource.SexCom -> "Search GIFs"
-                OnlineSource.EroMe -> "Search, or @user"
-                OnlineSource.FourChan -> "Search /${(d.feed as? Feed.ChanThreads)?.board ?: "gif"}/ threads"
-            }
+        // (A theme with a top of its own has them among its parts.)
+        if (!themed) Column(Modifier.collapseWith { bars.state.collapsedFraction }.padding(start = m.side, end = m.side, top = 6.dp), verticalArrangement = Arrangement.spacedBy(m.gap)) {
             // Beside the search box: what you opened before, and the categories of every site as one list.
             if (searchShown) Row(head, verticalAlignment = Alignment.CenterVertically) {
                 BarSearchField(query, { query = it; vm.suggest(it) }, hint, modifier = Modifier.weight(1f), leadingIcon = true,
                     autoFocus = searchAt != ListLayout.FIELD, onClose = if (searchAt == ListLayout.FIELD) null else ({ searchOpen = false; vm.suggest("") }),
-                    onSearch = { keyboard?.hide(); vm.suggest(""); searchOpen = false; vm.openFeed(vm.feedFor(source, query)) })
-                if (vm.history.isNotEmpty()) IconButton(onClick = { showHistory = true }) { Icon(Icons.Default.History, "History") }
-                IconButton(onClick = { vm.loadTopics(); showTopics = true }) { Icon(Icons.Default.Category, "Categories") }
+                    onSearch = { searchOpen = false; search() })
+                searchTools()
             }
-            // While typing: things that exist and match (tags and niches from the lists kept on the phone).
-            if (vm.suggestions.isNotEmpty() && searchShown) {
-                Column(head.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                    vm.suggestions.forEach { sug ->
-                        Row(Modifier.fillMaxWidth().clickable { keyboard?.hide(); vm.suggest(""); searchOpen = false; vm.openFeed(sug.feed) }.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(sug.label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(listOf(sug.kind.word, sug.detail).filter { it.isNotEmpty() }.joinToString(" · "), style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.padding(start = 12.dp))
-                        }
-                    }
-                }
-            }
+            if (searchShown) suggestions()
             if (controls == ListLayout.ONE_ROW) CompactTouch {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = m.head), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     FeedChip(feeds)
@@ -417,31 +491,12 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     UnseenChip(vm)
                 }
             }
-            if (controls == ListLayout.ROWS && shortcuts.isNotEmpty()) {
-                CompactTouch {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(horizontal = m.head)) {
-                        items(shortcuts, key = { it.title }) { f -> FilterChip(d.feed == f, { vm.openFeed(f) }, { Text(f.title, maxLines = 1) }) }
-                        // What you follow, each as one chip that opens a list to search (a long row of them was no way to find one).
-                        if (source == OnlineSource.RedGifs && d.niches.isNotEmpty()) item(key = "followed-niches") {
-                            FilterChip(d.niches.any { it.id == (d.feed as? Feed.Niche)?.id }, { followedOpen = "niches" }, { Text("Niches · %,d".format(d.niches.size), maxLines = 1) },
-                                trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
-                        }
-                        if (source == OnlineSource.RedGifs && vm.followedTags.isNotEmpty()) item(key = "followed-tags") {
-                            FilterChip((d.feed is Feed.Search || d.feed is Feed.Tags) && vm.followedTags.any { it.equals(d.feed.query, ignoreCase = true) }, { followedOpen = "tags" },
-                                { Text("Tags · %,d".format(vm.followedTags.size), maxLines = 1) }, trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
-                        }
-                        // Every niche on RedGifs, to look through, search and follow.
-                        if (source == OnlineSource.RedGifs) item(key = "browse-niches") {
-                            AssistChip(onClick = vm::openNicheBrowser, label = { Text("Browse niches") }, leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(16.dp)) })
-                        }
-                    }
-                }
-            }
+            if (controls == ListLayout.ROWS && shortcuts.isNotEmpty()) feedChips()
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyVerticalStaggeredGrid(
             state = grid,
-            columns = StaggeredGridCells.Fixed(gridColumns(vm.columns)),
+            columns = StaggeredGridCells.Fixed(columns),
             contentPadding = PaddingValues(start = m.side, end = m.side, top = 6.dp, bottom = navPad + 12.dp),
             horizontalArrangement = Arrangement.spacedBy(m.gap),
             verticalItemSpacing = m.gap,
@@ -531,7 +586,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                         OrderChip(vm)
                         // The rest of the row, three ways (View → Filter row): one chip that opens the filters, so the row fits the
                         // screen; every filter as a chip of its own in a row that scrolls; or that row with "Videos only" up front.
-                        if (vm.filterRow == ListLayout.FILTERS) { FiltersChip(vm, source); UnseenChip(vm) } else {
+                        if (filterRow == ListLayout.FILTERS) { FiltersChip(vm, source); UnseenChip(vm) } else {
                             val size: @Composable () -> Unit = {
                                 // Picture size: what is smaller is left out, and each page can show its largest first. Done in the app, on every site.
                                 Box {
@@ -556,7 +611,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                                 if ((source == OnlineSource.RedGifs || source == OnlineSource.All) && !vm.videosOnly) FilterChip(vm.redGifsPictures, { vm.changeRedGifsPictures(!vm.redGifsPictures) }, { Text("Pictures") },
                                     leadingIcon = if (vm.redGifsPictures) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
                             }
-                            if (vm.filterRow == ListLayout.VIDEOS_FIRST) { kinds(); UnseenChip(vm); size() } else { UnseenChip(vm); size(); kinds() }
+                            if (filterRow == ListLayout.VIDEOS_FIRST) { kinds(); UnseenChip(vm); size() } else { UnseenChip(vm); size(); kinds() }
                         }
                     }
                 }
@@ -578,10 +633,11 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     vm.openOnlinePlayer(among, among.indexOfFirst { it.id == c.id }.coerceAtLeast(0))
                 }
             }
-            itemsIndexed(d.items, key = { _, c -> c.id }) { _, c ->
+            itemsIndexed(d.items, key = { _, c -> c.id }) { i, c ->
                 val mine = byId[c.id]
-                OnlineTile(c, wall = vm.wall, corner = m.corner, compact = gridColumns(vm.columns) >= 5, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
+                OnlineTile(c, wall = vm.wall, corner = m.corner, compact = columns >= 5, even = even, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
                     saved = c.id in s.saved, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
+                    band = mine?.let { look.band(it.cols, shelfOrder, it.liked) }, number = i + 1,
                     preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                     spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
                 ) { if (picking) vm.toggleOnlinePick(c.id) else tap(c, d.items) }
@@ -623,10 +679,11 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                             TextButton(onClick = { vm.openFeed(Feed.Discover) }) { Text("Discover") }
                         }
                     }
-                    items(picks, key = { it.id }) { c ->
+                    itemsIndexed(picks, key = { _, c -> c.id }) { i, c ->
                         val mine = byId[c.id]
-                        OnlineTile(c, wall = vm.wall, corner = m.corner, compact = gridColumns(vm.columns) >= 5, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
+                        OnlineTile(c, wall = vm.wall, corner = m.corner, compact = columns >= 5, even = even, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
                             saved = c.id in s.saved, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
+                            band = mine?.let { look.band(it.cols, shelfOrder, it.liked) }, number = d.items.size + i + 1,
                             preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                             spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
                         ) { if (picking) vm.toggleOnlinePick(c.id) else tap(c, picks) }
@@ -665,6 +722,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
         }
         }
     }
+    ListBelow(parts, basePad) { dockPx = it }
 }
 
 /** A feed to pick from, however it is shown. [opens]: picking it opens a list of its own to choose from. */
@@ -784,8 +842,8 @@ fun OnlinePill(modifier: Modifier = Modifier) {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, liked: Boolean, inCollection: Boolean, saved: Boolean, sfw: Boolean, fresh: Boolean,
-                       preview: (@Composable () -> Unit)?, spot: Boolean = false, picked: Boolean = false, sharpMode: String = app.redgrab.ChanFrames.OFF,
+private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, even: Int = 0, liked: Boolean, inCollection: Boolean, saved: Boolean, sfw: Boolean, fresh: Boolean = false,
+                       band: Color? = null, number: Int = 0, preview: (@Composable () -> Unit)?, spot: Boolean = false, picked: Boolean = false, sharpMode: String = app.redgrab.ChanFrames.OFF,
                        onLong: () -> Unit = {}, onClick: () -> Unit) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     // 4chan's own thumbnails are tiny: a full-size picture is taken from the file and shown once it is there.
@@ -794,18 +852,21 @@ private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, lik
         value = if (sfw || OnlineSource.of(c.id) != OnlineSource.FourChan || !app.redgrab.ChanFrames.allowed(ctx, sharpMode)) null
             else app.redgrab.ChanFrames.get(ctx.applicationContext, c)
     }
-    Box(
-        Modifier.aspectRatio(tileAspect(c, wall)).clip(RoundedCornerShape(corner))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+    // The theme's own mark takes the place of what the app draws on the picture (see TileFrame).
+    val classic = look.mark == ClipMark.Classic
+    val mark = MarkState(saved, liked, band, 0, number, if (c.isImage) c.fileExt.uppercase() else if (c.duration > 0) Format.duration(c.duration) else "", silent = false)
+    TileFrame(
+        Modifier.clip(RoundedCornerShape(corner))
             .spotlit(spot, RoundedCornerShape(corner), Color.White)
             .then(if (picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(corner)) else Modifier)
             .combinedClickable(onClick = onClick, onLongClickLabel = "Select",
                 onLongClick = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onLong() }),
+        aspect = tileAspect(c, wall), mark = mark, strip = !wall && !compact, even = even,
     ) {
         AsyncImage(sharp ?: c.thumb, null, contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize().then(if (sfw) Modifier.blur(28.dp) else Modifier))
         if (!sfw) preview?.invoke()
-        if (!wall && !compact) {
+        if (!wall && !compact && classic) {
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(32.dp)
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))))
             // Pictures say their type; a length is shown when the site gives one.
@@ -813,10 +874,10 @@ private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, lik
                 color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium,
                 modifier = Modifier.align(Alignment.BottomStart).padding(5.dp))
         }
-        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(28.dp)
+        if (classic) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(28.dp)
             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))))
         // Only what is yours is marked: liked, in a collection or saved. A clip that is none of these carries nothing.
-        if (liked || inCollection || saved) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+        if (classic && (liked || inCollection || saved)) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
             // Same icon language as the Saved tab: heart / bookmark / globe, green and filled once it's on the phone.
             SourceIcon(liked = liked, inCollection = inCollection, saved = saved, size = if (compact) 14.dp else 18.dp)
         }

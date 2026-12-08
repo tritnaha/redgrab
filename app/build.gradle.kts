@@ -97,7 +97,8 @@ android {
     }
 
     // Unit tests run on the computer: Android's own classes (logging) just do nothing there.
-    testOptions { unitTests.isReturnDefaultValues = true }
+    // The looks test (LooksTest) draws screens on the computer and needs the app's fonts for it.
+    testOptions { unitTests { isReturnDefaultValues = true; isIncludeAndroidResources = true } }
 }
 
 dependencies {
@@ -135,6 +136,11 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517") // the JSON classes Android has built in
+    // For LooksTest only: draws the themes' screens on the computer, without a phone or emulator.
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.79.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.79.0")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
     // For the screenshot test only; not part of the app or of the unit tests.
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")

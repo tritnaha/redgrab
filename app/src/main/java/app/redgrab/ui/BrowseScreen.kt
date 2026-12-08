@@ -106,6 +106,8 @@ fun BrowseScreen(vm: MainViewModel, onOpen: () -> Unit) {
             Group(col.name, list.size, list.count { it.id in s.saved }, list.firstOrNull()?.let(::thumbOf))
         }
     }
+    val l = look
+    val shelfOrder = remember(s.shelves) { s.shelves.map { it.id } }
     val kind = when (tab) { 0 -> Facet.Kind.Tag; 1 -> Facet.Kind.Performer; 2 -> Facet.Kind.Niche; else -> Facet.Kind.Collection }
     val groups = (when (tab) { 0 -> tags; 1 -> performers; 2 -> niches; else -> categories }).filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
 
@@ -162,6 +164,9 @@ fun BrowseScreen(vm: MainViewModel, onOpen: () -> Unit) {
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                // Your own collections carry their sign, where the theme gives them one.
+                                if (tab == 3 && l.signsShelves) ShelfSign(g.name, l.band(setOfNotNull(s.localCollections.firstOrNull { it.name == g.name }?.id), shelfOrder, false),
+                                    Modifier.padding(end = 8.dp), height = 18.dp)
                                 Text(g.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (g.verified) Icon(Icons.Default.Verified, "Verified", tint = androidx.compose.ui.graphics.Color(0xFF5BB8FF),
                                     modifier = Modifier.padding(start = 4.dp).size(16.dp))
@@ -191,6 +196,8 @@ private fun CollectionsList(vm: MainViewModel, s: app.redgrab.LibraryState, onOp
         listOf(Row_(app.redgrab.Library.WATCH_LIKES, "Likes", originals.filter { it.liked }, s.likedTotal)) +
             s.collections.map { c -> Row_(c.id, c.name, originals.filter { c.id in it.colIds }, c.count) }
     }
+    val l = look
+    val shelfOrder = remember(s.shelves) { s.shelves.map { it.id } }
     val download by vm.download.collectAsStateWithLifecycle()
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
@@ -215,9 +222,12 @@ private fun CollectionsList(vm: MainViewModel, s: app.redgrab.LibraryState, onOp
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (r.key == app.redgrab.Library.WATCH_LIKES) Icons.Default.Favorite else Icons.Default.Bookmark, null,
-                            Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(6.dp))
+                        val likes = r.key == app.redgrab.Library.WATCH_LIKES
+                        // The collection's own sign (its band, its figure) where the theme gives it one, as at the top of the lists.
+                        if (l.signsShelves) ShelfSign(if (likes) "Liked" else r.name,
+                            l.band(setOfNotNull(s.shelves.firstOrNull { it.id == r.key || it.rgId == r.key }?.id), shelfOrder, likes), height = 18.dp)
+                        else Icon(if (likes) Icons.Default.Favorite else Icons.Default.Bookmark, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(if (l.signsShelves) 8.dp else 6.dp))
                         Text(r.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Text(
