@@ -48,8 +48,10 @@ class Prefs(context: Context) : RedditStore {
     var tokenExp: Long by long("tokenExp")
     /** Subject of a human check RedGifs asked for and the user hasn't answered yet. */
     var pendingVerification: String? by text("verifySubject")
+    /** What you typed as your name when you last logged in to RedGifs: filled in for you when it asks again. Forgotten on signing out. */
+    var redGifsLogin: String? by secret("rgLogin")
     val signedIn: Boolean get() = token != null && userAgent != null
-    fun signOut() { secrets["token"] = null; sp.edit { remove("tokenExp") } }
+    fun signOut() { secrets["token"] = null; secrets["rgLogin"] = null; sp.edit { remove("tokenExp") } }
 
     // ---- save folder and downloads ----
 

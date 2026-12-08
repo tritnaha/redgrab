@@ -6,11 +6,31 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.76 (build 89) · 2026-12-08
+
+### Fixed
+- RedGifs sign-in remembers your name, opens the log-in form by itself and closes when you're in, as in the app's 13.75, below.
+- With "Online" on, a RedGifs list that stopped with the session run out shows "Renew", whatever RedGifs answered.
+
+## 13.75 (build 88) · 2026-12-08
+
+### Fixed
+- RedGifs sign-in: the name you log in with is remembered and filled in when RedGifs asks you to log in again.
+- RedGifs sign-in: when RedGifs no longer knows you, "Renew" opens its log-in form by itself after fifteen seconds.
+- RedGifs sign-in: a new sign-in starts on the log-in form, and the screen closes by itself once you're in.
+- RedGifs sign-in: renewing opens RedGifs as the browser the login was made in (the login is tied to it).
+- Online: a RedGifs list that stopped with the session run out shows "Renew", whatever RedGifs answered.
+- Activity log: a sign-in notes what the login is made of, in names only.
+
+[Details](https://github.com/tritnaha/redgrab/commit/48de3a6)
+
 ## 13.74 (build 87) · 2026-12-07
 
 ### Fixed
 - RedGifs sign-in renews itself out of sight and in the background, as in the app's 13.73, below.
 - With "Online" on, a list that stopped because the session expired shows "Renew" (as Settings does), not "Try again".
+
+[Details](https://github.com/tritnaha/redgrab/commit/4cce41f)
 
 ## 13.73 (build 86) · 2026-12-07
 

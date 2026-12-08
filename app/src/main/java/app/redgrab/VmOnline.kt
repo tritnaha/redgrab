@@ -505,7 +505,9 @@ fun MainViewModel.loadMoreDiscover() {
             if (e is VerificationRequiredException) { prefs.pendingVerification = e.subject; verifyNeeded = true }
             AppLog.e("Online failed (${source.label}, ${d.feed.title}): ${e.message}",
                 e.takeUnless { it is AuthException || it is HttpException || it is RedditAuthException || it is SiteBlockedException })
-            discover = discover.copy(loading = false, error = friendly(e, source).replace("Sync failed", "Couldn't load"), signIn = e is AuthException)
+            discover = discover.copy(loading = false, error = friendly(e, source).replace("Sync failed", "Couldn't load"), 
+                // Whatever RedGifs answered: with a session that has run out, what helps is the sign-in page.
+                signIn = e is AuthException || (source == OnlineSource.RedGifs && Session.state(prefs) == Session.State.Expired))
         }
     }
 }
