@@ -105,9 +105,11 @@ class LoginActivity : ComponentActivity() {
                         kotlinx.coroutines.delay(2500)
                         round++
                         if (tryToken(quiet = true) == null) return@LaunchedEffect
-                        if (renew && !formOpened && (round == 6 && siteSignedOut || round == 20)) {
+                        // Fifteen seconds for the site to renew itself; then, if all it has is a visitor's token, its form. A page that shows nothing after fifty: the form too.
+                        if (renew && !formOpened && (round >= 6 && siteSignedOut || round >= 20)) {
                             openForm(freshBrowser = true)
-                            snack.showSnackbar(if (siteSignedOut) "RedGifs asks you to log in again." else "Couldn't renew automatically. Log in on the page.")
+                            val say = if (siteSignedOut) "RedGifs asks you to log in again." else "Couldn't renew automatically. Log in on the page."
+                            launch { snack.showSnackbar(say) }
                         }
                         if (formOpened || !renew) tendForm()
                     }
