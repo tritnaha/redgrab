@@ -6,6 +6,15 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.79 (build 92) · 2026-12-08
+
+### Added
+- Statistics, in the Saved tab's menu (⋮): the clips you viewed most and shared most, and a history of what you opened and sent.
+- Viewed and Shared are for the last 7 days, the last 30 days or all of it; a tap on a clip opens it.
+- Views were already counted since 13.63 and show under All from the start; shares and the history count from this version on.
+- Kept on this phone for a year. Settings → Privacy → Seen clips and statistics → Forget clears it.
+- Nothing is counted in SFW mode, and Statistics isn't offered there.
+
 ## 13.77 (build 90) · 2026-12-08
 
 ### Added
@@ -17,6 +26,8 @@ and a link to the code that made it.
 ### Changed
 - With one of these themes on, the lists are laid out by the theme; "Layout" in Settings and in "View" says so.
 - Grid: every tile has the same height to the pixel, so rows stay in order.
+
+[Details](https://github.com/tritnaha/redgrab/commit/7003f5a)
 
 ## 13.75 (build 88) · 2026-12-08
 

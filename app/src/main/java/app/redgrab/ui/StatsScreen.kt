@@ -148,7 +148,7 @@ fun StatsView(view: Int, days: Int?, lines: List<StatLine>?, onView: (Int) -> Un
             TopAppBar(
                 title = { Text("Statistics") },
                 expandedHeight = TopBarHeight,
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to Saved") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             )
         },
     ) { pad ->

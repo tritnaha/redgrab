@@ -53,6 +53,8 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
   (first entry = that version; older entries end with a `[Details]` link to their commit; one line per change,
   8 to 190 characters). `ChangelogTest` checks this.
 - Before a commit: `./gradlew testDebugUnitTest compileDebugAndroidTestKotlin`.
+- A change to the database (`Db.kt`: a table, a column) needs a migration and a higher `version`; `DbUpgradeTest` updates the previous
+  version's database on the computer and must be extended to cover it. A wrong migration stops the app from opening on the owner's phone.
 - A push that changes `app/build.gradle.kts` starts the branch's workflow. Don't push again before its publish step is done.
 - Features that can't be checked here are held back until the emulator run has passed; say plainly what was
   compiled but not run, and what was never tried on a phone.
