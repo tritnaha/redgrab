@@ -101,6 +101,19 @@ class LooksTest {
             captureRoboImage(filePath = "build/looks/${t.id}-${if (online) "online" else "saved"}.png") { RedGrabTheme(t.id) { Sample(online) } }
     }
 
+    /** Statistics ([app.redgrab.ui.StatsView]): a ranking and the history, in each theme with a look of its own and in the app's own. */
+    @Test fun statisticsInEachTheme() {
+        System.setProperty("roborazzi.test.record", "true")
+        val names = listOf("eveningwalker", "coastline_22", "hillside", "a_very_long_name_that_runs_past_the_edge_of_the_row", "northlight", "quiet.harbour")
+        val ranked = names.mapIndexed { i, n -> app.redgrab.ui.StatLine(n, null, "${i + 1}", n, null, if (i == 2) "Edited · 0:08" else "0:${31 - i * 4}", "${listOf(112, 48, 17, 9, 9, 1)[i]}×") }
+        val history = names.mapIndexed { i, n -> app.redgrab.ui.StatLine(n, when (i) { 0 -> "Today"; 2 -> "Yesterday"; 4 -> "Sat 5 Dec"; else -> null }, null, n, null,
+            if (i % 3 == 1) "Shared" else "Viewed", "${21 - i * 2}:0$i") }
+        for (t in AppThemes.all.filter { it.look.head != Head.Classic } + AppThemes.all.first()) for (view in listOf(app.redgrab.ui.Stats.VIEWED, app.redgrab.ui.Stats.HISTORY))
+            captureRoboImage(filePath = "build/looks/${t.id}-statistics-${if (view == app.redgrab.ui.Stats.HISTORY) "history" else "viewed"}.png") {
+                RedGrabTheme(t.id) { app.redgrab.ui.StatsView(view, 30, if (view == app.redgrab.ui.Stats.HISTORY) history else ranked, {}, {}, {}, {}) }
+            }
+    }
+
     /** The pieces a theme carries past the lists: its mark in the clip view, a collection's sign, Settings' groups, the editor's lines. */
     @Test fun whatEachThemeCarriesFurther() {
         System.setProperty("roborazzi.test.record", "true")

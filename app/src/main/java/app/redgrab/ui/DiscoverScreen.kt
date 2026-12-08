@@ -109,6 +109,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.CompositionLocalProvider
@@ -131,7 +132,7 @@ import coil3.compose.AsyncImage
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -> Unit) {
+fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -> Unit, onStats: (() -> Unit)? = null) {
     val s by vm.state.collectAsStateWithLifecycle()
     val d = vm.discover
     val source = d.feed.source
@@ -369,6 +370,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 if (!vm.sfw) DropdownMenuItem(text = { Text(if (themed && d.hidden > 0) "Filter: what to show · %,d hidden".format(d.hidden) else "Filter: what to show") },
                     leadingIcon = { Icon(Icons.Default.Tune, null) }, onClick = { barMenu = false; showPrefs = true })
                 DropdownMenuItem(text = { Text("View") }, leadingIcon = { Icon(Icons.Default.GridView, null) }, onClick = { barMenu = false; showView = true })
+                // The one Clips tab: what you opened and shared most of your saved clips is reached from here as well.
+                if (onStats != null && !vm.sfw) DropdownMenuItem(text = { Text("Statistics") }, leadingIcon = { Icon(Icons.Default.BarChart, null) }, onClick = { barMenu = false; onStats() })
                 // Pages loaded in the last ten minutes are shown again as they were; this asks the site.
                 if (!vm.sfw) DropdownMenuItem(text = { Text("Refresh") }, leadingIcon = { Icon(Icons.Default.Refresh, null) }, onClick = { barMenu = false; vm.refreshDiscover() })
             }

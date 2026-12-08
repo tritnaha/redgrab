@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -165,7 +166,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> Unit, onOpenSettings: () -> Unit) {
+fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> Unit, onOpenSettings: () -> Unit, onStats: () -> Unit) {
     val s by vm.state.collectAsStateWithLifecycle()
     val selecting = vm.selection.isNotEmpty()
 
@@ -332,6 +333,11 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
                     leadingIcon = { Icon(Icons.Default.GridView, null) },
                     onClick = { menu = false; showView = true })
+                // What you opened and shared most. Not in SFW mode, where none of it is shown or counted.
+                if (!vm.sfw) DropdownMenuItem(
+                    text = { Text("Statistics") },
+                    leadingIcon = { Icon(Icons.Default.BarChart, null) },
+                    onClick = { menu = false; onStats() })
                 DropdownMenuItem(
                     text = { Column { Text(if (s.refreshing) "Syncing…" else "Sync now"); Text("Synced ${Format.ago(s.lastSynced, now)}",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } },

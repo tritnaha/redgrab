@@ -6,10 +6,28 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.80 (build 93) · 2026-12-08
+
+### Added
+- Statistics is in this build too (13.79, below): in the Clips tab's menu (⋮), with Online on or off.
+
+## 13.79 (build 92) · 2026-12-08
+
+### Added
+- Statistics, in the Saved tab's menu (⋮): the clips you viewed most and shared most, and a history of what you opened and sent.
+- Viewed and Shared are for the last 7 days, the last 30 days or all of it; a tap on a clip opens it.
+- Views were already counted since 13.63 and show under All from the start; shares and the history count from this version on.
+- Kept on this phone for a year. Settings → Privacy → Seen clips and statistics → Forget clears it.
+- Nothing is counted in SFW mode, and Statistics isn't offered there.
+
+[Details](https://github.com/tritnaha/redgrab/commit/81cb9ea)
+
 ## 13.78 (build 91) · 2026-12-08
 
 ### Changed
 - The themes Spines, Contact sheet, House lights and Night atlas are now in the app too (13.77, below); nothing moves here.
+
+[Details](https://github.com/tritnaha/redgrab/commit/1034d3a)
 
 ## 13.77 (build 90) · 2026-12-08
 

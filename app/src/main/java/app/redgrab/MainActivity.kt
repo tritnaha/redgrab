@@ -137,7 +137,8 @@ class MainActivity : ComponentActivity() {
                 var tab by rememberSaveable { mutableIntStateOf(0) }
                 // The tabs visited on the way here, for Back.
                 var tabTrail by rememberSaveable { mutableStateOf(listOf<Int>()) }
-                val goTo: (Int) -> Unit = { next -> if (next != tab) { tabTrail = (tabTrail + tab).takeLast(8); tab = next } }
+                // (Statistics, 5, is part of the Saved tab: Back from another tab returns to that tab, not into it.)
+                val goTo: (Int) -> Unit = { next -> if (next != tab) { val from = if (tab == 5) 0 else tab; if (from != next) tabTrail = (tabTrail + from).takeLast(8); tab = next } }
                 val logVersion by AppLog.version.collectAsStateWithLifecycle()
                 val errorCount by AppLog.errors.collectAsStateWithLifecycle()
                 var seenErrors by rememberSaveable { mutableIntStateOf(0) }
@@ -179,6 +180,8 @@ class MainActivity : ComponentActivity() {
                     tab = prev
                 }
                 BackHandler(tab == 2) { tab = 3 }
+                // Statistics is opened from the Saved tab; Back returns there.
+                BackHandler(tab == 5) { tab = 0 }
                 val nav = listOf(
                     NavItem(0, "Clips", Icons.Default.Smartphone),
                     NavItem(1, "Browse", Icons.Default.Explore),
@@ -191,17 +194,18 @@ class MainActivity : ComponentActivity() {
                         Box(Modifier.fillMaxSize().padding(bottom = if (gridTab) 0.dp else navPad).consumeWindowInsets(WindowInsets.navigationBars)) {
                             when (tab) {
                                 // Online on (and usable): the feed, with what is saved of it first. Otherwise, or when asked for, the library.
-                                0 -> if (vm.onlineNow && !vm.libraryOpen) DiscoverScreen(vm, onSignIn = openSignIn, onOpenSettings = { vm.settingsQuery = ""; vm.settingsPage = app.redgrab.ui.SettingsGroup.Accounts; goTo(3) })
-                                    else LibraryScreen(vm, snack, onSignIn = openSignIn, onOpenSettings = { vm.settingsQuery = ""; vm.settingsPage = app.redgrab.ui.SettingsGroup.Library; goTo(3) })
+                                0 -> if (vm.onlineNow && !vm.libraryOpen) DiscoverScreen(vm, onSignIn = openSignIn, onOpenSettings = { vm.settingsQuery = ""; vm.settingsPage = app.redgrab.ui.SettingsGroup.Accounts; goTo(3) }, onStats = { tab = 5 })
+                                    else LibraryScreen(vm, snack, onSignIn = openSignIn, onOpenSettings = { vm.settingsQuery = ""; vm.settingsPage = app.redgrab.ui.SettingsGroup.Library; goTo(3) }, onStats = { tab = 5 })
                                 1 -> BrowseScreen(vm, onOpen = { goTo(0) })
                                 2 -> LogScreen(snack, onBack = { tab = 3 })
+                                5 -> app.redgrab.ui.StatsScreen(vm, onBack = { tab = 0 }, onSaved = { goTo(0) })
                                 else -> SettingsScreen(vm, onSignIn = openSignIn, onOpenLog = { tab = 2 }, logHasErrors = hasNewErrors)
                             }
                         }
                         // With the search in this bar (a theme has it there), the bar rises above the keyboard while something is typed.
                         val lead = chrome.lead
                         val keys = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-                        CompactNavBar(nav, selected = if (tab == 2) 3 else tab, systemInset = if (lead != null) maxOf(navInset, keys) else navInset, onSelect = { goTo(it) },
+                        CompactNavBar(nav, selected = when (tab) { 2 -> 3; 5 -> 0; else -> tab }, systemInset = if (lead != null) maxOf(navInset, keys) else navInset, onSelect = { goTo(it) },
                             modifier = Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, (chrome.hidden * navPx).roundToInt()) }, lead = lead)
                     }
                 }
