@@ -6,11 +6,32 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.78 (build 91) · 2026-12-08
+
+### Changed
+- The themes Spines, Contact sheet, House lights and Night atlas are now in the app too (13.77, below); nothing moves here.
+
+## 13.77 (build 90) · 2026-12-08
+
+### Added
+- Four themes with a look of their own: Spines, Contact sheet, House lights and Night atlas (Settings → Browsing → Appearance).
+- Each has its own lettering, its own mark on clips for saved, liked and in a collection, and its own top for the lists.
+- Spines has the search above the tabs, Contact sheet beside them; both stay above the keyboard while you type.
+- Spines gives every collection a colour: a band on its clips, on its label and on its chip in the clip view.
+
+### Changed
+- With one of these themes on, the lists are laid out by the theme; "Layout" in Settings and in "View" says so.
+- Grid: every tile has the same height to the pixel, so rows stay in order.
+
+[Details](https://github.com/tritnaha/redgrab/commit/7003f5a)
+
 ## 13.76 (build 89) · 2026-12-08
 
 ### Fixed
 - RedGifs sign-in remembers your name, opens the log-in form by itself and closes when you're in, as in the app's 13.75, below.
 - With "Online" on, a RedGifs list that stopped with the session run out shows "Renew", whatever RedGifs answered.
+
+[Details](https://github.com/tritnaha/redgrab/commit/0926048)
 
 ## 13.75 (build 88) · 2026-12-08
 

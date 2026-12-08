@@ -42,8 +42,10 @@ Rules that must keep holding:
   create repositories or tokens. Releases are made by the workflows; the rest is the owner's to do.
 
 What the dev build is for at the moment: one "Clips" tab for saved and online clips with an Online switch
-(`Unified.kt`), and four themes with a look and a layout of their own (`ui/Themes.kt`: Spines, Contact sheet, House lights,
-Night atlas; each screen hands its parts to the theme as `HeadParts`), tried on a second device before they go into the regular app.
+(`Unified.kt`), tried on a second device before it goes into the regular app.
+
+The four themes with a look and a layout of their own (`ui/Themes.kt`: Spines, Contact sheet, House lights, Night atlas; each
+screen hands its parts to the theme as `HeadParts`) came from the dev build and are in both builds since 13.77.
 
 ## Releasing
 
@@ -63,7 +65,7 @@ Night atlas; each screen hands its parts to the theme as `HeadParts`), tried on 
 - The flows stay off the online side (it shows real sites), and nothing Maestro records of the screen is printed or kept.
 - The Maestro version is set in `flows.sh`; its checksum belongs in `.github/maestro.sha256`.
 
-## Drawing a look without the emulator (dev branch)
+## Drawing a look without the emulator
 
 - `LOOKS=1 ./gradlew testDebugUnitTest --tests '*LooksTest'` draws the list of clips in each theme that has a look of its own
   (saved and online), and what the theme carries past the lists (`-further.png`: clip view, collections, Settings, the crop frame),

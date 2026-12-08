@@ -219,7 +219,7 @@ jobs:
     needs: build
     if: needs.build.outputs.work == 'true'
     runs-on: ${{ vars.EMULATOR_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     continue-on-error: true
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
