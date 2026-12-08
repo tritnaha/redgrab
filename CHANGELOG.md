@@ -6,6 +6,16 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.75 (build 88) · 2026-12-08
+
+### Fixed
+- RedGifs sign-in: the name you log in with is remembered and filled in when RedGifs asks you to log in again.
+- RedGifs sign-in: when RedGifs no longer knows you, "Renew" opens its log-in form by itself after fifteen seconds.
+- RedGifs sign-in: a new sign-in starts on the log-in form, and the screen closes by itself once you're in.
+- RedGifs sign-in: renewing opens RedGifs as the browser the login was made in (the login is tied to it).
+- Online: a RedGifs list that stopped with the session run out shows "Renew", whatever RedGifs answered.
+- Activity log: a sign-in notes what the login is made of, in names only.
+
 ## 13.73 (build 86) · 2026-12-07
 
 ### Fixed
@@ -15,6 +25,8 @@ and a link to the code that made it.
 - Online: after renewing, the list that had stopped loads on by itself.
 - Sync you start yourself tries to renew the session again, even right after a failed try.
 - Activity log: a renewal that failed says in numbers what the site gave.
+
+[Details](https://github.com/tritnaha/redgrab/commit/072aee3)
 
 ## 13.71 (build 84) · 2026-12-05
 
