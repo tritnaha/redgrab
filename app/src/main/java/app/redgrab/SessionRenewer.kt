@@ -60,6 +60,12 @@ object SessionRenewer {
         })()
     """.trimIndent()
 
+    /** The names the site keeps things under (never what is kept), digits masked: "local:name" and "session:name". */
+    internal val STORAGE_KEYS_JS = """
+        (function(){ var o = []; function all(s, p){ try { for (var i = 0; i < s.length && o.length < 24; i++) o.push(p + (s.key(i)||'').replace(/[0-9]/g,'#').slice(0,28)); } catch(e){} }
+          all(localStorage, 'local:'); all(sessionStorage, 'session:'); return JSON.stringify(o); })()
+    """.trimIndent()
+
     /** What [STORED_TOKENS_JS] (or another script that answers with a JSON list of strings) came back with. */
     internal fun parseList(raw: String?): List<String> = runCatching {
         (org.json.JSONTokener(raw ?: "").nextValue() as? String)?.let { org.json.JSONArray(it).strings() }
@@ -109,6 +115,9 @@ object SessionRenewer {
         @Volatile var stale = 0
         @Volatile var refused = 0
         @Volatile var unanswered = 0
+        /** Names only: what the tokens carry, and what the site keeps under in its storage (digits masked). */
+        @Volatile var fields: List<String> = emptyList()
+        @Volatile var keys: List<String> = emptyList()
         /** What the page says of itself: "visible" or "hidden". */
         @Volatile var page = "?"
         @Volatile var firstAfterMs = -1L
@@ -179,6 +188,8 @@ object SessionRenewer {
                 }
                 val requested = synchronized(onRequests) { onRequests.toList() }
                 seen.page = page
+                (requested + stored).firstOrNull()?.let { seen.fields = Session.fieldsOf(it) }
+                if (!check) seen.keys = withContext(Dispatchers.Main) { parseList(evaluate(w, STORAGE_KEYS_JS)) }
                 seen.onRequests = requested.size
                 counted += stored
                 seen.inStorage = counted.size

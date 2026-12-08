@@ -20,6 +20,13 @@ object Session {
         JSONObject(json).optLong("exp", 0)
     }.getOrDefault(0)
 
+    /** The names of what a token carries (never the values): tells whether it is tied to a browser or an address. */
+    fun fieldsOf(token: String): List<String> = runCatching {
+        val payload = token.split(".").getOrNull(1) ?: return emptyList()
+        val json = JSONObject(String(Base64.decode(payload, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)))
+        json.keys().asSequence().toList().sorted()
+    }.getOrDefault(emptyList())
+
     fun state(prefs: Prefs, nowS: Long = System.currentTimeMillis() / 1000): State = when {
         !prefs.signedIn -> State.SignedOut
         prefs.tokenExp <= 0 -> State.Unknown
