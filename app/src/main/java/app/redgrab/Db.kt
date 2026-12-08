@@ -149,6 +149,13 @@ data class ShownRow(@PrimaryKey val id: String, val firstAt: Long, val lastAt: L
 /** One row of [Store.firstShown]. */
 data class ShownFirst(val id: String, val firstAt: Long)
 
+/** Something done with a clip, and when: opened in the clip view ([SeenLog.OPENED]) or handed to WhatsApp ([SeenLog.SHARED]). */
+@Entity(tableName = "clip_event", indices = [Index("at")])
+data class EventRow(@PrimaryKey(autoGenerate = true) val n: Long = 0, val clip: String, val kind: Int, val at: Long)
+
+/** How often something was done with a clip ([SeenLog.most]), and when last. */
+data class Tally(val id: String, val n: Int, val at: Long)
+
 /** The download queue the worker picks up ("<id>" or "<id> HD"/"<id> SD"). */
 @Entity(tableName = "queue")
 data class QueueRow(@PrimaryKey val pos: Int, val entry: String)
@@ -235,6 +242,13 @@ interface Store {
     @Query("UPDATE shown SET loops = loops + 1 WHERE id = :id") fun shownLooped(id: String)
     @Query("DELETE FROM shown") fun clearShown()
     @Query("DELETE FROM shown WHERE lastAt < :limit") fun dropShownBefore(limit: Long)
+    @Query("SELECT id, opened AS n, lastAt AS at FROM shown WHERE opened > 0") fun openedCounts(): List<Tally>
+
+    // what was opened and shared, with its time
+    @Insert fun addEvents(rows: List<EventRow>)
+    @Query("SELECT * FROM clip_event WHERE at >= :since ORDER BY at DESC, n DESC LIMIT :limit") fun events(since: Long, limit: Int): List<EventRow>
+    @Query("DELETE FROM clip_event") fun clearEvents()
+    @Query("DELETE FROM clip_event WHERE at < :limit") fun dropEventsBefore(limit: Long)
 
     // download queue
     @Query("SELECT entry FROM queue ORDER BY pos") fun queue(): List<String>
@@ -243,10 +257,10 @@ interface Store {
 }
 
 @Database(
-    version = 6, exportSchema = false,
+    version = 7, exportSchema = false,
     entities = [ClipRow::class, OverrideRow::class, CopyRow::class, HiddenRow::class, SavedRow::class, FailureRow::class,
         FileRow::class, NicheRow::class, PerformerRow::class, CollectionRow::class, WatchedRow::class, SyncRow::class, QueueRow::class,
-        UnseenRow::class, LocalColRow::class, LocalMemberRow::class, ShownRow::class],
+        UnseenRow::class, LocalColRow::class, LocalMemberRow::class, ShownRow::class, EventRow::class],
 )
 abstract class AppDb : RoomDatabase() {
     abstract fun store(): Store
@@ -320,11 +334,19 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
-        fun open(ctx: Context): AppDb =
-            Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, "redgrab.db")
+        /** 13.77 to 13.79: what was opened and shared, with its time. */
+        private val V6_7 = object : androidx.room.migration.Migration(6, 7) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `clip_event` (`n` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `clip` TEXT NOT NULL, `kind` INTEGER NOT NULL, `at` INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_clip_event_at` ON `clip_event` (`at`)")
+            }
+        }
+
+        fun open(ctx: Context, name: String = "redgrab.db"): AppDb =
+            Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, name)
                 // The library is small and is read once at start, like the files were; writes are single rows.
                 .allowMainThreadQueries()
-                .addMigrations(V1_2, V2_3, V3_4, V4_5, V5_6)
+                .addMigrations(V1_2, V2_3, V3_4, V4_5, V5_6, V6_7)
                 .build()
     }
 }
@@ -339,4 +361,9 @@ class RoomSeenStore(private val store: Store) : SeenStore {
     override fun looped(id: String) = store.shownLooped(id)
     override fun clearShown() = store.clearShown()
     override fun dropShownBefore(limit: Long) = store.dropShownBefore(limit)
+    override fun openedCounts(): List<Tally> = store.openedCounts()
+    override fun addEvents(rows: List<EventRow>) = AppDb.sliced(rows) { store.addEvents(it) }
+    override fun events(since: Long, limit: Int): List<EventRow> = store.events(since, limit)
+    override fun clearEvents() = store.clearEvents()
+    override fun dropEventsBefore(limit: Long) = store.dropEventsBefore(limit)
 }

@@ -31,7 +31,28 @@ class SeenLog(private val store: SeenStore, private val clock: () -> Long = Syst
         val new = synchronized(lock) { first.putIfAbsent(clip.id, now) == null }
         if (new) store.addShown(listOf(row(clip, now)))
         store.opened(clip.id, now)
+        store.addEvents(listOf(EventRow(clip = clip.id, kind = OPENED, at = now)))
     }
+
+    /** The clips [ids] were handed to WhatsApp. */
+    fun shared(ids: List<String>) {
+        val now = clock()
+        store.addEvents(ids.map { EventRow(clip = it, kind = SHARED, at = now) })
+    }
+
+    /**
+     * How often each clip was opened ([OPENED]) or shared ([SHARED]) in the last [days] days, most first; null = for as long
+     * as the record goes back. (Opening has been counted per clip since 13.63; the times of it, and sharing, since 13.79.)
+     */
+    fun most(kind: Int, days: Int?): List<Tally> {
+        val counts = if (kind == OPENED && days == null) store.openedCounts()
+            else store.events(days?.let { clock() - it * DAY } ?: 0, Int.MAX_VALUE).filter { it.kind == kind }.groupBy { it.clip }
+                .map { (id, e) -> Tally(id, e.size, e.maxOf { it.at }) }
+        return counts.sortedWith(compareByDescending<Tally> { it.n }.thenByDescending { it.at }.thenBy { it.id })
+    }
+
+    /** What was opened and shared, newest first. */
+    fun history(limit: Int = HISTORY): List<EventRow> = store.events(0, limit)
 
     /** [id], open in the clip view, played through once more. */
     fun looped(id: String) = store.looped(id)
@@ -40,12 +61,13 @@ class SeenLog(private val store: SeenStore, private val clock: () -> Long = Syst
     fun rows(): List<ShownRow> = store.shownRows()
 
     /** Forgets everything. */
-    fun clear() { synchronized(lock) { first.clear() }; store.clearShown() }
+    fun clear() { synchronized(lock) { first.clear() }; store.clearShown(); store.clearEvents() }
 
     /** Drops what was last shown more than [days] ago; a clip that is met again after that is new again. */
     fun prune(days: Int = KEEP_DAYS) {
-        val limit = clock() - days * 86_400_000L
+        val limit = clock() - days * DAY
         store.dropShownBefore(limit)
+        store.dropEventsBefore(limit)
         synchronized(lock) { first.clear(); first.putAll(store.firstShown()) }
     }
 
@@ -53,6 +75,12 @@ class SeenLog(private val store: SeenStore, private val clock: () -> Long = Syst
 
     companion object {
         const val KEEP_DAYS = 365
+        /** The kinds of [EventRow]. */
+        const val OPENED = 0
+        const val SHARED = 1
+        /** How far back the history is listed. */
+        const val HISTORY = 500
+        private const val DAY = 86_400_000L
         /** Between the tags (and the niches) of a row. */
         const val SEP = "\u001f"
     }
@@ -68,6 +96,13 @@ interface SeenStore {
     fun looped(id: String)
     fun clearShown()
     fun dropShownBefore(limit: Long)
+    /** How often each clip was opened, from what is kept per clip. */
+    fun openedCounts(): List<Tally>
+    fun addEvents(rows: List<EventRow>)
+    /** What happened from [since] on, newest first, [limit] at most. */
+    fun events(since: Long, limit: Int): List<EventRow>
+    fun clearEvents()
+    fun dropEventsBefore(limit: Long)
 }
 
 /**

@@ -1501,7 +1501,8 @@ class ScreenshotsTest {
             await("Largest first")
             // Classic's row of filters: every filter a chip (as here), the same with the kind of clip up front, or one chip for them all.
             scenario.onActivity { vm.changeFilterRow(ListLayout.VIDEOS_FIRST) }
-            check(device.wait(Until.hasObject(By.text("Videos only")), 10_000)) { "\"Videos first\" doesn't put the kind of clip where it is seen without a swipe" }
+            // (With a fresh look when the first one doesn't have it: the row was just redrawn.)
+            check(look(By.text("Videos only")) != null) { "\"Videos first\" doesn't put the kind of clip where it is seen without a swipe. ${onScreen()}" }
             scenario.onActivity { vm.changeFilterRow(ListLayout.FILTERS) }
             // (A fresh look each time: chips that left the row can stay in what the test remembers of the screen.)
             check((1..40).any { Thread.sleep(250); fresh(); !device.hasObject(By.text("Videos only")) && !device.hasObject(By.text("Largest first")) }) {
@@ -1651,6 +1652,78 @@ class ScreenshotsTest {
         scenario.onActivity { vm.forgetSeen() }
         Thread.sleep(2000)
         check(log.size == 0 && vm.isNew(feed[0])) { "\"Forget\" left ${log.size} clips remembered" }
+    }
+
+    /**
+     * Statistics, from the Saved tab's menu: what was opened and shared most, by period, and the history of it. A clip opened
+     * from there counts, a tag picked in its clip view is listed in the Saved tab with Back returning, and none of it is offered in SFW mode.
+     */
+    @Test fun statisticsListWhatWasOpenedAndShared() = withApp { scenario, vm, mine ->
+        val log = app.library.seen
+        log.clear()
+        try {
+            // Opened four, three and two times and two of them shared, noted as the clip view and a share note it; one more opened forty days ago.
+            repeat(4) { log.opened(mine[0]) }; repeat(3) { log.opened(mine[4]) }; repeat(2) { log.opened(mine[6]) }
+            log.shared(listOf(mine[4].id)); log.shared(listOf(mine[4].id, mine[0].id))
+            SeenLog(RoomSeenStore(app.library.store)) { System.currentTimeMillis() - 40L * 86_400_000 }.opened(mine[7])
+
+            fun find(what: androidx.test.uiautomator.BySelector, name: String) = look(what) ?: error("no $name. On screen: ${onScreen()}")
+            fun y(part: String) = find(By.textContains(part), "\"$part\" in Statistics").visibleBounds.centerY()
+            fun gone(part: String) = (1..40).any { Thread.sleep(250); fresh(); !device.hasObject(By.textContains(part)) }
+            // (The topmost: a row of the history says "Viewed" or "Shared" too.)
+            fun view(name: String) { device.findObjects(By.text(name)).minByOrNull { it.visibleBounds.top }?.click() ?: error("no \"$name\" in Statistics. ${onScreen()}"); device.waitForIdle(); Thread.sleep(1000) }
+            find(By.desc("View and sync"), "menu in the Saved tab").click()
+            find(By.text("Statistics"), "\"Statistics\" in the Saved tab's menu").click()
+            await("History")
+            // Everything that is kept, most first.
+            check(y("4×") < y("3×") && y("3×") < y("2×") && y("2×") < y("1×")) { "what was opened most isn't listed first. ${onScreen()}" }
+            shot("v13-statistics-viewed")
+            // The last 30 days leave out what was opened before them.
+            find(By.text("30 days"), "\"30 days\"").click()
+            check(gone("1×")) { "the last 30 days list what was opened 40 days ago. ${onScreen()}" }
+            check(y("4×") < y("2×")) { "the last 30 days lost what was opened in them" }
+            // Shared: its own count.
+            view("Shared")
+            check(gone("4×")) { "\"Shared\" still lists what was opened. ${onScreen()}" }
+            check(y("2×") < y("1×")) { "what was shared most isn't listed first. ${onScreen()}" }
+            // The history: the newest first, under its day.
+            view("History")
+            check(look(By.text("Today")) != null || look(By.text("Yesterday"), 2_000) != null) { "the history has no day over it. ${onScreen()}" }
+            check(device.findObjects(By.textContains("Shared")).size >= 3) { "the history doesn't list what was shared last. ${onScreen()}" }
+            shot("v13-statistics-history")
+
+            // A clip opened from the ranking is the one that was tapped, and it counts once it has been open for a moment.
+            view("Viewed")
+            find(By.textContains("4×"), "the clip opened four times").click()
+            check((1..40).any { Thread.sleep(250); vm.player != null }) { "a tap on a clip in Statistics didn't open it" }
+            check(vm.player!!.let { it.ids[it.index] } == mine[0].id) { "Statistics opened another clip than the one tapped" }
+            Thread.sleep(5000)
+            // A tag picked in the clip view is listed in the Saved tab; Back returns to the clip, and from it to Statistics.
+            scenario.onActivity { vm.fromPlayer { vm.browse(Facet(Facet.Kind.Tag, mine[0].tags.first())) } }
+            check(look(By.desc("View and sync")) != null && vm.player == null) { "a tag picked in a clip opened from Statistics isn't listed in the Saved tab. ${onScreen()}" }
+            device.pressBack()
+            check((1..40).any { Thread.sleep(250); vm.player != null }) { "Back from the tag's list didn't return to the clip" }
+            Thread.sleep(1000)
+            device.pressBack()
+            check((1..40).any { Thread.sleep(250); vm.player == null }) { "Back didn't close the clip" }
+            check(look(By.textContains("5×")) != null) { "back in Statistics, the clip that was just open doesn't count. ${onScreen()}" }
+            // Back from Statistics: the Saved tab.
+            device.pressBack()
+            check(look(By.desc("View and sync")) != null) { "Back from Statistics didn't return to the Saved tab. ${onScreen()}" }
+
+            // SFW mode: not offered, and left when it is turned on.
+            find(By.desc("View and sync"), "menu in the Saved tab").click()
+            find(By.text("Statistics"), "\"Statistics\" in the Saved tab's menu").click()
+            await("History")
+            scenario.onActivity { vm.changeSfw(true) }
+            find(By.desc("View and sync"), "menu in the Saved tab, in SFW mode").click()
+            await("Sync now")
+            check(!device.hasObject(By.text("Statistics"))) { "Statistics is offered in SFW mode" }
+            device.pressBack()
+        } finally {
+            scenario.onActivity { vm.changeSfw(false) }
+            log.clear()
+        }
     }
 
     /**

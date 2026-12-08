@@ -420,7 +420,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = { Icon(Icons.Default.Visibility, null) },
-                    headlineContent = { Text("Seen clips") },
+                    headlineContent = { Text("Seen clips and statistics") },
                     supportingContent = { Text("%,d remembered, on this phone only.".format(vm.seenCount)) },
                     trailingContent = { TextButton(onClick = { vm.forgetSeen() }, enabled = vm.seenCount > 0) { Text("Forget") } },
                 )

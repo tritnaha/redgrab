@@ -190,7 +190,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     data class ShareChoice(val clips: List<Clip>, val apps: Map<String, String>)
     var shareChoice by mutableStateOf<ShareChoice?>(null)
     /** Clips made ready for WhatsApp while the app was left or locked: sent when you say so. */
-    class ShareReady(val pkg: String, val uris: List<android.net.Uri>)
+    class ShareReady(val pkg: String, val uris: List<android.net.Uri>, val ids: List<String>)
     var shareReady by mutableStateOf<ShareReady?>(null)
     /** The switch asked before sending, kept: clips go to WhatsApp opening on a blurred placeholder, which is the picture the chat shows. */
     var blurShare by mutableStateOf(prefs.blurShare)
@@ -289,6 +289,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     data class Collecting(val clips: List<Clip>, val save: Boolean = false, val quality: Quality? = null)
     var collecting by mutableStateOf<Collecting?>(null)
     var managingCollections by mutableStateOf(false)
+    /** Statistics ([app.redgrab.ui.StatsScreen]): the view that is open (viewed, shared, history) and the period, in days back; null = all. */
+    var statsView by mutableStateOf(0)
+    var statsDays by mutableStateOf<Int?>(null)
     /** Online clips picked by a long press, to be saved together. */
     var onlinePicked by mutableStateOf<Set<String>>(emptySet())
         internal set

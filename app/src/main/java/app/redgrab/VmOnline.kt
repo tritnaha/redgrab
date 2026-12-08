@@ -59,6 +59,12 @@ fun MainViewModel.noteLooped(id: String) {
     viewModelScope.launch(Dispatchers.IO) { runCatching { library.seen.looped(id) } }
 }
 
+/** The clips [ids] were handed to WhatsApp. */
+fun MainViewModel.noteShared(ids: List<String>) {
+    if (sfw || ids.isEmpty()) return
+    viewModelScope.launch(Dispatchers.IO) { runCatching { library.seen.shared(ids) } }
+}
+
 fun MainViewModel.forgetSeen() {
     viewModelScope.launch(Dispatchers.IO) { runCatching { library.seen.clear() }; seenCount = 0; say("Forgotten") }
 }
@@ -858,8 +864,8 @@ fun MainViewModel.shareTo(clips: List<Clip>, pkg: String, blur: Boolean = blurSh
         runCatching {
             val uris = WhatsAppShare.prepare(getApplication(), clips, blur)
             // Left or locked while the clips were made ready: WhatsApp is not opened over that; the send waits for you.
-            if (RedGrabApp.inFront && !AppLock.locked) WhatsAppShare.send(getApplication(), pkg, uris)
-            else shareReady = MainViewModel.ShareReady(pkg, uris)
+            if (RedGrabApp.inFront && !AppLock.locked) { WhatsAppShare.send(getApplication(), pkg, uris); noteShared(clips.map { it.id }) }
+            else shareReady = MainViewModel.ShareReady(pkg, uris, clips.map { it.id })
         }.onFailure { e ->
             AppLog.e("Share to WhatsApp failed: ${e.message}", e.takeUnless { it is HttpException })
             // Nothing is sent when the blur can't be made.
@@ -877,7 +883,7 @@ fun MainViewModel.cancelShareChoice() { shareChoice = null }
 fun MainViewModel.sendReady() {
     val r = shareReady ?: return
     shareReady = null
-    runCatching { WhatsAppShare.send(getApplication(), r.pkg, r.uris) }.onFailure { AppLog.e("Share to WhatsApp failed: ${it.message}"); say("Share failed") }
+    runCatching { WhatsAppShare.send(getApplication(), r.pkg, r.uris) }.onSuccess { noteShared(r.ids) }.onFailure { AppLog.e("Share to WhatsApp failed: ${it.message}"); say("Share failed") }
 }
 
 fun MainViewModel.dropReady() { shareReady = null }

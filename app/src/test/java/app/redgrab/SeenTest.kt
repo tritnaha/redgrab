@@ -17,6 +17,12 @@ class SeenTest {
         override fun looped(id: String) { rows[id]?.let { rows[id] = it.copy(loops = it.loops + 1) } }
         override fun clearShown() = rows.clear()
         override fun dropShownBefore(limit: Long) { rows.values.removeAll { it.lastAt < limit } }
+        val events = ArrayList<EventRow>()
+        override fun openedCounts() = rows.values.filter { it.opened > 0 }.map { Tally(it.id, it.opened, it.lastAt) }
+        override fun addEvents(rows: List<EventRow>) { rows.forEach { events += it.copy(n = events.size + 1L) } }
+        override fun events(since: Long, limit: Int) = events.filter { it.at >= since }.sortedWith(compareByDescending<EventRow> { it.at }.thenByDescending { it.n }).take(limit)
+        override fun clearEvents() = events.clear()
+        override fun dropEventsBefore(limit: Long) { events.removeAll { it.at < limit } }
     }
 
     private fun clip(id: String, tags: List<String> = emptyList(), niches: List<String> = emptyList()) = Clip(id = id, hd = "https://x/$id.mp4", sd = null, thumb = null,
@@ -93,6 +99,48 @@ class SeenTest {
         now = 3_000
         log.shown(listOf(clip("c")))
         assertEquals(listOf("c", "d"), ids(true))
+    }
+
+    @Test
+    fun whatWasOpenedAndSharedIsCountedByPeriodAndListedNewestFirst() {
+        val day = 86_400_000L
+        var now = 100 * day
+        val rows = Rows()
+        val log = SeenLog(rows) { now }
+        // Opened before the times were kept (13.63 to 13.77): counted per clip only.
+        rows.rows["old"] = ShownRow("old", now, now, 3, 5, 0, "maker-old", "", "")
+        fun ids(kind: Int, days: Int?) = log.most(kind, days).map { it.id to it.n }
+
+        log.opened(clip("a")); log.opened(clip("b"))
+        now += 10 * day
+        log.opened(clip("a")); log.shared(listOf("a", "c"))
+        now += 25 * day
+        log.opened(clip("b")); log.opened(clip("b")); log.shared(listOf("c"))
+        now += day
+
+        // The last week, the last month, and for as long as the record goes back (with what was counted before).
+        assertEquals(listOf("b" to 2), ids(SeenLog.OPENED, 7))
+        assertEquals(listOf("b" to 2, "a" to 1), ids(SeenLog.OPENED, 30))
+        assertEquals(listOf("old" to 5, "b" to 3, "a" to 2), ids(SeenLog.OPENED, null))
+        assertEquals(listOf("c" to 1), ids(SeenLog.SHARED, 7))
+        assertEquals(listOf("c" to 2, "a" to 1), ids(SeenLog.SHARED, null))
+        // As often: the one that was last, first.
+        log.shared(listOf("a"))
+        assertEquals(listOf("a", "c"), log.most(SeenLog.SHARED, null).map { it.id })
+
+        // The history: everything with its time, newest first.
+        assertEquals(listOf("a" to SeenLog.SHARED, "c" to SeenLog.SHARED, "b" to SeenLog.OPENED, "b" to SeenLog.OPENED), log.history(4).map { it.clip to it.kind })
+        assertEquals(9, log.history().size)
+        assertEquals(now, log.history().first().at)
+
+        // Kept as long as the rest, and forgotten with it.
+        now += 340 * day
+        log.prune(365)
+        assertEquals(listOf("b" to 2), ids(SeenLog.OPENED, 365))
+        assertEquals(listOf("a" to 1, "c" to 1), ids(SeenLog.SHARED, null))
+        log.clear()
+        assertTrue(log.history().isEmpty())
+        assertTrue(log.most(SeenLog.OPENED, null).isEmpty())
     }
 
     @Test
