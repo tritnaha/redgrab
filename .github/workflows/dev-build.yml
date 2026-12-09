@@ -12,10 +12,16 @@
 # "dev-…" (see Updater.parseDevRelease).
 #
 # Jobs:
-#   dev      the signing key; builds, encrypts, starts the dev build on an emulator, runs the on-device tests
-#            and the touch flows (Maestro, .github/scripts/flows.sh: the signing key is gone from the job by then).
-#            Hands on only the encrypted file and the tests' pictures.
-#   publish  write access, no keys: the pre-release with the encrypted file, for a build that isn't published yet
+#   dev      the signing key; runs only GitHub's own actions and takes nothing from an earlier run (no cache). Builds
+#            the dev build, checks it is the right app with the key in it, encrypts it. Hands on only the encrypted
+#            file, and that file's checksum beside it.
+#   tests    no keys: the unit tests, then an emulator with other people's code on it (the emulator action, Maestro).
+#            The dev build's file can't come here (it would have to be an artifact, and none that runs is ever
+#            uploaded), so this job builds a twin from the same code: the same release build under the dev build's
+#            name, signed with a throwaway key and carrying a made-up key in place of the real one. The twin has to
+#            install and start; the on-device tests and the touch flows (.github/scripts/flows.sh) run and are reported.
+#   publish  write access, no keys: the pre-release with the encrypted file, for a build that isn't published yet.
+#            The file has to be the one the dev job made (its checksum).
 #   screenshots  write access, no keys: the pictures the on-device tests took go to the branch ci-screenshots-dev
 #   updater  after publishing: the dev build before this one is installed on an emulator and has to update itself
 #            to this one through its own updater (find it, download, open with its key, install). Can't hold a build up.
@@ -36,11 +42,12 @@ concurrency:
 
 jobs:
   dev:
-    runs-on: ${{ vars.EMULATOR_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       name: ${{ steps.version.outputs.name }}
       build: ${{ steps.version.outputs.build }}
+      sha: ${{ steps.sum.outputs.sha }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -73,14 +80,8 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ github.sha }}
-          restore-keys: gradle-${{ runner.os }}-
-
+      # No cache here: this job signs and holds the dev build's key, so it builds from the checked-out code and from
+      # downloads that are checked against gradle/verification-metadata.xml, and leaves nothing behind for a later run.
       - name: Build
         env:
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
@@ -91,17 +92,24 @@ jobs:
           BUILD: ${{ steps.version.outputs.build }}
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          # The on-device tests run against the ordinary debug build (the same code under the app's own name).
-          ./gradlew --no-daemon --build-cache testDebugUnitTest assembleDebug assembleDebugAndroidTest
           # The key the dev build opens its updates with. Kept out of the log, and gone with this step.
           DEV_KEY=$(bash .github/scripts/dev-key.sh signing/release.keystore)
           echo "::add-mask::$DEV_KEY"
           export DEV_KEY
           # What is published: the release build under its own name, so it installs next to the app.
-          ./gradlew --no-daemon --build-cache -PsideBySide assembleRelease
+          ./gradlew --no-daemon -PsideBySide assembleRelease
           apk=app/build/outputs/apk/release/app-release.apk
           # The key in the finished APK has to be the one its updates are encrypted with, or it could never open one.
           if ! unzip -p "$apk" 'classes*.dex' | grep -a -q "$DEV_KEY"; then echo "::error::The dev build doesn't carry the key its updates are encrypted with."; exit 1; fi
+          # This file is not started on an emulator before it is published (see the tests job), so what can be read
+          # off it is checked here: it is the dev build, of this version.
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          badge=$("$tools/aapt2" dump badging "$apk" | sed -n 1p)
+          case "$badge" in
+            *"name='app.redgrab.test'"*"versionCode='$BUILD'"*"versionName='$NAME-test'"*) echo "ok: the dev build, $NAME (build $BUILD)" ;;
+            *) echo "::error::The built file is not the dev build of this version."; exit 1 ;;
+          esac
+          "$tools/apksigner" verify "$apk" > /dev/null
           bash .github/scripts/dev-encrypt.sh "$apk" "dev/RedGrab-dev-$NAME-$BUILD.apk.enc"
 
       - name: Remove the signing key
@@ -117,13 +125,64 @@ jobs:
           test "$(head -c 4 "$f")" = "RGD1"
           echo "To publish: $(basename "$f")"
 
+      # What the publish job has to find in the artifact, noted where the jobs in between can't change it.
+      - name: Note the encrypted file's checksum
+        id: sum
+        run: |
+          sha=$(sha256sum dev/*.apk.enc | cut -d' ' -f1)
+          test ${#sha} = 64
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Encrypted file: $sha"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dev-encrypted
+          retention-days: 3
+          if-no-files-found: error
+          path: dev/*.apk.enc
+
+  # No keys in this job: the emulator action and Maestro are other people's code.
+  tests:
+    runs-on: ${{ vars.EMULATOR_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # A cache of its own: the caches from before this job existed were written beside the dev build's key.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-dev-tests-${{ runner.os }}-${{ github.sha }}
+          restore-keys: gradle-dev-tests-${{ runner.os }}-
+
+      - name: Build the tests and the twin
+        env:
+          REDDIT_CLIENT_ID: ${{ vars.REDDIT_CLIENT_ID }}
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          # The on-device tests run against the ordinary debug build (the same code under the app's own name).
+          ./gradlew --no-daemon --build-cache testDebugUnitTest assembleDebug assembleDebugAndroidTest
+          # The twin of what is published: the same release build under the dev build's name. There is no signing key
+          # here, so it is signed with this machine's own throwaway key, and the key it carries is made up on the spot
+          # (the same shape as the real one, so the same code runs; it opens nothing).
+          DEV_KEY=$(openssl rand -hex 32) ./gradlew --no-daemon --build-cache -PsideBySide assembleRelease
+
       - name: Allow the emulator to use hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # The dev build has to install and start; a build that doesn't is not published. The on-device tests
+      # The twin has to install and start; when it doesn't, nothing is published. The on-device tests
       # are reported but, as for the app's releases, can't hold a build up.
       - name: Start-up check and on-device tests on an emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
@@ -149,15 +208,8 @@ jobs:
           if-no-files-found: ignore
           path: shots/
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: dev-encrypted
-          retention-days: 3
-          if-no-files-found: error
-          path: dev/*.apk.enc
-
   publish:
-    needs: dev
+    needs: [dev, tests]
     if: github.ref == 'refs/heads/claude/nice-sagan-1655ln'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -176,11 +228,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ needs.dev.outputs.name }}
           BUILD: ${{ needs.dev.outputs.build }}
+          SHA: ${{ needs.dev.outputs.sha }}
         run: |
           tag="dev-$NAME-$BUILD"
           if gh release view "$tag" > /dev/null 2>&1; then echo "Already published: $tag"; exit 0; fi
           file="dev/RedGrab-dev-$NAME-$BUILD.apk.enc"
           test -s "$file"
+          # The file has to be the one the dev job made.
+          test ${#SHA} = 64
+          if ! echo "$SHA  $file" | sha256sum -c - > /dev/null; then echo "::error::The file to publish is not the one the dev job made. Nothing is published."; exit 1; fi
           awk -v v="$NAME" '/^## /{on = ($2 == v)} on && !/^## / && !/^\[Details\]/' CHANGELOG.md | sed -e '/./,$!d' > notes.md
           if [ ! -s notes.md ]; then echo "::error::CHANGELOG.md has no entry for version $NAME"; exit 1; fi
           gh release create "$tag" "$file" --prerelease --title "RedGrab dev $NAME (build $BUILD)" --notes-file notes.md --target "$GITHUB_SHA"
@@ -188,9 +244,9 @@ jobs:
 
   # The pictures the on-device tests took (the sample library the tests draw; nothing that can be installed),
   # on the branch ci-screenshots-dev, replaced each time. Its own job: it writes to the repository, and the
-  # job with the emulator and the signing key must not be able to.
+  # job with the emulator must not be able to.
   screenshots:
-    needs: dev
+    needs: tests
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

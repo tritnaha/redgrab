@@ -65,6 +65,10 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
   `distributionSha256Sum` (from gradle.org/release-checksums) in `gradle/wrapper/gradle-wrapper.properties`.
 - The job that holds the signing key runs only GitHub's own actions and restores no cache. Release builds only `main` and
   `online-sources`; the publish job refuses a file whose checksum is not the one the build job noted.
+- Dev build: the job with the key (`dev`) builds, checks and encrypts, and nothing else. The emulator, the on-device tests and
+  Maestro run in `tests`, which has no key. The dev build's own file can't be handed to that job (no artifact that runs), so it
+  starts a twin there: the same release build under the dev build's name, with a throwaway signing key and a made-up `DEV_KEY`.
+  The published file itself is first run by the `updater` job, after publishing (that job still needs the key, to open the build before).
 - Features that can't be checked here are held back until the emulator run has passed; say plainly what was
   compiled but not run, and what was never tried on a phone.
 
