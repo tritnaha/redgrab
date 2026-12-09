@@ -192,7 +192,8 @@ class LoginActivity : ComponentActivity() {
         if (renew) library.prefs.userAgent?.let { w.settings.userAgentString = it }
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
-                if (onRedgifs && req.url.host == "api.redgifs.com") {
+                // Only what the site's own page sends counts: a frame of another site could send a token of its own choosing.
+                if (onRedgifs && req.url.host == "api.redgifs.com" && Session.fromSiteItself(req.requestHeaders)) {
                     req.requestHeaders.entries
                         .firstOrNull { it.key.equals("Authorization", ignoreCase = true) }
                         ?.value?.removePrefix("Bearer ")?.trim()
@@ -308,6 +309,11 @@ class LoginActivity : ComponentActivity() {
             siteSignedOut = candidates.isNotEmpty() && candidates.all { it in refused }
             if (!quiet) AppLog.w("Sign-in not complete (${candidates.size} token candidates, none accepted)")
             return "Not signed in yet. Finish logging in on the page, then tap Done."
+        }
+        // Renewing keeps the account you signed in with; another one is taken only when you log in with it yourself.
+        if (renew && !formOpened && !Session.sameAccount(library.prefs.token, good)) {
+            if (!quiet) AppLog.w("The page holds a session for another account; it is not kept")
+            return "Another account is signed in on the page. Sign out in Settings to change account."
         }
         val exp = Session.expiryOf(good)
         // While renewing automatically, wait for a token with real time left on it.

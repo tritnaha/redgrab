@@ -126,7 +126,7 @@ class FourChanApi(private val http: OkHttpClient, board: String = BOARD, private
 
     /** Every board, in the site's order. */
     fun boards(): List<Board> {
-        val arr = JSONObject(get("boards.json")).optJSONArray("boards") ?: return emptyList()
+        val arr = jsonObject(get("boards.json")).optJSONArray("boards") ?: return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
             val b = arr.optJSONObject(i) ?: return@mapNotNull null
             val name = b.text("board").takeIf { BOARD_NAME.matches(it) } ?: return@mapNotNull null
@@ -142,7 +142,7 @@ class FourChanApi(private val http: OkHttpClient, board: String = BOARD, private
         val pending = ArrayDeque(if (cursor != null) cursor.split(',').filter { it.isNotEmpty() && it.all(Char::isDigit) } else {
             requests++
             val words = query.lowercase().split(' ').filter { it.isNotBlank() }
-            val pages = JSONArray(get("$board/catalog.json"))
+            val pages = jsonArray(get("$board/catalog.json"))
             (0 until pages.length()).flatMap { i ->
                 val list = pages.optJSONObject(i)?.optJSONArray("threads") ?: JSONArray()
                 (0 until list.length()).mapNotNull { list.optJSONObject(it) }
@@ -166,7 +166,7 @@ class FourChanApi(private val http: OkHttpClient, board: String = BOARD, private
 
     /** The clips posted in one thread, named after the thread. */
     fun thread(no: String): List<Clip> {
-        val posts = JSONObject(get("$board/thread/$no.json")).optJSONArray("posts") ?: return emptyList()
+        val posts = jsonObject(get("$board/thread/$no.json")).optJSONArray("posts") ?: return emptyList()
         val first = posts.optJSONObject(0) ?: return emptyList()
         val title = unescapeHtml(first.text("sub").ifBlank { plain(first.text("com")) }).trim().take(80)
         return (0 until posts.length()).mapNotNull { i ->

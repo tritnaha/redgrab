@@ -11,6 +11,13 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+/** A site's answer that couldn't be read. Its size is all that is said: the text itself would end up in the log. */
+class BadAnswerException(chars: Int) : Exception("The site's answer couldn't be read ($chars characters)")
+
+/** A site's answer as JSON; one that isn't is reported by its size (see [BadAnswerException]). */
+internal fun jsonObject(text: String): JSONObject = try { JSONObject(text) } catch (e: org.json.JSONException) { throw BadAnswerException(text.length) }
+internal fun jsonArray(text: String): JSONArray = try { JSONArray(text) } catch (e: org.json.JSONException) { throw BadAnswerException(text.length) }
+
 class AuthException : IOException("RedGifs rejected the sign-in (expired or signed out)")
 class HttpException(val code: Int, msg: String,
                     /** For HTTP 416: the file's real size, from the Content-Range header ("bytes star/total"), or -1. */
@@ -55,7 +62,7 @@ data class NicheInfo(val id: String, val name: String, val thumb: String?, val c
                      val preferences: List<String> = emptyList())
 
 /** One page of the niche list. */
-data class NichePage(val niches: List<NicheInfo>, val page: Int, val pages: Int, val total: Int)
+data class NichePage(val niches: List<NicheInfo>, val pages: Int, val total: Int)
 
 /** How the niche list can be ordered (the names RedGifs accepts). */
 enum class NicheOrder(val api: String, val label: String) {
@@ -200,7 +207,7 @@ class RedGifsApi(private val token: String, private val userAgent: String,
 
     val http: OkHttpClient = client ?: clientFor(userAgent)
 
-    private suspend fun get(path: String): JSONObject = JSONObject(getText(path))
+    private suspend fun get(path: String): JSONObject = jsonObject(getText(path))
 
     /** A request that changes something on your RedGifs account (follow a niche, add to a collection...). Returns the answer's text. */
     private suspend fun send(method: String, path: String, body: JSONObject? = null): String =
@@ -226,7 +233,7 @@ class RedGifsApi(private val token: String, private val userAgent: String,
                         if (attempt >= 3) throw HttpException(429, "Rate limited by RedGifs; try again in a few minutes")
                         AppLog.w("Rate limited on ${path.substringBefore('?')}, waiting before retry")
                     }
-                    !r.isSuccessful -> throw HttpException(r.code, "HTTP ${r.code} for ${path.substringBefore('?')}: ${body.take(200)}")
+                    !r.isSuccessful -> throw HttpException(r.code, "HTTP ${r.code} for ${AppLog.name(path.substringBefore('?'))}: ${body.take(200)}")
                     else -> return body
                 }
             }
@@ -271,8 +278,8 @@ class RedGifsApi(private val token: String, private val userAgent: String,
         if (fromFeed.isNotEmpty() || known != null) return fromFeed
         val ids = runCatching {
             val t = getText("v2/likes").trim()
-            val arr = if (t.startsWith("[")) JSONArray(t)
-            else JSONObject(t).let { it.optJSONArray("likes") ?: it.optJSONArray("gifs") ?: it.optJSONArray("items") ?: JSONArray() }
+            val arr = if (t.startsWith("[")) jsonArray(t)
+            else jsonObject(t).let { it.optJSONArray("likes") ?: it.optJSONArray("gifs") ?: it.optJSONArray("items") ?: JSONArray() }
             (0 until arr.length()).mapNotNull { i ->
                 when (val v = arr.opt(i)) { is String -> v; is JSONObject -> v.optString("id").ifEmpty { v.optString("gifId") }; else -> null }
             }.map { it.lowercase() }.filter { Clip.validId(it) }.distinct()
@@ -348,7 +355,7 @@ class RedGifsApi(private val token: String, private val userAgent: String,
         // "Best match" only means something with words to match.
         val o = if (order == NicheOrder.Match && query.isBlank()) NicheOrder.Subscribers else order
         val j = get("v2/niches/search?order=${o.api}&page=$page&count=$count$q")
-        return NichePage(niches(j), j.optInt("page", page), j.optInt("pages", 0), j.optInt("total", 0))
+        return NichePage(niches(j), j.optInt("pages", 0), j.optInt("total", 0))
     }
 
     /** Follow or stop following a niche on your RedGifs account. */
@@ -380,7 +387,7 @@ class RedGifsApi(private val token: String, private val userAgent: String,
     /** Creators whose name matches what has been typed. */
     suspend fun suggestCreators(query: String): List<String> {
         if (query.isBlank()) return emptyList()
-        val arr = JSONArray(getText("v1/tags/suggest?query=${enc(query.trim())}"))
+        val arr = jsonArray(getText("v1/tags/suggest?query=${enc(query.trim())}"))
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             if (o.optString("type") != "creator") return@mapNotNull null
@@ -391,7 +398,7 @@ class RedGifsApi(private val token: String, private val userAgent: String,
     /** Tags matching what has been typed so far, most used first. */
     suspend fun suggestTags(query: String): List<TagSuggestion> {
         if (query.isBlank()) return emptyList()
-        val arr = JSONArray(getText("v2/search/suggest?query=${enc(query.trim())}"))
+        val arr = jsonArray(getText("v2/search/suggest?query=${enc(query.trim())}"))
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             if (o.optString("type", "tag") != "tag") return@mapNotNull null
@@ -516,8 +523,8 @@ class RedGifsApi(private val token: String, private val userAgent: String,
             val pages = j.optInt("pages", 0)
             if (page == 1) {
                 // What RedGifs answered, so an empty list can be told from a list the app couldn't read.
-                AppLog.i("$source: first page has ${arr.length()} item(s), ${out.size - before} usable; RedGifs reports ${j.optInt("total", 0)} in $pages page(s)")
-                if (arr.length() == 0) AppLog.i("$source: the empty answer holds " + j.keys().asSequence().sorted().joinToString(", ") { k ->
+                AppLog.i("${AppLog.name(source)}: first page has ${arr.length()} item(s), ${out.size - before} usable; RedGifs reports ${j.optInt("total", 0)} in $pages page(s)")
+                if (arr.length() == 0) AppLog.i("${AppLog.name(source)}: the empty answer holds " + j.keys().asSequence().sorted().joinToString(", ") { k ->
                     val v: Any? = j.opt(k)
                     "$k=" + when (v) { is JSONArray -> "[${v.length()}]"; is JSONObject -> "{${v.length()}}"; null -> "null"; else -> v.toString().take(20) }
                 })

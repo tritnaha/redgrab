@@ -130,6 +130,12 @@ object SessionRenewer {
         val fresh = withTimeoutOrNull(40_000) { if (visit != null) visit() else capture(app, ua, seen) }
         // Signed out (or signed in afresh) while this ran: what it found is not put in place of that.
         if (prefs.token != had) { AppLog.i("The sign-in changed meanwhile; the renewed session is not kept"); return@withLock false }
+        // A session for another account can only have come from somewhere other than your own login: it is not put in place of yours.
+        if (fresh != null && !Session.sameAccount(had, fresh)) {
+            failedAt = System.currentTimeMillis()
+            AppLog.w("The site handed over a session for another account; it is not kept")
+            return@withLock false
+        }
         if (fresh == null) {
             failedAt = System.currentTimeMillis()
             // Counts only, to tell a page that never got going from a login the site no longer keeps.
@@ -149,6 +155,8 @@ object SessionRenewer {
         /** Tokens met on the site's own requests, and in its storage. */
         @Volatile var onRequests = 0
         @Volatile var inStorage = 0
+        /** Requests with a token that didn't name redgifs.com as where they came from: not counted above, and never used. */
+        @Volatile var notTheSites = 0
         /** Of those: about to run out (the old one), refused as not signed in, and not answered at all. */
         @Volatile var stale = 0
         @Volatile var refused = 0
@@ -159,7 +167,7 @@ object SessionRenewer {
         /** What the page says of itself: "visible" or "hidden". */
         @Volatile var page = "?"
         @Volatile var firstAfterMs = -1L
-        fun describe() = "tokens on requests $onRequests, in storage $inStorage; old $stale, not signed in $refused, no answer $unanswered; page $page" +
+        fun describe() = "tokens on requests $onRequests" + (if (notTheSites > 0) " (and $notTheSites requests not from the site's own page, left aside)" else "") + ", in storage $inStorage; old $stale, not signed in $refused, no answer $unanswered; page $page" +
             if (firstAfterMs >= 0) "; first after $firstAfterMs ms" else ""
     }
 
@@ -191,8 +199,10 @@ object SessionRenewer {
                     override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
                         val host = req.url.host
                         if (host == "api.redgifs.com") {
+                            // Only what the site's own page sends counts: a frame of another site could send a token of its own choosing.
                             req.requestHeaders.entries.firstOrNull { it.key.equals("Authorization", ignoreCase = true) }
-                                ?.value?.removePrefix("Bearer ")?.trim()?.takeIf { it.isNotEmpty() }?.let { onRequests.add(it) }
+                                ?.value?.removePrefix("Bearer ")?.trim()?.takeIf { it.isNotEmpty() }
+                                ?.let { if (Session.fromSiteItself(req.requestHeaders)) onRequests.add(it) else seen.notTheSites++ }
                         }
                         // Nothing is shown, so no clip or picture needs to be fetched.
                         if (host == "media.redgifs.com" || host == "userpic.redgifs.com") {

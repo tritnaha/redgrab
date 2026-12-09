@@ -162,7 +162,7 @@ fun Library.importFolder(source: Uri, progress: (String) -> Unit): Pair<Int, Int
                 DocumentsContract.deleteDocument(resolver, doc.uri)
                 true
             }
-        }.onFailure { AppLog.w("Could not import ${doc.name}: ${it.message}") }.getOrDefault(false)
+        }.onFailure { AppLog.w("Could not import ${AppLog.name(doc.name)}: ${it.message}") }.getOrDefault(false)
         if (ok) moved++ else failed++
     }
     AppLog.i("Import: moved $moved file(s) into ${Library.IMPORT_DIR}" + if (failed > 0) ", $failed failed" else "")
@@ -295,7 +295,7 @@ fun Library.addOnlineFile(c: Clip, http: okhttp3.OkHttpClient, urls: List<String
                     _state.update { it.copy(clips = all) }
                 }
             }
-            AppLog.i("Saved ${c.id} as ${Library.IMPORT_DIR}/$name (${c.tags.size} tag(s))")
+            AppLog.i("Saved ${c.id} as ${Library.IMPORT_DIR}/${AppLog.name(name)} (${c.tags.size} tag(s))")
             return
         } catch (e: Exception) {
             failure = e
@@ -316,7 +316,7 @@ fun Library.recordFile(name: String, size: Long, sha: String) = synchronized(loc
     fileIndex = fileIndex + (name to (size to sha))
     store.putFiles(listOf(FileRow(name, size, sha)))
     val dups = findDuplicates()
-    dups[name]?.let { AppLog.w("$name has exactly the same content as $it") }
+    dups[name]?.let { AppLog.w("${AppLog.name(name)} has exactly the same content as ${AppLog.name(it)}") }
     _state.update { it.copy(duplicates = dups) }
 }
 

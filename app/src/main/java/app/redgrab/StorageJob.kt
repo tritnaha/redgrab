@@ -55,8 +55,6 @@ class StorageWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         return ForegroundInfo(9, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }
 
-    override suspend fun getForegroundInfo(): ForegroundInfo = info("")
-
     override suspend fun doWork(): Result {
         val lib = applicationContext.library
         val prefs = lib.prefs

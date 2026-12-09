@@ -199,7 +199,7 @@ class MainActivity : ComponentActivity() {
                                 1 -> BrowseScreen(vm, onOpen = { goTo(0) })
                                 2 -> LogScreen(snack, onBack = { tab = 3 })
                                 5 -> app.redgrab.ui.StatsScreen(vm, onBack = { tab = 0 }, onSaved = { goTo(0) })
-                                else -> SettingsScreen(vm, onSignIn = openSignIn, onOpenLog = { tab = 2 }, logHasErrors = hasNewErrors)
+                                else -> SettingsScreen(vm, onSignIn = openSignIn, onOpenLog = { vm.whenItsYou("Activity log") { tab = 2 } }, logHasErrors = hasNewErrors)
                             }
                         }
                         // With the search in this bar (a theme has it there), the bar rises above the keyboard while something is typed.
@@ -242,6 +242,12 @@ class MainActivity : ComponentActivity() {
 
                 // Nothing below is shown while the app is locked: a dialog opened later would lie over the lock screen.
                 val unlocked = !AppLock.locked
+                // With SFW mode on, what leaves the app or shows what was done waits for the phone's unlock.
+                vm.identityAsk?.takeIf { unlocked }?.let { ask ->
+                    LaunchedEffect(ask) { vm.identityAsk = null; askIdentity(ask.title) { ok -> if (ok) ask.then() } }
+                }
+                // The log names what was opened: SFW mode coming on closes it.
+                LaunchedEffect(vm.sfw) { if (vm.sfw && tab == 2) tab = 3 }
                 vm.shareReady?.takeIf { unlocked }?.let { r ->
                     AlertDialog(
                         onDismissRequest = vm::dropReady,

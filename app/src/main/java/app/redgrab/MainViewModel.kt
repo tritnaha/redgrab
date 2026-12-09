@@ -150,8 +150,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         internal set
     var autoSyncHours by mutableStateOf(prefs.autoSyncHours)
         internal set
-    var syncWifiOnly by mutableStateOf(prefs.syncWifiOnly)
-        internal set
     /** No internet right now: the Saved side keeps working, Online and syncing wait. */
     var offline by mutableStateOf(false)
         internal set
@@ -189,6 +187,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var playMuted by mutableStateOf(prefs.playMuted)
         internal set
     /** Set when both WhatsApp and WhatsApp Business are installed and the user must pick. */
+    /** Something that waits for the phone's unlock before it happens (see [whenItsYou]); the screen shows the prompt. */
+    class IdentityAsk(val title: String, val then: () -> Unit)
+    var identityAsk by mutableStateOf<IdentityAsk?>(null)
     /** What is about to go to WhatsApp, and the WhatsApp apps installed (package to name). */
     data class ShareChoice(val clips: List<Clip>, val apps: Map<String, String>)
     var shareChoice by mutableStateOf<ShareChoice?>(null)
@@ -212,8 +213,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var settingsQuery by mutableStateOf("")
         internal set
     var hasFolder by mutableStateOf(prefs.folderUri != null)
-        internal set
-    var hd by mutableStateOf(prefs.hd)
         internal set
     var includeCollections by mutableStateOf(prefs.includeCollections)
         internal set

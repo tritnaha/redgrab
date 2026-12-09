@@ -6,8 +6,15 @@ local.properties
 *.apk
 .idea/
 captures/
-# The key releases are signed with. It is kept as a repository secret, never in the repository.
+# The key releases are signed with. It is kept as a repository secret, never in the repository:
+# not the file, not a copy of it under another name, not its text form, and no folder of built files.
 signing/
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.b64
+dist/
 
 # Impeccable (design skill, .claude/skills/impeccable): what belongs to one machine or one session.
 .claude/settings.local.json

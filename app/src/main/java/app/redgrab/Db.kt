@@ -194,7 +194,6 @@ interface Store {
     @Insert(onConflict = OnConflictStrategy.IGNORE) fun putSaved(rows: List<SavedRow>)
     @Query("DELETE FROM saved WHERE id IN (:ids)") fun deleteSaved(ids: List<String>)
     @Query("DELETE FROM saved WHERE id = :id AND quality = :quality") fun deleteSavedFile(id: String, quality: String)
-    @Query("DELETE FROM saved") fun clearSaved()
 
     // failures
     @Query("SELECT * FROM failure") fun failures(): List<FailureRow>

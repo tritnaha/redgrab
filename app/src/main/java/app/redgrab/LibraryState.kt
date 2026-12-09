@@ -6,10 +6,6 @@ import org.json.JSONObject
 /** User edits to a clip's info. Null fields = keep RedGifs' value. */
 data class MetaOverride(val user: String? = null, val category: String? = null, val tags: List<String>? = null,
                         val niches: List<String>? = null) {
-    fun toJson() = JSONObject().apply {
-        user?.let { put("user", it) }; category?.let { put("category", it) }; tags?.let { put("tags", JSONArray(it)) }
-        niches?.let { put("niches", JSONArray(it)) }
-    }
     companion object {
         fun fromJson(j: JSONObject) = MetaOverride(
             user = if (j.has("user")) j.getString("user") else null,
@@ -66,7 +62,6 @@ data class Failure(val reason: String, val first: Long, val last: Long, val atte
                    val dead: Boolean = false) {
     /** After this many failed runs, or this long, automatic retries stop; you can still retry by hand. A dead clip is never retried. */
     val gaveUp get() = dead || attempts >= MAX_ATTEMPTS || last - first > MAX_AGE_MS
-    fun toJson() = JSONObject().put("reason", reason).put("first", first).put("last", last).put("attempts", attempts)
     companion object {
         const val MAX_ATTEMPTS = 5
         const val MAX_AGE_MS = 7 * 86_400_000L
@@ -99,7 +94,6 @@ data class DownloadProgress(
 
 /** One finished sync, kept for the history list. */
 data class SyncRecord(val time: Long, val total: Int, val added: Int, val removed: Int, val saved: Int) {
-    fun toJson() = JSONObject().put("t", time).put("total", total).put("added", added).put("removed", removed).put("saved", saved)
     companion object {
         fun fromJson(j: JSONObject) = SyncRecord(j.getLong("t"), j.optInt("total"), j.optInt("added"), j.optInt("removed"), j.optInt("saved"))
     }

@@ -1,6 +1,7 @@
 package app.redgrab
 
 import android.util.Base64
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 
 /**
@@ -26,6 +27,29 @@ object Session {
         val json = JSONObject(String(Base64.decode(payload, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)))
         json.keys().asSequence().toList().sorted()
     }.getOrDefault(emptyList())
+
+    /**
+     * Whether a request that carried a token was made by redgifs.com's own page. A frame of another site (an advert) can
+     * ask RedGifs with a token of its own choosing; the browser names where a request comes from (Origin, Referer), and a
+     * frame can't put another site's name there. A request that names nothing is not taken at its word.
+     */
+    fun fromSiteItself(headers: Map<String, String>): Boolean {
+        val named = listOf("Origin", "Referer").mapNotNull { n -> headers.entries.firstOrNull { it.key.equals(n, ignoreCase = true) }?.value }
+        return named.isNotEmpty() && named.all { v -> v.toHttpUrlOrNull()?.let { it.isHttps && (it.host == "redgifs.com" || it.host.endsWith(".redgifs.com")) } == true }
+    }
+
+    /** The account a token names, where it names one (never shown or logged): tells whether a renewed session is still the same account. */
+    fun accountOf(token: String): String? = runCatching {
+        val payload = token.split(".").getOrNull(1) ?: return null
+        val json = JSONObject(String(java.util.Base64.getUrlDecoder().decode(payload.trimEnd('='))))
+        listOf("sub", "username", "user_id", "uid").firstNotNullOfOrNull { k -> json.opt(k)?.toString()?.takeIf { it.isNotBlank() && it != "null" } }
+    }.getOrNull()
+
+    /** A renewed session is kept only when it is not for another account than the one before (where both name theirs). */
+    fun sameAccount(before: String?, after: String): Boolean {
+        val was = before?.let(::accountOf) ?: return true
+        return (accountOf(after) ?: return true) == was
+    }
 
     fun state(prefs: Prefs, nowS: Long = System.currentTimeMillis() / 1000): State = when {
         !prefs.signedIn -> State.SignedOut

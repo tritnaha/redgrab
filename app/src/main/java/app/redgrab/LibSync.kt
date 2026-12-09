@@ -203,19 +203,13 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
 
 internal fun Library.status(msg: String) = _state.update { it.copy(refreshMessage = msg) }
 
-/**
- * Saved qualities found in the save folder: `<id>-hd.mp4`, `<id>-sd.mp4`, or legacy `<id>.mp4`.
- * Edited copies (`<id>-edit-N.mp4`) are tracked separately and ignored here. Removes stale `.part` files.
- */
-fun Library.scanFolder(): Map<String, Set<Quality>> = scanFolderFull().first
-
-/** Saved qualities plus IDs that have a `.part` file (an interrupted download to resume). */
-fun Library.scanFolderFull(): Pair<Map<String, Set<Quality>>, Set<String>> = scanFolderChecked().let { it.qualities to it.partial }
-
 /** What a look at the save folder found. [listedAt] is when the look began; null = the folder couldn't be read, and nothing follows from that. */
 class FolderScan(val qualities: Map<String, Set<Quality>>, val partial: Set<String>, val listedAt: Long?)
 
-/** As [scanFolderFull], and whether the folder was really read. */
+/**
+ * Saved qualities found in the save folder (`<id>-hd.mp4`, `<id>-sd.mp4`, or legacy `<id>.mp4`), the IDs that have a `.part`
+ * file (an interrupted download to resume), and whether the folder was really read. Edited copies are tracked separately.
+ */
 fun Library.scanFolderChecked(): FolderScan {
     val began = System.currentTimeMillis()
     val names = listNamesChecked()

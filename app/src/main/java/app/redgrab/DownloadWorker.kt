@@ -125,7 +125,6 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         fun stop(ctx: Context) {
             userPaused = true
             WorkManager.getInstance(ctx).cancelUniqueWork(NAME)
-            ctx.library.prefs.downloadWaiting = false
             foldNext(ctx)
             if (!executing) {
                 // Nothing was running (it was waiting for a connection), so no worker will report back: do it here.
@@ -150,7 +149,6 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             ctx.library.clearQueue()
             ctx.library.prefs.downloadNext = emptyList()
             ctx.library.prefs.downloadNextWifi = emptyList()
-            ctx.library.prefs.downloadWaiting = false
             ctx.library.updateDownload { DownloadProgress() }
         }
 
@@ -183,8 +181,6 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     private val lib = ctx.library
     private var lastNotify = 0L
     private fun isGone(code: Int) = code == 404 || code == 410
-
-    override suspend fun getForegroundInfo(): ForegroundInfo = foreground(lib.download.value)
 
     /** Clips this run tried, so a follow-up run doesn't immediately retry its failures. */
     private var attempted: Set<String> = emptySet()
@@ -289,7 +285,6 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         var stoppedForAuth = false
         var needsCheck: String? = null
         var lostNetwork = false
-        prefs.downloadWaiting = false
 
         try {
             for ((i, item) in todo.withIndex()) {
@@ -370,7 +365,6 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 }
             } else {
                 // Android stopped the run because the connection went away; it starts it again when it's back.
-                prefs.downloadWaiting = true
                 AppLog.w("Connection lost; ${left.size} clip(s) left. The run continues when it's back")
                 lib.updateDownload {
                     progress.copy(running = false, waiting = true, left = left.size, currentId = null, etaSec = -1,
@@ -383,7 +377,6 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         if (lostNetwork) {
             val left = todo.drop(progress.done).map { (c, q) -> "${c.id} ${q.name}" }
             lib.setQueue(left)
-            prefs.downloadWaiting = true
             lib.updateDownload {
                 progress.copy(running = false, waiting = true, left = left.size, currentId = null, etaSec = -1,
                     message = "Waiting for a connection. ${left.size} clip(s) left; continues automatically.")
@@ -600,7 +593,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 // The target appeared meanwhile and the provider chose another name: keep the existing file.
                 runCatching { DocumentsContract.deleteDocument(resolver, renamed) }
             } else {
-                AppLog.w("Saved ${clip.id} as \"$finalName\" (the storage provider changed the name)")
+                AppLog.w("Saved ${clip.id} as ${AppLog.name(finalName)} (the storage provider changed the name)")
             }
         }
         lib.setPartial(clip.id, false)

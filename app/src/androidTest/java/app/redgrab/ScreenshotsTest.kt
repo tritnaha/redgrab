@@ -177,7 +177,7 @@ class ScreenshotsTest {
     }
 
     /** Waits until [text] is on screen: the sign that a screen has been drawn (a slow emulator can take a while). */
-    private fun await(text: String) = check(device.wait(Until.hasObject(By.text(text)), 120_000)) { "\"$text\" didn't appear" }
+    private fun await(text: String) = check(device.wait(Until.hasObject(By.text(text)), 120_000)) { "\"$text\" didn't appear; on screen: ${onScreen()}" }
 
     private fun shot(name: String) {
         device.waitForIdle()
@@ -229,7 +229,7 @@ class ScreenshotsTest {
             return
         }
         device.wait(Until.hasObject(By.text(label)), 20_000)
-        (device.findObjects(By.text(label)).maxByOrNull { it.visibleBounds.top } ?: error("no \"$label\" on screen")).click()
+        (device.findObjects(By.text(label)).maxByOrNull { it.visibleBounds.top } ?: error("no \"$label\" on screen: ${onScreen()}")).click()
         device.waitForIdle()
         Thread.sleep(1500)
     }
@@ -312,7 +312,11 @@ class ScreenshotsTest {
 
     // One picture per test, so each can be retaken by itself.
 
-    @Test fun saved() = withApp { _, _, _ -> shot("v13-saved") }
+    @Test fun saved() = withApp { _, _, _ ->
+        // A video without sound has a mark beside its length (every third sample clip has none).
+        check(device.wait(Until.hasObject(By.desc("No sound")), 20_000)) { "no clip is marked as having no sound; on screen: ${onScreen()}" }
+        shot("v13-saved")
+    }
 
     /**
      * The themes with a look of their own: each draws the clips its own way and lays the list out its own way.
@@ -918,7 +922,15 @@ class ScreenshotsTest {
         check(vm.returnStack.size == 1) { "no clip to return to before SFW mode" }
         scenario.onActivity { vm.changeSfw(true) }
         check(vm.returnStack.isEmpty() && vm.player == null && vm.onlinePicked.isEmpty()) { "SFW mode left ${vm.returnStack.size} clip view(s) to go back to" }
-        scenario.onActivity { check(vm.backToClip() == null && vm.player == null) { "a clip opened in SFW mode" }; vm.changeSfw(false) }
+        scenario.onActivity { check(vm.backToClip() == null && vm.player == null) { "a clip opened in SFW mode" } }
+        // In SFW mode, what would put clips outside the app waits for the phone's unlock: it doesn't happen at once, and the
+        // screen takes the question up. (This emulator has no screen lock, so the question answers itself and the action follows.)
+        var went = false
+        scenario.onActivity { vm.whenItsYou("Export all") { went = true }; check(!went && vm.identityAsk != null) { "in SFW mode the action didn't wait for the unlock" } }
+        check((1..40).any { Thread.sleep(250); went && vm.identityAsk == null }) { "the screen never asked for the unlock, or the action didn't follow it" }
+        // Out of SFW mode nothing is asked.
+        went = false
+        scenario.onActivity { vm.changeSfw(false); vm.whenItsYou("Export all") { went = true }; check(went && vm.identityAsk == null) { "asked for the unlock outside SFW mode" } }
     }
 
     /** The niche list opens (on a device without a route to RedGifs it shows its own "couldn't load" line). */

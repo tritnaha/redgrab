@@ -8,7 +8,6 @@ import kotlin.math.roundToLong
 
 /** The part of a clip that is kept, in milliseconds of the file, and the moves the editor makes on it. */
 data class Trim(val startMs: Long, val endMs: Long, val durationMs: Long) {
-    val lengthMs get() = endMs - startMs
     /** The shortest part that can be kept: half a second, or the whole of a clip shorter than that. */
     val least get() = minOf(LEAST_MS, durationMs)
 

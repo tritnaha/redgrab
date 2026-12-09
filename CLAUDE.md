@@ -56,6 +56,15 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
 - A change to the database (`Db.kt`: a table, a column) needs a migration and a higher `version`; `DbUpgradeTest` updates the previous
   version's database on the computer and must be extended to cover it. A wrong migration stops the app from opening on the owner's phone.
 - A push that changes `app/build.gradle.kts` starts the branch's workflow. Don't push again before its publish step is done.
+- Every download of the build is checked against `gradle/verification-metadata.xml`. A dependency, plugin or Gradle version that is
+  added or changed needs its checksums there, or the build stops. Gradle's own command for it leaves files out that a clean
+  machine downloads (13.81's first run on GitHub stopped on five), so: run
+  `./gradlew --write-verification-metadata sha256 --rerun-tasks testDebugUnitTest assembleRelease assembleDebug assembleDebugAndroidTest`
+  with `GRADLE_USER_HOME` set to an empty folder, then `python3 .github/scripts/pin-downloads.py <that folder>`, then build once
+  more from another empty folder without `--write-verification-metadata`; read what was added. A new Gradle version also needs
+  `distributionSha256Sum` (from gradle.org/release-checksums) in `gradle/wrapper/gradle-wrapper.properties`.
+- The job that holds the signing key runs only GitHub's own actions and restores no cache. Release builds only `main` and
+  `online-sources`; the publish job refuses a file whose checksum is not the one the build job noted.
 - Features that can't be checked here are held back until the emulator run has passed; say plainly what was
   compiled but not run, and what was never tried on a phone.
 

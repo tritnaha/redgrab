@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Favorite
@@ -45,13 +46,18 @@ import androidx.compose.ui.unit.sp
 
 /**
  * What a theme's mark has to say about a clip. [band]: the colour of its collection, for themes that have one.
- * [number]: its place in the list, from 1. [length]: how long it is, or its kind for a picture.
+ * [number]: its place in the list, from 1. [length]: how long it is, or its kind for a picture. [silent]: a video without sound.
  */
 class MarkState(val saved: Boolean, val liked: Boolean, val band: Color?, val copies: Int, val number: Int, val length: String, val silent: Boolean) {
     /** The same in words, for a screen reader. */
     val spoken: String get() = listOfNotNull("Liked".takeIf { liked }, if (saved) "saved on this phone" else "not saved",
-        when (copies) { 0 -> null; 1 -> "1 edited copy"; else -> "$copies edited copies" }).joinToString(", ")
+        when (copies) { 0 -> null; 1 -> "1 edited copy"; else -> "$copies edited copies" }, "no sound".takeIf { silent }).joinToString(", ")
 }
+
+/** A video without sound: a crossed-out speaker beside its length. [described]: where no line of words covers it already (see [MarkState.spoken]). */
+@Composable
+fun NoSound(tint: Color, modifier: Modifier = Modifier, described: Boolean = false) =
+    Icon(Icons.AutoMirrored.Filled.VolumeOff, if (described) "No sound" else null, tint = tint, modifier = modifier.size(11.dp))
 
 /**
  * The width in pixels of the narrowest of [columns] columns in a grid [viewport] pixels wide, as the grid itself
@@ -108,6 +114,7 @@ private fun BoxScope.PictureMarks(l: Look, m: MarkState, roomy: Boolean) {
     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(30.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))))
     Row(Modifier.align(Alignment.BottomStart).padding(start = if (l.mark == ClipMark.Band) 9.dp else 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(m.length, style = MaterialTheme.typography.labelSmall, color = Color.White, fontSize = 10.sp)
+        if (m.silent) NoSound(Color.White, Modifier.padding(start = 4.dp))
     }
     // Edited copies: their number, on label stock.
     if (m.copies > 0) Text("${m.copies}", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = MaterialTheme.colorScheme.onPrimary,
@@ -149,6 +156,7 @@ private fun TileStrip(l: Look, m: MarkState) {
                 Text("${m.copies}", style = style, color = dim, modifier = Modifier.padding(start = 2.dp))
             }
             Spacer(Modifier.weight(1f))
+            if (m.silent) NoSound(dim, Modifier.padding(end = 4.dp))
             Text(m.length, style = style, color = dim, modifier = Modifier.padding(end = 4.dp))
         }
         return
@@ -173,6 +181,7 @@ private fun TileStrip(l: Look, m: MarkState) {
             Text("${m.copies}", style = style, color = ink, modifier = Modifier.padding(start = 2.dp))
         }
         Spacer(Modifier.weight(1f))
+        if (m.silent) NoSound(ink, Modifier.padding(end = 4.dp))
         Text(m.length, style = style, color = ink)
     }
 }

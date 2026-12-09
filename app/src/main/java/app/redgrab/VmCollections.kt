@@ -82,11 +82,11 @@ private suspend fun MainViewModel.addOnRedGifs(rgId: String, name: String, clips
     for ((i, c) in clips.withIndex()) {
         runCatching { withRedGifs(getApplication<Application>()) { it.addToCollection(rgId, c.id) } }
             .onSuccess { done += c.id }
-            .onFailure { e -> AppLog.w("Could not add ${c.id} to the RedGifs collection $name: ${e.message}") }
+            .onFailure { e -> AppLog.w("Could not add ${c.id} to the RedGifs collection ${AppLog.name(name)}: ${e.message}") }
         if (i < clips.lastIndex) delay(250)
     }
     library.noteInCollection(done, col)
-    if (done.isNotEmpty()) AppLog.i("Added ${done.size} clip(s) to the RedGifs collection $name")
+    if (done.isNotEmpty()) AppLog.i("Added ${done.size} clip(s) to the RedGifs collection ${AppLog.name(name)}")
     return clips.size - done.size
 }
 
@@ -96,8 +96,8 @@ private suspend fun MainViewModel.removeOnRedGifs(rgId: String, name: String, cl
     val col = state.value.collections.firstOrNull { it.id == rgId } ?: RgCollection(rgId, name)
     val ids = clips.map { it.id }
     return runCatching { withRedGifs(getApplication<Application>()) { it.removeFromCollection(rgId, ids) } }
-        .onSuccess { library.noteOutOfCollection(ids, col); AppLog.i("Removed ${ids.size} clip(s) from the RedGifs collection $name") }
-        .onFailure { e -> AppLog.w("Could not remove ${ids.size} clip(s) from the RedGifs collection $name: ${e.message}") }
+        .onSuccess { library.noteOutOfCollection(ids, col); AppLog.i("Removed ${ids.size} clip(s) from the RedGifs collection ${AppLog.name(name)}") }
+        .onFailure { e -> AppLog.w("Could not remove ${ids.size} clip(s) from the RedGifs collection ${AppLog.name(name)}: ${e.message}") }
         .fold({ 0 }, { ids.size })
 }
 
@@ -111,9 +111,9 @@ fun MainViewModel.newCollection(name: String, onRedGifs: Boolean, done: (String)
     viewModelScope.launch(Dispatchers.IO) {
         val rg = if (!onRedGifs || !signedIn) null else runCatching {
             state.value.collections.firstOrNull { it.name.equals(clean, ignoreCase = true) }
-                ?: withRedGifs(getApplication<Application>()) { it.createCollection(clean) }.also { library.addCollection(it); AppLog.i("Created the RedGifs collection ${it.name}") }
+                ?: withRedGifs(getApplication<Application>()) { it.createCollection(clean) }.also { library.addCollection(it); AppLog.i("Created the RedGifs collection ${AppLog.name(it.name)}") }
         }.onFailure { e ->
-            AppLog.w("Could not create the RedGifs collection $clean: ${e.message}")
+            AppLog.w("Could not create the RedGifs collection ${AppLog.name(clean)}: ${e.message}")
             say("Not made on RedGifs: ${friendly(e, OnlineSource.RedGifs).removePrefix("Sync failed: ")}")
         }.getOrNull()
         val col = library.localCollection(clean, rg?.id)

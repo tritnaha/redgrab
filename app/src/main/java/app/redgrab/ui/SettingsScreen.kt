@@ -298,7 +298,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         ?: ("Only RedGrab sees them. Uninstalling removes them: export first." +
                             (vm.lastExport?.let { "\nPlain copies exported: $it" } ?: "")))
                     Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { confirmExport = true }, enabled = vm.storageStatus == null) { Text("Export all") }
+                        OutlinedButton(onClick = { vm.whenItsYou("Export all") { confirmExport = true } }, enabled = vm.storageStatus == null) { Text("Export all") }
                         // A folder of RedGrab clips from before (an earlier install, another phone) is taken in as it is.
                         OutlinedButton(onClick = { pickBringIn.launch(null) }, enabled = vm.storageStatus == null) { Text("Bring in a folder") }
                     }
@@ -311,14 +311,14 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         dismissButton = { TextButton(onClick = { confirmOut = false }) { Text("Cancel") } },
                     )
                     Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-                        TextButton(onClick = { confirmOut = true }, enabled = vm.storageStatus == null) { Text("Use a visible folder") }
+                        TextButton(onClick = { vm.whenItsYou("Use a visible folder") { confirmOut = true } }, enabled = vm.storageStatus == null) { Text("Use a visible folder") }
                     }
                 } else {
                 Row_(Icons.Default.Folder, vm.folderLabel ?: "No folder chosen",
                     vm.storageStatus ?: "Other apps and file browsers can see this folder.")
                 Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { confirmMove = true }, enabled = vm.storageStatus == null) { Text("Keep inside the app") }
-                    OutlinedButton(onClick = { confirmExport = true }, enabled = vm.storageStatus == null && vm.hasFolder) { Text("Export all") }
+                    OutlinedButton(onClick = { vm.whenItsYou("Export all") { confirmExport = true } }, enabled = vm.storageStatus == null && vm.hasFolder) { Text("Export all") }
                 }
                 Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { pickFolder.launch(null) }) { Text("Choose folder") }
@@ -328,7 +328,8 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
                 SwitchRow(Icons.Default.VisibilityOff, "Hide from Gallery",
                     "Keeps clips out of Gallery and other apps.",
-                    vm.hiddenFromGallery, enabled = vm.hasFolder, onChange = vm::changeHiddenFromGallery)
+                    vm.hiddenFromGallery, enabled = vm.hasFolder,
+                    onChange = { on -> if (on) vm.changeHiddenFromGallery(true) else vm.whenItsYou("Show in Gallery") { vm.changeHiddenFromGallery(false) } })
                 }
                 if (vm.hasFolder) {
                     Row_(Icons.Default.Folder, "Import a folder",
@@ -662,7 +663,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 Find("report a problem details log copy") {
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable { reporting = "" },
+                    modifier = Modifier.clickable { vm.whenItsYou("Report a problem") { reporting = "" } },
                     leadingContent = { Icon(Icons.Default.Info, null) },
                     headlineContent = { Text("Report a problem") },
                     supportingContent = { Text("App and phone details with the recent log.") },
@@ -710,7 +711,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(8.dp))
                     Text("Added automatically:", style = MaterialTheme.typography.labelMedium)
-                    Text(remember { app.redgrab.BugReport.details(ctx) } + "\n+ the recent Activity log (sign-in tokens removed)",
+                    Text(remember { app.redgrab.BugReport.details(ctx) } + "\n+ the recent Activity log (sign-ins and names removed)",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.height(140.dp).verticalScroll(rememberScrollState()))
                 }

@@ -131,7 +131,6 @@ data class AppTheme(
     val edited: Color,
     val look: Look = Look(),
 ) {
-    val preview: List<Color> get() = listOf(colors.background, colors.surfaceContainerHigh, accent, saved)
 }
 
 private fun dark(

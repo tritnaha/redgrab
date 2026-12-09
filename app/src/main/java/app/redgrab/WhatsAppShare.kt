@@ -70,7 +70,7 @@ object WhatsAppShare {
                             RedGifsApi.download(http, url)
                         } catch (e: HttpException) {
                             val fresh = api?.clip(clip.id) ?: throw e
-                            RedGifsApi.download(http, fresh.url(true) ?: throw e)
+                            RedGifsApi.download(http, fresh.stream ?: throw e)
                         }
                         response.use { r -> out.outputStream().use { r.body!!.byteStream().copyTo(it) } }
                     }
