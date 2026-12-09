@@ -16,6 +16,12 @@ import javax.net.ssl.SSLException
 
 // Settings, layout, SFW mode and coming back to where you were. Part of MainViewModel, kept in a file of its own.
 
+/**
+ * With SFW mode on, the phone may be in someone else's hands: what would put clips outside the app (sharing, exporting,
+ * a folder other apps can see) or show what was done (the log) asks for the phone's unlock first, as turning SFW off does.
+ */
+fun MainViewModel.whenItsYou(title: String, then: () -> Unit) { if (sfw) identityAsk = MainViewModel.IdentityAsk(title, then) else then() }
+
 fun MainViewModel.changeSfw(v: Boolean) {
     prefs.sfw = v; sfw = v
     if (v) {
@@ -37,7 +43,7 @@ fun MainViewModel.changeBackToTabs(v: Boolean) { prefs.backToTabs = v; backToTab
 
 fun MainViewModel.changeStartView(v: String) { prefs.startView = v; startView = v }
 
-fun MainViewModel.changeMobileData(v: Boolean) { prefs.syncWifiOnly = !v; mobileData = v; syncWifiOnly = !v; SyncWorker.schedule(getApplication()) }
+fun MainViewModel.changeMobileData(v: Boolean) { prefs.syncWifiOnly = !v; mobileData = v; SyncWorker.schedule(getApplication()) }
 
 fun MainViewModel.changeVolumeGuard(v: Boolean) { prefs.volumeGuard = v; volumeGuard = v }
 
@@ -80,7 +86,7 @@ fun MainViewModel.setFolder(uri: Uri) {
     prefs.folderUri = uri
     prefs.folderLabel = labelFor(uri)
     privateStorage = PrivateDocs.isPrivate(uri)
-    AppLog.i("Save folder set: ${prefs.folderLabel}")
+    AppLog.i("Save folder set: ${AppLog.name(prefs.folderLabel)}")
     refreshFolderInfo()
     rescanFolder()
     // Keep clips out of the phone's Gallery by default; can be switched off in Settings.
@@ -103,7 +109,7 @@ fun MainViewModel.createSubfolder(name: String) {
         created.onSuccess { dir ->
             prefs.folderUri = dir.uri
             prefs.folderLabel = (prefs.folderLabel ?: "") + "/" + clean
-            AppLog.i("Created and switched to subfolder: ${prefs.folderLabel}")
+            AppLog.i("Created and switched to subfolder: ${AppLog.name(prefs.folderLabel)}")
             refreshFolderInfo()
             rescanFolder()
             changeHiddenFromGallery(true)
@@ -204,7 +210,7 @@ internal fun MainViewModel.refreshFolderInfo() {
     viewModelScope.launch(Dispatchers.IO) {
         val f = library.folder()
         if (prefs.folderUri != null && f == null) {
-            AppLog.w("Save folder is no longer accessible: ${prefs.folderLabel}")
+            AppLog.w("Save folder is no longer accessible: ${AppLog.name(prefs.folderLabel)}")
             say("Can't access the save folder any more. Choose it again in Settings.")
         }
         hiddenFromGallery = f?.findFile(".nomedia") != null

@@ -190,11 +190,11 @@ fun BrowseScreen(vm: MainViewModel, onOpen: () -> Unit) {
  */
 @Composable
 private fun CollectionsList(vm: MainViewModel, s: app.redgrab.LibraryState, onOpen: () -> Unit) {
-    data class Row_(val key: String, val name: String, val clips: List<app.redgrab.Clip>, val onlineCount: Int)
+    data class Row_(val key: String, val name: String, val clips: List<app.redgrab.Clip>)
     val rows = remember(s.clips, s.collections) {
         val originals = s.originals
-        listOf(Row_(app.redgrab.Library.WATCH_LIKES, "Likes", originals.filter { it.liked }, s.likedTotal)) +
-            s.collections.map { c -> Row_(c.id, c.name, originals.filter { c.id in it.colIds }, c.count) }
+        listOf(Row_(app.redgrab.Library.WATCH_LIKES, "Likes", originals.filter { it.liked })) +
+            s.collections.map { c -> Row_(c.id, c.name, originals.filter { c.id in it.colIds }) }
     }
     val l = look
     val shelfOrder = remember(s.shelves) { s.shelves.map { it.id } }

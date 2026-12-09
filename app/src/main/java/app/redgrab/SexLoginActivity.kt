@@ -136,16 +136,4 @@ class SexLoginActivity : ComponentActivity() {
         web = null
         super.onDestroy()
     }
-
-    companion object {
-        /** Forgets the site's session in the app's browser view. */
-        fun forgetCookies() = runCatching {
-            val cm = CookieManager.getInstance()
-            for (url in listOf("https://www.sex.com/", "https://sex.com/")) {
-                val names = cm.getCookie(url)?.split(';')?.mapNotNull { it.substringBefore('=').trim().takeIf(String::isNotEmpty) } ?: continue
-                for (n in names) { cm.setCookie(url, "$n=; Max-Age=0; Path=/; Secure"); cm.setCookie(url, "$n=; Max-Age=0; Path=/; Domain=.sex.com; Secure") }
-            }
-            cm.flush()
-        }
-    }
 }

@@ -263,7 +263,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 return@LaunchedEffect
             }
         }
-        val stream = c.url(vm.library.prefs.hd)?.let(Uri::parse)
+        val stream = c.stream?.let(Uri::parse)
         // Nothing to play: the clip before it doesn't go on playing underneath.
         fun none(why: String) { exo.stop(); exo.clearMediaItems(); firstFrame = false; error = why }
         when {
@@ -297,7 +297,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     // Saved file unreadable → stream instead. Stream URL expired → fetch a fresh one from the clip's site.
                     val fresh = vm.refreshClip(clip)
                     if (currentClip.id != clip.id) return@launch // you've moved on to another clip
-                    val url = if (clip.isCopy) null else (fresh ?: clip).url(vm.library.prefs.hd)
+                    val url = if (clip.isCopy) null else (fresh ?: clip).stream
                     if (url != null) load(clip, Source.Stream, Uri.parse(url))
                     else error = "Can't play this clip. See Log."
                 }

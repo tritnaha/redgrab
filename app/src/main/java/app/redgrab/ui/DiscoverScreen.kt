@@ -827,19 +827,6 @@ private fun OnlineListSheet(vm: MainViewModel, source: OnlineSource, feeds: List
     }
 }
 
-/** Small "ONLINE" label used wherever content comes from a site rather than the phone. */
-@Composable
-fun OnlinePill(modifier: Modifier = Modifier) {
-    Row(
-        modifier.clip(RoundedCornerShape(50)).background(RgRed).padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Default.Public, null, tint = Color.White, modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(4.dp))
-        Text("ONLINE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-    }
-}
-
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, even: Int = 0, liked: Boolean, inCollection: Boolean, saved: Boolean, sfw: Boolean, fresh: Boolean = false,

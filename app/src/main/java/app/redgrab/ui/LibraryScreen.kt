@@ -204,7 +204,6 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     val dlHasMessage by remember { derivedStateOf { dlState.value.message.isNotEmpty() } }
     var showFilters by remember { mutableStateOf(false) }
     var showView by remember { mutableStateOf(false) }
-    var confirmSfwOff by remember { mutableStateOf(false) }
     val confirmIdentity = LocalConfirmIdentity.current
     val unlockSfw: () -> Unit = { confirmIdentity("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } }
     var confirmSaveAll by remember { mutableStateOf(false) }
@@ -645,7 +644,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
             },
         )
     }
-    SfwAndFilterDialogs(vm, s, showFilters, { showFilters = false }, confirmSfwOff, { confirmSfwOff = false })
+    if (showFilters) FilterSheet(vm, s) { showFilters = false }
     if (showView) ViewSheet(vm) { showView = false }
 }
 
@@ -654,22 +653,6 @@ fun shortCount(n: Int): String = when {
     n < 1000 -> "$n"
     n < 10_000 -> "%.1fk".format(n / 1000.0)
     else -> "${n / 1000}k"
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SfwAndFilterDialogs(vm: MainViewModel, s: LibraryState, showFilters: Boolean, onCloseFilters: () -> Unit,
-                                confirmSfwOff: Boolean, onCloseSfw: () -> Unit) {
-    if (confirmSfwOff) {
-        AlertDialog(
-            onDismissRequest = onCloseSfw,
-            title = { Text("Turn off SFW mode?") },
-            text = { Text("Previews will be visible and clips can be played again.") },
-            confirmButton = { TextButton(onClick = { vm.changeSfw(false); onCloseSfw() }) { Text("Turn off") } },
-            dismissButton = { TextButton(onClick = onCloseSfw) { Text("Keep on") } },
-        )
-    }
-    if (showFilters) FilterSheet(vm, s, onCloseFilters)
 }
 
 @Composable
@@ -772,9 +755,10 @@ private fun ClipTile(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(32.dp)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
             )
-            Text(if (clip.isImage) clip.fileExt.uppercase() else Format.duration(clip.duration),
-                color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium,
-                modifier = Modifier.align(Alignment.BottomStart).padding(5.dp))
+            Row(Modifier.align(Alignment.BottomStart).padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(mark.length, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                if (mark.silent) NoSound(Color.White, Modifier.padding(start = 4.dp), described = true)
+            }
         }
         if (classic) Box(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().height(28.dp)
@@ -794,7 +778,7 @@ private fun ClipTile(
                 failed && !saved -> Icon(Icons.Default.ErrorOutline, "Failed", tint = RgAmber, modifier = Modifier.size(20.dp))
                 !classic -> {}
                 // One mark for where it came from and whether it is on the phone: heart, bookmark or globe; outline = not saved,
-                // green = saved. Quality and sound are in the clip view.
+                // green = saved. Quality is in the clip view; a video without sound has a small mark beside its length.
                 else -> SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = if (compact) 14.dp else 18.dp, imported = "Imported" in clip.sources, unliked = Clip.UNLIKED in clip.sources)
             }
         }

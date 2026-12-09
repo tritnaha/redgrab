@@ -134,9 +134,59 @@ class SecurityTest {
     /** Account names are taken out of a report by their place in a line too: short ones, and ones the app no longer has stored. */
     @Test fun accountNamesLeaveAReportWhateverTheirLength() {
         assertEquals("Signed in to Reddit as #", BugReport.redact("Signed in to Reddit as abc"))
-        assertEquals("HTTP 403 for reddit /user/#/saved: no", BugReport.redact("HTTP 403 for reddit /user/Some_Name/saved: no"))
+        assertEquals("HTTP 403 for reddit ‹name›: no", BugReport.redact("HTTP 403 for reddit /user/Some_Name/saved: no"))
         assertEquals("posts of u/# were opened", BugReport.redact("posts of u/abcd were opened"))
         assertEquals("menu/abcd stays", BugReport.redact("menu/abcd stays"))
+    }
+
+    /** What you opened is named in the log on the phone; a copied report has those names taken out. */
+    @Test fun namesOfWhatWasOpenedLeaveAReport() {
+        // As the log writes them now: marked.
+        assertEquals("‹Evening list›", AppLog.name("Evening list"))
+        assertEquals("05-01 10:00:00 I Added 3 clip(s) to the RedGifs collection ‹name›",
+            BugReport.redact("05-01 10:00:00 I Added 3 clip(s) to the RedGifs collection ${AppLog.name("Evening list")}"))
+        assertEquals("05-01 10:00:00 E Online failed (Reddit, ‹name›): HTTP 403 for reddit ‹name›: {\"error\":403}",
+            BugReport.redact("05-01 10:00:00 E Online failed (Reddit, ${AppLog.name("r/some_sub")}): HTTP 403 for reddit ${AppLog.name("/r/some_sub/hot")}: {\"error\":403}"))
+        // The site stays, the path goes.
+        assertEquals("HTTP 404 for www.erome.com‹name›: gone", BugReport.redact("HTTP 404 for www.erome.com${AppLog.name("/some_name")}: gone"))
+        // A mark inside a name can't end it early.
+        assertEquals("x ‹name› y", BugReport.redact("x ${AppLog.name("a›b\nc")} y"))
+
+        // Lines from before names were marked, by their wording.
+        val old = listOf(
+            "05-01 10:00:00 E Online failed (RedGifs, Search: two words): HTTP 500 for v2/gifs/search: oops",
+            "05-01 10:00:01 W Could not add abcdef to the RedGifs collection My: list: HTTP 500 for v2/me/collections/1f/gifs: no",
+            "05-01 10:00:02 I Created the RedGifs collection Evening list",
+            "05-01 10:00:03 I Following the niche Some Niche",
+            "05-01 10:00:04 I Reddit r/some_sub: 25 post(s), 9 to play (2 on RedGifs)",
+            "05-01 10:00:05 I Evening list: first page has 40 item(s), 40 usable; RedGifs reports 90 in 3 page(s)",
+            "05-01 10:00:06 W My feed: user:some_name page 2: HTTP 404 for v2/users/some_name/search: {}",
+            "05-01 10:00:07 I Save folder set: Private things",
+            "05-01 10:00:08 E Online failed (4chan, /gif/): HTTP 404 for a.4cdn.org/gif/catalog.json: ",
+        ).joinToString("\n")
+        val out = BugReport.redact(old)
+        for (gone in listOf("two words", "My: list", "Evening list", "Some Niche", "some_sub", "some_name", "Private things", "/gif/", "v2/users"))
+            assertFalse("$gone is still in the report", gone in out)
+        // What tells what went wrong stays: the site, the code, the counts, the answer.
+        for (kept in listOf("Online failed (RedGifs, ‹name›): HTTP 500 for ‹name›: oops", "25 post(s), 9 to play", "first page has 40 item(s)", "page 2: HTTP 404", "(4chan, ‹name›)"))
+            assertTrue("$kept is missing from the report", kept in out)
+        // Lines without a name are as they were.
+        val plain = "05-01 10:00:00 I Refresh done: 12 clips in likes and collections (3 liked), 9 of them saved, 3 not\n05-01 10:00:01 W HTTP 404 downloading clip"
+        assertEquals(plain, BugReport.redact(plain))
+    }
+
+    /** An answer that isn't what it should be is reported by its size: its text (whatever the site sent) is in no message, so in no log. */
+    @Test fun anUnreadableAnswerIsReportedBySizeAlone() {
+        for (text in listOf("<html><title>some private title</title></html>", """{"gifs":[{"userName":"some_name", """, "")) {
+            for (read in listOf<(String) -> Any>(::jsonObject, ::jsonArray)) {
+                val e = runCatching { read(text) }.exceptionOrNull()
+                assertTrue(e is BadAnswerException)
+                assertEquals("The site's answer couldn't be read (${text.length} characters)", e!!.message)
+                assertNull(e.cause)
+            }
+        }
+        assertEquals(1, jsonObject("""{"a":1}""").getInt("a"))
+        assertEquals(2, jsonArray("[1,2]").length())
     }
 
     @Test fun deletedClipsAreNotRetriedOrCountedAsFailed() {

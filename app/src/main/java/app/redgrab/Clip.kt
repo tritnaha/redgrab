@@ -54,7 +54,8 @@ data class Clip(
     val colIds: Set<String> = emptySet(),
 ) {
     val isVertical get() = height > width
-    fun url(preferHd: Boolean): String? = if (preferHd) hd ?: sd else sd ?: hd
+    /** What is played and sent: HD, or SD when a clip has no HD. */
+    val stream: String? get() = hd ?: sd
     fun url(q: Quality): String? = when (q) { Quality.HD -> hd; Quality.SD -> sd; Quality.LEGACY -> hd ?: sd }
     val isCopy get() = copyOf != null
     /** A file kept in the save folder's "imported" subfolder: one you imported, or a picture saved from online. */

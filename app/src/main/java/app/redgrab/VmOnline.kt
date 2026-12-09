@@ -118,7 +118,9 @@ fun MainViewModel.sexAccountCheck() {
 fun MainViewModel.sexSignOut() {
     prefs.sexCookie = null
     sexSignedIn = false
-    SexLoginActivity.forgetCookies()
+    // The site's own pages in the app are signed out too: the next sign-in starts from nothing.
+    SiteData.forget(getApplication(), "sex.com", SiteData.SEX)
+    AppLog.i("Signed out of sex.com")
     say("Signed out of sex.com")
 }
 
@@ -250,7 +252,7 @@ fun MainViewModel.toggleFollow(n: NicheInfo) {
         r.onSuccess {
             discover = discover.copy(niches = if (follow) discover.niches + n else discover.niches.filter { it.id != n.id }, nichesLoaded = true)
             if (follow) noNiches = false
-            AppLog.i((if (follow) "Following" else "Stopped following") + " the niche ${n.name}")
+            AppLog.i((if (follow) "Following" else "Stopped following") + " the niche ${AppLog.name(n.name)}")
             // The mix is made from what you follow: redo it when that changes.
             if (discover.feed == Feed.MyNiches) openFeed(Feed.MyNiches)
         }.onFailure { e ->
@@ -360,7 +362,15 @@ fun MainViewModel.changeRedditClientId(v: String) {
 }
 
 fun MainViewModel.redditSignOut() {
+    // The lasting sign-in is withdrawn at Reddit as well, so a copy of it would be worth nothing. Without a connection it is only forgotten here.
+    val refresh = prefs.redditRefresh
+    val ua = getApplication<Application>().userAgent
+    if (refresh != null) viewModelScope.launch(Dispatchers.IO) {
+        val withdrawn = runCatching { RedditApi(prefs, RedGifsApi.clientFor(ua)).revoke(refresh) }.getOrDefault(false)
+        AppLog.i(if (withdrawn) "Reddit withdrew the sign-in" else "Reddit couldn't be told to withdraw the sign-in; it is forgotten on this phone")
+    }
     prefs.redditSignOut()
+    SiteData.forget(getApplication(), "reddit.com", SiteData.REDDIT)
     redditUser = null
     discover = discover.copy(subs = emptyList(), subsLoaded = false)
     AppLog.i("Signed out of Reddit")
@@ -505,7 +515,7 @@ fun MainViewModel.loadMoreDiscover() {
             if (e is kotlinx.coroutines.CancellationException) return@onFailure
             if (e is AuthException) needsSignIn = true
             if (e is VerificationRequiredException) { prefs.pendingVerification = e.subject; verifyNeeded = true }
-            AppLog.e("Online failed (${source.label}, ${d.feed.title}): ${e.message}",
+            AppLog.e("Online failed (${source.label}, ${AppLog.name(d.feed.title)}): ${e.message}",
                 e.takeUnless { it is AuthException || it is HttpException || it is RedditAuthException || it is SiteBlockedException })
             discover = discover.copy(loading = false, error = friendly(e, source).replace("Sync failed", "Couldn't load"), 
                 // Whatever RedGifs answered: with a session that has run out, what helps is the sign-in page.
@@ -611,7 +621,7 @@ internal suspend fun MainViewModel.fetchPage(d: DiscoverState, next: Int): Onlin
                         // A followed tag that exists is asked for exactly; followed words go through the text search.
                         else searchIndex.tagNames[Suggest.norm(key.drop(2))]?.let { api.tagClips(listOf(it), order, p, x, count = NicheMix.PER_NICHE) }
                             ?: api.searchClips(key.drop(2), order, p, x, count = NicheMix.PER_NICHE)
-                    } catch (e: HttpException) { AppLog.w("My feed: $key page $p: ${e.message}"); failed = failed ?: e; null }
+                    } catch (e: HttpException) { AppLog.w("My feed: ${AppLog.name(key)} page $p: ${e.message}"); failed = failed ?: e; null }
                 }
                 // All of them failing is an error to show (and to try again), not the end of the feed.
                 failed?.let { if (parts.all { p -> p == null }) throw it }
@@ -853,7 +863,7 @@ fun MainViewModel.shareToWhatsApp(clips: List<Clip>) {
     if (clips.size > WhatsAppShare.MAX_CLIPS) return say("WhatsApp takes up to ${WhatsAppShare.MAX_CLIPS} clips at a time. Select fewer.")
     val apps = WhatsAppShare.installed(getApplication())
     if (apps.isEmpty()) return say("WhatsApp isn't installed in this profile. Inside Secure Folder, add WhatsApp to Secure Folder too.")
-    shareChoice = MainViewModel.ShareChoice(clips, apps)
+    whenItsYou("Share to WhatsApp") { shareChoice = MainViewModel.ShareChoice(clips, apps) }
 }
 
 fun MainViewModel.shareTo(clips: List<Clip>, pkg: String, blur: Boolean = blurShare) {
@@ -882,8 +892,11 @@ fun MainViewModel.cancelShareChoice() { shareChoice = null }
 /** Sends what was made ready while the app was out of sight. */
 fun MainViewModel.sendReady() {
     val r = shareReady ?: return
-    shareReady = null
-    runCatching { WhatsAppShare.send(getApplication(), r.pkg, r.uris) }.onSuccess { noteShared(r.ids) }.onFailure { AppLog.e("Share to WhatsApp failed: ${it.message}"); say("Share failed") }
+    // SFW mode may have come on while the app was away (it does after five minutes, if set so).
+    whenItsYou("Share to WhatsApp") {
+        shareReady = null
+        runCatching { WhatsAppShare.send(getApplication(), r.pkg, r.uris) }.onSuccess { noteShared(r.ids) }.onFailure { AppLog.e("Share to WhatsApp failed: ${it.message}"); say("Share failed") }
+    }
 }
 
 fun MainViewModel.dropReady() { shareReady = null }

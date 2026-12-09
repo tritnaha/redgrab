@@ -93,7 +93,7 @@ internal fun OkHttpClient.getText(url: HttpUrl, headers: Map<String, String> = e
     val req = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
     newCall(req).execute().use { r ->
         val body = r.text()
-        if (!r.isSuccessful) throw HttpException(r.code, "HTTP ${r.code} for ${url.host}${url.encodedPath}: ${body.take(200)}")
+        if (!r.isSuccessful) throw HttpException(r.code, "HTTP ${r.code} for ${url.host}${AppLog.name(url.encodedPath)}: ${body.take(200)}")
         return body
     }
 }
@@ -122,7 +122,7 @@ class SexComApi(private val http: OkHttpClient) {
             .addQueryParameter("page", page.toString())
             .addQueryParameter("limit", PAGE.toString())
             .build()
-        val j = JSONObject(http.getText(url, mapOf("Accept" to "application/json")))
+        val j = jsonObject(http.getText(url, mapOf("Accept" to "application/json")))
         val arr = j.optJSONArray("data") ?: JSONArray()
         val clips = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parse) }.distinctBy { it.id }
         // The plain listing doesn't say how many pages there are: a full page means there may be another.
@@ -244,12 +244,12 @@ class FikFapApi(private val http: OkHttpClient) {
     fun userPosts(user: String, afterId: String?, page: Int) = page(get("profile", "username", user, "posts", params = mapOf("amount" to "$AMOUNT", "afterId" to afterId)), page)
 
     /** Fresh copy of one post (its stream address expires). */
-    fun post(id: String): Clip? = parse(JSONObject(get("posts", id)))
+    fun post(id: String): Clip? = parse(jsonObject(get("posts", id)))
 
     private fun page(body: String, page: Int): OnlinePage {
         val t = body.trimStart()
-        val arr = if (t.startsWith("[")) JSONArray(t)
-        else JSONObject(t).let { j -> j.optJSONArray("posts") ?: j.optJSONArray("data") ?: j.optJSONArray("items") ?: JSONArray() }
+        val arr = if (t.startsWith("[")) jsonArray(t)
+        else jsonObject(t).let { j -> j.optJSONArray("posts") ?: j.optJSONArray("data") ?: j.optJSONArray("items") ?: JSONArray() }
         val posts = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
         if (posts.isNotEmpty() && logged.compareAndSet(false, true)) {
             val p = posts[0]
@@ -312,6 +312,7 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
         const val REDIRECT = "redgrab://reddit"
         private const val SCOPE = "identity read history mysubreddits"
         private const val TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
+        private const val REVOKE_URL = "https://www.reddit.com/api/v1/revoke_token"
         private const val API = "https://oauth.reddit.com"
         /** Reddit asks API clients to name themselves like this rather than pose as a browser. */
         val USER_AGENT = "android:app.redgrab:v${BuildConfig.VERSION_NAME}"
@@ -373,6 +374,14 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
         name
     }
 
+    /** Signing out: asks Reddit to withdraw the lasting sign-in [refresh] (and what was handed out on it). True when Reddit said it did. */
+    fun revoke(refresh: String): Boolean {
+        val form = FormBody.Builder().add("token", refresh).add("token_type_hint", "refresh_token").build()
+        val req = Request.Builder().url(REVOKE_URL).header("Authorization", okhttp3.Credentials.basic(clientId(), ""))
+            .header("User-Agent", USER_AGENT).post(form).build()
+        return http.newCall(req).execute().use { it.isSuccessful }
+    }
+
     private fun accessToken(): String = synchronized(tokenLock) {
         prefs.redditAccess?.takeIf { System.currentTimeMillis() / 1000 < prefs.redditAccessExp - 60 }?.let { return it }
         val refresh = prefs.redditRefresh
@@ -394,8 +403,8 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
                     r.code == 401 && attempt == 0 -> prefs.redditAccess = null // token no longer valid: get a new one once
                     r.code == 401 -> throw RedditAuthException("Reddit sign-in expired. Sign in again in Settings.")
                     // The account name is part of some paths; it stays out of messages, which are logged.
-                    !r.isSuccessful -> throw HttpException(r.code, "HTTP ${r.code} for reddit ${path.replace(USER_PATH, "/user/#/")}: ${body.take(200)}")
-                    else -> return JSONObject(body)
+                    !r.isSuccessful -> throw HttpException(r.code, "HTTP ${r.code} for reddit ${AppLog.name(path.replace(USER_PATH, "/user/#/"))}: ${body.take(200)}")
+                    else -> return jsonObject(body)
                 }
             }
             attempt++
@@ -405,7 +414,7 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
     fun me(): String = get("/api/v1/me").text("name")
 
     /** A subreddit as found by search: its name and how many follow it. */
-    data class SubInfo(val name: String, val subscribers: Long, val nsfw: Boolean)
+    data class SubInfo(val name: String, val subscribers: Long)
 
     /** Subreddits matching [query] (adult ones included), or the popular ones when it is blank. */
     fun searchSubreddits(query: String): List<SubInfo> {
@@ -415,7 +424,7 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
         val children = j.optJSONObject("data")?.optJSONArray("children") ?: return emptyList()
         return (0 until children.length()).mapNotNull { i ->
             val d = children.optJSONObject(i)?.optJSONObject("data") ?: return@mapNotNull null
-            d.optString("display_name").takeIf { it.isNotBlank() }?.let { SubInfo(it, d.optLong("subscribers"), d.optBoolean("over18")) }
+            d.optString("display_name").takeIf { it.isNotBlank() }?.let { SubInfo(it, d.optLong("subscribers")) }
         }
     }
 
@@ -444,7 +453,7 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
     fun listing(feed: Feed, order: OnlineOrder, cursor: String?, page: Int): OnlinePage {
         val sort = when (order) { OnlineOrder.Trending -> "hot"; OnlineOrder.New -> "new"; else -> "top" }
         val span = when (order) { OnlineOrder.TopWeek -> "week"; OnlineOrder.TopMonth -> "month"; OnlineOrder.TopAll -> "all"; else -> null }
-        fun name(s: String) = s.takeIf { NAME_RE.matches(it) } ?: throw HttpException(404, "Not a Reddit name: $s")
+        fun name(s: String) = s.takeIf { NAME_RE.matches(it) } ?: throw HttpException(404, "Not a Reddit name: ${AppLog.name(s)}")
         val params = HashMap<String, String?>().apply { put("limit", "100"); put("t", span) }
         val path = when (feed) {
             is Feed.RedditHome -> "/$sort"
@@ -470,7 +479,7 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
             after = d.text("after").ifEmpty { null }
             rounds++
         } while (out.size < 12 && after != null && rounds < 3)
-        AppLog.i("Reddit ${feed.title}: $posts post(s), ${out.size} to play (${out.values.count { it.hd == null }} on RedGifs)")
+        AppLog.i("Reddit ${AppLog.name(feed.title)}: $posts post(s), ${out.size} to play (${out.values.count { it.hd == null }} on RedGifs)")
         return OnlinePage(out.values.toList(), page, 0, cursor = after, more = after != null)
     }
 

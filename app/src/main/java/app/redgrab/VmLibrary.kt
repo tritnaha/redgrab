@@ -283,7 +283,7 @@ internal suspend fun MainViewModel.unlistOnRedGifs(report: Boolean = false) = un
         val inIt = mine.filter { rg in it.colIds }.map { it.id }
         val col = cols[rg] ?: RgCollection(rg, "")
         runCatching { withRedGifs(app) { it.removeFromCollection(rg, inIt) } }
-            .onSuccess { library.noteOutOfCollection(inIt, col); AppLog.i("Deleted here: ${inIt.size} clip(s) taken out of the RedGifs collection ${col.name}") }
+            .onSuccess { library.noteOutOfCollection(inIt, col); AppLog.i("Deleted here: ${inIt.size} clip(s) taken out of the RedGifs collection ${AppLog.name(col.name)}") }
             .onFailure { failed(it, inIt, "take ${inIt.size} deleted clip(s) out of a collection") }
         kotlinx.coroutines.delay(250)
     }

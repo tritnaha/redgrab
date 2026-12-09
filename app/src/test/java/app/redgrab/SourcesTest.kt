@@ -488,6 +488,17 @@ class SourcesTest {
         val form = fake.seen[0].body as okhttp3.FormBody
         val sent = (0 until form.size).associate { form.name(it) to form.value(it) }
         assertEquals(mapOf("grant_type" to "authorization_code", "code" to "the-code", "redirect_uri" to "redgrab://reddit"), sent)
+
+        // Signing out withdraws the lasting sign-in at Reddit, as its documentation asks: the token in the form, the app named as when signing in.
+        val bye = Fake { 204 to "" }
+        assertTrue(RedditApi(store, bye.http).revoke("r1"))
+        val out = bye.seen.single()
+        assertEquals("POST", out.method)
+        assertEquals("https://www.reddit.com/api/v1/revoke_token", out.url.toString())
+        assertEquals(okhttp3.Credentials.basic("client123", ""), out.header("Authorization"))
+        val gone = out.body as okhttp3.FormBody
+        assertEquals(mapOf("token" to "r1", "token_type_hint" to "refresh_token"), (0 until gone.size).associate { gone.name(it) to gone.value(it) })
+        assertFalse(RedditApi(store, Fake { 401 to "" }.http).revoke("r1"))
     }
 
     @Test fun redgifsIdsAreReadOnlyFromVideoLinks() {

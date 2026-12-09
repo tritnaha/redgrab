@@ -39,6 +39,12 @@ object AppLog {
         installCrashHandler()
     }
 
+    /**
+     * A name inside a log line (a feed, a collection, a search, a folder, the path of a request): marked, so that a copied
+     * report leaves it out (see [BugReport.redact]). The log in the app shows it.
+     */
+    fun name(s: String?): String = "‹" + s.orEmpty().replace('›', ' ').replace('\n', ' ') + "›"
+
     fun i(msg: String) = write("I", msg, null)
     fun w(msg: String, t: Throwable? = null) = write("W", msg, t)
     fun e(msg: String, t: Throwable? = null) = write("E", msg, t)

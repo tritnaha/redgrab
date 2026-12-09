@@ -352,10 +352,30 @@ object BugReport {
 
     private val ACCOUNT = Regex("(Signed in to Reddit as |/user/|\\bu/)[A-Za-z0-9_-]{3,20}")
 
-    /** Removes anything shaped like a token, and the exact values in [known] (the stored sign-ins, whatever they look like). */
+    /** A name as the log marks it (see [AppLog.name]). */
+    private val NAME = Regex("‹[^›\n]*›")
+
+    /** Lines written before names were marked: where a feed, a collection, a search, a niche or a folder was named, by the line's wording. */
+    private val UNMARKED = listOf(
+        Regex("(Online failed \\([^,\n]+, )(?!‹)([^\n]*?)(\\): )"),
+        Regex("(the RedGifs collection )(?!‹)([^\n]*?)(: [^:\n]*$|$)", RegexOption.MULTILINE),
+        Regex("(ollowing the niche )(?!‹)([^\n]*)($)", RegexOption.MULTILINE),
+        Regex("( [IWE] Reddit )(?!‹)([^\n]*?)(: \\d+ post\\(s\\))"),
+        Regex("( [IWE] )(?!‹)([^\n]*?)(: first page has |: the empty answer holds )"),
+        Regex("( [IWE] My feed: )(?!‹)([^\n]*?)( page \\d+: )"),
+        Regex("(Save folder set: |Created and switched to subfolder: |Save folder is no longer accessible: |Could not import )(?!‹)([^\n]*?)(: [^:\n]*$|$)", RegexOption.MULTILINE),
+        Regex("(HTTP \\d{3} for (?:reddit )?)(?!\\S*‹)(\\S+?)(: |$)", RegexOption.MULTILINE),
+    )
+
+    /**
+     * Removes anything shaped like a token, the exact values in [known] (the stored sign-ins, whatever they look like), and
+     * the names of what was opened: feeds, collections, searches, niches, folders and the paths of requests.
+     */
     fun redact(text: String, known: List<String?> = emptyList()): String {
         var out = text
         for (k in known) if (k != null && k.length >= 6) out = out.replace(k, "[removed]")
+        for (r in UNMARKED) out = r.replace(out) { "${it.groupValues[1]}‹name›${it.groupValues[3]}" }
+        out = NAME.replace(out, "‹name›")
         // Account names in older lines, whatever the account was and however short its name.
         out = ACCOUNT.replace(out) { "${it.groupValues[1]}#" }
         return TOKEN.replace(out, "[token removed]")

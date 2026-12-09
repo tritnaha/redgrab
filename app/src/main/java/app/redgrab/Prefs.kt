@@ -22,6 +22,11 @@ class Prefs(context: Context) : RedditStore {
         if (s["githubToken"] != null) { s["githubToken"] = null; AppLog.i("Removed a stored GitHub token that is no longer used") }
     }
 
+    init {
+        // Settings that nothing reads any more ("HD first" lost its switch in 13.22; a waiting download is known from its queue): removed.
+        if (sp.contains("hd") || sp.contains("downloadWaiting")) sp.edit { remove("hd"); remove("downloadWaiting") }
+    }
+
     // ---- how a setting is stored ----
 
     private fun <T> stored(get: () -> T, set: (T) -> Unit) = object : ReadWriteProperty<Any?, T> {
@@ -61,10 +66,7 @@ class Prefs(context: Context) : RedditStore {
         set(v) = sp.edit { putString("folder", v?.toString()) }
     /** Human-readable folder path for display. */
     var folderLabel: String? by text("folderLabel")
-    var hd: Boolean by bool("hd", true)
     var includeCollections: Boolean by bool("collections", true)
-    /** A download run lost its connection and is waiting to continue with the saved queue. */
-    var downloadWaiting: Boolean by bool("downloadWaiting", false)
     /** Clips saved since the download queue was last empty: one total across the runs a queue takes (interrupted, continued, chained). */
     var downloadSaved: Int by int("downloadSaved", 0)
     /** An update file that was downloaded and found unusable ("build/size"): not fetched again. */
