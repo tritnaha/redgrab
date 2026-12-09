@@ -6,6 +6,24 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.81 (build 94) · 2026-12-09
+
+### Added
+- A crossed-out speaker beside the length marks saved clips that have no sound, in every theme.
+- With SFW mode on, sharing, "Export all", "Use a visible folder" and showing clips in Gallery ask for the phone's unlock first.
+- So do the Activity log and "Report a problem", which name what was opened. SFW mode coming on closes the log.
+
+### Changed
+- Clips play and are sent in HD, in SD only where a clip has no HD.
+- Signing out of Reddit also withdraws the sign-in at Reddit itself.
+- Signing out of Reddit or sex.com clears what that site left in the app's browser. RedGifs' sign-in is not touched by it.
+- "Clear storage" in Android's settings asks for the phone's unlock when the app lock or SFW mode is on.
+- A copied report or log no longer names what you opened: feeds, collections, searches, niches and folders are left out.
+
+### Fixed
+- RedGifs sign-in is only taken from the site's own page, and a renewed session for another account is not kept.
+- An answer from a site that can't be read is logged by its size, not in full.
+
 ## 13.79 (build 92) · 2026-12-08
 
 ### Added
@@ -14,6 +32,8 @@ and a link to the code that made it.
 - Views were already counted since 13.63 and show under All from the start; shares and the history count from this version on.
 - Kept on this phone for a year. Settings → Privacy → Seen clips and statistics → Forget clears it.
 - Nothing is counted in SFW mode, and Statistics isn't offered there.
+
+[Details](https://github.com/tritnaha/redgrab/commit/81cb9ea)
 
 ## 13.77 (build 90) · 2026-12-08
 
