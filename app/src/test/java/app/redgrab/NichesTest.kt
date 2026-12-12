@@ -19,7 +19,7 @@ import org.junit.Test
 class NichesTest {
 
     private class Fake(val answer: (Request) -> Pair<Int, String>) {
-        val seen = ArrayList<Request>()
+        val seen: MutableList<Request> = java.util.concurrent.CopyOnWriteArrayList()
         val bodies = ArrayList<String>()
         val http: OkHttpClient = OkHttpClient.Builder().addInterceptor { chain ->
             val req = chain.request()

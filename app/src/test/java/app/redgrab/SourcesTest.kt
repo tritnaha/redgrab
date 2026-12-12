@@ -24,7 +24,8 @@ class SourcesTest {
 
     /** A client that answers from [answer] instead of the network and remembers each request as sent. */
     private class Fake(val answer: (Request) -> Pair<Int, String>) {
-        val seen = ArrayList<Request>()
+        // Requests can arrive from several threads at once (the size probe asks a few at a time).
+        val seen: MutableList<Request> = java.util.concurrent.CopyOnWriteArrayList()
         val http: OkHttpClient = RedGifsApi.clientFor("TestBrowser/1.0").newBuilder().addInterceptor { chain ->
             val req = chain.request()
             seen += req
