@@ -1906,7 +1906,9 @@ class ScreenshotsTest {
             check(s.sizes[mine[0].id] == 4_000L && s.sizes[mine[1].id] == 26_000_000L) { "the files weren't measured: ${s.sizes.size} sizes, ${s.sizes[mine[0].id]} and ${s.sizes[mine[1].id]}" }
             check(s.bytes == 26_004_000L) { "the library takes ${s.bytes}" }
             // Above the list, beside the count.
-            check(device.wait(Until.hasObject(By.textContains(Format.size(s.bytes))), 20_000)) { "the list's title doesn't say what the library takes (${Format.size(s.bytes)}); on screen: ${onScreen()}" }
+            // (What the test remembers of the screen can be from before the size was there: a fresh look when it isn't found.)
+            check(device.wait(Until.hasObject(By.textContains(Format.size(s.bytes))), 20_000) ||
+                (1..80).any { Thread.sleep(500); fresh(); device.hasObject(By.textContains(Format.size(s.bytes))) }) { "the list's title doesn't say what the library takes (${Format.size(s.bytes)}); on screen: ${onScreen()}" }
             scenario.onActivity { vm.adv = vm.adv.copy(minBytes = 25_000_000) }
             await("Filters · 1")
             check(shown() == listOf(mine[1].id)) { "25 MB and more shows ${shown().size} clips" }

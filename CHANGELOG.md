@@ -6,6 +6,12 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.85 (build 98) · 2026-12-12
+
+### Changed
+- A full phone pauses the downloads: the clips stay queued, and "Resume" carries on once there is room. Before, each one failed.
+- "Still online?" under Settings → Library → Space is called "Removed online". The filter has the same name, with "Not removed".
+
 ## 13.83 (build 96) · 2026-12-12
 
 ### Added
@@ -15,6 +21,8 @@ and a link to the code that made it.
 - A clip its site has deleted says "Only on this phone" in its details; Filters has "Online" to list those, the rest, or the unchecked.
 - "Compare formats", also there, tries every video format the phone can make on your 3 largest videos.
 - It measures size, time and how close the picture stays, and replaces nothing. "Copy" takes the results as text.
+
+[Details](https://github.com/tritnaha/redgrab/commit/6604646)
 
 ## 13.81 (build 94) · 2026-12-09
 
