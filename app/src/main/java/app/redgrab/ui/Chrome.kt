@@ -47,6 +47,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -217,6 +218,7 @@ fun CompactNavBar(items: List<NavItem>, selected: Int, systemInset: Dp, onSelect
 fun BarSearchField(
     value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier,
     autoFocus: Boolean = false, leadingIcon: Boolean = false, onSearch: (() -> Unit)? = null, onClose: (() -> Unit)? = null,
+    onFocus: ((Boolean) -> Unit)? = null,
 ) {
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { if (autoFocus) runCatching { focus.requestFocus() } }
@@ -241,7 +243,7 @@ fun BarSearchField(
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onSearch?.invoke() }),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).then(if (onFocus == null) Modifier else Modifier.onFocusChanged { onFocus(it.isFocused) }),
             )
         }
         if (onClose != null || value.isNotEmpty()) {

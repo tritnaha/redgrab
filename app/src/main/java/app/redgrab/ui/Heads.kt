@@ -102,6 +102,8 @@ class HeadParts(
     val searchable: Boolean = true,
     val query: String, val onQuery: (String) -> Unit, val hint: String, val onSearch: (() -> Unit)? = null,
     val keepSearch: Boolean = false, val onCloseSearch: () -> Unit = {},
+    /** Told when the search box gets or loses the cursor. */
+    val onSearchFocus: ((Boolean) -> Unit)? = null,
     val searchTools: (@Composable RowScope.() -> Unit)? = null,
     val suggestions: (@Composable () -> Unit)? = null,
     val chips: (@Composable () -> Unit)? = null,
@@ -201,7 +203,7 @@ fun ListHead(p: HeadParts, bar: TopAppBarState) {
                         Row(Modifier.height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (open) {
                                 BarSearchField(p.query, p.onQuery, p.hint, Modifier.weight(1f).padding(start = 8.dp), autoFocus = p.query.isEmpty(),
-                                    onSearch = p.onSearch?.let { go -> { go(); searching = false } }, onClose = { searching = false; p.onCloseSearch() })
+                                    onSearch = p.onSearch?.let { go -> { go(); searching = false } }, onClose = { searching = false; p.onCloseSearch() }, onFocus = p.onSearchFocus)
                                 p.searchTools?.invoke(this)
                             } else {
                                 Back(p)
@@ -267,7 +269,7 @@ fun TabsSearch(p: HeadParts) = CompactTouch { SearchRow(p, Modifier, p.hint.subs
 
 @Composable
 private fun SearchRow(p: HeadParts, modifier: Modifier, hint: String = p.hint) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-    BarSearchField(p.query, p.onQuery, hint, Modifier.weight(1f), leadingIcon = true, onSearch = p.onSearch)
+    BarSearchField(p.query, p.onQuery, hint, Modifier.weight(1f), leadingIcon = true, onSearch = p.onSearch, onFocus = p.onSearchFocus)
     p.searchTools?.invoke(this)
 }
 

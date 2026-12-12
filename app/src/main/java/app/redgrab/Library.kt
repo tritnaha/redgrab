@@ -43,6 +43,10 @@ class Library(internal val ctx: Context) {
     internal val _download = MutableStateFlow(DownloadProgress())
     val download: StateFlow<DownloadProgress> = _download
 
+    /** Clips asked for and not saved yet: in the stored queue, or set aside to follow the run that is working. Kept across a restart, as the queue is. */
+    internal val _queued = MutableStateFlow<Set<String>>(emptySet())
+    val queued: StateFlow<Set<String>> = _queued
+
     init {
         importLegacyFiles()
         try {
@@ -82,7 +86,8 @@ class Library(internal val ctx: Context) {
             )
             // A queue left over from a stopped or interrupted run: offer to resume it.
             // (With what was asked for during a run that never got to finish.)
-            (prefs.downloadNext + prefs.downloadNextWifi).let { n -> if (n.isNotEmpty() && !DownloadWorker.active) { setQueue((readQueue() + n).distinct()); prefs.downloadNext = emptyList(); prefs.downloadNextWifi = emptyList() } }
+            (prefs.downloadNext + prefs.downloadNextWifi).let { n -> if (n.isNotEmpty() && !DownloadWorker.active) { setQueue(QueueLines.merge(readQueue() + n)); prefs.downloadNext = emptyList(); prefs.downloadNextWifi = emptyList() } }
+            noteQueued()
             readQueue().size.let { n -> if (n > 0) _download.value = DownloadProgress(paused = true, left = n, message = "$n clip(s) waiting from last time.") }
         } catch (e: Exception) {
             AppLog.e("Could not read the library database", e)

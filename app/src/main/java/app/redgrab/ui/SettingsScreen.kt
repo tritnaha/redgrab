@@ -463,6 +463,22 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     supportingContent = { Text("%,d remembered, on this phone only.".format(vm.seenCount)) },
                     trailingContent = { TextButton(onClick = { vm.forgetSeen() }, enabled = vm.seenCount > 0) { Text("Forget") } },
                 )
+                // How long what was opened and searched for online is remembered; "Off" keeps nothing from then on.
+                Find("keep search history searches remember last clear purge off 1 day 7 days 30 days always") {
+                    Text("Keep search history", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        app.redgrab.HistoryKeep.STEPS.forEach { (days, label) ->
+                            androidx.compose.material3.FilterChip(vm.historyDays == days, { vm.changeHistoryDays(days) }, { Text(label) })
+                        }
+                    }
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.Default.History, null) },
+                        headlineContent = { Text("Search history") },
+                        supportingContent = { Text("%,d remembered, on this phone only.".format(vm.history.size)) },
+                        trailingContent = { TextButton(onClick = { vm.clearHistory() }, enabled = vm.history.isNotEmpty() || vm.recents.isNotEmpty()) { Text("Clear") } },
+                    )
+                }
             }
 
             Section("Downloads", SettingsGroup.Library) {

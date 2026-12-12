@@ -7,6 +7,7 @@ import android.webkit.WebSettings
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.ui.graphics.SolidColor
@@ -168,7 +169,10 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     fun siteOf(c: Clip): OnlineSource = if (c.imported) vm.discover.feed.source else OnlineSource.of(c.copyOf ?: c.id)
     val currentClip by rememberUpdatedState(clip)
     // Save button: a ring while the clip is being saved, then the "saved" mark for a moment.
-    val saveProgress = vm.saveProgress(clip.id, dl, s)
+    val queued by vm.queued.collectAsStateWithLifecycle()
+    val saveProgress = vm.saveProgress(clip.id, dl, s, queued)
+    // Asked for and waiting (for Wi-Fi, a connection, or "Resume"): said on the button, also after the app was left.
+    val saveWaits = vm.saveWaits(clip.id, dl, s, queued)
     var wasSaving by remember(clip.id) { mutableStateOf(false) }
     var justSaved by remember(clip.id) { mutableStateOf(false) }
     LaunchedEffect(clip.id, saveProgress != null) { if (saveProgress != null) wasSaving = true }
@@ -698,7 +702,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     // Save → ring with the progress → "Saved". A saved video then offers Edit; pictures can't be trimmed.
                     // "Saved" stays and opens where the clip belongs; holding Save asks first, whatever the setting.
-                    SaveButton(saveProgress, saved, onDone = { vm.organise(clip) }, onLong = if (online) ({ vm.saveOnline(clip, ask = true) }) else null) {
+                    SaveButton(saveProgress, saved, waits = saveWaits, onWaits = { vm.queuedTapped(clip.id) }, onDone = { vm.organise(clip) }, onLong = if (online) ({ vm.saveOnline(clip, ask = true) }) else null) {
                         if (online) vm.saveOnline(clip) else vm.downloadShown(clip.id)
                     }
                     PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else "WhatsApp", Color.White.copy(alpha = 0.15f)) {
@@ -756,22 +760,24 @@ private fun QualityChip(q: Quality, saved: Boolean, available: Boolean, download
 
 /**
  * The Save button. [progress]: null = not saving, -1 = saving with no known size (a spinning
- * ring), 0..1 = how far (the ring fills). [done] = the clip is on the phone.
+ * ring), 0..1 = how far (the ring fills). [done] = the clip is on the phone. [waits] = asked for and
+ * in the queue while nothing is being saved: "Queued", and a tap ([onWaits]) says what it waits for.
  */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun SaveButton(progress: Float?, done: Boolean, onDone: () -> Unit, onLong: (() -> Unit)?, onClick: () -> Unit) {
+private fun SaveButton(progress: Float?, done: Boolean, waits: Boolean = false, onWaits: () -> Unit = {}, onDone: () -> Unit, onLong: (() -> Unit)?, onClick: () -> Unit) {
     val busy = progress != null && !done
+    val queued = waits && !done && !busy
     val shown by androidx.compose.animation.core.animateFloatAsState((progress ?: 0f).coerceIn(0f, 1f), label = "save")
     // A theme with a pale accent of its own sets the button in its dark ink; on the app's red it stays white.
-    val ink = if (done || busy || look.mark == ClipMark.Classic) Color.White else MaterialTheme.colorScheme.onPrimary
+    val ink = if (done || busy || queued || look.mark == ClipMark.Classic) Color.White else MaterialTheme.colorScheme.onPrimary
     Row(
         // The main button of the clip view: in the app's red until the clip is saved.
-        Modifier.clip(look.chip).background(if (done || busy) Color.White.copy(alpha = 0.15f) else RgRed)
-            .combinedClickable(enabled = !busy, onLongClick = onLong.takeIf { !done }, onClick = if (done) onDone else onClick).padding(horizontal = 11.dp, vertical = 6.dp),
+        Modifier.clip(look.chip).background(if (done || busy || queued) Color.White.copy(alpha = 0.15f) else RgRed)
+            .combinedClickable(enabled = !busy, onLongClick = onLong.takeIf { !done && !queued }, onClick = if (done) onDone else if (queued) onWaits else onClick).padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        androidx.compose.animation.Crossfade(if (done) 2 else if (busy) 1 else 0, label = "save icon") { state ->
+        androidx.compose.animation.Crossfade(if (done) 2 else if (busy) 1 else if (queued) 3 else 0, label = "save icon") { state ->
             Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
                 when (state) {
                     2 -> Icon(Icons.Default.CheckCircle, null, tint = RgGreen, modifier = Modifier.size(18.dp))
@@ -779,12 +785,13 @@ private fun SaveButton(progress: Float?, done: Boolean, onDone: () -> Unit, onLo
                         CircularProgressIndicator(progress = { shown }, modifier = Modifier.size(18.dp), color = Color.White,
                             strokeWidth = 2.dp, trackColor = Color.White.copy(alpha = 0.25f))
                     else CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                    3 -> Icon(Icons.Default.Schedule, null, tint = ink, modifier = Modifier.size(18.dp))
                     else -> Icon(Icons.Default.Download, null, tint = ink, modifier = Modifier.size(18.dp))
                 }
             }
         }
         Spacer(Modifier.width(5.dp))
-        Text(when { done -> "Saved"; busy && progress != null && progress >= 0f -> "%d%%".format((shown * 100).toInt()); busy -> "Saving"; else -> "Save" },
+        Text(when { done -> "Saved"; busy && progress != null && progress >= 0f -> "%d%%".format((shown * 100).toInt()); busy -> "Saving"; queued -> "Queued"; else -> "Save" },
             color = ink, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1)
     }
 }

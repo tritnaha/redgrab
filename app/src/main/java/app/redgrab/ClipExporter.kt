@@ -93,62 +93,59 @@ object ClipExporter {
     /** How much of a clip's opening [hideOpening] covers: the first frame and a few past it. */
     const val OPENING_MS = 200L
     private const val PLACEHOLDER_PX = 640
+    private const val BLUR_SHORT_PX = 48
 
     /**
-     * A soft picture with nothing in it, the same for every clip: what stands in for a clip's opening.
-     * It is grainy on purpose. Grain takes many bytes to store, which makes the opening the heaviest of the clip's
-     * key frames, and the heaviest of the first key frames is what Android hands out as a video's "representative" picture.
+     * [frame] blurred until nothing in it can be made out, as the tiles are in SFW mode: what stands in for a clip's opening.
+     * Worked out on a small copy (the blur spreads over [Blur.SHARE] of its shorter side) and stretched back up.
      */
-    fun placeholder(): android.graphics.Bitmap {
-        val n = PLACEHOLDER_PX
-        val b = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888)
-        val c = android.graphics.Canvas(b)
-        c.drawColor(0xFF2A2630.toInt())
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        fun blob(x: Float, y: Float, r: Float, color: Int) {
-            paint.shader = android.graphics.RadialGradient(x * n, y * n, r * n, color, color and 0x00FFFFFF, android.graphics.Shader.TileMode.CLAMP)
-            c.drawRect(0f, 0f, n.toFloat(), n.toFloat(), paint)
-        }
-        blob(0.28f, 0.3f, 0.6f, 0xFF6B5B73.toInt()); blob(0.78f, 0.58f, 0.55f, 0xFF4A5568.toInt()); blob(0.4f, 0.9f, 0.5f, 0xFF7A6A62.toInt())
-        val px = IntArray(n * n)
-        b.getPixels(px, 0, n, 0, 0, n, n)
-        val rnd = java.util.Random(7)
-        for (i in px.indices) {
-            val d = rnd.nextInt(71) - 35
-            val p = px[i]
-            px[i] = (0xFF shl 24) or (((p shr 16 and 0xFF) + d).coerceIn(0, 255) shl 16) or (((p shr 8 and 0xFF) + d).coerceIn(0, 255) shl 8) or ((p and 0xFF) + d).coerceIn(0, 255)
-        }
-        b.setPixels(px, 0, n, 0, 0, n, n)
-        return b
+    fun blurred(frame: android.graphics.Bitmap): android.graphics.Bitmap {
+        val k = BLUR_SHORT_PX.toFloat() / minOf(frame.width, frame.height)
+        val w = Math.round(frame.width * k).coerceIn(1, 16 * BLUR_SHORT_PX)
+        val h = Math.round(frame.height * k).coerceIn(1, 16 * BLUR_SHORT_PX)
+        val small = android.graphics.Bitmap.createScaledBitmap(frame.copy(android.graphics.Bitmap.Config.ARGB_8888, false), w, h, true)
+        val px = IntArray(w * h)
+        small.getPixels(px, 0, w, 0, 0, w, h)
+        val soft = android.graphics.Bitmap.createBitmap(Blur.gaussian(px, w, h, BLUR_SHORT_PX * Blur.SHARE), w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val up = PLACEHOLDER_PX.toFloat() / maxOf(w, h)
+        return android.graphics.Bitmap.createScaledBitmap(soft, Math.round(w * up).coerceAtLeast(1), Math.round(h * up).coerceAtLeast(1), true)
+    }
+
+    /** The picture a video opens on, as it is shown (turned as its file says), small. */
+    private fun openingFrame(src: File, firstUs: Long): android.graphics.Bitmap {
+        val r = android.media.MediaMetadataRetriever()
+        try {
+            r.setDataSource(src.path)
+            return r.getScaledFrameAtTime(firstUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 256, 256)
+                ?: r.getScaledFrameAtTime(-1, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 256, 256)
+                ?: error("No picture in the file")
+        } finally { runCatching { r.release() } }
     }
 
     /**
-     * A copy of [src] in [out] whose opening shows [placeholder] instead of the clip, and the rest untouched, so the
-     * picture a chat makes for the clip gives nothing away while the clip plays as it is. Sound is kept.
+     * A copy of [src] in [out] whose opening shows the clip's own first picture [blurred] instead of the clip, and the
+     * rest untouched, so the picture a chat makes for the clip gives nothing away while the clip plays as it is. Sound is kept.
      *
      * What is known of how that picture is made: the sending WhatsApp makes it from the file. WhatsApp Web and the
      * open-source clients take the frame at the very start. The one version of the Android app whose code could be
      * read (2016) asked Android for the "representative" frame, which for an MP4 is the heaviest of its first 20 key
-     * frames. Today's Android app is not known. So the copy is made to give the placeholder under both rules, and
-     * [opensOnPlaceholder] checks that it does; if not, it is written again with one key frame only (the opening),
-     * and if that fails too this throws and nothing is sent. Trimming the start inside WhatsApp cuts the placeholder away.
+     * frames. Today's Android app is not known. So the copy is made to give the blurred picture under both rules: a
+     * blur takes few bytes, less than any later key frame would, so the copy is written with one key frame only (the
+     * opening). [opensOnPlaceholder] checks that it came out so; if not this throws and nothing is sent.
+     * Trimming the start inside WhatsApp cuts the blurred opening away.
      */
-    suspend fun hideOpening(ctx: Context, src: File, out: File, oneKeyFrame: Boolean = false, onProgress: (Int) -> Unit = {}) {
+    suspend fun hideOpening(ctx: Context, src: File, out: File, onProgress: (Int) -> Unit = {}) {
         val (firstUs, longSide) = withContext(Dispatchers.IO) { videoStart(src) }
-        // The picture is stretched over the whole frame (a square as wide as the frame's longer side, centred).
-        val scale = longSide * 1.05f / PLACEHOLDER_PX
+        val picture = withContext(Dispatchers.IO) { blurred(openingFrame(src, firstUs)) }
+        // The picture is stretched over the whole frame, a little past its edges.
+        val scale = longSide * 1.05f / maxOf(picture.width, picture.height)
         val cover = androidx.media3.effect.OverlayEffect(listOf<androidx.media3.effect.TextureOverlay>(
-            androidx.media3.effect.BitmapOverlay.createStaticBitmapOverlay(placeholder(), androidx.media3.effect.StaticOverlaySettings.Builder().setScale(scale, scale).build())))
+            androidx.media3.effect.BitmapOverlay.createStaticBitmapOverlay(picture, androidx.media3.effect.StaticOverlaySettings.Builder().setScale(scale, scale).build())))
         val opening = androidx.media3.effect.TimestampWrapper(cover, 0, firstUs + OPENING_MS * 1000)
         val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(src))).setEffects(Effects(emptyList(), listOf(opening))).build()
-        if (!oneKeyFrame) {
-            coroutineScope { run(ctx, edited, out, onProgress) }
-            if (withContext(Dispatchers.IO) { opensOnPlaceholder(out) }) return
-        }
-        if (!oneKeyFrame) AppLog.i("Blurred copy: a later key frame was heavier than the opening; written again with one key frame")
         out.delete()
         coroutineScope { run(ctx, edited, out, onProgress, oneKeyFrame = true) }
-        if (!withContext(Dispatchers.IO) { opensOnPlaceholder(out) }) { out.delete(); error("the copy does not open on the placeholder") }
+        if (!withContext(Dispatchers.IO) { opensOnPlaceholder(out) }) { out.delete(); error("the copy does not open on the blurred picture") }
     }
 
     /** Bytes of the first key frames of [file]'s video (up to [max]), in order. */
@@ -168,7 +165,7 @@ object ClipExporter {
     }
 
     /**
-     * Whether a picture made from [file] is the placeholder, by both ways of picking the frame: the opening is the
+     * Whether a picture made from [file] is its opening, by both ways of picking the frame: the opening is the
      * heaviest of the first key frames (Android's own rule for the "representative" frame), and what this phone
      * hands out as that frame looks the same as the frame at the very start.
      */

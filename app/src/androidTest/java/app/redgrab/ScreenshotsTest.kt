@@ -459,8 +459,8 @@ class ScreenshotsTest {
     }
 
     /**
-     * WhatsApp with a blurred preview: the copy that is sent has a blurred opening (the chat's picture of a
-     * clip is its first frame) and is the clip itself after that, with its sound. Measured on a real export.
+     * WhatsApp with a blurred preview: the copy that is sent opens on a blur of the clip's own first picture (the chat's
+     * picture of a clip is made from its opening) and is the clip itself after that, with its sound. Measured on a real export.
      */
     @Test fun blurredOpeningForWhatsApp() {
         val src = File(app.cacheDir, "samples/detail.mp4").apply { parentFile!!.mkdirs() }
@@ -469,17 +469,15 @@ class ScreenshotsTest {
         val began = System.currentTimeMillis()
         kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8 * 60_000L) { ClipExporter.hideOpening(app, src, out) } }
         val took = System.currentTimeMillis() - began
-        // How much fine detail a frame has: the mean difference between neighbouring pixels of a small copy.
-        fun detail(f: File, atMs: Long): Double {
-            val r = android.media.MediaMetadataRetriever()
-            try {
-                r.setDataSource(f.path)
-                val frame = r.getFrameAtTime(atMs * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: error("no frame at $atMs ms in ${f.name}")
-                val b = android.graphics.Bitmap.createScaledBitmap(frame, 160, 284, true)
-                var sum = 0L
-                for (y in 0 until b.height) for (x in 0 until b.width - 1) sum += kotlin.math.abs(((b.getPixel(x, y) shr 8) and 0xff) - ((b.getPixel(x + 1, y) shr 8) and 0xff))
-                return sum.toDouble() / (b.height * (b.width - 1))
-            } finally { r.release() }
+        fun frame(f: File, atMs: Long): android.graphics.Bitmap = android.media.MediaMetadataRetriever().let { r ->
+            try { r.setDataSource(f.path); r.getFrameAtTime(atMs * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: error("no frame at $atMs ms in ${f.name}") } finally { r.release() }
+        }
+        // How much fine detail a picture has: the mean difference between neighbouring pixels of a small copy.
+        fun detail(frame: android.graphics.Bitmap): Double {
+            val b = android.graphics.Bitmap.createScaledBitmap(frame.copy(android.graphics.Bitmap.Config.ARGB_8888, false), 160, 284, true)
+            var sum = 0L
+            for (y in 0 until b.height) for (x in 0 until b.width - 1) sum += kotlin.math.abs(((b.getPixel(x, y) shr 8) and 0xff) - ((b.getPixel(x + 1, y) shr 8) and 0xff))
+            return sum.toDouble() / (b.height * (b.width - 1))
         }
         fun lengthMs(f: File): Long = android.media.MediaMetadataRetriever().let { r ->
             try { r.setDataSource(f.path); r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong() } finally { r.release() }
@@ -487,30 +485,37 @@ class ScreenshotsTest {
         fun tracks(f: File): List<String> = android.media.MediaExtractor().let { ex ->
             try { ex.setDataSource(f.path); (0 until ex.trackCount).map { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME).orEmpty().substringBefore('/') } } finally { ex.release() }
         }
-        fun frame(f: File, atMs: Long): android.graphics.Bitmap = android.media.MediaMetadataRetriever().let { r ->
-            try { r.setDataSource(f.path); r.getFrameAtTime(atMs * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: error("no frame at $atMs ms in ${f.name}") } finally { r.release() }
-        }
-        // The part of the placeholder the frame shows: the picture is a square a little wider than the frame's longer side, centred.
-        val ph = ClipExporter.placeholder()
+        val own = frame(src, 0)
         val shown = frame(out, 0)
-        val side = maxOf(shown.width, shown.height) * 1.05f
-        val cw = (ph.width * shown.width / side).toInt(); val ch = (ph.height * shown.height / side).toInt()
-        val expected = android.graphics.Bitmap.createBitmap(ph, (ph.width - cw) / 2, (ph.height - ch) / 2, cw, ch)
-        val flipped = android.graphics.Bitmap.createBitmap(expected, 0, 0, cw, ch, android.graphics.Matrix().apply { postScale(1f, -1f) }, false)
-        val toPlaceholder = minOf(ClipExporter.pictureDistance(shown, expected), ClipExporter.pictureDistance(shown, flipped))
-        val toClip = ClipExporter.pictureDistance(shown, frame(src, 0))
-        val later = detail(src, 1000) to detail(out, 1000)
+        // What the opening should be: the clip's own first picture, blurred, the right way up (stretched a little past the frame's edges).
+        val whole = ClipExporter.blurred(own)
+        val cw = (whole.width / 1.05f).toInt(); val ch = (whole.height / 1.05f).toInt()
+        val expected = android.graphics.Bitmap.createBitmap(whole, (whole.width - cw) / 2, (whole.height - ch) / 2, cw, ch)
+        val upsideDown = android.graphics.Bitmap.createBitmap(expected, 0, 0, cw, ch, android.graphics.Matrix().apply { postScale(1f, -1f) }, false)
+        val toBlur = ClipExporter.pictureDistance(shown, expected)
+        val toUpsideDown = ClipExporter.pictureDistance(shown, upsideDown)
+        val opening = detail(own) to detail(shown)
+        val later = detail(frame(src, 1000)) to detail(frame(out, 1000))
         val fmt = { d: Double -> "%.2f".format(d) }
         val keys = ClipExporter.keyFrameSizes(out)
-        // The same copy with one key frame only: what is sent when a later key frame comes out heavier than the opening.
-        val one = File(app.cacheDir, "samples/detail-blurred-1.mp4").apply { delete() }
-        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8 * 60_000L) { ClipExporter.hideOpening(app, src, one, oneKeyFrame = true) } }
-        android.util.Log.i("RedGrabTest", "hidden opening: first frame is $toPlaceholder from the placeholder and $toClip from the clip's own (0..255); one second in, detail ${fmt(later.first)} -> ${fmt(later.second)}; " +
-            "key frames in bytes $keys; with one key frame ${ClipExporter.keyFrameSizes(one)}; length ${lengthMs(src)} -> ${lengthMs(out)} ms; ${src.length() / 1024} -> ${out.length() / 1024} KB; tracks ${tracks(out)}; made in ${took / 1000} s")
-        check(toPlaceholder < 14 && toClip > 25) { "the first frame isn't the placeholder: $toPlaceholder from it, $toClip from the clip's own" }
-        // Both ways a chat picture can be picked give the placeholder: the frame at the start, and Android's "representative" frame.
-        check(ClipExporter.opensOnPlaceholder(out)) { "the copy doesn't open on the placeholder by both rules: key frames $keys" }
-        check(ClipExporter.opensOnPlaceholder(one) && ClipExporter.keyFrameSizes(one).size == 1) { "the one-key-frame copy has key frames ${ClipExporter.keyFrameSizes(one)}" }
+        // For the eye: the clip's first picture beside the one the copy opens on.
+        runCatching {
+            val h = 568; val w1 = own.width * h / own.height; val w2 = shown.width * h / shown.height
+            val pair = android.graphics.Bitmap.createBitmap(w1 + w2 + 12, h, android.graphics.Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(pair).apply {
+                drawColor(android.graphics.Color.BLACK)
+                drawBitmap(android.graphics.Bitmap.createScaledBitmap(own.copy(android.graphics.Bitmap.Config.ARGB_8888, false), w1, h, true), 0f, 0f, null)
+                drawBitmap(android.graphics.Bitmap.createScaledBitmap(shown.copy(android.graphics.Bitmap.Config.ARGB_8888, false), w2, h, true), w1 + 12f, 0f, null)
+            }
+            File(this.out, "v13-share-blur.png").outputStream().use { pair.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        android.util.Log.i("RedGrabTest", "hidden opening: first frame is $toBlur from the clip's own blurred ($toUpsideDown from that upside down; 0..255); its detail ${fmt(opening.first)} -> ${fmt(opening.second)}; " +
+            "one second in, detail ${fmt(later.first)} -> ${fmt(later.second)}; key frames in bytes $keys; length ${lengthMs(src)} -> ${lengthMs(out)} ms; " +
+            "${src.length() / 1024} -> ${out.length() / 1024} KB; tracks ${tracks(out)}; made in ${took / 1000} s")
+        check(toBlur < 14 && toBlur <= toUpsideDown) { "the first frame isn't the clip's own picture blurred: $toBlur from it, $toUpsideDown from it upside down" }
+        check(opening.second < opening.first * 0.25) { "the opening can still be made out: detail ${fmt(opening.first)} -> ${fmt(opening.second)}" }
+        // Both ways a chat picture can be picked give the blurred opening: the frame at the start, and Android's "representative" frame (one key frame only).
+        check(ClipExporter.opensOnPlaceholder(out) && keys.size == 1) { "the copy doesn't open on the blurred picture by both rules: key frames $keys" }
         check(later.second > later.first * 0.8) { "the clip isn't sharp after its opening: ${fmt(later.first)} -> ${fmt(later.second)}" }
         check(kotlin.math.abs(lengthMs(out) - lengthMs(src)) < 300) { "the length changed: ${lengthMs(src)} -> ${lengthMs(out)} ms" }
         check(tracks(out).sorted() == listOf("audio", "video")) { "tracks of the copy: ${tracks(out)}" }
@@ -1104,6 +1109,98 @@ class ScreenshotsTest {
             check(device.wait(Until.gone(By.text("Niches you follow · 3")), 20_000)) { "the list stayed open" }
         } finally {
             scenario.onActivity { vm.followedTags = tagsBefore }
+        }
+    }
+
+    /**
+     * A profile is followed from its own list: kept in the app, and a RedGifs creator is asked of the account too. The
+     * "Creators" list says how many of a profile's clips are new since the last look. The search box lists the last
+     * searches when nothing is typed, and Settings says how long they are kept. (RedGifs is a stand-in here: whether
+     * the real site takes the follow request was never tried.)
+     */
+    @Test fun aProfileIsFollowedAndTheLastSearchesAreUnderTheBox() = withApp { scenario, vm, mine ->
+        val prefs = app.library.prefs
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val c = Creators.Creator(OnlineSource.RedGifs, "northlight")
+        var ids = listOf("crthree", "crtwo", "crone")
+        fun gif(id: String) = """{"id":"$id","urls":{"hd":"https://example.invalid/$id.mp4"},"width":1080,"height":1920,"duration":9,"userName":"northlight","tags":["sunset"],"createDate":1760000000}"""
+        redGifs = { req ->
+            val path = req.url.encodedPath
+            asked += "${req.method} $path"
+            if ("/users/northlight/search" in path) 200 to """{"gifs":[${ids.joinToString(",") { gif(it) }}],"pages":1}""" else 200 to "{}"
+        }
+        val followsBefore = prefs.follows(OnlineSource.RedGifs.name); val historyBefore = prefs.history; val daysBefore = prefs.historyDays
+        val seenBefore = prefs.creatorSeen(OnlineSource.RedGifs.name)
+        try {
+            scenario.onActivity { vm.changeHistoryDays(HistoryKeep.ALWAYS); vm.clearHistory(); vm.pageCache.clear(); vm.openCreator(c) }
+            tab("Online")
+            check((1..120).any { Thread.sleep(250); vm.discover.items.map { it.id } == ids }) { "the profile's list didn't load: ${vm.discover.items.size} clips, ${vm.discover.error}; asked $asked" }
+            // Opening it is something to come back to.
+            check(vm.history.firstOrNull()?.feed() == Feed.Performer("northlight")) { "the profile isn't the newest of the history: ${vm.history.size} entries" }
+            check(!vm.followsCreator(c)) { "followed before it was asked for" }
+            (look(By.text("Follow")) ?: error("no \"Follow\" on the profile's list; ${onScreen()}")).click()
+            check((1..40).any { Thread.sleep(250); vm.followsCreator(c) }) { "the profile isn't followed" }
+            check((1..40).any { Thread.sleep(250); "PUT /v1/me/follows/northlight" in asked }) { "the RedGifs account wasn't asked to follow: $asked" }
+            check(prefs.follows(OnlineSource.RedGifs.name).contains("@northlight")) { "the follow isn't kept: ${prefs.follows(OnlineSource.RedGifs.name).size} entries" }
+            check(prefs.creatorSeen(OnlineSource.RedGifs.name)["northlight"] == ids) { "what was on its list isn't kept as looked at: ${prefs.creatorSeen(OnlineSource.RedGifs.name)["northlight"]}" }
+            await("Following")
+            shot("v13-creator-followed")
+
+            // Two clips are added on its site: the list of profiles says so.
+            ids = listOf("crfive", "crfour") + ids
+            scenario.onActivity { vm.showOnline(feed(mine)); vm.checkCreators(OnlineSource.RedGifs, force = true) }
+            check((1..80).any { Thread.sleep(250); vm.creatorFresh[c.key] == Creators.Fresh(2) }) { "new clips counted: ${vm.creatorFresh[c.key]}; asked $asked" }
+            along("For you", "Creators · 1")
+            (look(By.text("Creators · 1")) ?: error("no chip for the profiles that are followed; ${onScreen()}")).click()
+            await("Creators · 1"); await("@northlight"); await("2 new")
+            shot("v13-creators")
+            device.findObject(By.text("@northlight")).click()
+            check((1..80).any { Thread.sleep(250); vm.discover.feed == Feed.Performer("northlight") && vm.discover.items.size == 5 }) { "the profile didn't open: ${vm.discover.feed}, ${vm.discover.items.size} clips" }
+            // Looked at from the top, newest first: nothing is new any more.
+            check((1..40).any { Thread.sleep(250); vm.creatorFresh[c.key] == Creators.Fresh(0) }) { "still counted as new after it was opened: ${vm.creatorFresh[c.key]}" }
+            check(prefs.creatorSeen(OnlineSource.RedGifs.name)["northlight"] == ids) { "the look wasn't kept" }
+
+            // The search box with nothing typed lists the last searches; a tap opens one again.
+            scenario.onActivity { vm.showOnline(feed(mine)) }
+            Thread.sleep(1000)
+            val box = look(By.clazz("android.widget.EditText")) ?: (look(By.desc("Search")) ?: error("no search on the Online tab; ${onScreen()}")).let { it.click(); look(By.clazz("android.widget.EditText")) }
+                ?: error("no search box; ${onScreen()}")
+            box.click()
+            check(device.wait(Until.hasObject(By.desc("Remove northlight")), 20_000)) { "the last searches aren't under the box; ${onScreen()}" }
+            shot("v13-last-searches")
+            device.findObject(By.text("northlight")).click()
+            check((1..80).any { Thread.sleep(250); vm.discover.feed == Feed.Performer("northlight") }) { "the search wasn't opened again: ${vm.discover.feed}" }
+            if (InstrumentationRegistry.getInstrumentation().uiAutomation.windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }) device.pressBack()
+
+            // Unfollowing asks the account too, and forgets the mark.
+            scenario.onActivity { vm.toggleCreator(c) }
+            check((1..40).any { Thread.sleep(250); "DELETE /v1/me/follows/northlight" in asked }) { "the RedGifs account wasn't asked to stop following: $asked" }
+            check(!vm.followsCreator(c) && prefs.creatorSeen(OnlineSource.RedGifs.name)["northlight"] == null && vm.creatorFresh[c.key] == null) { "the profile is still kept after unfollowing" }
+
+            // "Off" keeps nothing: what there was goes, and nothing opened from then on is remembered.
+            check(vm.history.isNotEmpty()) { "no history to let go of" }
+            scenario.onActivity { vm.changeHistoryDays(0) }
+            check(vm.history.isEmpty() && prefs.history.isEmpty()) { "${vm.history.size} entries are still kept with the history off" }
+            scenario.onActivity { vm.pageCache.clear(); vm.openCreator(c) }
+            check((1..120).any { Thread.sleep(250); vm.discover.items.size == 5 }) { "the list didn't load again" }
+            check(vm.history.isEmpty() && prefs.history.isEmpty()) { "an opened list was remembered with the history off" }
+            // Settings has the choice and the row that clears it.
+            tab("Settings"); await("Accounts")
+            scenario.onActivity { vm.settingsQuery = "search history" }
+            await("Keep search history"); await("Search history")
+            check(device.hasObject(By.text("7 days")) && device.hasObject(By.text("Always")) && device.hasObject(By.text("Clear"))) { "the choices for the search history aren't there; ${onScreen()}" }
+            shot("v13-settings-search-history")
+            Log.i("RedGrabTest", "creators: followed and unfollowed on the stand-in account, 2 new clips counted, last searches under the box, history off keeps nothing")
+        } finally {
+            redGifs = null
+            scenario.onActivity {
+                vm.settingsQuery = ""
+                vm.changeHistoryDays(daysBefore)
+                vm.history = historyBefore; prefs.history = historyBefore
+                prefs.setFollows(OnlineSource.RedGifs.name, followsBefore); vm.siteFollows = vm.siteFollows + (OnlineSource.RedGifs to followsBefore)
+                prefs.setCreatorSeen(OnlineSource.RedGifs.name, seenBefore)
+                vm.creatorFresh = emptyMap()
+            }
         }
     }
 
@@ -1986,6 +2083,77 @@ class ScreenshotsTest {
             runCatching { lib.delete(listOf(clip.id), emptyList(), hide = false) }
             file.delete()
             lib.prefs.downloadFullSaid = false
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+        }
+    }
+
+    /**
+     * A clip that was asked for and waits in the queue says so online, on its tile and on its Save button, also after
+     * the app was left and come back to. "Resume" from there saves it, and only once, even where the queue has it twice.
+     */
+    @Test fun aQueuedClipSaysSoAfterTheAppWasLeft() = withApp { scenario, vm, _ ->
+        val lib = app.library
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        val ids = listOf("quone", "qutwo")
+        fun gif(id: String) = """{"id":"$id","urls":{"hd":"https://example.invalid/$id.mp4"},"width":1080,"height":1920,"duration":9,"userName":"queuer","tags":["sunset"],"createDate":1760000000}"""
+        redGifs = { req -> if ("/users/queuer/search" in req.url.encodedPath) 200 to """{"gifs":[${ids.joinToString(",") { gif(it) }}],"pages":1}""" else 200 to "{}" }
+        val video = InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { it.readBytes() }
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val file = File(PrivateDocs.dir(app), Quality.HD.fileName(ids[0]))
+        try {
+            lib.prefs.folderUri = PrivateDocs.TREE
+            DownloadWorker.clear(app)
+            lib.prefs.downloadSaved = 0
+            DownloadWorker.clientForTests = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+                asked.incrementAndGet()
+                okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+                    .header("Content-Length", video.size.toString()).body(okhttp3.ResponseBody.create(null, video)).build()
+            }.build()
+            scenario.onActivity { vm.pageCache.clear(); vm.openCreator(Creators.Creator(OnlineSource.RedGifs, "queuer")) }
+            tab("Online")
+            check((1..120).any { Thread.sleep(250); vm.discover.items.map { it.id } == ids }) { "the profile's list didn't load: ${vm.discover.items.size} clips, ${vm.discover.error}" }
+            val clip = vm.discover.items[0]
+            check(!device.hasObject(By.descContains("Queued"))) { "a clip is marked as queued before any was asked for; ${onScreen()}" }
+            // What a run that stopped leaves behind, as the app finds it when it is opened again: the clip in the stored queue
+            // (twice, as an older version could leave it), and no run working.
+            lib.addExtra(clip)
+            lib.setQueue(listOf("${clip.id} HD", clip.id))
+            lib.updateDownload { DownloadProgress(paused = true, left = 1, message = "1 clip(s) waiting from last time.") }
+            check(vm.queued.value == setOf(clip.id)) { "${vm.queued.value.size} clips count as queued" }
+            check(device.wait(Until.hasObject(By.descContains("Queued")), 20_000)) { "the queued clip's tile doesn't say so; ${onScreen()}" }
+            // The app is left and come back to.
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            Thread.sleep(1500)
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            fresh()
+            check(device.wait(Until.hasObject(By.descContains("Queued")), 20_000)) { "back in the app, the queued clip's tile doesn't say so; ${onScreen()}" }
+            check(device.findObjects(By.descContains("Queued")).size == 1) { "${device.findObjects(By.descContains("Queued")).size} tiles are marked as queued" }
+            shot("v13-queued-tile")
+            scenario.onActivity { vm.openOnlinePlayer(vm.discover.items, 0) }
+            check(look(By.text("Queued")) != null) { "the clip's Save button doesn't say \"Queued\"; ${onScreen()}" }
+            check(asked.get() == 0 && clip.id !in lib.state.value.saved) { "something was fetched before it was asked for: ${asked.get()}" }
+            shot("v13-queued")
+            // A tap says what it waits for, with the way on.
+            device.findObject(By.text("Queued")).click()
+            (look(By.text("Resume")) ?: error("no \"Resume\" after a tap on \"Queued\"; ${onScreen()}")).click()
+            check((1..480).any { Thread.sleep(250); clip.id in lib.state.value.saved && !lib.download.value.running }) { "the clip wasn't saved: ${lib.download.value.copy(currentId = null)}" }
+            check(asked.get() == 1) { "the file was asked for ${asked.get()} times" }
+            check(file.length() == video.size.toLong()) { "the file has ${file.length()} of ${video.size} bytes" }
+            check(lib.download.value.message.startsWith("Saved 1 clips")) { "the run says: ${lib.download.value.message}" }
+            check(lib.readQueue().isEmpty() && vm.queued.value.isEmpty()) { "${lib.readQueue().size} entries left, ${vm.queued.value.size} count as queued" }
+            check(!vm.saveWaits(clip.id, lib.download.value, lib.state.value, vm.queued.value)) { "a saved clip still counts as waiting" }
+            // Asked for again: nothing is fetched a second time.
+            DownloadWorker.start(app, listOf(clip.id))
+            check((1..80).any { Thread.sleep(250); !lib.download.value.running && lib.readQueue().isEmpty() }) { "the second request didn't end: ${lib.download.value.copy(currentId = null)}" }
+            check(asked.get() == 1) { "a saved clip was fetched again: ${asked.get()} requests" }
+            Log.i("RedGrabTest", "queued: the clip said so on its tile and its button after the app was left; Resume saved it with ${asked.get()} request (${file.length()} B); asked for again, ${asked.get()} request")
+        } finally {
+            DownloadWorker.clientForTests = null
+            DownloadWorker.clear(app)
+            runCatching { scenario.onActivity { vm.closePlayer() } }
+            runCatching { lib.delete(ids, emptyList(), hide = false) }
+            file.delete()
+            lib.prefs.downloadSaved = 0
             lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
         }
     }
