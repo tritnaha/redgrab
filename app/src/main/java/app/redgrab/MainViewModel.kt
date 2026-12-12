@@ -208,7 +208,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Clips made ready for WhatsApp while the app was left or locked: sent when you say so. */
     class ShareReady(val pkg: String, val uris: List<android.net.Uri>, val ids: List<String>)
     var shareReady by mutableStateOf<ShareReady?>(null)
-    /** The switch asked before sending, kept: clips go to WhatsApp opening on a blurred placeholder, which is the picture the chat shows. */
+    /** The switch asked before sending, kept: clips go to WhatsApp opening on a blur of their own first picture, which is the picture the chat shows. */
     var blurShare by mutableStateOf(prefs.blurShare)
         internal set
     var sharing by mutableStateOf(false)

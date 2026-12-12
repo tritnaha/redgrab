@@ -313,8 +313,8 @@ class ScreenshotsTest {
     }
 
     /**
-     * WhatsApp with a blurred preview: the copy that is sent has a blurred opening (the chat's picture of a
-     * clip is its first frame) and is the clip itself after that, with its sound. Measured on a real export.
+     * WhatsApp with a blurred preview: the copy that is sent opens on a blur of the clip's own first picture (the chat's
+     * picture of a clip is made from its opening) and is the clip itself after that, with its sound. Measured on a real export.
      */
     @Test fun blurredOpeningForWhatsApp() {
         val src = File(app.cacheDir, "samples/detail.mp4").apply { parentFile!!.mkdirs() }
@@ -323,17 +323,15 @@ class ScreenshotsTest {
         val began = System.currentTimeMillis()
         kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8 * 60_000L) { ClipExporter.hideOpening(app, src, out) } }
         val took = System.currentTimeMillis() - began
-        // How much fine detail a frame has: the mean difference between neighbouring pixels of a small copy.
-        fun detail(f: File, atMs: Long): Double {
-            val r = android.media.MediaMetadataRetriever()
-            try {
-                r.setDataSource(f.path)
-                val frame = r.getFrameAtTime(atMs * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: error("no frame at $atMs ms in ${f.name}")
-                val b = android.graphics.Bitmap.createScaledBitmap(frame, 160, 284, true)
-                var sum = 0L
-                for (y in 0 until b.height) for (x in 0 until b.width - 1) sum += kotlin.math.abs(((b.getPixel(x, y) shr 8) and 0xff) - ((b.getPixel(x + 1, y) shr 8) and 0xff))
-                return sum.toDouble() / (b.height * (b.width - 1))
-            } finally { r.release() }
+        fun frame(f: File, atMs: Long): android.graphics.Bitmap = android.media.MediaMetadataRetriever().let { r ->
+            try { r.setDataSource(f.path); r.getFrameAtTime(atMs * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: error("no frame at $atMs ms in ${f.name}") } finally { r.release() }
+        }
+        // How much fine detail a picture has: the mean difference between neighbouring pixels of a small copy.
+        fun detail(frame: android.graphics.Bitmap): Double {
+            val b = android.graphics.Bitmap.createScaledBitmap(frame.copy(android.graphics.Bitmap.Config.ARGB_8888, false), 160, 284, true)
+            var sum = 0L
+            for (y in 0 until b.height) for (x in 0 until b.width - 1) sum += kotlin.math.abs(((b.getPixel(x, y) shr 8) and 0xff) - ((b.getPixel(x + 1, y) shr 8) and 0xff))
+            return sum.toDouble() / (b.height * (b.width - 1))
         }
         fun lengthMs(f: File): Long = android.media.MediaMetadataRetriever().let { r ->
             try { r.setDataSource(f.path); r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong() } finally { r.release() }
@@ -341,30 +339,37 @@ class ScreenshotsTest {
         fun tracks(f: File): List<String> = android.media.MediaExtractor().let { ex ->
             try { ex.setDataSource(f.path); (0 until ex.trackCount).map { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME).orEmpty().substringBefore('/') } } finally { ex.release() }
         }
-        fun frame(f: File, atMs: Long): android.graphics.Bitmap = android.media.MediaMetadataRetriever().let { r ->
-            try { r.setDataSource(f.path); r.getFrameAtTime(atMs * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: error("no frame at $atMs ms in ${f.name}") } finally { r.release() }
-        }
-        // The part of the placeholder the frame shows: the picture is a square a little wider than the frame's longer side, centred.
-        val ph = ClipExporter.placeholder()
+        val own = frame(src, 0)
         val shown = frame(out, 0)
-        val side = maxOf(shown.width, shown.height) * 1.05f
-        val cw = (ph.width * shown.width / side).toInt(); val ch = (ph.height * shown.height / side).toInt()
-        val expected = android.graphics.Bitmap.createBitmap(ph, (ph.width - cw) / 2, (ph.height - ch) / 2, cw, ch)
-        val flipped = android.graphics.Bitmap.createBitmap(expected, 0, 0, cw, ch, android.graphics.Matrix().apply { postScale(1f, -1f) }, false)
-        val toPlaceholder = minOf(ClipExporter.pictureDistance(shown, expected), ClipExporter.pictureDistance(shown, flipped))
-        val toClip = ClipExporter.pictureDistance(shown, frame(src, 0))
-        val later = detail(src, 1000) to detail(out, 1000)
+        // What the opening should be: the clip's own first picture, blurred, the right way up (stretched a little past the frame's edges).
+        val whole = ClipExporter.blurred(own)
+        val cw = (whole.width / 1.05f).toInt(); val ch = (whole.height / 1.05f).toInt()
+        val expected = android.graphics.Bitmap.createBitmap(whole, (whole.width - cw) / 2, (whole.height - ch) / 2, cw, ch)
+        val upsideDown = android.graphics.Bitmap.createBitmap(expected, 0, 0, cw, ch, android.graphics.Matrix().apply { postScale(1f, -1f) }, false)
+        val toBlur = ClipExporter.pictureDistance(shown, expected)
+        val toUpsideDown = ClipExporter.pictureDistance(shown, upsideDown)
+        val opening = detail(own) to detail(shown)
+        val later = detail(frame(src, 1000)) to detail(frame(out, 1000))
         val fmt = { d: Double -> "%.2f".format(d) }
         val keys = ClipExporter.keyFrameSizes(out)
-        // The same copy with one key frame only: what is sent when a later key frame comes out heavier than the opening.
-        val one = File(app.cacheDir, "samples/detail-blurred-1.mp4").apply { delete() }
-        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8 * 60_000L) { ClipExporter.hideOpening(app, src, one, oneKeyFrame = true) } }
-        android.util.Log.i("RedGrabTest", "hidden opening: first frame is $toPlaceholder from the placeholder and $toClip from the clip's own (0..255); one second in, detail ${fmt(later.first)} -> ${fmt(later.second)}; " +
-            "key frames in bytes $keys; with one key frame ${ClipExporter.keyFrameSizes(one)}; length ${lengthMs(src)} -> ${lengthMs(out)} ms; ${src.length() / 1024} -> ${out.length() / 1024} KB; tracks ${tracks(out)}; made in ${took / 1000} s")
-        check(toPlaceholder < 14 && toClip > 25) { "the first frame isn't the placeholder: $toPlaceholder from it, $toClip from the clip's own" }
-        // Both ways a chat picture can be picked give the placeholder: the frame at the start, and Android's "representative" frame.
-        check(ClipExporter.opensOnPlaceholder(out)) { "the copy doesn't open on the placeholder by both rules: key frames $keys" }
-        check(ClipExporter.opensOnPlaceholder(one) && ClipExporter.keyFrameSizes(one).size == 1) { "the one-key-frame copy has key frames ${ClipExporter.keyFrameSizes(one)}" }
+        // For the eye: the clip's first picture beside the one the copy opens on.
+        runCatching {
+            val h = 568; val w1 = own.width * h / own.height; val w2 = shown.width * h / shown.height
+            val pair = android.graphics.Bitmap.createBitmap(w1 + w2 + 12, h, android.graphics.Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(pair).apply {
+                drawColor(android.graphics.Color.BLACK)
+                drawBitmap(android.graphics.Bitmap.createScaledBitmap(own.copy(android.graphics.Bitmap.Config.ARGB_8888, false), w1, h, true), 0f, 0f, null)
+                drawBitmap(android.graphics.Bitmap.createScaledBitmap(shown.copy(android.graphics.Bitmap.Config.ARGB_8888, false), w2, h, true), w1 + 12f, 0f, null)
+            }
+            File(this.out, "v13-share-blur.png").outputStream().use { pair.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        android.util.Log.i("RedGrabTest", "hidden opening: first frame is $toBlur from the clip's own blurred ($toUpsideDown from that upside down; 0..255); its detail ${fmt(opening.first)} -> ${fmt(opening.second)}; " +
+            "one second in, detail ${fmt(later.first)} -> ${fmt(later.second)}; key frames in bytes $keys; length ${lengthMs(src)} -> ${lengthMs(out)} ms; " +
+            "${src.length() / 1024} -> ${out.length() / 1024} KB; tracks ${tracks(out)}; made in ${took / 1000} s")
+        check(toBlur < 14 && toBlur <= toUpsideDown) { "the first frame isn't the clip's own picture blurred: $toBlur from it, $toUpsideDown from it upside down" }
+        check(opening.second < opening.first * 0.25) { "the opening can still be made out: detail ${fmt(opening.first)} -> ${fmt(opening.second)}" }
+        // Both ways a chat picture can be picked give the blurred opening: the frame at the start, and Android's "representative" frame (one key frame only).
+        check(ClipExporter.opensOnPlaceholder(out) && keys.size == 1) { "the copy doesn't open on the blurred picture by both rules: key frames $keys" }
         check(later.second > later.first * 0.8) { "the clip isn't sharp after its opening: ${fmt(later.first)} -> ${fmt(later.second)}" }
         check(kotlin.math.abs(lengthMs(out) - lengthMs(src)) < 300) { "the length changed: ${lengthMs(src)} -> ${lengthMs(out)} ms" }
         check(tracks(out).sorted() == listOf("audio", "video")) { "tracks of the copy: ${tracks(out)}" }
