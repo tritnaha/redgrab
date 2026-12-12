@@ -385,7 +385,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                             }
                         }
                         IconButton(onClick = { vm.collectSelected() }) { Icon(Icons.Default.CreateNewFolder, "Add to collection") }
-                        IconButton(onClick = { vm.shareSelectedToWhatsApp() }) { Icon(Icons.AutoMirrored.Filled.Send, "Share to WhatsApp") }
+                        IconButton(onClick = { vm.shareSelectedToWhatsApp() }) { Icon(Icons.AutoMirrored.Filled.Send, if (vm.subtracktThere) "Share" else "Share to WhatsApp") }
                         IconButton(onClick = { vm.requestDelete(vm.selection) }) { Icon(Icons.Default.DeleteOutline, "Delete selected") }
                         Box {
                             IconButton(onClick = { selMenu = true }) { Icon(Icons.Default.MoreVert, "More") }

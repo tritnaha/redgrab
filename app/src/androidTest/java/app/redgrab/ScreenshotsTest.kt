@@ -404,6 +404,70 @@ class ScreenshotsTest {
     }
 
     /**
+     * Clips to Subtrackt. Subtrackt is not on the emulator, so a stand-in in the tests' own package takes what is sent the
+     * way Subtrackt is asked to ([StandInReceiver]) and says on its screen what arrived: a RedGifs video as its link on
+     * redgifs.com, an edit as a file it could read with the permission the send gave it. Only shapes and counts are read.
+     */
+    @Test fun clipsGoToSubtracktAsLinksOrFiles() = withApp { scenario, vm, mine ->
+        fun within(what: String, ms: Long = 20_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what }
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val real = SubtracktShare.pkg
+        val shares = File(app.cacheDir, "share")
+        val sent = listOf(mine[1], mine[4], mine[7])
+        fun edit(n: Int) = File(File(shares, "edits").apply { mkdirs() }, "stand-in-$n.mp4").also { f -> inst.context.assets.open("detail.mp4").use { input -> f.outputStream().use { input.copyTo(it) } } }
+        /** Asks to send [clips], swaps in [items] (the same clips, some as edits), sends, and returns what the stand-in says arrived. */
+        fun send(title: String, items: List<ShareItem>): String {
+            scenario.onActivity { vm.shareToWhatsApp(items.map { it.clip }) }
+            await(title)
+            scenario.onActivity { vm.shareChoice = vm.shareChoice!!.copy(items = items) }
+            tab("Send")
+            val said = device.wait(Until.findObject(By.textStartsWith("stand-in: ")), 60_000)?.text
+                ?: error("the stand-in didn't come up. In front: ${device.currentPackageName}; on screen: ${onScreen()}")
+            // Back to the app, as after a send to the real one.
+            device.pressBack()
+            if (!device.wait(Until.hasObject(By.text("Browse")), 10_000)) {
+                app.startActivity(app.packageManager.getLaunchIntentForPackage(app.packageName)!!.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                await("Browse")
+            }
+            within("the send wasn't finished: sharing ${vm.sharing}, question ${vm.shareChoice != null}") { !vm.sharing && vm.shareChoice == null && vm.shareReady == null }
+            return said.removePrefix("stand-in: ")
+        }
+        try {
+            // No Subtrackt and no WhatsApp here: nothing is offered.
+            check(!SubtracktShare.there(app)) { "the emulator has a Subtrackt of its own" }
+            scenario.onActivity { vm.shareToWhatsApp(sent) }
+            device.waitForIdle()
+            check(vm.shareChoice == null) { "a send was offered with nothing to send to" }
+
+            SubtracktShare.pkg = inst.context.packageName
+            check(SubtracktShare.there(app)) { "the stand-in isn't seen by the app" }
+
+            // Two RedGifs videos: two links in one text. The question names Subtrackt and has no sound or blur switches.
+            scenario.onActivity { vm.shareToWhatsApp(sent.take(2)) }
+            await("Send 2 to Subtrackt"); await("Subtrackt gets the link, or the file as it is.")
+            check(!device.hasObject(By.text("Mute")) && !device.hasObject(By.text("Blur preview")) && !device.hasObject(By.desc("Sound off"))) { "WhatsApp's switches are shown with no WhatsApp. On screen: ${onScreen()}" }
+            shot("v13-subtrackt")
+            scenario.onActivity { vm.cancelShareChoice() }
+            val links = send("Send 2 to Subtrackt", sent.take(2).map { ShareItem(it) })
+            check(links == "SEND | text/plain | links 2 of 2 | files 0 readable 0") { "two links arrived as: $links" }
+
+            // A link and an edit: the edit as a file the stand-in can read, the link beside it.
+            val mixed = send("Send 2 to Subtrackt", listOf(ShareItem(sent[0]), ShareItem(sent[1], edited = edit(1))))
+            check(mixed == "SEND | video/mp4 | links 1 of 1 | files 1 readable 1") { "a link and a file arrived as: $mixed" }
+
+            // Two edits and a link: both files in one send.
+            val many = send("Send 3 to Subtrackt", listOf(ShareItem(sent[0], edited = edit(2)), ShareItem(sent[1], edited = edit(3)), ShareItem(sent[2])))
+            check(many == "SEND_MULTIPLE | video/mp4 | links 1 of 1 | files 2 readable 2") { "two files and a link arrived as: $many" }
+            check(File(shares, "edits").listFiles().isNullOrEmpty()) { "the edits were left behind after the sends" }
+            android.util.Log.i("RedGrabTest", "to Subtrackt (a stand-in in the tests' package): two videos -> [$links]; a video and an edit -> [$mixed]; two edits and a video -> [$many]")
+        } finally {
+            SubtracktShare.pkg = real
+            scenario.onActivity { vm.cancelShareChoice() }
+            shares.deleteRecursively()
+        }
+    }
+
+    /**
      * WhatsApp with a blurred preview: the copy that is sent opens on a blur of the clip's own first picture (the chat's
      * picture of a clip is made from its opening) and is the clip itself after that, with its sound. Measured on a real export.
      */

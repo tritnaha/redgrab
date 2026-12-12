@@ -90,7 +90,8 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
 ## Standing rules from the owner
 
 - Text in the app is short and functional: no background, no explanations.
-- Sharing goes to WhatsApp only.
+- Sharing goes to WhatsApp and Subtrackt only, each addressed by its package (`WhatsAppShare.kt`, `SubtracktShare.kt`); the
+  general share sheet never opens. Subtrackt gets a RedGifs video as its link and anything else as the file.
 - Sign-ins happen inside the app, by the owner. Never type passwords or sign-in codes, never create accounts,
   never get round a CAPTCHA or bot check. A site that refuses is reported as blocked, not worked around.
 - Tests against real sites print shapes and counts only: no titles, names, addresses, IDs or cookies.

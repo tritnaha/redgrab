@@ -10,8 +10,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Sends clips to WhatsApp and nothing else: the intent is addressed to the WhatsApp package
- * explicitly, so Android never shows the general share sheet and no other app can receive it.
+ * Sends clips to WhatsApp: the intent is addressed to the WhatsApp package explicitly, so Android
+ * never shows the general share sheet and no other app can receive it. ([SubtracktShare] is the one other place clips go.)
  * Works inside Secure Folder as long as WhatsApp is installed there too (same profile).
  *
  * Clips are handed over as copies in the app's private cache through the app's own
@@ -111,6 +111,14 @@ object WhatsAppShare {
         }
     }
 
+    /** The type a send of files with these endings is given. */
+    fun mediaType(kinds: List<String>): String = when {
+        kinds.all { it == "gif" } -> "image/gif"
+        kinds.all { it in Clip.IMAGE_EXT } -> "image/*"
+        kinds.none { it in Clip.IMAGE_EXT } -> "video/mp4"
+        else -> "*/*"
+    }
+
     private fun safe(id: String) = id.replace(Regex("[^A-Za-z0-9_-]"), "_")
 
     /** Keeps the editor's result [out] for a send: beside the share copies, so it is cleared away with them. */
@@ -129,13 +137,7 @@ object WhatsAppShare {
             Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
         }
         val kinds = uris.map { it.lastPathSegment?.substringAfterLast('.', "")?.lowercase() ?: "" }
-        val type = when {
-            kinds.all { it == "gif" } -> "image/gif"
-            kinds.all { it in Clip.IMAGE_EXT } -> "image/*"
-            kinds.none { it in Clip.IMAGE_EXT } -> "video/mp4"
-            else -> "*/*"
-        }
-        intent.setType(type)
+        intent.setType(mediaType(kinds))
             .setPackage(pkg) // explicit target: no chooser, no other apps
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         // ClipData makes the read permission apply to every attached file.
