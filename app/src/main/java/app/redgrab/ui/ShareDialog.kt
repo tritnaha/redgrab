@@ -2,6 +2,7 @@ package app.redgrab.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import app.redgrab.Format
 import app.redgrab.MainViewModel
 import app.redgrab.ShareItem
+import app.redgrab.SubtracktShare
 import app.redgrab.blurShare
 import app.redgrab.cancelShareChoice
 import app.redgrab.cancelSharing
@@ -49,31 +51,41 @@ import app.redgrab.shareTo
 import coil3.compose.AsyncImage
 
 /**
- * Asked before every send to WhatsApp. Each send starts with its videos without sound and opening blurred;
+ * Asked before every send. To WhatsApp each send starts with its videos without sound and opening blurred;
  * the two switches change that for all of them, the marks on a clip's row for that clip, and "Edit" opens
- * the editor on it for this send only. Then Send, or which WhatsApp when there are two.
+ * the editor on it for this send only. Then Send, or where to: which WhatsApp when there are two, and
+ * Subtrackt when the one on this phone takes these clips (it gets links and untouched files, see [SubtracktShare]).
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ShareDialog(vm: MainViewModel, choice: MainViewModel.ShareChoice) {
     val items = choice.items
     val videos = items.filter { !it.clip.isImage }
+    val whatsApp = choice.apps.isNotEmpty()
+    // With one place to send to, the title names it and the button says "Send"; with several, each button names its app.
+    val places = choice.apps.size + if (choice.subtrackt) 1 else 0
+    val to = when { places != 1 -> ""; whatsApp -> " to WhatsApp"; else -> " to ${SubtracktShare.LABEL}" }
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     AlertDialog(
         onDismissRequest = vm::cancelShareChoice,
-        title = { Text(if (items.size == 1) "Send to WhatsApp" else "Send %,d to WhatsApp".format(items.size)) },
+        title = { Text(if (items.size == 1) "Send$to" else "Send %,d%s".format(items.size, to)) },
         text = {
             Column {
-                AllSwitch("Mute", videos.isNotEmpty() && videos.all { it.mute }, videos.isNotEmpty()) { vm.muteShare(it) }
-                AllSwitch("Blur preview", videos.isNotEmpty() && videos.all { it.blur }, videos.isNotEmpty()) { vm.blurShare(it) }
-                if (videos.size < items.size) Text("Pictures go as they are.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (whatsApp) {
+                    AllSwitch("Mute", videos.isNotEmpty() && videos.all { it.mute }, videos.isNotEmpty()) { vm.muteShare(it) }
+                    AllSwitch("Blur preview", videos.isNotEmpty() && videos.all { it.blur }, videos.isNotEmpty()) { vm.blurShare(it) }
+                    if (videos.size < items.size) Text("Pictures go as they are.", style = MaterialTheme.typography.bodySmall, color = quiet)
+                }
+                if (choice.subtrackt) Text("${SubtracktShare.LABEL} gets the link, or the file as it is.", style = MaterialTheme.typography.bodySmall, color = quiet)
                 LazyColumn(Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(max = 280.dp)) {
-                    items(items, key = { it.clip.id }) { ShareRow(vm, it, alone = items.size == 1) }
+                    items(items, key = { it.clip.id }) { ShareRow(vm, it, marks = whatsApp && items.size > 1) }
                 }
             }
         },
         confirmButton = {
-            Row {
-                choice.apps.forEach { (pkg, label) -> TextButton(onClick = { vm.shareTo(pkg) }) { Text(if (choice.apps.size == 1) "Send" else label) } }
+            FlowRow {
+                choice.apps.forEach { (pkg, label) -> TextButton(onClick = { vm.shareTo(pkg) }) { Text(if (places == 1) "Send" else label) } }
+                if (choice.subtrackt) TextButton(onClick = { vm.shareTo(SubtracktShare.pkg) }) { Text(if (places == 1) "Send" else SubtracktShare.LABEL) }
             }
         },
         dismissButton = { TextButton(onClick = vm::cancelShareChoice) { Text("Cancel") } },
@@ -89,9 +101,9 @@ private fun AllSwitch(label: String, on: Boolean, enabled: Boolean, change: (Boo
     }
 }
 
-/** One clip of the send: what it is, and for a video its sound, its blur (with several clips) and the editor. */
+/** One clip of the send: what it is, and for a video its sound and its blur ([marks]: several clips that can go to WhatsApp) and the editor. */
 @Composable
-private fun ShareRow(vm: MainViewModel, item: ShareItem, alone: Boolean) {
+private fun ShareRow(vm: MainViewModel, item: ShareItem, marks: Boolean) {
     val c = item.clip
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val loud = MaterialTheme.colorScheme.primary
@@ -107,7 +119,7 @@ private fun ShareRow(vm: MainViewModel, item: ShareItem, alone: Boolean) {
         }
         if (!c.isImage) {
             // A clip that goes with its sound, or unblurred, stands out from the rest.
-            if (!alone) {
+            if (marks) {
                 IconToggleButton(item.mute, { vm.muteShare(c.id, it) }, Modifier.size(40.dp)) {
                     if (item.mute) Icon(Icons.AutoMirrored.Filled.VolumeOff, "Sound off", tint = quiet) else Icon(Icons.AutoMirrored.Filled.VolumeUp, "Sound on", tint = loud)
                 }

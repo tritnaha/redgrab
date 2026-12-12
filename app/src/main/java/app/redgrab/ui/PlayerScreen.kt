@@ -705,7 +705,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     SaveButton(saveProgress, saved, waits = saveWaits, onWaits = { vm.queuedTapped(clip.id) }, onDone = { vm.organise(clip) }, onLong = if (online) ({ vm.saveOnline(clip, ask = true) }) else null) {
                         if (online) vm.saveOnline(clip) else vm.downloadShown(clip.id)
                     }
-                    PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else "WhatsApp", Color.White.copy(alpha = 0.15f)) {
+                    PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else if (vm.subtracktThere) "Send" else "WhatsApp", Color.White.copy(alpha = 0.15f)) {
                         vm.shareToWhatsApp(clip)
                     }
                     Spacer(Modifier.weight(1f))

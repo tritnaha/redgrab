@@ -149,7 +149,7 @@ data class ShownRow(@PrimaryKey val id: String, val firstAt: Long, val lastAt: L
 /** One row of [Store.firstShown]. */
 data class ShownFirst(val id: String, val firstAt: Long)
 
-/** Something done with a clip, and when: opened in the clip view ([SeenLog.OPENED]) or handed to WhatsApp ([SeenLog.SHARED]). */
+/** Something done with a clip, and when: opened in the clip view ([SeenLog.OPENED]) or handed to WhatsApp or Subtrackt ([SeenLog.SHARED]). */
 @Entity(tableName = "clip_event", indices = [Index("at")])
 data class EventRow(@PrimaryKey(autoGenerate = true) val n: Long = 0, val clip: String, val kind: Int, val at: Long)
 

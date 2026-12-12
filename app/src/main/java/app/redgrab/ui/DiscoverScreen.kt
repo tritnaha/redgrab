@@ -448,7 +448,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 title = { Text("%,d selected".format(vm.onlinePicked.size), style = MaterialTheme.typography.titleMedium) },
                 actions = {
                     IconButton(onClick = { val ids = vm.onlinePicked; vm.onlinePicked = emptySet(); vm.shareToWhatsApp((shown + picks).filter { it.id in ids }) }) {
-                        Icon(Icons.AutoMirrored.Filled.Send, "Share to WhatsApp")
+                        Icon(Icons.AutoMirrored.Filled.Send, if (vm.subtracktThere) "Share" else "Share to WhatsApp")
                     }
                     Button(onClick = { val ids = vm.onlinePicked; vm.saveOnlineMany((shown + picks).filter { it.id in ids }) }, modifier = Modifier.padding(end = 8.dp)) {
                         Text("Save %,d".format(vm.onlinePicked.size))

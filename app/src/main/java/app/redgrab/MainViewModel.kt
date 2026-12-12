@@ -207,8 +207,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Something that waits for the phone's unlock before it happens (see [whenItsYou]); the screen shows the prompt. */
     class IdentityAsk(val title: String, val then: () -> Unit)
     var identityAsk by mutableStateOf<IdentityAsk?>(null)
-    /** What is about to go to WhatsApp, each clip with how it goes, and the WhatsApp apps installed (package to name). */
-    data class ShareChoice(val items: List<ShareItem>, val apps: Map<String, String>)
+    /**
+     * What is about to be sent, each clip with how it goes to WhatsApp, the WhatsApp apps installed (package to name),
+     * and whether the Subtrackt on this phone takes these clips ([SubtracktShare]).
+     */
+    data class ShareChoice(val items: List<ShareItem>, val apps: Map<String, String>, val subtrackt: Boolean = false)
     var shareChoice by mutableStateOf<ShareChoice?>(null)
     /** The clip of that send which is open in the editor: its result goes in the clip's place this once and is not saved. */
     var shareEditing by mutableStateOf<String?>(null)
@@ -217,11 +220,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var shareProgress by mutableStateOf<Pair<Int, Int>?>(null)
         internal set
     internal var shareJob: kotlinx.coroutines.Job? = null
-    /** Clips made ready for WhatsApp while the app was left or locked: sent when you say so. */
-    class ShareReady(val pkg: String, val uris: List<android.net.Uri>, val ids: List<String>)
+    /** Clips made ready for WhatsApp or Subtrackt ([links] go there as text) while the app was left or locked: sent when you say so. */
+    class ShareReady(val pkg: String, val uris: List<android.net.Uri>, val ids: List<String>, val links: List<String> = emptyList()) {
+        val label get() = if (pkg == SubtracktShare.pkg) SubtracktShare.LABEL else "WhatsApp"
+    }
     var shareReady by mutableStateOf<ShareReady?>(null)
     var sharing by mutableStateOf(false)
         internal set
+    /** The Subtrackt on this phone takes clips: the share buttons say "Send" instead of naming WhatsApp. Looked up as the app comes to the front. */
+    var subtracktThere by mutableStateOf(false)
     var selection by mutableStateOf<Set<String>>(emptySet())
         internal set
     var signedIn by mutableStateOf(prefs.signedIn)

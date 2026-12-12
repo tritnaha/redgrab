@@ -6,6 +6,19 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.92 (build 105) · 2026-12-12
+
+### Added
+- Sending clips to Subtrackt, as a RedGifs link or as the file, is in this build too (13.91, below).
+
+## 13.91 (build 104) · 2026-12-12
+
+### Added
+- Clips can be sent to Subtrackt: a RedGifs video goes as its link, anything else as the file as it is.
+- The send question offers "Subtrackt" beside WhatsApp once the Subtrackt on the phone takes what would go.
+
+[Details](https://github.com/tritnaha/redgrab/commit/5ddac79)
+
 ## 13.90 (build 103) · 2026-12-12
 
 ### Added
@@ -13,6 +26,8 @@ and a link to the code that made it.
 
 ### Changed
 - Every send to WhatsApp starts muted and blurred in this build too (13.89, below).
+
+[Details](https://github.com/tritnaha/redgrab/commit/6494ef9)
 
 ## 13.89 (build 102) · 2026-12-12
 

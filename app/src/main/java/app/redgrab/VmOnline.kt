@@ -63,7 +63,7 @@ fun MainViewModel.noteLooped(id: String) {
     viewModelScope.launch(Dispatchers.IO) { runCatching { library.seen.looped(id) } }
 }
 
-/** The clips [ids] were handed to WhatsApp. */
+/** The clips [ids] were handed to WhatsApp or Subtrackt. */
 fun MainViewModel.noteShared(ids: List<String>) {
     if (sfw || ids.isEmpty()) return
     viewModelScope.launch(Dispatchers.IO) { runCatching { library.seen.shared(ids) } }
@@ -985,27 +985,45 @@ fun MainViewModel.shareToWhatsApp(clips: List<Clip>) {
     if (clips.isEmpty()) return
     if (clips.size > WhatsAppShare.MAX_CLIPS) return say("WhatsApp takes up to ${WhatsAppShare.MAX_CLIPS} clips at a time. Select fewer.")
     val apps = WhatsAppShare.installed(getApplication())
-    if (apps.isEmpty()) return say("WhatsApp isn't installed in this profile. Inside Secure Folder, add WhatsApp to Secure Folder too.")
-    whenItsYou("Share to WhatsApp") { shareChoice = MainViewModel.ShareChoice(clips.map { ShareItem(it) }, apps) }
+    val items = clips.map { ShareItem(it) }
+    val subtrackt = subtracktTakes(items)
+    if (apps.isEmpty() && !subtrackt) return say("WhatsApp isn't installed in this profile. Inside Secure Folder, add WhatsApp to Secure Folder too.")
+    whenItsYou(if (subtrackt) "Share" else "Share to WhatsApp") { shareChoice = MainViewModel.ShareChoice(items, apps, subtrackt) }
 }
 
-/** Sends what the question holds, as each clip is set there. */
+/** RedGifs is known not to have the clip any more: its link would lead nowhere. */
+private fun MainViewModel.removedOnline(id: String) = state.value.failures[id]?.dead == true
+
+/** Whether the Subtrackt on this phone takes these clips as they would go now (links, files or both). */
+private fun MainViewModel.subtracktTakes(items: List<ShareItem>) =
+    SubtracktShare.canTake(getApplication(), SubtracktShare.shape(SubtracktShare.plan(items, ::removedOnline)))
+
+/**
+ * Sends what the question holds. To WhatsApp, as each clip is set there. To Subtrackt ([pkg] is its package), a RedGifs
+ * video as its link and anything else as the file as it is: the sound and blur switches are WhatsApp's.
+ */
 fun MainViewModel.shareTo(pkg: String) {
     val items = shareChoice?.items ?: return
     if (sharing) return
+    val subtrackt = pkg == SubtracktShare.pkg
+    val plan = if (subtrackt) SubtracktShare.plan(items, ::removedOnline) else null
+    // The files that are made ready: for Subtrackt only what doesn't go as a link, untouched.
+    val files = plan?.files?.map { it.copy(mute = false, blur = false) } ?: items
+    val to = if (subtrackt) SubtracktShare.LABEL else "WhatsApp"
     shareChoice = null
     sharing = true
     val ids = items.map { it.clip.id }
     shareJob = viewModelScope.launch {
         try {
-            val uris = WhatsAppShare.prepare(getApplication(), items) { done -> if (items.size > 1) shareProgress = done to items.size }
-            // Left or locked while the clips were made ready: WhatsApp is not opened over that; the send waits for you.
-            if (RedGrabApp.inFront && !AppLock.locked) { WhatsAppShare.send(getApplication(), pkg, uris); noteShared(ids) }
-            else shareReady = MainViewModel.ShareReady(pkg, uris, ids)
+            val uris = if (files.isEmpty()) emptyList()
+                else WhatsAppShare.prepare(getApplication(), files) { done -> if (files.size > 1) shareProgress = done to files.size }
+            // Left or locked while the clips were made ready: the other app is not opened over that; the send waits for you.
+            if (!RedGrabApp.inFront || AppLock.locked) shareReady = MainViewModel.ShareReady(pkg, uris, ids, plan?.links.orEmpty())
+            else { if (plan != null) SubtracktShare.send(getApplication(), plan.links, uris) else WhatsAppShare.send(getApplication(), pkg, uris); noteShared(ids) }
         } catch (e: kotlinx.coroutines.CancellationException) {
-            AppLog.i("Share to WhatsApp cancelled")
+            AppLog.i("Share to $to cancelled")
         } catch (e: Exception) {
-            AppLog.e("Share to WhatsApp failed: ${e.message}", e.takeUnless { it is HttpException })
+            AppLog.e("Share to $to failed: ${e.message}", e.takeUnless { it is HttpException })
             // Nothing is sent when the blur or the copy without sound can't be made.
             say(when (e) {
                 is BlurFailed -> "Couldn't blur the clip. Not sent."
@@ -1024,7 +1042,8 @@ fun MainViewModel.shareTo(pkg: String) {
 fun MainViewModel.cancelSharing() { shareJob?.cancel() }
 
 private fun MainViewModel.shareItems(change: (ShareItem) -> ShareItem) {
-    shareChoice = shareChoice?.let { c -> c.copy(items = c.items.map(change)) }
+    // An edit goes to Subtrackt as a file where the clip's link went before: asked again whether it takes that.
+    shareChoice = shareChoice?.let { c -> c.items.map(change).let { c.copy(items = it, subtrackt = subtracktTakes(it)) } }
 }
 
 /** The switches above the list: for every clip of this send. */
@@ -1064,9 +1083,11 @@ fun MainViewModel.cancelShareChoice() {
 fun MainViewModel.sendReady() {
     val r = shareReady ?: return
     // SFW mode may have come on while the app was away (it does after five minutes, if set so).
-    whenItsYou("Share to WhatsApp") {
+    whenItsYou("Share to ${r.label}") {
         shareReady = null
-        runCatching { WhatsAppShare.send(getApplication(), r.pkg, r.uris) }.onSuccess { noteShared(r.ids) }.onFailure { AppLog.e("Share to WhatsApp failed: ${it.message}"); say("Share failed") }
+        runCatching {
+            if (r.pkg == SubtracktShare.pkg) SubtracktShare.send(getApplication(), r.links, r.uris) else WhatsAppShare.send(getApplication(), r.pkg, r.uris)
+        }.onSuccess { noteShared(r.ids) }.onFailure { AppLog.e("Share to ${r.label} failed: ${it.message}"); say("Share failed") }
     }
 }
 

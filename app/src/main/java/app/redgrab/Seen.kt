@@ -34,7 +34,7 @@ class SeenLog(private val store: SeenStore, private val clock: () -> Long = Syst
         store.addEvents(listOf(EventRow(clip = clip.id, kind = OPENED, at = now)))
     }
 
-    /** The clips [ids] were handed to WhatsApp. */
+    /** The clips [ids] were handed to WhatsApp or Subtrackt. */
     fun shared(ids: List<String>) {
         val now = clock()
         store.addEvents(ids.map { EventRow(clip = it, kind = SHARED, at = now) })

@@ -18,6 +18,7 @@
     <queries>
         <package android:name="com.whatsapp" />
         <package android:name="com.whatsapp.w4b" />
+        <package android:name="fo.x1337.app" />
     </queries>
 
     <application

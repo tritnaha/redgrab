@@ -251,12 +251,12 @@ class MainActivity : ComponentActivity() {
                 vm.shareReady?.takeIf { unlocked }?.let { r ->
                     AlertDialog(
                         onDismissRequest = vm::dropReady,
-                        title = { Text(if (r.uris.size == 1) "Ready for WhatsApp" else "%,d ready for WhatsApp".format(r.uris.size)) },
+                        title = { Text(if (r.ids.size == 1) "Ready for ${r.label}" else "%,d ready for %s".format(r.ids.size, r.label)) },
                         confirmButton = { TextButton(onClick = vm::sendReady) { Text("Send") } },
                         dismissButton = { TextButton(onClick = vm::dropReady) { Text("Cancel") } },
                     )
                 }
-                // Asked before every send: sound, blur, each clip of it, and which WhatsApp when there are two. Out of the way while one of its clips is edited.
+                // Asked before every send: sound, blur, each clip of it, and where it goes (which WhatsApp, or Subtrackt). Out of the way while one of its clips is edited.
                 vm.shareChoice?.takeIf { unlocked && vm.editing == null }?.let { app.redgrab.ui.ShareDialog(vm, it) }
                 vm.shareProgress?.takeIf { unlocked }?.let { (done, all) -> app.redgrab.ui.ShareProgressDialog(vm, done, all) }
 
@@ -310,6 +310,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart(); RedGrabApp.inFront = true; ReopenReceiver.clearNotice(this)
+        vm.subtracktThere = SubtracktShare.there(this)
         // "Start in SFW mode" also applies when the app was only left, not closed.
         val p = vm.library.prefs
         if (p.sfwOnStart && !vm.sfw && awayLongEnough(p.lastLeftAt)) vm.changeSfw(true)
