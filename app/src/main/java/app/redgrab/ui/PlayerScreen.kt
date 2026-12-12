@@ -652,13 +652,17 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 }
                 // Where it's playing from and which qualities are saved (tap a missing one to save it). Part of the details.
                 val have = s.qualities[clip.id] ?: emptySet()
+                // What its files take on the phone, once the save folder has been measured.
+                val onPhone = s.sizes[clip.id]?.let(Format::size)
+                // Deleted on its site since it was saved: this file is the only one there is.
+                val onlyHere = "Only on this phone".takeIf { clip.id in s.saved && !clip.isCopy && !app.redgrab.StillOnline.ownFile(clip) && s.reach(clip) == false }
                 if (info) Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (clip.isCopy) {
-                        Text("Edited copy · ${clip.copyNote}", color = RgPurple.copy(alpha = 0.95f), fontSize = 12.sp,
+                        Text(listOfNotNull("Edited copy", clip.copyNote, onPhone).joinToString(" · "), color = RgPurple.copy(alpha = 0.95f), fontSize = 12.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     } else if (clip.imported || OnlineSource.keepsOwnFile(clip)) {
                         // Where it's from ("Imported", or the site a picture was saved from), then the file once it's on the phone.
-                        Text(listOfNotNull(clip.sources.firstOrNull() ?: "Imported", clip.copyFile?.substringAfterLast('/')).joinToString(" · "),
+                        Text(listOfNotNull(clip.sources.firstOrNull() ?: "Imported", clip.copyFile?.substringAfterLast('/'), onPhone, onlyHere).joinToString(" · "),
                             color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     } else {
@@ -671,12 +675,12 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         }
                         Spacer(Modifier.weight(1f))
                         Text(
-                            when {
+                            listOfNotNull(when {
                                 currentSource == Source.Stream -> "Streaming from ${OnlineSource.of(clip.id).label}"
                                 playingQuality == Quality.LEGACY -> "Playing saved file"
                                 playingQuality != null -> "Playing saved ${playingQuality!!.label}"
-                                else -> ""
-                            },
+                                else -> null
+                            }, onPhone, onlyHere).joinToString(" · "),
                             color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp,
                         )
                     }

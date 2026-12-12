@@ -89,6 +89,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Compress
+import androidx.compose.material.icons.filled.SdStorage
+import androidx.compose.material.icons.filled.CloudDone
 import app.redgrab.AppLock
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
@@ -333,6 +335,35 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         }
                     }
                 }
+            }
+
+            Section("Library", SettingsGroup.Library, find = "library size space saved clips still online only on this phone deleted gone check compare formats smaller") {
+                Row_(Icons.Default.SdStorage, "%,d clips".format(s.savedCount) + if (s.bytes > 0) " · ${Format.size(s.bytes)}" else "", "Saved on this phone.")
+                // Asks each saved clip's site whether it still has the clip. One that is gone exists only here.
+                val asking by app.redgrab.StillOnline.progress.collectAsStateWithLifecycle()
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = { Icon(Icons.Default.CloudDone, null) },
+                    headlineContent = { Text("Still online?") },
+                    supportingContent = {
+                        Text(if (asking.running) "Asked about %,d of %,d".format(asking.done, asking.total)
+                        else listOfNotNull("%,d checked".format(s.online.size), "%,d only on this phone".format(s.onlyHere), asking.message).joinToString(" · "))
+                    },
+                    trailingContent = {
+                        if (asking.running) TextButton(onClick = { app.redgrab.StillOnline.stop() }) { Text("Stop") }
+                        else TextButton(onClick = { app.redgrab.StillOnline.start(ctx) }) { Text("Check") }
+                    },
+                )
+                // Which format keeps the most picture for its size on this phone: measured, nothing replaced.
+                var formats by remember { mutableStateOf(false) }
+                if (formats) FormatTrialDialog { formats = false }
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = { Icon(Icons.Default.Compress, null) },
+                    headlineContent = { Text("Compare formats") },
+                    supportingContent = { Text("Size and picture per format, on this phone.") },
+                    modifier = Modifier.clickable { formats = true },
+                )
             }
 
             Section("Appearance", SettingsGroup.Browsing, find = "theme appearance colours dark light") {

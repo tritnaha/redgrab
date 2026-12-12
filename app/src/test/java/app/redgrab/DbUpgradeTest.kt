@@ -50,4 +50,33 @@ class DbUpgradeTest {
         assertTrue(log.history().isEmpty())
         db.close()
     }
+
+    @Test
+    fun theUpdateFrom13_81KeepsWhatWasThereAndRemembersWhatTheSitesSay() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val name = "upgrade-8.db"
+        AppDb.open(ctx, name).apply {
+            store().putHidden(listOf(HiddenRow("before")))
+            store().addEvents(listOf(EventRow(clip = "before", kind = SeenLog.OPENED, at = 5)))
+            close()
+        }
+        // What 13.81 left on the phone: version 7, without the table that is new.
+        SQLiteDatabase.openDatabase(ctx.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("DROP TABLE online_check")
+            it.version = 7
+        }
+
+        val db = AppDb.open(ctx, name)
+        val store = db.store()
+        assertEquals(listOf("before"), store.hidden())
+        assertEquals(listOf("before"), store.events(0, 10).map { it.clip })
+        assertTrue(store.onlineChecks().isEmpty())
+        store.putOnlineChecks(listOf(OnlineCheckRow("a", StillOnline.THERE, 10), OnlineCheckRow("b", StillOnline.GONE, 20)))
+        // Asked again: the newer answer takes the older one's place.
+        store.putOnlineChecks(listOf(OnlineCheckRow("a", StillOnline.GONE, 30)))
+        assertEquals(listOf(OnlineCheckRow("a", StillOnline.GONE, 30), OnlineCheckRow("b", StillOnline.GONE, 20)), store.onlineChecks().sortedBy { it.id })
+        store.deleteOnlineChecks(listOf("a"))
+        assertEquals(listOf("b"), store.onlineChecks().map { it.id })
+        db.close()
+    }
 }

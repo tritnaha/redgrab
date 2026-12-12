@@ -47,11 +47,11 @@ fun Library.delete(originals: kotlin.collections.Collection<String>, copyIds: ko
             if (hide) store.putHidden(hidden.map(::HiddenRow))
             if (hadExtras) saveExtras()
             AppDb.sliced(goneImports.map { it.id }) { store.deleteClips(it) }
-            AppDb.sliced(origSet) { store.deleteUnseen(it) }
+            AppDb.sliced(origSet) { store.deleteUnseen(it); store.deleteOnlineChecks(it) }
         }
         val clips = compose()
         _state.update { s ->
-            s.copy(clips = clips, qualities = s.qualities - origSet, partial = s.partial - origSet, hidden = hidden, unseen = s.unseen - origSet)
+            s.copy(clips = clips, qualities = s.qualities - origSet, partial = s.partial - origSet, hidden = hidden, unseen = s.unseen - origSet, online = s.online - origSet)
         }
     }
     gone.forEach { rm(it.file) }

@@ -156,6 +156,10 @@ data class EventRow(@PrimaryKey(autoGenerate = true) val n: Long = 0, val clip: 
 /** How often something was done with a clip ([SeenLog.most]), and when last. */
 data class Tally(val id: String, val n: Int, val at: Long)
 
+/** What a clip's site said when it was last asked for the clip ([StillOnline]): [state] 1 = still there, 2 = gone. */
+@Entity(tableName = "online_check")
+data class OnlineCheckRow(@PrimaryKey val id: String, val state: Int, val at: Long)
+
 /** The download queue the worker picks up ("<id>" or "<id> HD"/"<id> SD"). */
 @Entity(tableName = "queue")
 data class QueueRow(@PrimaryKey val pos: Int, val entry: String)
@@ -249,6 +253,11 @@ interface Store {
     @Query("DELETE FROM clip_event") fun clearEvents()
     @Query("DELETE FROM clip_event WHERE at < :limit") fun dropEventsBefore(limit: Long)
 
+    // what the sites said about saved clips
+    @Query("SELECT * FROM online_check") fun onlineChecks(): List<OnlineCheckRow>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun putOnlineChecks(rows: List<OnlineCheckRow>)
+    @Query("DELETE FROM online_check WHERE id IN (:ids)") fun deleteOnlineChecks(ids: List<String>)
+
     // download queue
     @Query("SELECT entry FROM queue ORDER BY pos") fun queue(): List<String>
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putQueue(rows: List<QueueRow>)
@@ -256,10 +265,10 @@ interface Store {
 }
 
 @Database(
-    version = 7, exportSchema = false,
+    version = 8, exportSchema = false,
     entities = [ClipRow::class, OverrideRow::class, CopyRow::class, HiddenRow::class, SavedRow::class, FailureRow::class,
         FileRow::class, NicheRow::class, PerformerRow::class, CollectionRow::class, WatchedRow::class, SyncRow::class, QueueRow::class,
-        UnseenRow::class, LocalColRow::class, LocalMemberRow::class, ShownRow::class, EventRow::class],
+        UnseenRow::class, LocalColRow::class, LocalMemberRow::class, ShownRow::class, EventRow::class, OnlineCheckRow::class],
 )
 abstract class AppDb : RoomDatabase() {
     abstract fun store(): Store
@@ -341,11 +350,18 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
+        /** 13.81 to 13.83: what a clip's site said when it was last asked for the clip. */
+        private val V7_8 = object : androidx.room.migration.Migration(7, 8) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `online_check` (`id` TEXT NOT NULL, `state` INTEGER NOT NULL, `at` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+            }
+        }
+
         fun open(ctx: Context, name: String = "redgrab.db"): AppDb =
             Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, name)
                 // The library is small and is read once at start, like the files were; writes are single rows.
                 .allowMainThreadQueries()
-                .addMigrations(V1_2, V2_3, V3_4, V4_5, V5_6, V6_7)
+                .addMigrations(V1_2, V2_3, V3_4, V4_5, V5_6, V6_7, V7_8)
                 .build()
     }
 }

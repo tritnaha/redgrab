@@ -173,11 +173,11 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
 
-    val shown = remember(s.clips, s.qualities, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection, s.savedAt) {
+    val shown = remember(s.clips, s.qualities, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection, s.savedAt, s.sizes) {
         visibleClips(s, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
     }
     // Counts for the title's menu, within the current state filter, search, tag and filters.
-    val scopeBase = remember(s.clips, s.qualities, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv) {
+    val scopeBase = remember(s.clips, s.qualities, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv, s.sizes) {
         visibleClips(s, vm.filter, vm.query, vm.facet, vm.adv)
     }
     // The two numbers under the title are for what the title names: one collection, a kind of clip, a tag or a search,
@@ -188,6 +188,8 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     }
     val onPhone = titled?.count { it.id in s.saved } ?: s.savedCount
     val toSave = titled?.count { it.id !in s.saved && it.id !in s.dead } ?: s.newCount
+    // What those files take, edited copies included; nothing is said until the folder has been measured.
+    val room = remember(titled, s.sizes) { (titled?.let { Sizes.of(s, it) } ?: s.bytes).takeIf { it > 0 }?.let(Format::size) }
     val originCounts = remember(scopeBase) { Origin.entries.associateWith { o -> scopeBase.count { o.matches(s, it) } } }
     val collectionCounts = remember(scopeBase) { scopeBase.flatMap { it.cols }.groupingBy { it }.eachCount() }
     var scopeMenu by remember { mutableStateOf(false) }
@@ -216,7 +218,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     // Back with clips picked puts the picking away, nothing else.
     BackHandler(selecting) { vm.selection = emptySet() }
     // Chip counts follow the current search/tag/performer filter.
-    val narrowed = remember(s.clips, s.qualities, vm.query, vm.facet, vm.adv) { visibleClips(s, Filter.All, vm.query, vm.facet, vm.adv, fold = false) }
+    val narrowed = remember(s.clips, s.qualities, vm.query, vm.facet, vm.adv, s.sizes) { visibleClips(s, Filter.All, vm.query, vm.facet, vm.adv, fold = false) }
     val counts = remember(narrowed, s.qualities) {
         // As many as there are tiles under each filter: a clip and its edited copies are one, except under "Edited".
         intArrayOf(
@@ -278,7 +280,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     val sub = when {
         s.refreshing -> s.refreshMessage.ifEmpty { "Syncing…" }
         s.clips.isEmpty() -> if (vm.offline) "Offline" else "On this phone"
-        else -> (if (vm.offline) "Offline · " else "") + "%,d on phone".format(onPhone) +
+        else -> (if (vm.offline) "Offline · " else "") + "%,d on phone".format(onPhone) + (room?.let { " · $it" } ?: "") +
             (if (toSave > 0) " · %,d to save".format(toSave) else " · all saved")
     }
     val more = listOf(Origin.Synced, Origin.Imported, Origin.Online).filter { has[it] == true }

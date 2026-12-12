@@ -78,6 +78,7 @@ class Library(internal val ctx: Context) {
                 localPreviews = previewDir.list()?.filter { it.endsWith(".mp4") }?.mapTo(HashSet()) { it.removeSuffix(".mp4") } ?: emptySet(),
                 duplicates = findDuplicates(),
                 unseen = store.unseen().toSet(),
+                online = store.onlineChecks().associate { it.id to (it.state == StillOnline.THERE) },
             )
             // A queue left over from a stopped or interrupted run: offer to resume it.
             // (With what was asked for during a run that never got to finish.)
