@@ -134,7 +134,7 @@ object ClipExporter {
      * opening). [opensOnPlaceholder] checks that it came out so; if not this throws and nothing is sent.
      * Trimming the start inside WhatsApp cuts the blurred opening away.
      */
-    suspend fun hideOpening(ctx: Context, src: File, out: File, onProgress: (Int) -> Unit = {}) {
+    suspend fun hideOpening(ctx: Context, src: File, out: File, mute: Boolean = false, onProgress: (Int) -> Unit = {}) {
         val (firstUs, longSide) = withContext(Dispatchers.IO) { videoStart(src) }
         val picture = withContext(Dispatchers.IO) { blurred(openingFrame(src, firstUs)) }
         // The picture is stretched over the whole frame, a little past its edges.
@@ -142,10 +142,28 @@ object ClipExporter {
         val cover = androidx.media3.effect.OverlayEffect(listOf<androidx.media3.effect.TextureOverlay>(
             androidx.media3.effect.BitmapOverlay.createStaticBitmapOverlay(picture, androidx.media3.effect.StaticOverlaySettings.Builder().setScale(scale, scale).build())))
         val opening = androidx.media3.effect.TimestampWrapper(cover, 0, firstUs + OPENING_MS * 1000)
-        val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(src))).setEffects(Effects(emptyList(), listOf(opening))).build()
+        val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(src))).setRemoveAudio(mute).setEffects(Effects(emptyList(), listOf(opening))).build()
         out.delete()
         coroutineScope { run(ctx, edited, out, onProgress, oneKeyFrame = true) }
         if (!withContext(Dispatchers.IO) { opensOnPlaceholder(out) }) { out.delete(); error("the copy does not open on the blurred picture") }
+        if (mute && withContext(Dispatchers.IO) { hasSound(out) }) { out.delete(); error("the copy still has sound") }
+    }
+
+    /** Writes [src] to [out] without its sound, and checks that none is left; if some is, this throws and [out] is gone. */
+    suspend fun removeSound(ctx: Context, src: File, out: File, onProgress: (Int) -> Unit = {}) {
+        val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(src))).setRemoveAudio(true).build()
+        out.delete()
+        coroutineScope { run(ctx, edited, out, onProgress) }
+        if (withContext(Dispatchers.IO) { hasSound(out) }) { out.delete(); error("the copy still has sound") }
+    }
+
+    /** Whether [file] has a sound track. A file that can't be read counts as having one: nothing is called silent unseen. */
+    fun hasSound(file: File): Boolean {
+        val ex = android.media.MediaExtractor()
+        return try {
+            ex.setDataSource(file.path)
+            (0 until ex.trackCount).any { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+        } catch (e: Exception) { true } finally { ex.release() }
     }
 
     /** Bytes of the first key frames of [file]'s video (up to [max]), in order. */
