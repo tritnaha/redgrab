@@ -76,8 +76,8 @@ fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
                 Sizes.STEPS.forEach { step -> FilterChip(a.minBytes == step, { set(a.copy(minBytes = step)) }, { Text(Sizes.label(step)) }) }
             }
 
-            // Whether a saved clip could be had again: asked of the sites from Settings ("Still online?").
-            Label("Online")
+            // Whether a saved clip could be had again: asked of the sites from Settings ("Removed online").
+            Label("Removed online")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 app.redgrab.Reach.entries.forEach { r -> FilterChip(a.reach == r, { set(a.copy(reach = r)) }, { Text(r.label) }) }
             }

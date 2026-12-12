@@ -80,7 +80,7 @@ class ChangelogTest {
     }
 
     @Test fun notificationsNameNoSiteAndNoClip() {
-        val all = listOf(Notices.SAVING, Notices.CHECK_TITLE, Notices.CHECK, Notices.SIGN_IN, Notices.SYNC_CHECK,
+        val all = listOf(Notices.SAVING, Notices.CHECK_TITLE, Notices.CHECK, Notices.SIGN_IN, Notices.SYNC_CHECK, Notices.FULL,
             Notices.progress(3, 10, "2.1 MB/s", "1 min"), Notices.progress(0, 1, null, null),
             Notices.done(5, 0, false, false), Notices.done(5, 2, false, false), Notices.done(0, 0, true, false), Notices.done(1, 0, false, true))
         val telling = OnlineSource.entries.map { it.label.lowercase() } + listOf("gif", "clip", "video", "porn", "nsfw", "tag", "creator")

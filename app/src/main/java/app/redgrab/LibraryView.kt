@@ -45,7 +45,7 @@ enum class Length(val label: String, val range: ClosedFloatingPointRange<Double>
 }
 
 /** Whether a saved clip could be had again from its site (see [LibraryState.reach]). */
-enum class Reach(val label: String) { Any("Any"), Online("Still online"), Here("Only on this phone"), Unknown("Not checked") }
+enum class Reach(val label: String) { Any("Any"), Online("Not removed"), Here("Only on this phone"), Unknown("Not checked") }
 
 /** Extra filters from the "Filters" sheet. Null/Any = don't filter. */
 data class AdvFilters(

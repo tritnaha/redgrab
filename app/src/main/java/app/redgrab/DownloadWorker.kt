@@ -152,6 +152,19 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             ctx.library.updateDownload { DownloadProgress() }
         }
 
+        /** The client the downloads go through, when a test stands in for the sites. */
+        @Volatile internal var clientForTests: okhttp3.OkHttpClient? = null
+
+        /** Under this much free room, a file that couldn't be written is taken as "the storage is full". */
+        private const val NO_ROOM_BYTES = 16L shl 20
+
+        /**
+         * True when the phone had no room for the file. Nothing is wrong with the clip and trying again changes
+         * nothing, so the run stops there and keeps its queue.
+         */
+        fun isStorageFull(e: Throwable): Boolean =
+            generateSequence(e) { it.cause }.take(8).any { it.message?.let { m -> "ENOSPC" in m || m.contains("No space left", true) } == true }
+
         /** True when the failure is "no usable connection", not something wrong with the clip. */
         fun isNetworkError(e: Throwable): Boolean =
             e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.SocketException ||
@@ -170,7 +183,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             e is javax.net.ssl.SSLHandshakeException || e is javax.net.ssl.SSLPeerUnverifiedException ->
                 "Secure connection refused (this network may be blocking or inspecting it)"
             isNetworkError(e) -> "Connection lost"
-            e.message?.contains("ENOSPC") == true || e.message?.contains("No space", true) == true -> "The phone's storage is full"
+            isStorageFull(e) -> "The phone's storage is full"
             e.message?.contains("playable", true) == true -> "The file wasn't a playable video"
             e.message?.contains("incomplete", true) == true -> "The download was cut short"
             e.message?.contains("folder", true) == true || e.message?.contains("create file", true) == true -> "Couldn't write to the save folder"
@@ -239,7 +252,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         if (api == null && queuedRedGifs.isNotEmpty()) AppLog.w("Not signed in to RedGifs: its clips in this run are skipped")
         // Leftovers of a stream download that was cut off (only one run works at a time).
         java.io.File(applicationContext.cacheDir, "hls").deleteRecursively()
-        val http = api?.http ?: RedGifsApi.clientFor(ua)
+        val http = clientForTests ?: api?.http ?: RedGifsApi.clientFor(ua)
         val byId = lib.state.value.clips.associateBy { it.id }
         // HD by default; SD only when HD doesn't exist or the queue entry asks for SD.
         val preferred = Quality.HD
@@ -285,6 +298,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         var stoppedForAuth = false
         var needsCheck: String? = null
         var lostNetwork = false
+        var storageFull = false
 
         try {
             for ((i, item) in todo.withIndex()) {
@@ -316,6 +330,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                     lib.markSaved(clip.id, quality)
                     finishedOk++
                     prefs.downloadSaved = carried + finishedOk
+                    if (prefs.downloadFullSaid) prefs.downloadFullSaid = false
                     progress = progress.copy(saved = carried + finishedOk)
                     // Its small preview copy is made straight away, so the grid can play it at once.
                     runCatching { lib.fileUri(quality.fileName(clip.id))?.let { PreviewMaker.request(applicationContext, clip, it, onScreen = false) } }
@@ -332,6 +347,12 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                     if (isNetworkError(e) && !online()) {
                         lostNetwork = true
                         AppLog.w("Connection lost during ${clip.id}; the run will continue when it's back")
+                        break
+                    }
+                    // No room on the phone is not this clip's fault either: it stays queued with the ones after it.
+                    if (isStorageFull(e) || (e !is HttpException && e !is GoneException && e !is HlsSaver.Unsupported && !isNetworkError(e) && noRoom())) {
+                        storageFull = true
+                        AppLog.w("No room left on the phone during ${clip.id}; the run stops and keeps its queue")
                         break
                     }
                     if (e is GoneException) {
@@ -384,6 +405,17 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             return@withContext Result.retry() // WorkManager runs it again once a network is available
         }
 
+        if (storageFull) {
+            val left = todo.drop(progress.done).map { (c, q) -> "${c.id} ${q.name}" }
+            lib.setQueue(left)
+            val msg = "Storage is full. ${left.size} clip(s) left. Free up space, then resume."
+            AppLog.w("Download stopped: $msg")
+            lib.updateDownload { progress.copy(running = false, currentId = null, etaSec = -1, message = msg, problem = true, left = left.size) }
+            // Said once: a sync that starts the queue again while the phone is still full doesn't repeat it.
+            if (!prefs.downloadFullSaid) { prefs.downloadFullSaid = true; notifyDone(Notices.FULL) }
+            return@withContext Result.failure()
+        }
+
         // Keep what's left in the queue so "Resume" picks up exactly where this stopped.
         var waiting = 0
         if (stoppedForAuth || needsCheck != null) {
@@ -433,7 +465,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 save(http, api, folder, clip, q, onBytes)
                 return
             } catch (e: java.io.IOException) {
-                val permanent = e is AuthException || e is VerificationRequiredException || e is HlsSaver.Unsupported || e is GoneException ||
+                val permanent = e is AuthException || e is VerificationRequiredException || e is HlsSaver.Unsupported || e is GoneException || isStorageFull(e) ||
                     (e is HttpException && e.code in 400..499 && e.code != 408 && e.code != 429)
                 if (permanent || attempt >= 2) {
                     // Nothing was downloaded at all: don't leave an empty partial file lying around.
@@ -619,6 +651,9 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         // Size and length, for sites that don't say (FikFap, Reddit GIFs).
         if (clip.width == 0 || clip.duration == 0.0) lib.learnFromFile(clip.id, saved)
     }
+
+    /** Next to nothing is free on the phone's own storage (where the app's files and a folder you chose both are). */
+    private fun noRoom(): Boolean = runCatching { applicationContext.filesDir.usableSpace < NO_ROOM_BYTES }.getOrDefault(false)
 
     private fun online(): Boolean {
         val cm = applicationContext.getSystemService(android.net.ConnectivityManager::class.java) ?: return true

@@ -6,10 +6,25 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.86 (build 99) · 2026-12-12
+
+### Changed
+- A full phone pauses the downloads and "Still online?" is called "Removed online" in this build too (13.85, below).
+
+## 13.85 (build 98) · 2026-12-12
+
+### Changed
+- A full phone pauses the downloads: the clips stay queued, and "Resume" carries on once there is room. Before, each one failed.
+- "Still online?" under Settings → Library → Space is called "Removed online". The filter has the same name, with "Not removed".
+
+[Details](https://github.com/tritnaha/redgrab/commit/b4f8f94)
+
 ## 13.84 (build 97) · 2026-12-12
 
 ### Added
 - Library size, the file-size filter and order, "Still online?" and "Compare formats" are in this build too (13.83, below).
+
+[Details](https://github.com/tritnaha/redgrab/commit/eabdd6c)
 
 ## 13.83 (build 96) · 2026-12-12
 

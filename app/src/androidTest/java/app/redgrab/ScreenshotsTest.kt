@@ -1932,6 +1932,65 @@ class ScreenshotsTest {
     }
 
     /**
+     * A phone with no room left stops the download run instead of failing clip after clip: the clip is asked for once, isn't
+     * marked failed and stays queued, and "Resume" saves it once there is room. (The site is a stand-in, and "no room" is
+     * the error Android gives for it, raised here by the stand-in: a phone that really is full was not tried.)
+     */
+    @Test fun aFullPhonePausesTheDownloadsAndKeepsTheQueue() = withApp { _, _, _ ->
+        val lib = app.library
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        val clip = sample(41, "kept", setOf("Discover"))
+        val file = File(PrivateDocs.dir(app), Quality.HD.fileName(clip.id))
+        val video = InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { it.readBytes() }
+        val full = java.util.concurrent.atomic.AtomicBoolean(true)
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        try {
+            lib.prefs.folderUri = PrivateDocs.TREE
+            lib.prefs.downloadFullSaid = false
+            lib.addExtra(clip)
+            DownloadWorker.clear(app)
+            DownloadWorker.clientForTests = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+                asked.incrementAndGet()
+                if (full.get()) throw java.io.IOException("write failed: ENOSPC (No space left on device)")
+                okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+                    .header("Content-Length", video.size.toString()).body(okhttp3.ResponseBody.create(null, video)).build()
+            }.build()
+            DownloadWorker.start(app, listOf(clip.id))
+            check((1..240).any { Thread.sleep(250); lib.download.value.let { it.problem && !it.running } }) { "the run didn't stop: ${lib.download.value.copy(currentId = null)}" }
+            val stopped = lib.download.value
+            check(stopped.left == 1 && stopped.failed == 0 && stopped.message.startsWith("Storage is full")) { "stopped with ${stopped.left} left, ${stopped.failed} failed: ${stopped.message}" }
+            check(lib.readQueue() == listOf("${clip.id} HD")) { "${lib.readQueue().size} entries are queued" }
+            check(clip.id !in lib.state.value.failures && clip.id !in lib.state.value.saved) { "the clip counts as failed or saved" }
+            check(asked.get() == 1) { "the file was asked for ${asked.get()} times" }
+            check(lib.prefs.downloadFullSaid) { "the notice wasn't noted as said" }
+            // On screen: what happened, and the way on.
+            check(device.wait(Until.hasObject(By.textStartsWith("Storage is full")), 20_000)) { "the list doesn't say the storage is full; on screen: ${onScreen()}" }
+            check(device.hasObject(By.text("Resume"))) { "no \"Resume\"; on screen: ${onScreen()}" }
+            shot("v13-storage-full")
+            // Still no room: "Resume" ends the same way, and nothing is lost.
+            device.findObject(By.text("Resume")).click()
+            check((1..240).any { Thread.sleep(250); asked.get() == 2 && lib.download.value.let { it.problem && !it.running } }) { "the second run didn't stop: ${lib.download.value.copy(currentId = null)}" }
+            check(lib.readQueue() == listOf("${clip.id} HD") && clip.id !in lib.state.value.failures) { "after a second full run ${lib.readQueue().size} entries are queued" }
+            // Room again.
+            full.set(false)
+            check(device.wait(Until.hasObject(By.text("Resume")), 20_000)) { "no \"Resume\" after the second run; on screen: ${onScreen()}" }
+            device.findObject(By.text("Resume")).click()
+            check((1..480).any { Thread.sleep(250); clip.id in lib.state.value.saved && !lib.download.value.running }) { "the clip wasn't saved: ${lib.download.value.copy(currentId = null)}" }
+            check(file.length() == video.size.toLong()) { "the file has ${file.length()} of ${video.size} bytes" }
+            check(lib.readQueue().isEmpty() && !lib.download.value.problem) { "${lib.readQueue().size} entries left after saving: ${lib.download.value.message}" }
+            check(!lib.prefs.downloadFullSaid) { "a later full phone wouldn't be said" }
+            Log.i("RedGrabTest", "full phone: the run stopped twice with its 1 clip kept and not failed (asked for once each time); Resume saved it (${file.length()} B)")
+        } finally {
+            DownloadWorker.clientForTests = null
+            DownloadWorker.clear(app)
+            runCatching { lib.delete(listOf(clip.id), emptyList(), hide = false) }
+            file.delete()
+            lib.prefs.downloadFullSaid = false
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+        }
+    }
+
+    /**
      * What the library takes on the phone is said above the list and in Settings, measured from the files themselves; the
      * list is filtered and ordered by it. Asking the sites marks the clips that only the phone still has, which have a
      * filter of their own. (The sites are stand-ins here: whether the real ones answer this way is only seen on a phone.)
@@ -1952,7 +2011,9 @@ class ScreenshotsTest {
             check(s.sizes[mine[0].id] == 4_000L && s.sizes[mine[1].id] == 26_000_000L) { "the files weren't measured: ${s.sizes.size} sizes, ${s.sizes[mine[0].id]} and ${s.sizes[mine[1].id]}" }
             check(s.bytes == 26_004_000L) { "the library takes ${s.bytes}" }
             // Above the list, beside the count.
-            check(device.wait(Until.hasObject(By.textContains(Format.size(s.bytes))), 20_000)) { "the list's title doesn't say what the library takes (${Format.size(s.bytes)}); on screen: ${onScreen()}" }
+            // (What the test remembers of the screen can be from before the size was there: a fresh look when it isn't found.)
+            check(device.wait(Until.hasObject(By.textContains(Format.size(s.bytes))), 20_000) ||
+                (1..80).any { Thread.sleep(500); fresh(); device.hasObject(By.textContains(Format.size(s.bytes))) }) { "the list's title doesn't say what the library takes (${Format.size(s.bytes)}); on screen: ${onScreen()}" }
             scenario.onActivity { vm.adv = vm.adv.copy(minBytes = 25_000_000) }
             await("Filters · 1")
             check(shown() == listOf(mine[1].id)) { "25 MB and more shows ${shown().size} clips" }
@@ -1992,8 +2053,8 @@ class ScreenshotsTest {
 
             // Settings says both, and has the row for comparing formats.
             tab("Settings"); await("Accounts")
-            scenario.onActivity { vm.settingsQuery = "still online" }
-            await("Still online?")
+            scenario.onActivity { vm.settingsQuery = "removed online" }
+            await("Removed online")
             check(device.wait(Until.hasObject(By.textContains("1 only on this phone")), 20_000)) { "Settings doesn't count the clip that is only here; on screen: ${onScreen()}" }
             check(device.hasObject(By.textContains(Format.size(after.bytes)))) { "Settings doesn't say what the library takes; on screen: ${onScreen()}" }
             check(device.hasObject(By.text("Compare formats"))) { "no row for comparing formats; on screen: ${onScreen()}" }
