@@ -91,6 +91,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** What was opened on the Online tab, newest first, across every site. */
     var history by mutableStateOf(prefs.history)
         internal set
+    /** How many days that is kept (see [HistoryKeep]). */
+    var historyDays by mutableStateOf(prefs.historyDays)
+        internal set
+    /** What is new on the profiles you follow, by profile ([Creators.Creator.key]). Not in it: not asked about yet. */
+    var creatorFresh by mutableStateOf<Map<String, Creators.Fresh>>(emptyMap())
+        internal set
+    /** The profiles' sites are being asked. */
+    var creatorsChecking by mutableStateOf(false)
+        internal set
+    /** When each profile's site was last asked (this run of the app). */
+    internal val creatorAskedAt = HashMap<String, Long>()
+    internal var creatorJob: kotlinx.coroutines.Job? = null
     var redditClientId by mutableStateOf(prefs.redditClientId ?: "")
         internal set
     /** Reddit account name when signed in to Reddit, else null. */
@@ -407,6 +419,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // So is what a delete still has to take out of your RedGifs account.
         if (prefs.pendingDelete.isNotEmpty() || prefs.pendingUnlist.isNotEmpty()) viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { finishPendingDeletes() }
         refreshFolderInfo()
+        // What was opened online longer ago than it is kept for is let go.
+        pruneHistory()
         // What was shown long ago is new again. (This is also what reads the record, off the main thread.)
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { library.seen.prune(); seenCount = library.seen.size } }
         // What the saved files take is measured again whenever a file comes or goes (a download, an edit, a delete, a look at the folder).

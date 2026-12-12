@@ -184,9 +184,25 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     var showTopics by remember { mutableStateOf(false) }
     if (showTopics) TopicsSheet(vm, source) { showTopics = false }
     var showHistory by remember { mutableStateOf(false) }
-    // The list of what you follow that is open: "niches", "tags", or none.
+    // The search box has the cursor: with nothing typed, the last few searches stand under it.
+    var searchFocused by remember { mutableStateOf(false) }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    // The profiles you follow on the site that is open (on "All sites": on every site).
+    val creators = remember(vm.siteFollows, vm.discover.feed.source) { vm.creators(vm.discover.feed.source) }
+    // The list of what you follow that is open: "niches", "tags", "creators", or none.
     var followedOpen by remember { mutableStateOf<String?>(null) }
     when (followedOpen) {
+        "creators" -> {
+            // Their sites are asked for what is new when the list opens (each profile again after a while).
+            LaunchedEffect(Unit) { vm.checkCreators(vm.discover.feed.source) }
+            val open = Creators.of(vm.discover.feed)?.key
+            FollowedSheet("Creators", "Find a creator", vm.sfw, onClose = { followedOpen = null }, sorted = false,
+                busy = if (vm.creatorsChecking) "Checking for new clips…" else null,
+                entries = Creators.sorted(creators, vm.creatorFresh).map { c ->
+                    Followed(c.key, if (vm.discover.feed.source == OnlineSource.All) "${c.label} · ${c.source.label}" else c.label, null, c.key == open,
+                        note = vm.creatorFresh[c.key]?.label) { vm.openCreator(c) }
+                })
+        }
         "niches" -> FollowedSheet("Niches you follow", "Find a niche", vm.sfw, onClose = { followedOpen = null },
             entries = vm.discover.niches.map { n -> Followed(n.id, n.name, n.thumb, (vm.discover.feed as? Feed.Niche)?.id == n.id) { vm.openFeed(Feed.Niche(n.id, n.name)) } })
         "tags" -> FollowedSheet("Tags you follow", "Find a tag", vm.sfw, onClose = { followedOpen = null },
@@ -285,6 +301,21 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     }
     // While typing: things that exist and match (tags and niches from the lists kept on the phone).
     val suggestions: @Composable () -> Unit = {
+        // Nothing typed yet: the last few things opened here, newest first. A tap opens one again.
+        val last = if (searchFocused && query.isBlank() && vm.suggestions.isEmpty()) HistoryKeep.last(vm.history, source) else emptyList()
+        if (last.isNotEmpty()) {
+            Column(Modifier.padding(horizontal = m.head).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                last.forEach { e ->
+                    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open again") { keyboard?.hide(); focusManager.clearFocus(); searchOpen = false; vm.openHistory(e) }.padding(start = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.History, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(e.label, Modifier.weight(1f).padding(start = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (source == OnlineSource.All) Text(e.source.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        IconButton(onClick = { vm.forgetHistory(e) }) { Icon(Icons.Default.Close, "Remove ${e.label}", Modifier.size(18.dp)) }
+                    }
+                }
+            }
+        }
         if (vm.suggestions.isNotEmpty()) {
             Column(Modifier.padding(horizontal = m.head).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                 vm.suggestions.forEach { sug ->
@@ -302,6 +333,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     val onNiche = d.niches.any { it.id == (d.feed as? Feed.Niche)?.id }
     val followsTags = source == OnlineSource.RedGifs && vm.followedTags.isNotEmpty()
     val onTag = (d.feed is Feed.Search || d.feed is Feed.Tags) && vm.followedTags.any { it.equals(d.feed.query, ignoreCase = true) }
+    val onCreator = Creators.of(d.feed)?.let { c -> creators.any { it.key == c.key } } == true
     val feedChips: @Composable () -> Unit = {
         CompactTouch {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(horizontal = m.head)) {
@@ -314,6 +346,10 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 if (followsTags) item(key = "followed-tags") {
                     FilterChip(onTag, { followedOpen = "tags" },
                         { Text("Tags · %,d".format(vm.followedTags.size), maxLines = 1) }, trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
+                }
+                if (creators.isNotEmpty()) item(key = "followed-creators") {
+                    FilterChip(onCreator, { followedOpen = "creators" }, { Text("Creators · %,d".format(creators.size), maxLines = 1) },
+                        trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
                 }
                 // Every niche on RedGifs, to look through, search and follow.
                 if (source == OnlineSource.RedGifs) item(key = "browse-niches") {
@@ -365,12 +401,14 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             shortcuts.forEach { f -> add(HeadLabel(f.title, on = d.feed == f) { vm.openFeed(f) }) }
             if (followsNiches) add(HeadLabel("Niches", d.niches.size, on = onNiche, menu = true) { followedOpen = "niches" })
             if (followsTags) add(HeadLabel("Tags", vm.followedTags.size, on = onTag, menu = true) { followedOpen = "tags" })
+            if (creators.isNotEmpty()) add(HeadLabel("Creators", creators.size, on = onCreator, menu = true) { followedOpen = "creators" })
             if (source == OnlineSource.RedGifs) add(HeadLabel("Browse niches") { vm.openNicheBrowser() })
         },
         actions = tools,
         searchable = !held, query = query, onQuery = { query = it; vm.suggest(it) }, hint = hint, onSearch = search, onCloseSearch = { vm.suggest("") },
+        onSearchFocus = { searchFocused = it },
         searchTools = searchTools, suggestions = suggestions,
-        chips = if (asLabels || held || shortcuts.isEmpty()) null else feedChips,
+        chips = if (asLabels || held || (shortcuts.isEmpty() && creators.isEmpty())) null else feedChips,
     )
 
     Scaffold(
@@ -467,6 +505,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
         val feeds = shortcuts.map { f -> FeedEntry(f.title, d.feed == f, opens = false) { vm.openFeed(f) } } + listOfNotNull(
             FeedEntry("Niches · %,d".format(d.niches.size), onNiche, opens = true) { followedOpen = "niches" }.takeIf { followsNiches },
             FeedEntry("Tags · %,d".format(vm.followedTags.size), onTag, opens = true) { followedOpen = "tags" }.takeIf { followsTags },
+            FeedEntry("Creators · %,d".format(creators.size), onCreator, opens = true) { followedOpen = "creators" }.takeIf { creators.isNotEmpty() },
             FeedEntry("Browse niches", false, opens = true, pick = vm::openNicheBrowser).takeIf { source == OnlineSource.RedGifs },
         )
         if (showList) OnlineListSheet(vm, source, feeds) { showList = false }
@@ -479,7 +518,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             if (searchShown) Row(head, verticalAlignment = Alignment.CenterVertically) {
                 BarSearchField(query, { query = it; vm.suggest(it) }, hint, modifier = Modifier.weight(1f), leadingIcon = true,
                     autoFocus = searchAt != ListLayout.FIELD, onClose = if (searchAt == ListLayout.FIELD) null else ({ searchOpen = false; vm.suggest("") }),
-                    onSearch = { searchOpen = false; search() })
+                    onSearch = { searchOpen = false; search() }, onFocus = { searchFocused = it })
                 searchTools()
             }
             if (searchShown) suggestions()
@@ -491,7 +530,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     UnseenChip(vm)
                 }
             }
-            if (controls == ListLayout.ROWS && shortcuts.isNotEmpty()) feedChips()
+            if (controls == ListLayout.ROWS && (shortcuts.isNotEmpty() || creators.isNotEmpty())) feedChips()
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyVerticalStaggeredGrid(
@@ -528,7 +567,18 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     }
                 }
             }
-            if (source != OnlineSource.RedGifs && source != OnlineSource.All && source != OnlineSource.Reddit && d.feed.query.isNotBlank()) {
+            // One person's list: follow the profile from here. Kept in the app; a RedGifs creator is followed on the account as well.
+            Creators.of(d.feed)?.takeIf { source != OnlineSource.All }?.let { c ->
+                item(span = StaggeredGridItemSpan.FullLine) {
+                    Row(head, verticalAlignment = Alignment.CenterVertically) {
+                        Text(c.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (vm.followsCreator(c)) androidx.compose.material3.OutlinedButton(onClick = { vm.toggleCreator(c) }) { Text("Following") }
+                        else androidx.compose.material3.FilledTonalButton(onClick = { vm.toggleCreator(c) }) { Text("Follow") }
+                    }
+                }
+            }
+            if (source != OnlineSource.RedGifs && source != OnlineSource.All && source != OnlineSource.Reddit && d.feed.query.isNotBlank() && Creators.of(d.feed) == null) {
                 item(span = StaggeredGridItemSpan.FullLine) {
                     Row(head, verticalAlignment = Alignment.CenterVertically) {
                         Text(d.feed.title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
@@ -902,20 +952,24 @@ private fun HistorySheet(vm: MainViewModel, onClose: () -> Unit) {
 }
 
 /** Something you follow: its name, a picture if it has one, whether it is what is open now, and how to open it. */
-private class Followed(val key: String, val label: String, val thumb: String?, val current: Boolean, val open: () -> Unit)
+private class Followed(val key: String, val label: String, val thumb: String?, val current: Boolean, val note: String? = null, val open: () -> Unit)
 
-/** What you follow, A to Z, with a box on top that narrows the list as you type. A tap opens one. */
+/**
+ * What you follow, A to Z (or, not [sorted], in the order given), with a box on top that narrows the list as you type.
+ * A tap opens one. [busy]: a line said under the title while something is being asked.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FollowedSheet(title: String, hint: String, sfw: Boolean, entries: List<Followed>, onClose: () -> Unit) {
+private fun FollowedSheet(title: String, hint: String, sfw: Boolean, entries: List<Followed>, sorted: Boolean = true, busy: String? = null, onClose: () -> Unit) {
     var find by remember { mutableStateOf("") }
-    val shown = remember(entries.map { it.key + it.current }, find) {
+    val shown = remember(entries.map { it.key + it.current + it.note }, find) {
         val f = find.trim().removePrefix("#")
-        entries.filter { f.isEmpty() || it.label.contains(f, ignoreCase = true) }.sortedBy { it.label.lowercase() }
+        entries.filter { f.isEmpty() || it.label.contains(f, ignoreCase = true) }.let { l -> if (sorted) l.sortedBy { it.label.lowercase() } else l }
     }
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onClose, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(bottom = 12.dp).navigationBarsPadding().imePadding()) {
             Text("$title · %,d".format(entries.size), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 20.dp))
+            if (busy != null) Text(busy, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp))
             BarSearchField(find, { find = it }, hint, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp), leadingIcon = true)
             androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 460.dp)) {
                 items(shown, key = { it.key }) { e ->
@@ -926,6 +980,7 @@ private fun FollowedSheet(title: String, hint: String, sfw: Boolean, entries: Li
                             Spacer(Modifier.width(12.dp))
                         }
                         Text(e.label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (e.current) FontWeight.SemiBold else FontWeight.Normal)
+                        if (e.note != null) Text(e.note, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, modifier = Modifier.padding(start = 12.dp, end = 4.dp))
                         if (e.current) Icon(Icons.Default.Check, "Open now", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                     }
                 }

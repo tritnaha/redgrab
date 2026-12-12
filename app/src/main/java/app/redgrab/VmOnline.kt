@@ -128,7 +128,115 @@ fun MainViewModel.openTopic(t: Topic) = openFeed(Topics.feed(t, discover.feed.so
 
 fun MainViewModel.openHistory(e: HistoryEntry) { e.feed()?.let { openFeed(it) } }
 
-fun MainViewModel.clearHistory() { history = emptyList(); prefs.history = emptyList() }
+/** Forgets what was opened on the Online tab, and the recent searches beside each site's search box. */
+fun MainViewModel.clearHistory() {
+    history = emptyList(); prefs.history = emptyList()
+    OnlineSource.entries.forEach { prefs.setRecent(it.name, emptyList()) }
+    recents = emptyList()
+}
+
+/** Lets go of what is older than the history is kept for, and of the recent searches that went with it. */
+fun MainViewModel.pruneHistory(now: Long = System.currentTimeMillis()) {
+    val days = historyDays
+    val kept = HistoryKeep.prune(history, days, now)
+    if (kept.size != history.size) { history = kept; prefs.history = kept }
+    if (days == HistoryKeep.ALWAYS) return
+    for (s in OnlineSource.entries) {
+        val had = prefs.recent(s.name)
+        val keep = HistoryKeep.recents(had, s, kept, days)
+        if (keep.size != had.size) prefs.setRecent(s.name, keep)
+    }
+    recents = prefs.recent(discover.feed.source.name)
+}
+
+fun MainViewModel.changeHistoryDays(days: Int) { prefs.historyDays = days; historyDays = days; pruneHistory() }
+
+/** A page's clips that the Online tab shows: without what the content filter, the size and the kind filters leave out. */
+internal fun MainViewModel.shownOnline(clips: List<Clip>): List<Clip> = clips.filter(::allowed).filter { SizeFilter.ok(it, minSide) }
+    .filter { SizeFilter.kind(it, redGifsPictures) }.filter { !videosOnly || SizeFilter.video(it) }
+
+// ---- profiles you follow -------------------------------------------------------------------------------------
+
+/** The profiles you follow on [source] ("All sites": on every site). */
+fun MainViewModel.creators(source: OnlineSource): List<Creators.Creator> = Creators.among(siteFollows, source)
+
+fun MainViewModel.followsCreator(c: Creators.Creator): Boolean = followsOn(c.source, Creators.entry(c))
+
+/** Follows a profile, or stops. Kept in the app; a RedGifs creator is followed on the account as well. */
+fun MainViewModel.toggleCreator(c: Creators.Creator) {
+    val follow = !followsCreator(c)
+    toggleSiteFollow(c.source, Creators.entry(c))
+    val d = discover
+    val seen = prefs.creatorSeen(c.source.name)
+    when {
+        // Its list is on screen from the top, newest first: that has been looked at.
+        follow && Creators.of(d.feed)?.key == c.key && d.firstPage == 1 && d.page >= 1 && d.order == (Creators.newestFirst(d.feed) ?: d.order) -> noteCreatorSeen(c, d.items)
+        !follow -> { prefs.setCreatorSeen(c.source.name, seen - c.name.lowercase()); creatorFresh = creatorFresh - c.key; creatorAskedAt.remove(c.key) }
+    }
+    if (c.source != OnlineSource.RedGifs) return
+    viewModelScope.launch {
+        val r = withContext(Dispatchers.IO) { runCatching { withRedGifs(getApplication()) { it.followCreator(c.name, follow) } } }
+        r.onSuccess { AppLog.i((if (follow) "Following" else "Stopped following") + " the creator ${AppLog.name(c.name)} on the RedGifs account too") }
+            .onFailure { e ->
+                AppLog.w("RedGifs account: could not ${if (follow) "follow" else "unfollow"} ${AppLog.name(c.name)}: ${e.message}")
+                say((if (follow) "Followed in the app. " else "Removed in the app. ") + "RedGifs didn't take it: ${friendly(e, OnlineSource.RedGifs).removePrefix("Sync failed: ")}")
+            }
+    }
+}
+
+/** A followed profile's newest clips have been looked at: what stands above them later is new. */
+internal fun MainViewModel.noteCreatorSeen(c: Creators.Creator, clips: List<Clip>) {
+    prefs.setCreatorSeen(c.source.name, prefs.creatorSeen(c.source.name) + (c.name.lowercase() to Creators.mark(clips)))
+    creatorFresh = creatorFresh + (c.key to Creators.Fresh(0))
+}
+
+/** Opens a profile's list, newest first. */
+fun MainViewModel.openCreator(c: Creators.Creator) = Creators.feed(c).let { f -> openFeed(f, Creators.newestFirst(f) ?: discover.order) }
+
+/**
+ * Asks the site of each profile followed on [source] for the profile's newest clips, one profile at a time, and counts
+ * what wasn't there at the last look. A profile is asked about again after [CREATORS_FRESH_MS]; [force] asks now.
+ */
+fun MainViewModel.checkCreators(source: OnlineSource, force: Boolean = false) {
+    if (sfw || creatorJob?.isActive == true) return
+    val now = System.currentTimeMillis()
+    val due = creators(source).filter { c -> force || now - (creatorAskedAt[c.key] ?: 0) > CREATORS_FRESH_MS }
+        // A site that isn't set up isn't asked.
+        .filter { c -> when (c.source) { OnlineSource.RedGifs -> prefs.signedIn; OnlineSource.Reddit -> !prefs.redditClientId.isNullOrBlank(); else -> true } }
+    if (due.isEmpty()) return
+    creatorsChecking = true
+    creatorJob = viewModelScope.launch {
+        val refused = HashSet<OnlineSource>()
+        try {
+            for (c in due) {
+                if (c.source in refused) continue
+                val feed = Creators.feed(c)
+                val asked = DiscoverState(feed = feed, order = Creators.newestFirst(feed) ?: OnlineOrder.Trending)
+                val answer = withContext(Dispatchers.IO) { runCatching { fetchPage(asked, 1).also { pageCache.put(pageCache.key(feed, asked.order, 1, null, pageSalt(asked)), it) } } }
+                answer.onSuccess { pg ->
+                    creatorAskedAt[c.key] = System.currentTimeMillis()
+                    val clips = shownOnline(pg.clips)
+                    val seen = prefs.creatorSeen(c.source.name)
+                    val mark = seen[c.name.lowercase()]
+                    // Not looked at since it was followed: counting starts from what it has now.
+                    if (mark == null) prefs.setCreatorSeen(c.source.name, seen + (c.name.lowercase() to Creators.mark(clips)))
+                    creatorFresh = creatorFresh + (c.key to Creators.fresh(clips, mark))
+                }.onFailure { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    AppLog.w("Followed profile on ${c.source.label} not read: ${e.message}")
+                    // A site that wants a sign-in or a human check isn't asked for the next profile.
+                    if (e is AuthException || e is VerificationRequiredException || e is RedditAuthException || e is SiteBlockedException) refused += c.source
+                }
+                kotlinx.coroutines.delay(CREATORS_PAUSE_MS)
+            }
+        } finally { creatorsChecking = false }
+    }
+}
+
+/** A profile's site isn't asked for its newest clips again within this time. */
+const val CREATORS_FRESH_MS = 15 * 60_000L
+/** The pause between two profiles. */
+const val CREATORS_PAUSE_MS = 300L
 
 fun MainViewModel.forgetHistory(e: HistoryEntry) { history = history - e; prefs.history = history }
 
@@ -491,8 +599,7 @@ fun MainViewModel.loadMoreDiscover() {
             val seen = discover.items.mapTo(HashSet()) { it.id }
             // The content filter: clips labelled or tagged for an audience you switched off are left out, on every site.
             // RedGifs lists still pictures among its videos; they are left out unless asked for. Other sites' pictures are what those sites are for.
-            val wanted = pg.clips.filter(::allowed).filter { SizeFilter.ok(it, minSide) }
-                .filter { SizeFilter.kind(it, redGifsPictures) }.filter { !videosOnly || SizeFilter.video(it) }
+            val wanted = shownOnline(pg.clips)
             val fresh = addedByPage(wanted, seen, unseenOnly, largestFirst) { isNew(it, d.openedAt) }
             discover = discover.copy(items = discover.items + fresh, page = next, cursor = pg.cursor, hidden = discover.hidden + pg.clips.size - wanted.size,
                 // A page that added nothing isn't a place you can be.
@@ -503,11 +610,15 @@ fun MainViewModel.loadMoreDiscover() {
             // A page with nothing left after filtering: go on to the next one (a few times at most).
             if (fresh.isEmpty() && pg.clips.isNotEmpty() && discover.hasMore && emptyPages++ < 6) loadMoreDiscover() else if (fresh.isNotEmpty()) emptyPages = 0
             // Something that gave results is something to come back to.
-            if (next == d.firstPage && pg.clips.isNotEmpty()) HistoryEntry.of(d.feed, System.currentTimeMillis())?.let { e ->
-                history = HistoryEntry.add(history, e)
+            if (historyDays != 0 && next == d.firstPage && pg.clips.isNotEmpty()) HistoryEntry.of(d.feed, System.currentTimeMillis())?.let { e ->
+                history = HistoryKeep.prune(HistoryEntry.add(history, e), historyDays, e.time)
                 prefs.history = history
             }
-            if (source != OnlineSource.RedGifs && next == 1 && pg.clips.isNotEmpty() && d.feed.query.isNotBlank()) {
+            // The top of a followed profile's list, newest first: it has been looked at.
+            if (next == 1) Creators.of(d.feed)?.let { c ->
+                if (followsCreator(c) && d.order == (Creators.newestFirst(d.feed) ?: d.order)) { noteCreatorSeen(c, wanted); creatorAskedAt[c.key] = System.currentTimeMillis() }
+            }
+            if (historyDays != 0 && source != OnlineSource.RedGifs && next == 1 && pg.clips.isNotEmpty() && d.feed.query.isNotBlank()) {
                 prefs.addRecent(source.name, d.feed.query)
                 recents = prefs.recent(source.name)
             }

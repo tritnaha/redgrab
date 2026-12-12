@@ -358,6 +358,13 @@ class RedGifsApi(private val token: String, private val userAgent: String,
         return NichePage(niches(j), j.optInt("pages", 0), j.optInt("total", 0))
     }
 
+    /**
+     * Follow or stop following a creator on your RedGifs account. The request is the one other apps for the site are
+     * written to make; it could not be tried against the site from where this was written, so the app keeps what you
+     * follow itself whatever the site answers.
+     */
+    suspend fun followCreator(username: String, follow: Boolean) { send(if (follow) "PUT" else "DELETE", "v1/me/follows/${enc(username)}") }
+
     /** Follow or stop following a niche on your RedGifs account. */
     suspend fun followNiche(id: String, follow: Boolean) { send(if (follow) "POST" else "DELETE", "v2/niches/${enc(id)}/subscription") }
 

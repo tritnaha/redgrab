@@ -1007,6 +1007,98 @@ class ScreenshotsTest {
     }
 
     /**
+     * A profile is followed from its own list: kept in the app, and a RedGifs creator is asked of the account too. The
+     * "Creators" list says how many of a profile's clips are new since the last look. The search box lists the last
+     * searches when nothing is typed, and Settings says how long they are kept. (RedGifs is a stand-in here: whether
+     * the real site takes the follow request was never tried.)
+     */
+    @Test fun aProfileIsFollowedAndTheLastSearchesAreUnderTheBox() = withApp { scenario, vm, mine ->
+        val prefs = app.library.prefs
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val c = Creators.Creator(OnlineSource.RedGifs, "northlight")
+        var ids = listOf("crthree", "crtwo", "crone")
+        fun gif(id: String) = """{"id":"$id","urls":{"hd":"https://example.invalid/$id.mp4"},"width":1080,"height":1920,"duration":9,"userName":"northlight","tags":["sunset"],"createDate":1760000000}"""
+        redGifs = { req ->
+            val path = req.url.encodedPath
+            asked += "${req.method} $path"
+            if ("/users/northlight/search" in path) 200 to """{"gifs":[${ids.joinToString(",") { gif(it) }}],"pages":1}""" else 200 to "{}"
+        }
+        val followsBefore = prefs.follows(OnlineSource.RedGifs.name); val historyBefore = prefs.history; val daysBefore = prefs.historyDays
+        val seenBefore = prefs.creatorSeen(OnlineSource.RedGifs.name)
+        try {
+            scenario.onActivity { vm.changeHistoryDays(HistoryKeep.ALWAYS); vm.clearHistory(); vm.pageCache.clear(); vm.openCreator(c) }
+            tab("Online")
+            check((1..120).any { Thread.sleep(250); vm.discover.items.map { it.id } == ids }) { "the profile's list didn't load: ${vm.discover.items.size} clips, ${vm.discover.error}; asked $asked" }
+            // Opening it is something to come back to.
+            check(vm.history.firstOrNull()?.feed() == Feed.Performer("northlight")) { "the profile isn't the newest of the history: ${vm.history.size} entries" }
+            check(!vm.followsCreator(c)) { "followed before it was asked for" }
+            (look(By.text("Follow")) ?: error("no \"Follow\" on the profile's list; ${onScreen()}")).click()
+            check((1..40).any { Thread.sleep(250); vm.followsCreator(c) }) { "the profile isn't followed" }
+            check((1..40).any { Thread.sleep(250); "PUT /v1/me/follows/northlight" in asked }) { "the RedGifs account wasn't asked to follow: $asked" }
+            check(prefs.follows(OnlineSource.RedGifs.name).contains("@northlight")) { "the follow isn't kept: ${prefs.follows(OnlineSource.RedGifs.name).size} entries" }
+            check(prefs.creatorSeen(OnlineSource.RedGifs.name)["northlight"] == ids) { "what was on its list isn't kept as looked at: ${prefs.creatorSeen(OnlineSource.RedGifs.name)["northlight"]}" }
+            await("Following")
+            shot("v13-creator-followed")
+
+            // Two clips are added on its site: the list of profiles says so.
+            ids = listOf("crfive", "crfour") + ids
+            scenario.onActivity { vm.showOnline(feed(mine)); vm.checkCreators(OnlineSource.RedGifs, force = true) }
+            check((1..80).any { Thread.sleep(250); vm.creatorFresh[c.key] == Creators.Fresh(2) }) { "new clips counted: ${vm.creatorFresh[c.key]}; asked $asked" }
+            along("For you", "Creators · 1")
+            (look(By.text("Creators · 1")) ?: error("no chip for the profiles that are followed; ${onScreen()}")).click()
+            await("Creators · 1"); await("@northlight"); await("2 new")
+            shot("v13-creators")
+            device.findObject(By.text("@northlight")).click()
+            check((1..80).any { Thread.sleep(250); vm.discover.feed == Feed.Performer("northlight") && vm.discover.items.size == 5 }) { "the profile didn't open: ${vm.discover.feed}, ${vm.discover.items.size} clips" }
+            // Looked at from the top, newest first: nothing is new any more.
+            check((1..40).any { Thread.sleep(250); vm.creatorFresh[c.key] == Creators.Fresh(0) }) { "still counted as new after it was opened: ${vm.creatorFresh[c.key]}" }
+            check(prefs.creatorSeen(OnlineSource.RedGifs.name)["northlight"] == ids) { "the look wasn't kept" }
+
+            // The search box with nothing typed lists the last searches; a tap opens one again.
+            scenario.onActivity { vm.showOnline(feed(mine)) }
+            Thread.sleep(1000)
+            val box = look(By.clazz("android.widget.EditText")) ?: (look(By.desc("Search")) ?: error("no search on the Online tab; ${onScreen()}")).let { it.click(); look(By.clazz("android.widget.EditText")) }
+                ?: error("no search box; ${onScreen()}")
+            box.click()
+            check(device.wait(Until.hasObject(By.desc("Remove northlight")), 20_000)) { "the last searches aren't under the box; ${onScreen()}" }
+            shot("v13-last-searches")
+            device.findObject(By.text("northlight")).click()
+            check((1..80).any { Thread.sleep(250); vm.discover.feed == Feed.Performer("northlight") }) { "the search wasn't opened again: ${vm.discover.feed}" }
+            if (InstrumentationRegistry.getInstrumentation().uiAutomation.windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }) device.pressBack()
+
+            // Unfollowing asks the account too, and forgets the mark.
+            scenario.onActivity { vm.toggleCreator(c) }
+            check((1..40).any { Thread.sleep(250); "DELETE /v1/me/follows/northlight" in asked }) { "the RedGifs account wasn't asked to stop following: $asked" }
+            check(!vm.followsCreator(c) && prefs.creatorSeen(OnlineSource.RedGifs.name)["northlight"] == null && vm.creatorFresh[c.key] == null) { "the profile is still kept after unfollowing" }
+
+            // "Off" keeps nothing: what there was goes, and nothing opened from then on is remembered.
+            check(vm.history.isNotEmpty()) { "no history to let go of" }
+            scenario.onActivity { vm.changeHistoryDays(0) }
+            check(vm.history.isEmpty() && prefs.history.isEmpty()) { "${vm.history.size} entries are still kept with the history off" }
+            scenario.onActivity { vm.pageCache.clear(); vm.openCreator(c) }
+            check((1..120).any { Thread.sleep(250); vm.discover.items.size == 5 }) { "the list didn't load again" }
+            check(vm.history.isEmpty() && prefs.history.isEmpty()) { "an opened list was remembered with the history off" }
+            // Settings has the choice and the row that clears it.
+            tab("Settings"); await("Accounts")
+            scenario.onActivity { vm.settingsQuery = "search history" }
+            await("Keep search history"); await("Search history")
+            check(device.hasObject(By.text("7 days")) && device.hasObject(By.text("Always")) && device.hasObject(By.text("Clear"))) { "the choices for the search history aren't there; ${onScreen()}" }
+            shot("v13-settings-search-history")
+            Log.i("RedGrabTest", "creators: followed and unfollowed on the stand-in account, 2 new clips counted, last searches under the box, history off keeps nothing")
+        } finally {
+            redGifs = null
+            scenario.onActivity {
+                vm.settingsQuery = ""
+                vm.changeHistoryDays(daysBefore)
+                vm.history = historyBefore; prefs.history = historyBefore
+                prefs.setFollows(OnlineSource.RedGifs.name, followsBefore); vm.siteFollows = vm.siteFollows + (OnlineSource.RedGifs to followsBefore)
+                prefs.setCreatorSeen(OnlineSource.RedGifs.name, seenBefore)
+                vm.creatorFresh = emptyMap()
+            }
+        }
+    }
+
+    /**
      * "Delete" in the sheet the Saved button opens: the clip is gone at once, "Undo" puts it back exactly as it was
      * (file, like, collection), and once the time to undo is over the file is deleted and the clip has left its collections.
      */

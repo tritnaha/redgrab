@@ -206,6 +206,11 @@ class Prefs(context: Context) : RedditStore {
         sp.edit { putString("recent.$source", (listOf(q) + recent(source).filter { !it.equals(q, ignoreCase = true) }).take(12).joinToString("\n")) }
     }
 
+    fun setRecent(source: String, list: List<String>) = sp.edit { putString("recent.$source", list.take(12).joinToString("\n")) }
+
+    /** How many days what was opened on the Online tab is kept (see [HistoryKeep]): 0 = not at all, -1 = until cleared. */
+    var historyDays: Int by int("historyDays", HistoryKeep.ALWAYS)
+
     /** RedGifs: its still pictures are listed too. Off = videos only (the site's feeds mix both). */
     var redGifsPictures: Boolean by bool("redGifsPictures", false)
 
@@ -243,6 +248,18 @@ class Prefs(context: Context) : RedditStore {
 
     fun setFollows(source: String, list: List<String>) =
         sp.edit { putString("follow.$source", list.map { it.trim().replace('\n', ' ') }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(40).joinToString("\n")) }
+
+    /**
+     * The newest clips of each followed profile on a site when its list was last looked at (see [Creators.mark]),
+     * by the profile's name in small letters. A profile that isn't in it hasn't been looked at since it was followed.
+     */
+    fun creatorSeen(source: String): Map<String, List<String>> = sp.getString("creatorSeen.$source", "")!!.split('\n').mapNotNull { line ->
+        val name = line.substringBefore('\t').takeIf { it.isNotBlank() && '\t' in line } ?: return@mapNotNull null
+        name to line.substringAfter('\t').split(',').filter { it.isNotBlank() }
+    }.toMap()
+
+    fun setCreatorSeen(source: String, seen: Map<String, List<String>>) =
+        sp.edit { putString("creatorSeen.$source", seen.entries.joinToString("\n") { (name, ids) -> name + "\t" + ids.joinToString(",") { it.replace(',', ' ').replace('\n', ' ') } }) }
 
     /** Which kinds of content the Online tab shows (see ContentPrefs); gay and trans off unless you choose. */
     var contentPrefs: Set<String>
