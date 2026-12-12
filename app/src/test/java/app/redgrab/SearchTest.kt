@@ -18,7 +18,7 @@ import java.io.File
 class SearchTest {
 
     private class Fake(val answer: (Request) -> Pair<Int, String>) {
-        val seen = ArrayList<Request>()
+        val seen: MutableList<Request> = java.util.concurrent.CopyOnWriteArrayList()
         val http: OkHttpClient = OkHttpClient.Builder().addInterceptor { chain ->
             val req = chain.request()
             seen += req
