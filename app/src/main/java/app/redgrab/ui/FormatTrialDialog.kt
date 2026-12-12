@@ -47,8 +47,9 @@ fun FormatTrialDialog(onClose: () -> Unit) {
                         fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
                     t.lines.filter { it.sample == i }.forEach { l ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
-                            Text(l.encoder.label + " " + (l.share * 100).toInt() + "%", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                            Text(l.note ?: (Format.size(l.bytes) + " · " + "%.1f".format(l.db) + " dB · " + "%.0f".format(l.ms / 1000.0) + " s"),
+                            // What came out, not what was asked for: an encoder may not go as small as it is asked to.
+                            Text(l.encoder.label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            Text(l.note ?: (Format.size(l.bytes) + " (" + (l.bytes * 100 / x.bytes.coerceAtLeast(1)) + "%) · " + "%.1f".format(l.db) + " dB · " + "%.0f".format(l.ms / 1000.0) + " s"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (l.note == null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
                         }

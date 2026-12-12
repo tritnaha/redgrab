@@ -6,6 +6,16 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.83 (build 96) · 2026-12-12
+
+### Added
+- What the library takes on the phone is said above the Saved list and under Settings → Library → Space; a clip's size is in its details.
+- Filters has "File size" (10, 25, 50, 100 MB and more), and the order can be "Largest file" or "Smallest file".
+- "Still online?", also there, asks each saved clip's site whether it still has the clip. It can be stopped and carried on.
+- A clip its site has deleted says "Only on this phone" in its details; Filters has "Online" to list those, the rest, or the unchecked.
+- "Compare formats", also there, tries every video format the phone can make on your 3 largest videos.
+- It measures size, time and how close the picture stays, and replaces nothing. "Copy" takes the results as text.
+
 ## 13.81 (build 94) · 2026-12-09
 
 ### Added
@@ -23,6 +33,8 @@ and a link to the code that made it.
 ### Fixed
 - RedGifs sign-in is only taken from the site's own page, and a renewed session for another account is not kept.
 - An answer from a site that can't be read is logged by its size, not in full.
+
+[Details](https://github.com/tritnaha/redgrab/commit/04adffa)
 
 ## 13.79 (build 92) · 2026-12-08
 

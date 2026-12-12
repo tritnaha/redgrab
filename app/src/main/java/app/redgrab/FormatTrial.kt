@@ -51,8 +51,11 @@ object FormatTrial {
         H264("H.264", MimeTypes.VIDEO_H264), H265("H.265", MimeTypes.VIDEO_H265), AV1("AV1", MimeTypes.VIDEO_AV1), VP9("VP9", MimeTypes.VIDEO_VP9)
     }
 
-    /** Each encoder is tried at these parts of the original's size. */
-    val SHARES = listOf(0.6f, 0.4f, 0.25f)
+    /**
+     * Each encoder is asked for these parts of the original's size. What comes out can be larger: Android keeps H.264 and
+     * H.265 from going below a quality of its own, so the lines say what was made, not what was asked for.
+     */
+    val SHARES = listOf(0.7f, 0.5f, 0.3f)
     const val SECONDS = 12
     const val CLIPS = 3
     /** An encoder that takes longer than this many times the clip's own length is left out of the rest. */
