@@ -6,6 +6,18 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.89 (build 102) · 2026-12-12
+
+### Added
+- Sending to WhatsApp lists the clips that go. Each has its own marks for sound and blur, to set it apart from the rest.
+- "Edit" on a clip there opens the editor on it for that send only: what it makes goes in the clip's place, nothing is saved.
+- "Mute" is beside "Blur preview": a clip goes without its sound track, and is checked to have none before anything is sent.
+- The clips picked on the Online tab can be sent to WhatsApp: the send icon is beside "Save".
+- Several clips being made ready say how far it is, with "Cancel".
+
+### Changed
+- Every send starts muted and blurred. The switches are for that send and are no longer kept from the last one.
+
 ## 13.87 (build 100) · 2026-12-12
 
 ### Added
@@ -23,6 +35,8 @@ and a link to the code that made it.
 - A clip waiting in the queue showed "Save" again after the app was left. It stays "Queued" until it is on the phone.
 - A clip asked for twice was counted twice in "Saved N clips"; it is in the queue once now.
 - A save asked for as the app is left, or in the instant a download run begins, is no longer lost.
+
+[Details](https://github.com/tritnaha/redgrab/commit/b06b9d8)
 
 ## 13.85 (build 98) · 2026-12-12
 
