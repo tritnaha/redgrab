@@ -337,16 +337,16 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("Space", SettingsGroup.Library, find = "library size space saved clips still online only on this phone deleted gone check compare formats smaller") {
+            Section("Space", SettingsGroup.Library, find = "library size space saved clips removed online deleted gone only on this phone check compare formats smaller") {
                 Row_(Icons.Default.SdStorage, "%,d clips".format(s.savedCount) + if (s.bytes > 0) " · ${Format.size(s.bytes)}" else "", "Saved on this phone.")
                 // Asks each saved clip's site whether it still has the clip. One that is gone exists only here.
                 val asking by app.redgrab.StillOnline.progress.collectAsStateWithLifecycle()
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = { Icon(Icons.Default.CloudDone, null) },
-                    headlineContent = { Text("Still online?") },
+                    headlineContent = { Text("Removed online") },
                     supportingContent = {
-                        Text(if (asking.running) "Asked about %,d of %,d".format(asking.done, asking.total)
+                        Text(if (asking.running) "Checked %,d of %,d".format(asking.done, asking.total)
                         else listOfNotNull("%,d checked".format(s.online.size), "%,d only on this phone".format(s.onlyHere), asking.message).joinToString(" · "))
                     },
                     trailingContent = {

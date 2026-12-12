@@ -189,6 +189,19 @@ class SecurityTest {
         assertEquals(2, jsonArray("[1,2]").length())
     }
 
+    @Test fun aFullPhoneIsToldApartFromAClipThatFailed() {
+        // What Android says when a write finds no room, on its own and inside another error.
+        val full = java.io.IOException("write failed: ENOSPC (No space left on device)")
+        assertTrue(DownloadWorker.isStorageFull(full))
+        assertTrue(DownloadWorker.isStorageFull(java.io.IOException("No space left on device")))
+        assertTrue(DownloadWorker.isStorageFull(IllegalStateException("Could not write the file", full)))
+        assertEquals("The phone's storage is full", DownloadWorker.reasonFor(full))
+        // Everything else is the clip's or the connection's.
+        for (other in listOf(java.io.IOException("unexpected end of stream"), java.net.SocketTimeoutException("timeout"), HttpException(404, "HTTP 404 downloading clip"),
+            GoneException("RedGifs"), IllegalStateException("Could not create file in folder"), java.io.IOException()))
+            assertFalse("$other counts as a full phone", DownloadWorker.isStorageFull(other))
+    }
+
     @Test fun deletedClipsAreNotRetriedOrCountedAsFailed() {
         val gone = Failure(DownloadWorker.reasonFor(GoneException("RedGifs")), 1, 1, 1, dead = true)
         assertEquals("No longer on RedGifs", gone.reason)
