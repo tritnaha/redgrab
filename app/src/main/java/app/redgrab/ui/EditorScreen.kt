@@ -137,7 +137,9 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
     var fine by remember { mutableStateOf<TrimPart?>(null) }
     var fadeIn by remember { mutableFloatStateOf(0f) }      // seconds
     var fadeOut by remember { mutableFloatStateOf(0f) }
-    var mute by remember { mutableStateOf(!clip.hasAudio) }
+    // Opened from a send to WhatsApp: what is made goes in the clip's place this once, and nothing is saved.
+    val forShare = vm.shareEditing == clip.id
+    var mute by remember { mutableStateOf(!clip.hasAudio || (forShare && vm.shareChoice?.items?.firstOrNull { it.clip.id == clip.id }?.mute == true)) }
     var playing by remember { mutableStateOf(true) }
     var position by remember { mutableLongStateOf(0L) }
     var exporting by remember { mutableStateOf<Job?>(null) }
@@ -283,6 +285,25 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
         }
     }
 
+    fun runForShare() {
+        val src = source ?: return
+        exo.pause()
+        progress = 0
+        exporting = scope.launch {
+            val p = params()
+            val result = runCatching {
+                val out: File = ClipExporter.export(ctx, src, p) { progress = it }
+                withContext(Dispatchers.IO) { app.redgrab.WhatsAppShare.keepEdit(ctx, clip.id, out) }
+            }
+            exporting = null
+            result.onSuccess { vm.useForShare(it, p, durationMs) }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) return@onFailure
+                AppLog.e("Editing ${clip.id} for WhatsApp failed: ${e.message}", e)
+                loadError = "Editing failed: ${e.message}. See Log."
+            }
+        }
+    }
+
     BackHandler { if (exporting == null) vm.closeEditor() }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -290,7 +311,7 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
             Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { if (exporting == null) vm.closeEditor() }) { Icon(Icons.Default.Close, "Close editor") }
                 Column(Modifier.weight(1f)) {
-                    Text("Edit clip", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(if (forShare) "Edit for WhatsApp" else "Edit clip", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(sourceName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -410,7 +431,7 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text("Remove sound")
-                        Text(if (clip.hasAudio) "The saved clip will have no audio track." else "This clip has no sound.",
+                        Text(if (!clip.hasAudio) "This clip has no sound." else if (forShare) "Sent without sound." else "The saved clip will have no audio track.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(mute, { mute = it }, enabled = clip.hasAudio && exporting == null)
@@ -420,10 +441,12 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
             // Save actions.
             Column(Modifier.padding(16.dp)) {
                 exporting?.let {
-                    Text("Saving… $progress%", style = MaterialTheme.typography.labelLarge)
+                    Text(if (forShare) "Preparing… $progress%" else "Saving… $progress%", style = MaterialTheme.typography.labelLarge)
                     LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
                     OutlinedButton(onClick = { it.cancel(); exporting = null }, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
-                } ?: run {
+                } ?: if (forShare) {
+                    Button(onClick = { runForShare() }, enabled = source != null && durationMs > 0, modifier = Modifier.fillMaxWidth()) { Text("Use") }
+                } else {
                     Button(onClick = { runExport(overwrite = false) }, enabled = source != null && durationMs > 0, modifier = Modifier.fillMaxWidth()) {
                         Text("Save as copy")
                     }

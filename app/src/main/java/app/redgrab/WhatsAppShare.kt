@@ -20,6 +20,15 @@ import java.io.File
  */
 /** The blurred copy couldn't be made; nothing is sent then. */
 class BlurFailed(cause: Throwable) : Exception("Couldn't blur the clip: ${cause.message}", cause)
+/** The copy without sound couldn't be made; nothing is sent then. */
+class MuteFailed(cause: Throwable) : Exception("Couldn't mute the clip: ${cause.message}", cause)
+
+/**
+ * One clip of a send: without its sound, opening on a blur of its first picture, and, after "Edit", the
+ * edited version that goes in its place this once ([edited], with [note] saying what was done).
+ * Pictures go as they are, whatever the switches say.
+ */
+data class ShareItem(val clip: Clip, val mute: Boolean = true, val blur: Boolean = true, val edited: File? = null, val note: String? = null)
 
 object WhatsAppShare {
     val PACKAGES = mapOf("com.whatsapp" to "WhatsApp", "com.whatsapp.w4b" to "WhatsApp Business")
@@ -38,21 +47,25 @@ object WhatsAppShare {
     }
 
     /**
-     * Makes a shareable copy of each clip: from the saved file when there is one, otherwise a
-     * temporary download. Returns content URIs WhatsApp is allowed to read.
-     * With [blur], each video's copy opens on a blur of its own first picture; pictures are copied as they are.
+     * Makes a shareable copy of each clip: its edited version when there is one, else from the saved file,
+     * else a temporary download. Returns content URIs WhatsApp is allowed to read.
+     * A video's copy is made without sound and opening on a blur of its own first picture as its [ShareItem] says;
+     * pictures are copied as they are. [onStep] is told how many are done before each one.
      */
-    suspend fun prepare(ctx: Context, clips: List<Clip>, blur: Boolean = false): List<Uri> = withContext(Dispatchers.IO) {
+    suspend fun prepare(ctx: Context, items: List<ShareItem>, onStep: (Int) -> Unit = {}): List<Uri> = withContext(Dispatchers.IO) {
         cleanUp(ctx)
         val lib = ctx.library
         // A fresh folder per share: a clip WhatsApp is still reading is never overwritten by the next share.
         val dir = File(ctx.cacheDir, "share/${System.currentTimeMillis()}").apply { mkdirs() }
-        clips.map { clip ->
-            // The type of the file on the phone, else of the online address (streams and odd addresses become MP4).
-            val ext = clip.fileExt.takeIf { it in Clip.IMAGE_EXT || it in Clip.VIDEO_EXT } ?: "mp4"
-            val out = File(dir, clip.id.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".$ext")
-            val local = lib.localFile(clip)
+        items.mapIndexed { i, item ->
+            onStep(i)
+            val clip = item.clip
+            // The type of the file on the phone, else of the online address (streams and odd addresses become MP4). An edit is always MP4.
+            val ext = if (item.edited != null) "mp4" else clip.fileExt.takeIf { it in Clip.IMAGE_EXT || it in Clip.VIDEO_EXT } ?: "mp4"
+            val out = File(dir, safe(clip.id) + ".$ext")
+            val local = if (item.edited != null) null else lib.localFile(clip)
             when {
+                item.edited != null -> item.edited.copyTo(out, overwrite = true)
                 local != null -> ctx.contentResolver.openInputStream(local.first)!!.use { i -> out.outputStream().use { i.copyTo(it) } }
                 clip.isCopy || clip.imported -> error("The file is missing from the save folder")
                 else -> {
@@ -76,15 +89,35 @@ object WhatsAppShare {
                     }
                 }
             }
-            // Blurred: the chat's picture of a clip is made from its opening, so the copy sent opens on a blur of it (and is checked to). Pictures go as they are.
-            val sent = if (!blur || ext in Clip.IMAGE_EXT) out else File(dir, out.nameWithoutExtension + "-b.mp4").also { b ->
-                try { ClipExporter.hideOpening(ctx, out, b) }
-                catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (e: Exception) { out.delete(); b.delete(); throw BlurFailed(e) }
-                out.delete()
+            // Blurred: the chat's picture of a clip is made from its opening, so the copy sent opens on a blur of it (and is checked to).
+            // Muted: the copy is written without its sound (and is checked to have none). Pictures go as they are.
+            val video = ext !in Clip.IMAGE_EXT
+            val sent = when {
+                video && item.blur -> File(dir, out.nameWithoutExtension + "-b.mp4").also { b ->
+                    try { ClipExporter.hideOpening(ctx, out, b, mute = item.mute) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Exception) { out.delete(); b.delete(); throw BlurFailed(e) }
+                    out.delete()
+                }
+                video && item.mute && ClipExporter.hasSound(out) -> File(dir, out.nameWithoutExtension + "-m.mp4").also { m ->
+                    try { ClipExporter.removeSound(ctx, out, m) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Exception) { out.delete(); m.delete(); throw MuteFailed(e) }
+                    out.delete()
+                }
+                else -> out
             }
             FileProvider.getUriForFile(ctx, "${ctx.packageName}.share", sent)
         }
+    }
+
+    private fun safe(id: String) = id.replace(Regex("[^A-Za-z0-9_-]"), "_")
+
+    /** Keeps the editor's result [out] for a send: beside the share copies, so it is cleared away with them. */
+    fun keepEdit(ctx: Context, id: String, out: File): File {
+        val kept = File(File(ctx.cacheDir, "share/edits").apply { mkdirs() }, "${safe(id)}-${System.currentTimeMillis()}.mp4")
+        if (!out.renameTo(kept)) { out.copyTo(kept, overwrite = true); out.delete() }
+        return kept
     }
 
     fun send(ctx: Context, pkg: String, uris: List<Uri>) {

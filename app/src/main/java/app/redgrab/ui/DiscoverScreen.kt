@@ -47,6 +47,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
@@ -424,6 +425,9 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 navigationIcon = { IconButton(onClick = { vm.onlinePicked = emptySet() }) { Icon(Icons.Default.Close, "Cancel selection") } },
                 title = { Text("%,d selected".format(vm.onlinePicked.size), style = MaterialTheme.typography.titleMedium) },
                 actions = {
+                    IconButton(onClick = { val ids = vm.onlinePicked; vm.onlinePicked = emptySet(); vm.shareToWhatsApp((d.items + picks).filter { it.id in ids }) }) {
+                        Icon(Icons.AutoMirrored.Filled.Send, "Share to WhatsApp")
+                    }
                     Button(onClick = { val ids = vm.onlinePicked; vm.saveOnlineMany((d.items + picks).filter { it.id in ids }) }, modifier = Modifier.padding(end = 8.dp)) {
                         Text("Save %,d".format(vm.onlinePicked.size))
                     }

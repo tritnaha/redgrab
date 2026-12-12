@@ -968,37 +968,88 @@ fun MainViewModel.shareSelectedToWhatsApp() {
     shareToWhatsApp(clips)
 }
 
-/** Asks before sending: the blur switch (kept as you leave it), and which WhatsApp when there are two. */
+/**
+ * Asks before sending: every send starts with its videos muted and their opening blurred. That can be changed
+ * for all of them or for one, and one can be edited first; then which WhatsApp, when there are two.
+ */
 fun MainViewModel.shareToWhatsApp(clips: List<Clip>) {
     if (clips.isEmpty()) return
     if (clips.size > WhatsAppShare.MAX_CLIPS) return say("WhatsApp takes up to ${WhatsAppShare.MAX_CLIPS} clips at a time. Select fewer.")
     val apps = WhatsAppShare.installed(getApplication())
     if (apps.isEmpty()) return say("WhatsApp isn't installed in this profile. Inside Secure Folder, add WhatsApp to Secure Folder too.")
-    whenItsYou("Share to WhatsApp") { shareChoice = MainViewModel.ShareChoice(clips, apps) }
+    whenItsYou("Share to WhatsApp") { shareChoice = MainViewModel.ShareChoice(clips.map { ShareItem(it) }, apps) }
 }
 
-fun MainViewModel.shareTo(clips: List<Clip>, pkg: String, blur: Boolean = blurShare) {
-    shareChoice = null
+/** Sends what the question holds, as each clip is set there. */
+fun MainViewModel.shareTo(pkg: String) {
+    val items = shareChoice?.items ?: return
     if (sharing) return
+    shareChoice = null
     sharing = true
-    viewModelScope.launch {
-        runCatching {
-            val uris = WhatsAppShare.prepare(getApplication(), clips, blur)
+    val ids = items.map { it.clip.id }
+    shareJob = viewModelScope.launch {
+        try {
+            val uris = WhatsAppShare.prepare(getApplication(), items) { done -> if (items.size > 1) shareProgress = done to items.size }
             // Left or locked while the clips were made ready: WhatsApp is not opened over that; the send waits for you.
-            if (RedGrabApp.inFront && !AppLock.locked) { WhatsAppShare.send(getApplication(), pkg, uris); noteShared(clips.map { it.id }) }
-            else shareReady = MainViewModel.ShareReady(pkg, uris, clips.map { it.id })
-        }.onFailure { e ->
+            if (RedGrabApp.inFront && !AppLock.locked) { WhatsAppShare.send(getApplication(), pkg, uris); noteShared(ids) }
+            else shareReady = MainViewModel.ShareReady(pkg, uris, ids)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            AppLog.i("Share to WhatsApp cancelled")
+        } catch (e: Exception) {
             AppLog.e("Share to WhatsApp failed: ${e.message}", e.takeUnless { it is HttpException })
-            // Nothing is sent when the blur can't be made.
-            say(if (e is BlurFailed) "Couldn't blur the clip. Not sent." else friendly(e).replace("Sync failed", "Share failed"))
+            // Nothing is sent when the blur or the copy without sound can't be made.
+            say(when (e) {
+                is BlurFailed -> "Couldn't blur the clip. Not sent."
+                is MuteFailed -> "Couldn't mute the clip. Not sent."
+                else -> friendly(e).replace("Sync failed", "Share failed")
+            })
+        } finally {
+            sharing = false
+            shareProgress = null
+            items.forEach { it.edited?.delete() }
         }
-        sharing = false
     }
 }
 
-fun MainViewModel.changeBlurShare(v: Boolean) { prefs.blurShare = v; blurShare = v }
+/** Stops making the clips ready; nothing is sent. */
+fun MainViewModel.cancelSharing() { shareJob?.cancel() }
 
-fun MainViewModel.cancelShareChoice() { shareChoice = null }
+private fun MainViewModel.shareItems(change: (ShareItem) -> ShareItem) {
+    shareChoice = shareChoice?.let { c -> c.copy(items = c.items.map(change)) }
+}
+
+/** The switches above the list: for every clip of this send. */
+fun MainViewModel.muteShare(v: Boolean) = shareItems { it.copy(mute = v) }
+fun MainViewModel.blurShare(v: Boolean) = shareItems { it.copy(blur = v) }
+/** One clip of the send, set apart from the rest. */
+fun MainViewModel.muteShare(id: String, v: Boolean) = shareItems { if (it.clip.id == id) it.copy(mute = v) else it }
+fun MainViewModel.blurShare(id: String, v: Boolean) = shareItems { if (it.clip.id == id) it.copy(blur = v) else it }
+
+/** Opens the editor on one clip of the send. What it makes goes in the clip's place this once; the library is left as it is. */
+fun MainViewModel.editForShare(id: String) {
+    val c = shareChoice?.items?.firstOrNull { it.clip.id == id }?.clip ?: return
+    if (c.isImage) return
+    if (c.id !in state.value.saved) return say("Save the clip first, then edit it.")
+    player = null
+    shareEditing = id
+    editing = c
+}
+
+/** The editor's result [file] (already kept with [WhatsAppShare.keepEdit]) for the clip that was opened from the send. */
+fun MainViewModel.useForShare(file: java.io.File, p: EditParams, sourceMs: Long) {
+    val id = shareEditing
+    if (id == null || shareChoice?.items?.none { it.clip.id == id } != false) { file.delete(); return closeEditor() }
+    shareItems {
+        if (it.clip.id != id) it
+        else { it.edited?.delete(); it.copy(edited = file, note = p.describe(sourceMs), mute = p.mute) }
+    }
+    closeEditor()
+}
+
+fun MainViewModel.cancelShareChoice() {
+    shareChoice?.items?.forEach { it.edited?.delete() }
+    shareChoice = null
+}
 
 /** Sends what was made ready while the app was out of sight. */
 fun MainViewModel.sendReady() {

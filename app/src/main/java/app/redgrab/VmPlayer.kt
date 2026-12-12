@@ -61,7 +61,7 @@ fun MainViewModel.openEditor(c: Clip) {
     editing = c
 }
 
-fun MainViewModel.closeEditor() { editing = null }
+fun MainViewModel.closeEditor() { editing = null; shareEditing = null }
 
 fun MainViewModel.deleteCopy(c: Clip) {
     if (!c.isCopy) return

@@ -204,15 +204,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Something that waits for the phone's unlock before it happens (see [whenItsYou]); the screen shows the prompt. */
     class IdentityAsk(val title: String, val then: () -> Unit)
     var identityAsk by mutableStateOf<IdentityAsk?>(null)
-    /** What is about to go to WhatsApp, and the WhatsApp apps installed (package to name). */
-    data class ShareChoice(val clips: List<Clip>, val apps: Map<String, String>)
+    /** What is about to go to WhatsApp, each clip with how it goes, and the WhatsApp apps installed (package to name). */
+    data class ShareChoice(val items: List<ShareItem>, val apps: Map<String, String>)
     var shareChoice by mutableStateOf<ShareChoice?>(null)
+    /** The clip of that send which is open in the editor: its result goes in the clip's place this once and is not saved. */
+    var shareEditing by mutableStateOf<String?>(null)
+        internal set
+    /** While several clips are made ready: how many are done, of how many. */
+    var shareProgress by mutableStateOf<Pair<Int, Int>?>(null)
+        internal set
+    internal var shareJob: kotlinx.coroutines.Job? = null
     /** Clips made ready for WhatsApp while the app was left or locked: sent when you say so. */
     class ShareReady(val pkg: String, val uris: List<android.net.Uri>, val ids: List<String>)
     var shareReady by mutableStateOf<ShareReady?>(null)
-    /** The switch asked before sending, kept: clips go to WhatsApp opening on a blur of their own first picture, which is the picture the chat shows. */
-    var blurShare by mutableStateOf(prefs.blurShare)
-        internal set
     var sharing by mutableStateOf(false)
         internal set
     var selection by mutableStateOf<Set<String>>(emptySet())

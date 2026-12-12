@@ -313,6 +313,94 @@ class ScreenshotsTest {
     }
 
     /**
+     * Several clips to WhatsApp at once. Each goes without sound and opening blurred unless it is set apart on its row,
+     * one can be edited for the send without anything being saved, and what is made ready is checked on the files:
+     * no sound track where it was muted, the blurred opening where it was blurred.
+     * (No WhatsApp here: the question is put up directly, and the files are made as Send makes them.)
+     */
+    @Test fun severalClipsGoToWhatsAppMutedAndBlurred() = withApp { scenario, vm, mine ->
+        fun within(what: String, ms: Long = 20_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what }
+        val lib = app.library
+        lib.prefs.folderUri = PrivateDocs.TREE
+        lib.prefs.folderLabel = "Inside the app"
+        // Three saved videos that are listed as having sound, in the best quality.
+        val sent = listOf(mine[1], mine[4], mine[7])
+        val files = sent.map { File(PrivateDocs.dir(app), Quality.HD.fileName(it.id)) }
+        val shares = File(app.cacheDir, "share")
+        fun lengthMs(f: File): Long = android.media.MediaMetadataRetriever().let { r ->
+            try { r.setDataSource(f.path); r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong() } finally { r.release() }
+        }
+        try {
+            files.forEach { f -> InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { input -> f.outputStream().use { input.copyTo(it) } } }
+            check(sent.all { it.hasAudio && lib.localFile(it) != null } && files.all { ClipExporter.hasSound(it) }) { "the samples aren't three saved videos with sound" }
+            val clipsBefore = vm.state.value.clips.size
+            scenario.onActivity { vm.shareChoice = MainViewModel.ShareChoice(sent.map { ShareItem(it) }, mapOf("com.whatsapp" to "WhatsApp")) }
+            await("Send 3 to WhatsApp"); await("Mute"); await("Blur preview"); await("Send")
+            fun items() = vm.shareChoice?.items ?: error("the question is gone")
+            check(items().all { it.mute && it.blur && it.edited == null }) { "a send doesn't start with every clip muted and blurred" }
+            fun rows(desc: String) = device.findObjects(By.desc(desc)).sortedBy { it.visibleBounds.top }
+            within("the three clips aren't listed with their marks. On screen: ${onScreen()}") { rows("Sound off").size == 3 && rows("Blurred").size == 3 && rows("Edit").size == 3 }
+            shot("v13-whatsapp-many")
+
+            // The second keeps its sound, the third goes unblurred: set on their own rows, the others as they were.
+            rows("Sound off")[1].click()
+            within("the second clip's sound wasn't turned on by its row") { !items()[1].mute && items()[0].mute && items()[2].mute }
+            rows("Blurred")[2].click()
+            within("the third clip's blur wasn't turned off by its row") { !items()[2].blur && items()[0].blur && items()[1].blur }
+
+            // The first is edited for this send: the editor opens on it and "Use" brings what it made back to the question.
+            rows("Edit")[0].click()
+            await("Edit for WhatsApp")
+            check(vm.shareEditing == sent[0].id && !device.hasObject(By.text("Send 3 to WhatsApp"))) { "the question stayed over the editor" }
+            val strip = device.wait(Until.findObject(By.descStartsWith("Trim: ")), 60_000) ?: error("no trim strip in the editor")
+            within("the editor never got the clip's length: ${strip.contentDescription}", 90_000) {
+                (device.findObject(By.descStartsWith("Trim: "))?.contentDescription ?: "").substringAfter(" to ").trim() !in setOf("", "0:00.00")
+            }
+            check(!device.hasObject(By.text("Save as copy"))) { "the editor offers to save, opened for a send" }
+            (look(By.text("Use")) ?: error("no \"Use\" in the editor. On screen: ${onScreen()}")).click()
+            within("the edit wasn't brought back to the question: editing ${vm.editing?.id}, edited ${vm.shareChoice?.items?.firstOrNull()?.edited}", 6 * 60_000L) {
+                vm.editing == null && vm.shareChoice?.items?.firstOrNull()?.edited != null
+            }
+            await("Send 3 to WhatsApp")
+            val edit = items()[0].edited!!
+            check(edit.exists() && items()[0].note == "muted" && items()[0].mute && !ClipExporter.hasSound(edit)) { "the edit: there ${edit.exists()}, note ${items()[0].note}, mute ${items()[0].mute}" }
+            check(!items()[1].mute && !items()[2].blur) { "editing one clip changed the others" }
+            check(vm.state.value.clips.size == clipsBefore) { "editing for a send added a clip to the library" }
+            shot("v13-whatsapp-edited")
+
+            // Made ready as Send makes them. The first clip's own file is gone by then: what goes is the edit.
+            files[0].delete()
+            val began = System.currentTimeMillis()
+            val steps = ArrayList<Int>()
+            val uris = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(12 * 60_000L) { WhatsAppShare.prepare(app, items()) { steps += it } } }
+            val took = System.currentTimeMillis() - began
+            val dir = shares.listFiles()!!.filter { it.isDirectory && it.name.all(Char::isDigit) }.maxBy { it.name.toLong() }
+            val made = uris.map { File(dir, it.lastPathSegment!!) }
+            check(made.size == 3 && made.all { it.exists() } && steps == listOf(0, 1, 2)) { "made ${made.map { it.name to it.exists() }}, steps $steps" }
+            val sound = made.map { ClipExporter.hasSound(it) }
+            val blurred = made.map { ClipExporter.opensOnPlaceholder(it) }
+            check(sound == listOf(false, true, false)) { "sound in what was made: $sound (wanted none, some, none)" }
+            check(blurred[0] && blurred[1]) { "the blurred clips don't open on the blur: $blurred" }
+            // The clip that was only muted is the clip itself otherwise: its length, and its opening is not the blur's.
+            val src = files[2]
+            val lengths = lengthMs(src) to lengthMs(made[2])
+            check(kotlin.math.abs(lengths.first - lengths.second) < 150) { "muting changed the length: $lengths" }
+            val carried = ClipExporter.keyFrameSizes(src) == ClipExporter.keyFrameSizes(made[2])
+            android.util.Log.i("RedGrabTest", "several to WhatsApp: sound $sound, opens on the blur $blurred; muted only: length ${lengths.first} -> ${lengths.second} ms, " +
+                "picture ${if (carried) "carried over as it was" else "written anew"}, ${src.length() / 1000} -> ${made[2].length() / 1000} KB; " +
+                "the edit went in place of the first clip, whose own file was gone; all three made in ${took / 1000} s")
+
+            // Cancel takes the question away and the edit with it.
+            tab("Cancel")
+            check(vm.shareChoice == null && !edit.exists()) { "Cancel left the question up or the edit behind" }
+        } finally {
+            scenario.onActivity { vm.cancelShareChoice(); vm.closeEditor() }
+            files.forEach { it.delete() }
+            shares.deleteRecursively()
+        }
+    }
+
+    /**
      * WhatsApp with a blurred preview: the copy that is sent opens on a blur of the clip's own first picture (the chat's
      * picture of a clip is made from its opening) and is the clip itself after that, with its sound. Measured on a real export.
      */
@@ -698,6 +786,7 @@ class ScreenshotsTest {
         // Picking clips (a long press does this) turns the bar into "n selected" with one button that saves them all.
         scenario.onActivity { vm.toggleOnlinePick(feed[0].id); vm.toggleOnlinePick(feed[1].id) }
         await("2 selected"); await("Save 2")
+        check(look(By.desc("Share to WhatsApp")) != null) { "the picked clips can't be sent to WhatsApp. On screen: ${onScreen()}" }
         // (Read from the app, not from the screen: a label that changes in place isn't always refreshed for the test's view of it.)
         scenario.onActivity { vm.toggleOnlinePick(feed[1].id); check(vm.onlinePicked == setOf(feed[0].id)) { "un-picking left ${vm.onlinePicked}" } }
         scenario.onActivity { vm.onlinePicked = emptySet() }
@@ -777,15 +866,19 @@ class ScreenshotsTest {
         await("For you")
         scenario.onActivity { vm.openOnlinePlayer(feed, 0) }
         await("WhatsApp")
-        // WhatsApp asks first: a "Blur preview" switch, kept as it is left, then Send. (No WhatsApp here: the question is put up directly.)
-        check(!vm.blurShare) { "blur is on before anything was pressed" }
-        scenario.onActivity { vm.shareChoice = MainViewModel.ShareChoice(listOf(feed[0]), mapOf("com.whatsapp" to "WhatsApp")) }
-        await("Send to WhatsApp"); await("Send")
-        device.findObject(By.text("Blur preview")).click()
-        check((1..20).any { Thread.sleep(250); vm.blurShare } && vm.library.prefs.blurShare) { "the switch didn't turn blur on, or it wasn't kept" }
+        // WhatsApp asks first: the clip goes without sound and opening blurred unless that is switched off, for this send only;
+        // then Send. (No WhatsApp here: the question is put up directly.)
+        scenario.onActivity { vm.shareChoice = MainViewModel.ShareChoice(listOf(ShareItem(feed[0])), mapOf("com.whatsapp" to "WhatsApp")) }
+        await("Send to WhatsApp"); await("Send"); await("Mute"); await("Blur preview")
+        fun asked() = vm.shareChoice?.items?.single() ?: error("the question is gone")
+        check(asked().mute && asked().blur) { "a send doesn't start muted and blurred: mute ${asked().mute}, blur ${asked().blur}" }
         shot("v13-whatsapp")
         device.findObject(By.text("Blur preview")).click()
-        check((1..20).any { Thread.sleep(250); !vm.blurShare } && !vm.library.prefs.blurShare) { "the switch didn't turn blur off" }
+        check((1..20).any { Thread.sleep(250); !asked().blur } && asked().mute) { "the switch didn't turn the blur off" }
+        device.findObject(By.text("Mute")).click()
+        check((1..20).any { Thread.sleep(250); !asked().mute }) { "the switch didn't turn the sound on" }
+        device.findObject(By.text("Mute")).click()
+        check((1..20).any { Thread.sleep(250); asked().mute }) { "the switch didn't turn the sound off again" }
         tab("Cancel")
         check(vm.shareChoice == null) { "Cancel left the question up" }
         // Compact by default: name, tags and buttons. Size, views and where it plays from are behind the "i".

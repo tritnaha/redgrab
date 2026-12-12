@@ -253,31 +253,9 @@ class MainActivity : ComponentActivity() {
                         dismissButton = { TextButton(onClick = vm::dropReady) { Text("Cancel") } },
                     )
                 }
-                // Asked before every send: the blur switch, kept as it is left, and which WhatsApp when there are two.
-                vm.shareChoice?.takeIf { unlocked }?.let { (clips, apps) ->
-                    val videos = clips.count { !it.isImage }
-                    AlertDialog(
-                        onDismissRequest = vm::cancelShareChoice,
-                        title = { Text(if (clips.size == 1) "Send to WhatsApp" else "Send %,d to WhatsApp".format(clips.size)) },
-                        text = {
-                            Column {
-                                Row(Modifier.fillMaxWidth().toggleable(vm.blurShare, enabled = videos > 0, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = vm::changeBlurShare),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Blur preview", Modifier.weight(1f))
-                                    androidx.compose.material3.Switch(vm.blurShare && videos > 0, onCheckedChange = null, enabled = videos > 0)
-                                }
-                                if (videos < clips.size) Text(if (videos == 0) "Pictures can't be blurred." else "Pictures are sent as they are.",
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        },
-                        confirmButton = {
-                            Row {
-                                apps.forEach { (pkg, label) -> TextButton(onClick = { vm.shareTo(clips, pkg) }) { Text(if (apps.size == 1) "Send" else label) } }
-                            }
-                        },
-                        dismissButton = { TextButton(onClick = vm::cancelShareChoice) { Text("Cancel") } },
-                    )
-                }
+                // Asked before every send: sound, blur, each clip of it, and which WhatsApp when there are two. Out of the way while one of its clips is edited.
+                vm.shareChoice?.takeIf { unlocked && vm.editing == null }?.let { app.redgrab.ui.ShareDialog(vm, it) }
+                vm.shareProgress?.takeIf { unlocked }?.let { (done, all) -> app.redgrab.ui.ShareProgressDialog(vm, done, all) }
 
                 vm.whatsNew?.takeIf { unlocked }?.let { app.redgrab.ui.WhatsNewDialog(it, vm::closeWhatsNew) }
                 // Asked once (first use, or first start after the update that brought it); the answer is kept.
