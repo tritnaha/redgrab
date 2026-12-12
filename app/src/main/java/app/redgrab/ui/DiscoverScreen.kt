@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
@@ -23,6 +25,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -105,6 +110,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.CompositionLocalProvider
@@ -127,7 +133,7 @@ import coil3.compose.AsyncImage
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -> Unit) {
+fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -> Unit, onStats: (() -> Unit)? = null) {
     val s by vm.state.collectAsStateWithLifecycle()
     val queued by vm.queued.collectAsStateWithLifecycle()
     val d = vm.discover
@@ -166,18 +172,31 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
         val key = Triple(d.feed, d.order, d.firstPage)
         if (vm.onlineGridFor != key) { if (vm.onlineGridFor != null) grid.scrollToItem(0); vm.onlineGridFor = key }
     }
+    // With "Saved clips first" on: what is saved of the feed's tag, creator, niche or search comes first; the site's clips
+    // follow, without those. Off (as it comes), a list is the site's own; "Saved · N" above it leads to what you have of it.
+    val scope = remember(d.feed) { Unified.scope(d.feed) }
+    val savedOfScope = remember(scope, s.clips, s.qualities, s.savedAt) { scope?.let { Unified.saved(s, it) } ?: emptyList() }
+    // "Videos only" is for the whole list: the saved clips on top leave out GIFs and still pictures too.
+    // (A list opened from the clip view is the site's only: nothing of yours is put first. "Saved · N" still leads to it.)
+    val savedAll = remember(savedOfScope, vm.videosOnly, d.onlineOnly, vm.savedFirst) {
+        if (d.onlineOnly || !vm.savedFirst) emptyList() else if (vm.videosOnly) savedOfScope.filter(SizeFilter::video) else savedOfScope
+    }
+    val savedShown = remember(savedAll) { savedAll.take(Unified.SAVED_SHOWN) }
+    val online = remember(d.items, savedShown) { val mine = savedShown.mapTo(HashSet()) { it.id }; if (mine.isEmpty()) d.items else d.items.filter { it.id !in mine } }
+    // One list, as the grid shows it: what the clip view pages through.
+    val shown = remember(savedShown, online) { savedShown + online }
     // Where a RedGifs list ends, a few clips picked for it follow (none of them in the list itself).
     val ends = vm.endsWithPicks(d)
-    val picks = remember(vm.endPicks, d.items, ends) {
-        val own = d.items.mapTo(HashSet()) { it.id }
+    val picks = remember(vm.endPicks, shown, ends) {
+        val own = shown.mapTo(HashSet()) { it.id }
         vm.endPicks?.takeIf { ends && it.of == app.redgrab.endKey(d) }?.clips?.filter { it.id !in own } ?: emptyList()
     }
     // The grid's rows after the list's own clips: the line that says how the list stands, then the picks under their heading.
     val picksWait = ends && vm.endPicks?.takeIf { it.of == app.redgrab.endKey(d) }?.loading == true
     val afterRows = 1 + (if (picksWait) 1 else 0) + (if (picks.isNotEmpty()) 1 + picks.size else 0)
-    val spot = followClipView(vm, grid, remember(d.items, picks) { (d.items + picks).map { it.id } }) { at, total ->
-        val head = (total - d.items.size - afterRows).coerceAtLeast(0)
-        if (at < d.items.size) head + at else head + d.items.size + (afterRows - picks.size) + (at - d.items.size)
+    val spot = followClipView(vm, grid, remember(shown, picks) { (shown + picks).map { it.id } }) { at, total ->
+        val head = (total - shown.size - afterRows).coerceAtLeast(0)
+        if (at < shown.size) head + at else head + shown.size + (afterRows - picks.size) + (at - shown.size)
     }
 
     // Not while Back leads to a clip you left (see MainActivity): that comes first, whichever handler was set up last.
@@ -231,7 +250,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     // A tile that has been in view for about a second counts as shown (at least half of it; not while the clip view,
     // the editor or another screen is in front, and not behind the lock).
     val life = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    val listed by androidx.compose.runtime.rememberUpdatedState(d.items + picks)
+    val listed by androidx.compose.runtime.rememberUpdatedState(shown + picks)
     LaunchedEffect(grid, d.openedAt) {
         val dwell = Dwell()
         while (true) {
@@ -375,7 +394,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
         }
     }
     val tools: @Composable RowScope.() -> Unit = {
-        if (searchAt == ListLayout.ICON && !vm.sfw) IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) vm.suggest("") }) { Icon(Icons.Default.Search, "Search") }
+        OnlineSwitch(vm)
+        if (searchAt == ListLayout.ICON && !held) IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) vm.suggest("") }) { Icon(Icons.Default.Search, "Search") }
         // SFW in the same place as on the Saved tab. Turning it off asks for the phone's unlock. (Floating search takes it along; while it is on it shows here.)
         if (searchAt != ListLayout.FLOATING || vm.sfw || vm.floating == ListLayout.CORNER) IconButton(onClick = { if (vm.sfw) confirmIdentity("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } else vm.changeSfw(true) }) {
             Icon(if (vm.sfw) Icons.Default.VisibilityOff else Icons.Default.Visibility,
@@ -388,6 +408,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 if (!vm.sfw) DropdownMenuItem(text = { Text(if (themed && d.hidden > 0) "Filter: what to show · %,d hidden".format(d.hidden) else "Filter: what to show") },
                     leadingIcon = { Icon(Icons.Default.Tune, null) }, onClick = { barMenu = false; showPrefs = true })
                 DropdownMenuItem(text = { Text("View") }, leadingIcon = { Icon(Icons.Default.GridView, null) }, onClick = { barMenu = false; showView = true })
+                // The one Clips tab: what you opened and shared most of your saved clips is reached from here as well.
+                if (onStats != null && !vm.sfw) DropdownMenuItem(text = { Text("Statistics") }, leadingIcon = { Icon(Icons.Default.BarChart, null) }, onClick = { barMenu = false; onStats() })
                 // Pages loaded in the last ten minutes are shown again as they were; this asks the site.
                 if (!vm.sfw) DropdownMenuItem(text = { Text("Refresh") }, leadingIcon = { Icon(Icons.Default.Refresh, null) }, onClick = { barMenu = false; vm.refreshDiscover() })
             }
@@ -424,7 +446,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 navigationIcon = { IconButton(onClick = { vm.onlinePicked = emptySet() }) { Icon(Icons.Default.Close, "Cancel selection") } },
                 title = { Text("%,d selected".format(vm.onlinePicked.size), style = MaterialTheme.typography.titleMedium) },
                 actions = {
-                    Button(onClick = { val ids = vm.onlinePicked; vm.saveOnlineMany((d.items + picks).filter { it.id in ids }) }, modifier = Modifier.padding(end = 8.dp)) {
+                    Button(onClick = { val ids = vm.onlinePicked; vm.saveOnlineMany((shown + picks).filter { it.id in ids }) }, modifier = Modifier.padding(end = 8.dp)) {
                         Text("Save %,d".format(vm.onlinePicked.size))
                     }
                 },
@@ -494,7 +516,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
         }
         // Online clips animate only if "also preview unsaved clips" is on; saved ones always can.
         val streamOk = vm.previewUnsaved
-        val onlineById = remember(d.items) { d.items.associateBy { it.id } }
+        val onlineById = remember(online) { online.associateBy { it.id } }
         val moving = rememberActivePreviews(grid, vm.previewsActive, vm.previewLimit, changeKey = s.saved.size,
             cost = { id -> previewCost(byId[id] ?: onlineById[id], s.qualities[id], vm.previewCopies && id in s.localPreviews) }) { id -> id in s.saved || streamOk }
         val head = Modifier.padding(horizontal = m.head)
@@ -668,6 +690,18 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     }
                 }
             }
+            // Your own clips of this feed, or (with nothing chosen) the way to all of them. The mark on a tile says which are saved.
+            // The number is what a tap opens, counted as "on phone" is there: every saved clip of this feed, without edited copies,
+            // whatever "Videos only" leaves of the tiles here.
+            val savedCount = if (scope != null) savedOfScope.count { !it.isCopy } else s.savedCount
+            if (savedCount > 0) item(span = StaggeredGridItemSpan.FullLine) {
+                Row(head.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Show saved") { vm.openLibrary(scope) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Smartphone, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Saved · %,d".format(savedCount), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 8.dp).weight(1f))
+                    if (savedCount > savedShown.size) Text(if (scope == null) "Open" else "All", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Default.ChevronRight, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             // A tap on a preview opens it in its list. With "Triple-tap to save", three quick taps save the clip;
             // fewer open it, once it is clear that no more are coming.
             fun tap(c: Clip, among: List<Clip>) {
@@ -685,14 +719,16 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     vm.openOnlinePlayer(among, among.indexOfFirst { it.id == c.id }.coerceAtLeast(0))
                 }
             }
-            itemsIndexed(d.items, key = { _, c -> c.id }) { i, c ->
+            itemsIndexed(shown, key = { _, c -> c.id }) { i, c ->
                 val mine = byId[c.id]
                 OnlineTile(c, wall = vm.wall, corner = m.corner, compact = columns >= 5, even = even, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
                     saved = c.id in s.saved, queued = c.id in queued && c.id !in s.saved && c.id !in s.failures, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
+                    // A clip of yours with edited copies: they are picked in the clip view, as in the library.
+                    copies = if (mine != null) s.copiesOf[c.id]?.size ?: 0 else 0,
                     band = mine?.let { look.band(it.cols, shelfOrder, it.liked) }, number = i + 1,
                     preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                     spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
-                ) { if (picking) vm.toggleOnlinePick(c.id) else tap(c, d.items) }
+                ) { if (picking) vm.toggleOnlinePick(c.id) else tap(c, shown) }
             }
             item(span = StaggeredGridItemSpan.FullLine) {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -714,7 +750,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         // More to come: normally loaded by scrolling; the button is for pages that added nothing to scroll to.
                         d.hasMore -> { if (d.page > 0) TextButton(onClick = { vm.loadMoreDiscover() }) { Text("Load more") } }
-                        d.items.isEmpty() -> Text("Nothing found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        d.items.isEmpty() -> Text(if (savedShown.isEmpty()) "Nothing found." else "Nothing more online.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         else -> Text("That's everything.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -735,7 +771,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                         val mine = byId[c.id]
                         OnlineTile(c, wall = vm.wall, corner = m.corner, compact = columns >= 5, even = even, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
                             saved = c.id in s.saved, queued = c.id in queued && c.id !in s.saved && c.id !in s.failures, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
-                            band = mine?.let { look.band(it.cols, shelfOrder, it.liked) }, number = d.items.size + i + 1,
+                            copies = if (mine != null) s.copiesOf[c.id]?.size ?: 0 else 0,
+                            band = mine?.let { look.band(it.cols, shelfOrder, it.liked) }, number = shown.size + i + 1,
                             preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                             spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
                         ) { if (picking) vm.toggleOnlinePick(c.id) else tap(c, picks) }
@@ -747,6 +784,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
         // Where you are in the feed, and the way back up. Pages are the site's own; on sites that
         // number them (RedGifs, sex.com) any page can be opened, on the others only those loaded so far.
         val itemIndex = remember(d.items) { HashMap<String, Int>(d.items.size * 2).apply { d.items.forEachIndexed { i, c -> put(c.id, i) } } }
+        val onlineIndex = remember(online) { HashMap<String, Int>(online.size * 2).apply { online.forEachIndexed { i, c -> put(c.id, i) } } }
         val page by remember(d.items, d.pageStarts, d.firstPage) {
             derivedStateOf {
                 pageAt(grid.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { (it.key as? String)?.let(itemIndex::get) } ?: 0, d.pageStarts, d.firstPage)
@@ -766,7 +804,11 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     val at = d.pageStarts.getOrNull(n - d.firstPage)
                     when {
                         // Already loaded: scroll there. The rows above the clips come first in the grid; one row follows them.
-                        at != null -> jumps.launch { grid.scrollToItem(if (n == d.firstPage) 0 else (grid.layoutInfo.totalItemsCount - d.items.size - afterRows).coerceAtLeast(0) + at) }
+                        at != null -> jumps.launch {
+                            // The page's first clip that the grid shows (ones listed under "Saved" are left out of the site's part).
+                            val inGrid = (at until d.items.size).firstNotNullOfOrNull { i -> onlineIndex[d.items[i].id] } ?: online.size
+                            grid.scrollToItem(if (n == d.firstPage) 0 else (grid.layoutInfo.totalItemsCount - online.size - afterRows).coerceAtLeast(0) + inGrid)
+                        }
                         d.feed.numbered -> vm.jumpToOnlinePage(n)
                     }
                 })
@@ -882,7 +924,7 @@ private fun OnlineListSheet(vm: MainViewModel, source: OnlineSource, feeds: List
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, even: Int = 0, liked: Boolean, inCollection: Boolean, saved: Boolean, queued: Boolean = false, sfw: Boolean, fresh: Boolean = false,
-                       band: Color? = null, number: Int = 0, preview: (@Composable () -> Unit)?, spot: Boolean = false, picked: Boolean = false, sharpMode: String = app.redgrab.ChanFrames.OFF,
+                       copies: Int = 0, band: Color? = null, number: Int = 0, preview: (@Composable () -> Unit)?, spot: Boolean = false, picked: Boolean = false, sharpMode: String = app.redgrab.ChanFrames.OFF,
                        onLong: () -> Unit = {}, onClick: () -> Unit) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     // 4chan's own thumbnails are tiny: a full-size picture is taken from the file and shown once it is there.
@@ -893,7 +935,7 @@ private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, eve
     }
     // The theme's own mark takes the place of what the app draws on the picture (see TileFrame).
     val classic = look.mark == ClipMark.Classic
-    val mark = MarkState(saved, liked, band, 0, number, if (c.isImage) c.fileExt.uppercase() else if (c.duration > 0) Format.duration(c.duration) else "", silent = false)
+    val mark = MarkState(saved, liked, band, copies, number, if (c.isImage) c.fileExt.uppercase() else if (c.duration > 0) Format.duration(c.duration) else "", silent = false)
     TileFrame(
         Modifier.clip(RoundedCornerShape(corner))
             .spotlit(spot, RoundedCornerShape(corner), Color.White)
@@ -919,6 +961,15 @@ private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, eve
         if (classic && (liked || inCollection || saved)) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
             // Same icon language as the Saved tab: heart / bookmark / globe, green and filled once it's on the phone.
             SourceIcon(liked = liked, inCollection = inCollection, saved = saved, size = if (compact) 14.dp else 18.dp)
+        }
+        // Edited copies of this clip (bottom-right): a count, as on the library's tiles.
+        if (copies > 0 && classic) Row(
+            Modifier.align(Alignment.BottomEnd).padding(4.dp).background(RgPurple, RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 2.dp)
+                .semantics(mergeDescendants = true) { contentDescription = if (copies == 1) "1 edited copy" else "$copies edited copies" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (!compact) { Icon(Icons.Default.ContentCut, null, tint = Color.White, modifier = Modifier.size(10.dp)); Spacer(Modifier.width(3.dp)) }
+            Text("$copies", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
         // Asked for and not on the phone yet (being saved, or waiting in the queue): a clock, in every theme.
         if (queued && !saved) Box(Modifier.align(Alignment.BottomEnd).padding(4.dp).size(if (compact) 16.dp else 20.dp).background(Color.Black.copy(alpha = 0.55f), androidx.compose.foundation.shape.CircleShape),

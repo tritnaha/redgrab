@@ -50,6 +50,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The Saved tab opens on what's actually on the phone. */
     var filter by mutableStateOf(Filter.Saved)
+    /** The Online switch (see Unified). */
+    var onlineMode by mutableStateOf(prefs.onlineMode)
+        internal set
+    /** With Online on: the library itself is being shown (opened from "Saved", a collection, or because the connection went). */
+    var libraryOpen by mutableStateOf(false)
     /** Where from: likes, collections, synced, imported… */
     var origin by mutableStateOf(Origin.All)
     /** The one collection the Saved tab shows (its ID); null = not narrowed to one. Chosen from the tab's title. */
@@ -70,7 +75,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * on screen, with the list it came from as it was. One entry for each such step, oldest first.
      */
     data class ReturnPoint(val tab: Int, val discover: DiscoverState, val facet: Facet?, val query: String, val filter: Filter,
-                           val origin: Origin, val collection: String?, val player: PlayerSession)
+                           val origin: Origin, val collection: String?, val player: PlayerSession, val libraryOpen: Boolean = false)
     var returnStack by mutableStateOf<List<ReturnPoint>>(emptyList())
     /** Set while a step out of the clip view is being taken, so that step doesn't count as "going somewhere else". */
     internal var leavingPlayer = false
@@ -80,6 +85,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var minSide by mutableStateOf(prefs.minSide)
     var largestFirst by mutableStateOf(prefs.largestFirst)
     var videosOnly by mutableStateOf(prefs.videosOnly)
+    var savedFirst by mutableStateOf(prefs.savedFirst)
+        internal set
     /** Online lists leave out what has been on screen before. */
     var unseenOnly by mutableStateOf(prefs.unseenOnly)
     /** How many clips the app remembers having shown (for Settings). */
@@ -152,15 +159,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Where a list's controls are and where search is: see [ListLayout]. */
     var controls by mutableStateOf(prefs.controls)
     var searchAt by mutableStateOf(prefs.searchAt)
+    var settingsFront by mutableStateOf(prefs.settingsFront)
         internal set
     var filterRow by mutableStateOf(prefs.filterRow)
         internal set
     var floating by mutableStateOf(prefs.floating)
-        internal set
-    /** Settings: the group that is open (none: the first page), what is searched for, and the form of the first page. */
-    var settingsPage by mutableStateOf<app.redgrab.ui.SettingsGroup?>(null)
-    var settingsQuery by mutableStateOf("")
-    var settingsFront by mutableStateOf(prefs.settingsFront)
         internal set
     var autoSyncHours by mutableStateOf(prefs.autoSyncHours)
         internal set
@@ -222,6 +225,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var needsSignIn by mutableStateOf(false)
         internal set
     var folderLabel by mutableStateOf(prefs.folderLabel)
+    /** Settings: the group that is open (null = the list of groups), and what is typed into its search. */
+    var settingsPage by mutableStateOf<app.redgrab.ui.SettingsGroup?>(null)
+    var settingsQuery by mutableStateOf("")
         internal set
     var hasFolder by mutableStateOf(prefs.folderUri != null)
         internal set
@@ -365,7 +371,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var followBusy by mutableStateOf<Set<String>>(emptySet())
         internal set
 
-    /** Tags you follow (kept in the app; they are part of "My feed"). */
+    /** Tags you follow (kept in the app; they are part of "Following"). */
     var followedTags by mutableStateOf(prefs.followedTags)
         internal set
     // ---- suggestions while typing in the Online search box ------------------------------------

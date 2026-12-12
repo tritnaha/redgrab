@@ -149,8 +149,7 @@ fun awayLongEnough(lastLeftAt: Long, now: Long = System.currentTimeMillis()): Bo
 
 /** Which tab and site the app opens on, from the "Open on" setting: (tab, site or null for the one used last). */
 fun startViewOf(setting: String): Pair<Int, OnlineSource?> = when {
-    setting == "online" -> 4 to null
-    setting.startsWith("online:") -> 4 to OnlineSource.entries.firstOrNull { it.name == setting.removePrefix("online:") }
+    setting.startsWith("online:") -> 0 to OnlineSource.entries.firstOrNull { it.name == setting.removePrefix("online:") }
     else -> 0 to null
 }
 

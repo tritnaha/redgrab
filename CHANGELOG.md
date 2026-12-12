@@ -6,6 +6,14 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.88 (build 101) · 2026-12-12
+
+### Added
+- Follow, "Creators", the last searches and the search history setting are in this build too (13.87, below).
+
+### Changed
+- The clock on queued clips, the download queue fixes and the WhatsApp blur are in this build too (13.87, below).
+
 ## 13.87 (build 100) · 2026-12-12
 
 ### Added
@@ -24,6 +32,15 @@ and a link to the code that made it.
 - A clip asked for twice was counted twice in "Saved N clips"; it is in the queue once now.
 - A save asked for as the app is left, or in the instant a download run begins, is no longer lost.
 
+[Details](https://github.com/tritnaha/redgrab/commit/b06b9d8)
+
+## 13.86 (build 99) · 2026-12-12
+
+### Changed
+- A full phone pauses the downloads and "Still online?" is called "Removed online" in this build too (13.85, below).
+
+[Details](https://github.com/tritnaha/redgrab/commit/103806a)
+
 ## 13.85 (build 98) · 2026-12-12
 
 ### Changed
@@ -31,6 +48,13 @@ and a link to the code that made it.
 - "Still online?" under Settings → Library → Space is called "Removed online". The filter has the same name, with "Not removed".
 
 [Details](https://github.com/tritnaha/redgrab/commit/b4f8f94)
+
+## 13.84 (build 97) · 2026-12-12
+
+### Added
+- Library size, the file-size filter and order, "Still online?" and "Compare formats" are in this build too (13.83, below).
+
+[Details](https://github.com/tritnaha/redgrab/commit/eabdd6c)
 
 ## 13.83 (build 96) · 2026-12-12
 
@@ -43,6 +67,14 @@ and a link to the code that made it.
 - It measures size, time and how close the picture stays, and replaces nothing. "Copy" takes the results as text.
 
 [Details](https://github.com/tritnaha/redgrab/commit/6604646)
+
+## 13.82 (build 95) · 2026-12-09
+
+### Changed
+- The security fixes, the no-sound mark and always HD are in this build too (13.81, below).
+- The published file is built in a step of its own, away from the emulator tests; a twin of it is started there instead.
+
+[Details](https://github.com/tritnaha/redgrab/commit/380f7d8)
 
 ## 13.81 (build 94) · 2026-12-09
 
@@ -64,6 +96,13 @@ and a link to the code that made it.
 
 [Details](https://github.com/tritnaha/redgrab/commit/04adffa)
 
+## 13.80 (build 93) · 2026-12-08
+
+### Added
+- Statistics is in this build too (13.79, below): in the Clips tab's menu (⋮), with Online on or off.
+
+[Details](https://github.com/tritnaha/redgrab/commit/d4b279b)
+
 ## 13.79 (build 92) · 2026-12-08
 
 ### Added
@@ -74,6 +113,13 @@ and a link to the code that made it.
 - Nothing is counted in SFW mode, and Statistics isn't offered there.
 
 [Details](https://github.com/tritnaha/redgrab/commit/81cb9ea)
+
+## 13.78 (build 91) · 2026-12-08
+
+### Changed
+- The themes Spines, Contact sheet, House lights and Night atlas are now in the app too (13.77, below); nothing moves here.
+
+[Details](https://github.com/tritnaha/redgrab/commit/1034d3a)
 
 ## 13.77 (build 90) · 2026-12-08
 
@@ -89,6 +135,14 @@ and a link to the code that made it.
 
 [Details](https://github.com/tritnaha/redgrab/commit/7003f5a)
 
+## 13.76 (build 89) · 2026-12-08
+
+### Fixed
+- RedGifs sign-in remembers your name, opens the log-in form by itself and closes when you're in, as in the app's 13.75, below.
+- With "Online" on, a RedGifs list that stopped with the session run out shows "Renew", whatever RedGifs answered.
+
+[Details](https://github.com/tritnaha/redgrab/commit/0926048)
+
 ## 13.75 (build 88) · 2026-12-08
 
 ### Fixed
@@ -100,6 +154,14 @@ and a link to the code that made it.
 - Activity log: a sign-in notes what the login is made of, in names only.
 
 [Details](https://github.com/tritnaha/redgrab/commit/48de3a6)
+
+## 13.74 (build 87) · 2026-12-07
+
+### Fixed
+- RedGifs sign-in renews itself out of sight and in the background, as in the app's 13.73, below.
+- With "Online" on, a list that stopped because the session expired shows "Renew" (as Settings does), not "Try again".
+
+[Details](https://github.com/tritnaha/redgrab/commit/4cce41f)
 
 ## 13.73 (build 86) · 2026-12-07
 
@@ -113,6 +175,14 @@ and a link to the code that made it.
 
 [Details](https://github.com/tritnaha/redgrab/commit/072aee3)
 
+## 13.72 (build 85) · 2026-12-05
+
+### Added
+- "Suggested" where a RedGifs list ends, as in the app's 13.71, below. With "Saved clips first", it follows the site's clips.
+- Settings → Browsing → Online filter: "Suggestions where a list ends". On to begin with.
+
+[Details](https://github.com/tritnaha/redgrab/commit/b4d855b)
+
 ## 13.71 (build 84) · 2026-12-05
 
 ### Added
@@ -124,6 +194,20 @@ and a link to the code that made it.
 - Online, back from the clip view: the list comes back to the row of the clip you left (it could be the row below).
 
 [Details](https://github.com/tritnaha/redgrab/commit/f5e6f57)
+
+## 13.70 (build 83) · 2026-12-05
+
+### Added
+- "Discover" on the online side (RedGifs), as in the app's 13.69, below: picked by what you save, open and replay.
+- "Filter row" and "Floating" under "View", as in the app's 13.69, below. They apply to the classic top.
+- The tiles in Settings say On or Off under their names.
+
+### Changed
+- The lists start in the Compact layout and Settings with its tiles, as in the app's 13.69, below.
+- A theme with a top of its own keeps its own layout and the full row of filters.
+- Settings: "Privacy" says "Lock, SFW mode, alerts"; a failed update check is a few words on the first page.
+
+[Details](https://github.com/tritnaha/redgrab/commit/d2b3dca)
 
 ## 13.69 (build 82) · 2026-12-05
 
@@ -146,6 +230,17 @@ and a link to the code that made it.
 
 [Details](https://github.com/tritnaha/redgrab/commit/a220fde)
 
+## 13.68 (build 81) · 2026-12-03
+
+### Added
+- The layouts Classic, Compact and Open for the lists, as in the app's 13.67, below. They apply to the classic top.
+- A theme with a top of its own keeps its own layout; "View" and Settings say so.
+- Settings → Browsing → Appearance: "Settings page" shows the first page of Settings as Full, Short or Tiles.
+- Short: three switches, the updates are in "About", and each group says how it stands at the end of its row.
+- Tiles: SFW mode, Start muted, Mobile data and Online as four tiles, lit while on.
+
+[Details](https://github.com/tritnaha/redgrab/commit/881dbb0)
+
 ## 13.67 (build 80) · 2026-12-03
 
 ### Added
@@ -155,6 +250,15 @@ and a link to the code that made it.
 - "Controls" and "Search" under "View" set each part on its own, for a mix of the three.
 
 [Details](https://github.com/tritnaha/redgrab/commit/0386ca5)
+
+## 13.66 (build 79) · 2026-12-03
+
+### Changed
+- Clips show their length and one mark, in every theme. "No sound" is in the clip's details.
+- Settings: the text under each setting is one line; a heading that only repeats the page's name is gone.
+- The volume limit's value, the quieter dot for new clips and the taller trim strip: as in the app's 13.65, below.
+
+[Details](https://github.com/tritnaha/redgrab/commit/d32809e)
 
 ## 13.65 (build 78) · 2026-12-03
 
@@ -166,6 +270,20 @@ and a link to the code that made it.
 - Editor: the strip of the clip's pictures is taller, and its pictures are sharper.
 
 [Details](https://github.com/tritnaha/redgrab/commit/a7b5c7e)
+
+## 13.64 (build 77) · 2026-12-03
+
+### Added
+- Editor: a strip of the clip's own pictures with a handle at each end, fine moves when held, arrows for one picture.
+- Online lists mark what hasn't been on your screen with a dot, and "Unseen" leaves the rest out.
+- Saved view filters: "Kind" (videos, or GIFs and pictures) and "No label".
+- All of these as in the app's 13.63, listed below.
+
+### Changed
+- "My feed" is called "Following".
+- The editor's fixes and the newer video player library: as in the app's 13.63, below.
+
+[Details](https://github.com/tritnaha/redgrab/commit/d6d9f0e)
 
 ## 13.63 (build 76) · 2026-12-03
 
@@ -190,6 +308,19 @@ and a link to the code that made it.
 
 [Details](https://github.com/tritnaha/redgrab/commit/7ef5daf)
 
+## 13.62 (build 75) · 2026-12-03
+
+### Added
+- "Saved clips first" under Settings → Browsing → Online, off as it comes: a list you open is the site's own.
+- Switched on, your saved clips of a tag, creator, niche or search lead its list, as they did until now.
+- "Saved · N" above a list opens what you have of it, either way.
+
+### Changed
+- Deleting reaches RedGifs and edited copies, linked collection chips open on RedGifs, "saved" follows the files: as in the app's 13.61, below.
+- A collection's chip opens on RedGifs only while Online is on.
+
+[Details](https://github.com/tritnaha/redgrab/commit/0f8c9fb)
+
 ## 13.61 (build 74) · 2026-12-03
 
 ### Added
@@ -213,6 +344,37 @@ and a link to the code that made it.
 
 [Details](https://github.com/tritnaha/redgrab/commit/fa6d94e)
 
+## 13.60 (build 73) · 2026-12-02
+
+### Added
+- The four themes lay the lists out their own way. Spines: collections as labels across the top, search above the tabs.
+- Contact sheet: one line at the top, search in the bottom bar beside the tabs.
+- House lights: the name large, search under it. Night atlas: a slim top, search behind its icon, collections as star signs.
+- The themes reach the clip view: their mark beside the name, their cut of chips and buttons.
+- House lights darkens the list behind a clip while it plays.
+- Collections carry the theme's sign in "Add to collection" and in Browse; Settings and the crop frame follow the theme.
+- Chips, menus, cards, dialogs and sheets take the theme's corner.
+
+[Details](https://github.com/tritnaha/redgrab/commit/2a67479)
+
+## 13.59 (build 72) · 2026-12-02
+
+### Added
+- Four themes with a look of their own, under Settings → Browsing → Appearance: Spines, Contact sheet, House lights, Night atlas.
+- Each has its own colours and lettering, and its own mark on a clip: a band, a ring under the picture, a stub, a dot.
+- In these themes nothing but that mark sits on a clip's picture; length and copies move with it.
+- The top of the lists and the clip view keep the app's layout for now.
+
+[Details](https://github.com/tritnaha/redgrab/commit/3ff38e0)
+
+## 13.58 (build 71) · 2026-12-02
+
+### Changed
+- The niches and tags you follow are a chip each, with a list to search: as in the app's 13.57, listed below.
+- "Deleted · Undo" stays up for eight seconds.
+
+[Details](https://github.com/tritnaha/redgrab/commit/4e7845e)
+
 ## 13.57 (build 70) · 2026-12-02
 
 ### Changed
@@ -221,7 +383,14 @@ and a link to the code that made it.
 - Both lists are A to Z and narrow as you type; what is open now is marked. A tap opens a niche or tag.
 - The two sideways rows of followed niches and tags are gone from the top of the list.
 
-[Details](https://github.com/tritnaha/redgrab/commit/55bb101)
+[Details](https://github.com/tritnaha/redgrab/commit/0571ebd)
+
+## 13.56 (build 69) · 2026-12-02
+
+### Added
+- "Delete" in the sheet the Saved button opens, with "Undo": as in the app's 13.55, listed below.
+
+[Details](https://github.com/tritnaha/redgrab/commit/f96f562)
 
 ## 13.55 (build 68) · 2026-12-02
 
@@ -237,6 +406,18 @@ and a link to the code that made it.
 
 [Details](https://github.com/tritnaha/redgrab/commit/f604512)
 
+## 13.54 (build 67) · 2026-12-02
+
+### Changed
+- A tag, niche or creator tapped in the clip view opens the site's list of it, without your saved clips put first.
+- "Saved · N" above that list still opens what you have of it. With Online off it is your own clips, as before.
+- The search box and the row of feeds come back with the bar on any scroll up, and the count hidden by the filter is under the title: as in the app's 13.53, listed below.
+
+### Fixed
+- A dev update opened with a wrong key could pass as opened about one time in 256; what comes out now has to be an APK.
+
+[Details](https://github.com/tritnaha/redgrab/commit/5631a98)
+
 ## 13.53 (build 66) · 2026-12-02
 
 ### Changed
@@ -249,6 +430,16 @@ and a link to the code that made it.
 - The crop frame says its size and place to a screen reader.
 
 [Details](https://github.com/tritnaha/redgrab/commit/c1abe71)
+
+## 13.52 (build 65) · 2026-12-02
+
+### Added
+- Crop in the editor, and a clip's edited copies under its own tile: as in the app's 13.51, listed below.
+
+### Changed
+- The saved clips above the online ones follow the same rule: a clip and its edited copies are one tile, with their number on it.
+
+[Details](https://github.com/tritnaha/redgrab/commit/427e586)
 
 ## 13.51 (build 64) · 2026-12-02
 
@@ -272,6 +463,14 @@ and a link to the code that made it.
 
 [Details](https://github.com/tritnaha/redgrab/commit/90b39f6)
 
+## 13.50 (build 63) · 2026-12-01
+
+### Fixed
+- The count and download fixes of the app's 13.49, listed below.
+- "Saved · N" above the online clips and the list it opens count the same clips.
+
+[Details](https://github.com/tritnaha/redgrab/commit/dedf335)
+
 ## 13.49 (build 62) · 2026-12-01
 
 ### Fixed
@@ -292,6 +491,19 @@ and a link to the code that made it.
 
 [Details](https://github.com/tritnaha/redgrab/commit/b4c76da)
 
+## 13.48 (build 61) · 2026-12-01
+
+### Changed
+- Settings has five groups: Accounts, Browsing, Library, Privacy, About and help.
+- On top of Settings: updates, Update automatically, Online, SFW mode, Use mobile data and Start clips muted.
+- The search in Settings finds single rows and shows only what it found, with the group it is in.
+- Clean-up, Sync history, Hidden clips and Troubleshooting are behind a "More" row at the end of their group.
+- "Also for clips that aren't saved" follows the Online switch: with Online off nothing plays from a site, and the row is hidden.
+- Wording that named the Saved and Online tabs now fits the one clips view.
+- The GitHub token is gone, as in the app's 13.47.
+
+[Details](https://github.com/tritnaha/redgrab/commit/00276ad)
+
 ## 13.47 (build 60) · 2026-12-01
 
 ### Changed
@@ -300,6 +512,28 @@ and a link to the code that made it.
 - A token that was stored is deleted from the phone.
 
 [Details](https://github.com/tritnaha/redgrab/commit/5d44d5d)
+
+## 13.46 (build 59) · 2026-12-01
+
+### Changed
+- Settings opens on a list of eight groups instead of one long page: Accounts, Online, Saving, Sync, Storage, Display, Privacy, About and help.
+- Each group is a page of its own. Back leads to the list again.
+- A search box on top finds a setting by its name in any group and shows it ready to change.
+- The line under each group says what is in it and its main value.
+- "Settings" from the Reddit notice opens Accounts; "Choose folder" opens Storage.
+- The second "Storage" section (partial downloads, duplicates) is called "Clean-up".
+
+[Details](https://github.com/tritnaha/redgrab/commit/fb91045)
+
+## 13.45 (build 58) · 2026-12-01
+
+### Changed
+- 4chan: full-size previews are on for every connection unless you switch them off, and are made larger (1080 pixels).
+- Reddit: sharper previews (640 pixels wide instead of 320).
+- A page loaded in the last ten minutes is shown again without asking the site: after a filter chip, a return to a feed, or reopening the app.
+- "Refresh" in the online view's menu asks the site again. Same as in the app's 13.44.
+
+[Details](https://github.com/tritnaha/redgrab/commit/add63dc)
 
 ## 13.44 (build 57) · 2026-12-01
 
@@ -311,6 +545,17 @@ and a link to the code that made it.
 
 [Details](https://github.com/tritnaha/redgrab/commit/4e886af)
 
+## 13.43 (build 56) · 2026-12-01
+
+### Added
+- "Videos only" in the filter row, for every site: no GIFs or still pictures; videos and WebP stay. Same as in the app's 13.42.
+- With it on, GIFs and still pictures are also left out of the saved clips shown above the online ones.
+
+### Fixed
+- 4chan: a full-size preview of a GIF could be kept larger than the 720 pixels previews are made at.
+
+[Details](https://github.com/tritnaha/redgrab/commit/dd8fd0d)
+
 ## 13.42 (build 55) · 2026-12-01
 
 ### Added
@@ -320,6 +565,39 @@ and a link to the code that made it.
 - 4chan: a full-size preview of a GIF could be kept larger than the 720 pixels previews are made at.
 
 [Details](https://github.com/tritnaha/redgrab/commit/ac96606)
+
+## 13.41 (build 54) · 2026-12-01
+
+### Changed
+- The test build's updates are published encrypted. Only the test build can open them; a downloaded file can't be installed.
+- No token and no private place are needed any more. Updates work by themselves.
+- It still never updates from the app's releases, and the app never from the test build's.
+
+[Details](https://github.com/tritnaha/redgrab/commit/df12a73)
+
+## 13.40 (build 53) · 2026-12-01
+
+### Changed
+- The test build takes its updates from a private place of its own. It needs a GitHub token: Settings → Troubleshooting.
+- It never updates from the app's releases, and the app never from the test build's.
+- Test builds are no longer published where anyone can download them.
+- Reports sent from the test build go to that private place too.
+
+[Details](https://github.com/tritnaha/redgrab/commit/2ff4d73)
+
+## 13.39 (build 52) · 2026-12-01
+
+### Changed
+- This is a test build, "RedGrab test": it installs next to the app, with its own data and its own updates.
+- Saved and Online are one tab, "Clips". An Online switch in the top bar decides what it shows; it is on at first and stays as you leave it.
+- Online on: the site's feed, with clips you have marked as saved. A "Saved" row on top opens your library; Back leads to the feed again.
+- With a tag, creator, niche or search open, the clips you have saved of it come first, then the site's.
+- Online off: only saved clips. The sites, their filters and their settings are hidden.
+- Without a connection or in SFW mode the tab shows your library, whatever the switch is set to.
+- A tag, creator or niche opens the same way from a saved clip and from an online one. A collection always opens in the library.
+- Turning the switch on or off keeps the tag, creator, niche or search that was open.
+
+[Details](https://github.com/tritnaha/redgrab/commit/00f29b7)
 
 ## 13.38 (build 51) · 2026-11-30
 

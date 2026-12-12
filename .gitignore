@@ -15,3 +15,9 @@ signing/
 *.pfx
 *.b64
 dist/
+
+# Impeccable (design skill, .claude/skills/impeccable): what belongs to one machine or one session.
+.claude/settings.local.json
+.claude/skills/impeccable/scripts/bin/
+.impeccable/config.local.json
+.impeccable/hook.cache.json

@@ -165,10 +165,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     val saved = clip.id in s.saved
     /** A clip from online browsing that isn't in the library (yet). */
     val online = clipId !in byId
-    // A tag, niche or creator tapped here opens on the clip's site, whichever list the clip was opened from and whether or
-    // not it is saved. Only when the site can't be used (no connection, SFW mode, not signed in) is it your own clips.
-    val clipSite = if (clip.imported) vm.discover.feed.source else OnlineSource.of(clip.copyOf ?: clip.id)
-    val goOnline = vm.canBrowseOnline(clipSite)
+    // Where a saved clip's tags, creator and niches lead online: its own site; for a file of your own, the site last used.
+    fun siteOf(c: Clip): OnlineSource = if (c.imported) vm.discover.feed.source else OnlineSource.of(c.copyOf ?: c.id)
     val currentClip by rememberUpdatedState(clip)
     // Save button: a ring while the clip is being saved, then the "saved" mark for a moment.
     val queued by vm.queued.collectAsStateWithLifecycle()
@@ -576,7 +574,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         if (clip.user.isNotEmpty()) {
                             Row(verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.clickable {
-                                    vm.fromPlayer { if (goOnline) vm.openPerformerOnline(clip.user, clipSite) else vm.browse(Facet(Facet.Kind.Performer, clip.user)) }
+                                    vm.fromPlayer { if (online) vm.openPerformerOnline(clip.user, OnlineSource.of(clip.id)) else vm.browse(Facet(Facet.Kind.Performer, clip.user), siteOf(clip)) }
                                 }) {
                                 ClipBand(mark)
                                 Text(clip.user, color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -622,14 +620,13 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         clip.niches.forEach { n ->
                             Text("◆ $n", color = Color.White, fontSize = 12.sp,
                                 modifier = Modifier.clip(l.chip).background(RgPurple.copy(alpha = 0.45f))
-                                    // (A niche of your own has no list on RedGifs: your clips of it.)
-                                    .clickable { vm.fromPlayer { if (vm.canBrowseOnline(OnlineSource.RedGifs) && vm.library.nicheId(n) != null) vm.openNicheOnline(n) else vm.browse(Facet(Facet.Kind.Niche, n)) } }
+                                    .clickable { vm.fromPlayer { if (online) vm.openNicheOnline(n) else vm.browse(Facet(Facet.Kind.Niche, n), siteOf(clip)) } }
                                     .padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                         clip.tags.forEach { t ->
                             Text(t, color = Color.White, fontSize = 12.sp,
                                 modifier = Modifier.clip(l.chip).background(Color.White.copy(alpha = 0.15f))
-                                    .clickable { vm.fromPlayer { if (goOnline) vm.searchOnline(t, clipSite) else vm.browse(Facet(Facet.Kind.Tag, t)) } }
+                                    .clickable { vm.fromPlayer { if (online) vm.searchOnline(t, OnlineSource.of(clip.id)) else vm.browse(Facet(Facet.Kind.Tag, t), siteOf(clip)) } }
                                     .padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                     }

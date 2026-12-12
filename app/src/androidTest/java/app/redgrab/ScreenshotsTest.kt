@@ -188,23 +188,15 @@ class ScreenshotsTest {
         File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    /** What the test remembers of the screen is dropped, so its next look is a fresh one (a list that moved, a bar that changed). */
-    private fun fresh() { InstrumentationRegistry.getInstrumentation().uiAutomation.let { it.serviceInfo = it.serviceInfo } }
+    /** Drops what the test remembers of the screen, so the next look is a fresh one (a list that moved, a theme that changed). */
+    private fun fresh() = InstrumentationRegistry.getInstrumentation().uiAutomation.let { it.serviceInfo = it.serviceInfo }
 
     /** Finds something on screen, with a fresh look when what the test remembers of the screen doesn't have it. */
     private fun look(what: androidx.test.uiautomator.BySelector, ms: Long = 15_000) =
         device.wait(Until.findObject(what), ms) ?: run { fresh(); Thread.sleep(500); device.wait(Until.findObject(what), ms) }
 
+    private lateinit var theVm: MainViewModel
     private fun onMain(block: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(block)
-
-    /** A tab of the bottom bar by its name: written out, or (where a theme shows icons only) what the icon is called. */
-    private fun bar(name: String) {
-        check(device.wait(Until.hasObject(By.text(name)), 20_000) || device.wait(Until.hasObject(By.desc(name)), 10_000)) { "no \"$name\" in the bottom bar. On screen: ${onScreen()}" }
-        // The screen may be redrawn between finding the tab and tapping it: then it is found again.
-        fun tap() = ((device.findObjects(By.text(name)) + device.findObjects(By.desc(name))).maxByOrNull { it.visibleBounds.top } ?: error("no \"$name\" on screen")).click()
-        try { tap() } catch (e: androidx.test.uiautomator.StaleObjectException) { fresh(); Thread.sleep(800); tap() }
-        device.waitForIdle(); Thread.sleep(1500)
-    }
 
     /** What the screen holds, for a failure to say: its texts, and what its buttons without text are called. */
     private fun onScreen(): String = "texts " + device.findObjects(By.clazz("android.widget.TextView")).mapNotNull { runCatching { it.text }.getOrNull() }.filter { it.isNotBlank() }.take(30) +
@@ -225,8 +217,18 @@ class ScreenshotsTest {
         }
     }
 
-    /** Taps a tab of the bar at the bottom, as a finger would. */
+    /**
+     * Taps a tab of the bar at the bottom, as a finger would. Saved and online clips share one tab: "Saved" is
+     * that tab showing the library, "Online" the same tab showing the feed (the Online switch on).
+     */
     private fun tab(label: String) {
+        if (label == "Saved" || label == "Online") {
+            tab("Clips")
+            onMain { if (label == "Saved") theVm.libraryOpen = true else { if (!theVm.onlineMode) theVm.changeOnlineMode(true); theVm.closeLibrary() } }
+            device.waitForIdle()
+            Thread.sleep(1500)
+            return
+        }
         device.wait(Until.hasObject(By.text(label)), 20_000)
         (device.findObjects(By.text(label)).maxByOrNull { it.visibleBounds.top } ?: error("no \"$label\" on screen: ${onScreen()}")).click()
         device.waitForIdle()
@@ -254,6 +256,9 @@ class ScreenshotsTest {
                 vm = ViewModelProvider(it)[MainViewModel::class.java]
                 if (!asShipped) { vm.changeLayout(ListLayout.Classic); vm.changeFilterRow(ListLayout.FULL_ROW); vm.changeFloating(ListLayout.HIDES); vm.changeSettingsFront(0) }
             }
+            theVm = vm
+            // Every test starts on the library, with the Online switch on as it is on a new install.
+            onMain { if (!vm.onlineMode) vm.changeOnlineMode(true); vm.libraryOpen = true }
             // A busy emulator can take a while to draw the first screen, and may put one of its own dialogs
             // ("... isn't responding") on top: that one is answered with "Wait".
             var up = false
@@ -297,6 +302,8 @@ class ScreenshotsTest {
         lib.saveLibrary()
         lib.prefs.folderUri = PrivateDocs.TREE
         lib.prefs.folderLabel = "Inside the app"
+        // The dev build opens on the online side, which shows real sites: the flows work in what is saved.
+        lib.prefs.onlineMode = false
         val video = File(PrivateDocs.dir(app), Quality.HD.fileName(mine[0].id))
         InstrumentationRegistry.getInstrumentation().context.assets.open("sample.mp4").use { input -> video.outputStream().use { input.copyTo(it) } }
         check(lib.localFile(mine[0]) != null) { "the clip's video isn't found where the app looks for it" }
@@ -310,6 +317,145 @@ class ScreenshotsTest {
         // A video without sound has a mark beside its length (every third sample clip has none).
         check(device.wait(Until.hasObject(By.desc("No sound")), 20_000)) { "no clip is marked as having no sound; on screen: ${onScreen()}" }
         shot("v13-saved")
+    }
+
+    /**
+     * The themes with a look of their own: each draws the clips its own way and lays the list out its own way.
+     * In every one of them the same things are in reach: the search (wherever the theme has it) narrows the list,
+     * another shelf is a tap or two away, and the order, the filters and the Online switch are there.
+     */
+    @Test fun themesOfTheirOwn() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val before = vm.themeId
+        val copy = "${mine[0].id}-edit-1"
+        fun within(what: String, ms: Long = 20_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what }
+        fun keyboardUp() = InstrumentationRegistry.getInstrumentation().uiAutomation.windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        try {
+            lib.addCopy(EditCopy(copy, mine[0].id, "$copy.mp4", "cropped", System.currentTimeMillis(), 4.0, false, 608, 1080))
+            tab("Saved")
+            check(device.wait(Until.hasObject(By.textContains("on phone")), 120_000)) { "the library didn't come up" }
+            // From the top, so the pictures show the first clips (one of them with its edited copy).
+            scenario.onActivity { kotlinx.coroutines.MainScope().launch { vm.savedGrid.scrollToItem(0) } }
+            val own = AppThemes.all.filter { it.look.mark != ClipMark.Classic }
+            check(own.map { it.id } == listOf("spines", "contact", "house", "atlas")) { "the themes with a look of their own: ${own.map { it.id }}" }
+            check(own.all { it.look.head != Head.Classic } && own.count { it.look.below } == 2) { "two of them have the search below, two at the top: ${own.map { it.look.search }}" }
+            for (t in own) {
+                val id = t.id
+                scenario.onActivity { vm.changeTheme(id) }
+                within("the theme $id wasn't put on") { vm.themeId == id }
+                // Everything on screen was drawn anew: what the test remembers of it is from the theme before.
+                device.waitForIdle(); Thread.sleep(1500); fresh()
+                check(device.wait(Until.hasObject(By.descStartsWith("Online mode")), 30_000)) { "$id: the library isn't drawn, or has lost the Online switch" }
+                // The tabs are still found by their plain names, whatever the lettering (or with none, where the theme shows icons only).
+                check(device.hasObject(By.desc("Settings")) || device.hasObject(By.text("Settings"))) { "$id: the bottom bar lost its names" }
+                check(device.hasObject(By.text("Filters")) || device.hasObject(By.descStartsWith("Filters"))) { "$id: no way to the filters" }
+                check(device.hasObject(By.descStartsWith("Order"))) { "$id: no way to change the order" }
+                shot("v13-theme-$id")
+
+                // The search, wherever this theme has it: what is typed narrows the list.
+                if (t.look.head == Head.Slim) (device.wait(Until.findObject(By.desc("Search")), 15_000) ?: run { fresh(); device.wait(Until.findObject(By.desc("Search")), 15_000) }
+                    ?: error("$id: no search button. On screen: " + device.findObjects(By.pkg(app.packageName)).mapNotNull { it.contentDescription }.take(30))).click()
+                // What the test remembers of the screen can be from before the theme changed: a fresh look, when the box isn't found.
+                val box = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 15_000)
+                    ?: run { fresh(); device.wait(Until.findObject(By.clazz("android.widget.EditText")), 15_000) }
+                    ?: error("$id: no search box. On screen: " + device.findObjects(By.pkg(app.packageName)).groupingBy { it.className.substringAfterLast('.') }.eachCount())
+                if (t.look.below) check(box.visibleBounds.top > device.displayHeight / 2) { "$id: the search isn't at the bottom: ${box.visibleBounds}" }
+                else check(box.visibleBounds.bottom < device.displayHeight / 2) { "$id: the search isn't at the top: ${box.visibleBounds}" }
+                box.click()
+                box.text = "sun"
+                within("$id: typing in the search didn't reach the list: \"${vm.query}\"") { vm.query == "sun" }
+                device.waitForIdle()
+                // With the keyboard up the box has to be above it, not behind it.
+                if (keyboardUp()) {
+                    val keys = InstrumentationRegistry.getInstrumentation().uiAutomation.windows.first { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                    val top = android.graphics.Rect().also { keys.getBoundsInScreen(it) }.top
+                    val now = device.findObject(By.clazz("android.widget.EditText"))?.visibleBounds
+                    check(now != null && now.bottom <= top + 4) { "$id: the search box is behind the keyboard: box $now, keyboard from $top" }
+                }
+                shot("v13-theme-$id-search")
+                if (keyboardUp()) device.pressBack()
+                // Where the search takes the place of the name, its cross closes it and brings the name and the Online switch back.
+                if (t.look.head == Head.Slim) {
+                    (look(By.desc("Close search")) ?: error("$id: no way to close the search")).click()
+                    within("$id: the cross didn't clear the search: \"${vm.query}\"") { vm.query.isEmpty() }
+                    check(look(By.descStartsWith("Online mode")) != null) { "$id: closing the search didn't bring the Online switch back" }
+                } else onMain { vm.query = "" }
+                within("$id: the search wasn't cleared") { vm.query.isEmpty() }
+                Thread.sleep(800)
+
+                // Another shelf: a label where the theme has labels, the menu behind the name elsewhere.
+                val name = if (vm.filter == Filter.Saved) "All saved" else "All clips"
+                if (t.look.head == Head.Labels || t.look.head == Head.Slim) (look(By.desc("Liked")) ?: error("$id: no label for the liked clips")).click()
+                else {
+                    (device.findObjects(By.desc(name)).minByOrNull { it.visibleBounds.top } ?: error("$id: the name of the list isn't there")).click()
+                    (device.wait(Until.findObject(By.text("Liked")), 15_000) ?: error("$id: the menu behind the name didn't open")).click()
+                }
+                within("$id: the liked clips weren't opened: ${vm.origin}") { vm.origin == Origin.Liked }
+                onMain { vm.showScope(Origin.All) }
+                within("$id: not back on everything") { vm.origin == Origin.All }
+
+                // The online side in the same theme: the feeds to pick from and the search are there.
+                scenario.onActivity { vm.showOnline(feed(mine)); vm.closeLibrary() }
+                check(device.wait(Until.hasObject(By.desc("For you")), 20_000) || device.hasObject(By.text("For you")) || look(By.desc("For you"), 5_000) != null || look(By.text("For you"), 5_000) != null) { "$id: the feeds to pick from aren't on the online side" }
+                check(device.hasObject(By.desc("Online mode on"))) { "$id: the online side has lost the switch" }
+                check(t.look.head == Head.Slim || device.hasObject(By.clazz("android.widget.EditText"))) { "$id: no search on the online side" }
+                shot("v13-theme-$id-online")
+                onMain { vm.libraryOpen = true }
+                check(look(By.descStartsWith("Online mode off"), 20_000) != null || device.hasObject(By.descStartsWith("Online mode"))) { "$id: the library didn't come back" }
+            }
+        } finally {
+            scenario.onActivity { vm.changeTheme(before ?: AppThemes.default.id); vm.query = ""; vm.showScope(Origin.All) }
+            lib.removeCopy(copy)
+        }
+        check(vm.themeId == (before ?: AppThemes.default.id)) { "the theme wasn't put back: ${vm.themeId}" }
+    }
+
+    /**
+     * One view for saved and online clips. Online on: the feed, with the way to what is saved on top; a tag
+     * shows what is saved of it first. The switch off: the library, on the same tag. A collection is the library either way.
+     */
+    @Test fun oneViewForSavedAndOnline() = withApp { scenario, vm, mine ->
+        val feed = feed(mine)
+        scenario.onActivity { vm.showOnline(feed); vm.closeLibrary() }
+        await("For you")
+        check(vm.onlineNow && !vm.libraryOpen) { "the feed isn't what is shown with Online on" }
+        check(device.wait(Until.hasObject(By.textContains("Saved ·")), 30_000)) { "no way to the saved clips on the feed" }
+        shot("v13-unified")
+        // A tag from the library: one list, on the online side, with the saved clips of that tag counted on top.
+        scenario.onActivity { vm.browse(Facet(Facet.Kind.Tag, "sunset")) }
+        val scope = Unified.scope(vm.discover.feed)
+        check(!vm.libraryOpen && scope != null) { "the tag opened ${vm.discover.feed}, library ${vm.libraryOpen}" }
+        val savedOfIt = Unified.saved(vm.state.value, scope!!)
+        check(savedOfIt.isNotEmpty() && savedOfIt.all { it.id in vm.state.value.saved }) { "saved clips of the tag: ${savedOfIt.map { it.id }}" }
+        check(device.wait(Until.hasObject(By.text("Saved · %,d".format(savedOfIt.size))), 30_000)) { "the saved clips of the tag aren't counted on top" }
+        // As it comes, the list under that row is the site's own. With "Saved clips first" on, your clips of the tag lead it.
+        check(!vm.savedFirst) { "\"Saved clips first\" is on without having been switched on" }
+        shot("v13-unified-tag")
+        scenario.onActivity { vm.changeSavedFirst(true) }
+        try { shot("v13-unified-tag-saved-first") } finally { scenario.onActivity { vm.changeSavedFirst(false) } }
+        // That row opens the library on the same tag; Back leads to the list again.
+        device.findObject(By.text("Saved · %,d".format(savedOfIt.size))).click()
+        check((1..20).any { Thread.sleep(250); vm.libraryOpen } && (vm.facet == scope.facet && vm.query == scope.query)) { "the row opened facet ${vm.facet}, search \"${vm.query}\"" }
+        Thread.sleep(1500)
+        device.pressBack()
+        check((1..20).any { Thread.sleep(250); !vm.libraryOpen } && device.currentPackageName == app.packageName) { "Back from the library didn't lead to the list again" }
+        // The switch off: only what is saved, on the same tag, and it is kept off.
+        device.wait(Until.findObject(By.desc("Online mode on")), 20_000).click()
+        check((1..20).any { Thread.sleep(250); !vm.onlineMode } && !vm.library.prefs.onlineMode && !vm.onlineNow) { "the switch didn't turn Online off" }
+        check(vm.facet == scope.facet && vm.query == scope.query) { "the library isn't on the tag that was open: ${vm.facet}, \"${vm.query}\"" }
+        check(device.wait(Until.hasObject(By.desc("Online mode off")), 20_000)) { "the library doesn't show the switch" }
+        // With it off a tag stays in the library.
+        val feedBefore = vm.discover.feed
+        scenario.onActivity { vm.browse(Facet(Facet.Kind.Tag, "coast")) }
+        check(vm.facet == Facet(Facet.Kind.Tag, "coast") && vm.discover.feed == feedBefore) { "a tag left the library with Online off: ${vm.facet}, ${vm.discover.feed}" }
+        // On again: the tag the library was on, as one list. A collection exists only on the phone and stays the library.
+        device.wait(Until.findObject(By.desc("Online mode off")), 20_000).click()
+        check((1..20).any { Thread.sleep(250); vm.onlineNow } && !vm.libraryOpen && vm.discover.feed.query.equals("coast", true)) { "Online on opened ${vm.discover.feed}" }
+        val shelf = vm.state.value.localCollections.first()
+        scenario.onActivity { vm.browse(Facet(Facet.Kind.Collection, shelf.id)) }
+        check(vm.libraryOpen && vm.collection == shelf.id) { "a collection didn't open as the library" }
+        check(device.wait(Until.hasObject(By.desc("Back to online")), 20_000)) { "no way back to the list from the collection" }
+        scenario.onActivity { vm.showScope(Origin.All); vm.closeLibrary() }
     }
 
     /**
@@ -409,6 +555,93 @@ class ScreenshotsTest {
         // The same edit without a frame keeps the whole picture.
         val plain = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8 * 60_000L) { ClipExporter.export(app, Uri.fromFile(src), EditParams(0, 1500, 0, 0, mute = false)) {} } }
         check(ClipExporter.pictureSize(app, Uri.fromFile(plain)) == w to h) { "an edit without a crop changed the picture size to ${ClipExporter.pictureSize(app, Uri.fromFile(plain))}" }
+    }
+
+    /**
+     * What each theme carries past the lists: its mark beside the name in the clip view, a collection's sign in
+     * "Add to collection" and in Browse, and its own headings in Settings. Every screen still opens and still says
+     * what it said (names are found by what a screen reader hears, whatever the lettering).
+     */
+    @Test fun themesReachFurther() = withApp { scenario, vm, _ ->
+        val lib = vm.library
+        val before = vm.themeId
+        fun within(what: String, ms: Long = 20_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what }
+        fun named(name: String) = device.hasObject(By.text(name)) || device.hasObject(By.desc(name))
+        fun awaitNamed(name: String, what: String) = check(device.wait(Until.hasObject(By.text(name)), 20_000) || device.wait(Until.hasObject(By.desc(name)), 10_000)) { what }
+        // A tab of the bottom bar by its name: written out, or (where a theme shows icons only) what the icon is called.
+        fun bar(name: String) {
+            awaitNamed(name, "no \"$name\" in the bottom bar")
+            // The screen may be redrawn between finding the tab and tapping it: then it is found again.
+            fun tap() = ((device.findObjects(By.text(name)) + device.findObjects(By.desc(name))).maxByOrNull { it.visibleBounds.top } ?: error("no \"$name\" on screen")).click()
+            try { tap() } catch (e: androidx.test.uiautomator.StaleObjectException) { fresh(); Thread.sleep(800); tap() }
+            device.waitForIdle(); Thread.sleep(1500)
+        }
+        tab("Saved")
+        check(device.wait(Until.hasObject(By.textContains("on phone")), 120_000)) { "the library didn't come up" }
+        val list = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
+        val at = list.indexOfFirst { !it.isCopy && it.id in vm.state.value.saved && it.user.isNotEmpty() }
+        check(at >= 0) { "no saved clip with a name to open" }
+        val clip = list[at]
+        val col = lib.localCollection("Loops")
+        lib.setLocalMembers(listOf(clip.id), setOf(col.id), emptySet())
+        try {
+            within("the clip wasn't put in the collection") { vm.state.value.clips.firstOrNull { it.id == clip.id }?.cols?.contains(col.id) == true }
+            for (t in AppThemes.all.filter { it.look.mark != ClipMark.Classic }) {
+                val id = t.id
+                scenario.onActivity { vm.changeTheme(id) }
+                within("the theme $id wasn't put on") { vm.themeId == id }
+                device.waitForIdle(); Thread.sleep(1500); fresh()
+
+                // The clip view: the theme's own mark says the clip is on the phone; Contact sheet says its number too.
+                scenario.onActivity { vm.openPlayer(visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection), at) }
+                await("WhatsApp")
+                check(look(By.descContains("saved on this phone")) != null) { "$id: the clip view doesn't say the clip is on the phone" }
+                if (t.look.mark == ClipMark.Ring) check(device.hasObject(By.descStartsWith("${at + 1}, "))) { "$id: no frame number in the clip view" }
+                check(device.hasObject(By.text("Saved")) && device.hasObject(By.text("Loops"))) { "$id: the clip view lost its Saved button or the clip's collection" }
+                shot("v13-theme-$id-clip")
+
+                // "Add to collection", from the clip view: the collection is listed under its own name.
+                scenario.onActivity { vm.organise(vm.state.value.clips.first { it.id == clip.id }) }
+                await("On this phone")
+                check(device.findObjects(By.text("Loops")).size + device.findObjects(By.desc("Loops")).size >= 1) { "$id: the collection isn't in the list" }
+                shot("v13-theme-$id-collect")
+                scenario.onActivity { vm.closeCollecting(); vm.closePlayer() }
+                within("$id: the clip view didn't close") { vm.player == null }
+
+                // Browse: the collections, each with its sign where the theme has one. "Mine" lists the app's own.
+                bar("Browse")
+                awaitNamed("Likes", "$id: Browse doesn't list the likes")
+                // The row of tabs is wider than the screen in a wide lettering: "Mine", its last, is brought in first.
+                shot("v13-theme-$id-browse")
+                fun mine() = device.findObject(By.textStartsWith("Mine")) ?: device.findObject(By.descStartsWith("Mine"))
+                if (mine() == null) {
+                    val y = (look(By.textStartsWith("Collections")) ?: error("$id: no row of tabs in Browse")).visibleBounds.centerY()
+                    device.swipe(device.displayWidth - 60, y, 60, y, 40)
+                    device.waitForIdle(); Thread.sleep(1500); fresh(); Thread.sleep(500)
+                }
+                // The app's own collections, when their tab can be reached by a swipe (the picture above has the sign either way).
+                val own = mine()
+                if (own == null) android.util.Log.i("RedGrabTest", "$id: \"Mine\" wasn't reached in Browse; tabs seen: " + device.findObjects(By.textContains(" · ")).map { it.text.substringBefore(" ·") })
+                else {
+                    own.click()
+                    awaitNamed("Loops", "$id: Browse doesn't list the collection")
+                    shot("v13-theme-$id-mine")
+                }
+
+                // Settings: the list of groups, then one group with its headings.
+                bar("Settings")
+                check(device.wait(Until.hasObject(By.text("Privacy")), 20_000)) { "$id: Settings doesn't list its groups" }
+                onMain { vm.settingsPage = SettingsGroup.Privacy }
+                check(look(By.desc("Back to Settings"), 10_000) != null) { "$id: the Privacy page didn't open" }
+                shot("v13-theme-$id-settings")
+                onMain { vm.settingsPage = null }
+                bar("Clips")
+                check(look(By.descStartsWith("Online mode"), 15_000) != null) { "$id: the library didn't come back" }
+            }
+        } finally {
+            scenario.onActivity { vm.closeCollecting(); vm.closePlayer(); vm.settingsPage = null; vm.changeTheme(before ?: AppThemes.default.id); vm.deleteCollection(col.id) }
+        }
+        check(vm.themeId == (before ?: AppThemes.default.id)) { "the theme wasn't put back: ${vm.themeId}" }
     }
 
     /**
@@ -522,171 +755,6 @@ class ScreenshotsTest {
         scenario.onActivity { vm.clearFilters(); check(vm.origin == Origin.All && vm.collection == null && vm.adv.length == Length.Any) { "filters weren't cleared" } }
     }
 
-    /**
-     * The themes with a look of their own (Spines, Contact sheet, House lights, Night atlas): each draws the saved clips and
-     * the online side its own way, and nothing the lists could do is lost: the filters, the order, the search (above the
-     * keyboard, where the theme has it at the bottom), another shelf, the feeds to pick from.
-     */
-    @Test fun themesOfTheirOwn() = withApp { scenario, vm, mine ->
-        val lib = app.library
-        val before = vm.themeId
-        val copy = "${mine[0].id}-edit-1"
-        fun within(what: String, ms: Long = 20_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what }
-        fun keyboardUp() = InstrumentationRegistry.getInstrumentation().uiAutomation.windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-        try {
-            lib.addCopy(EditCopy(copy, mine[0].id, "$copy.mp4", "cropped", System.currentTimeMillis(), 4.0, false, 608, 1080))
-            tab("Saved")
-            check(device.wait(Until.hasObject(By.textContains("on phone")), 120_000)) { "the library didn't come up" }
-            // From the top, so the pictures show the first clips (one of them with its edited copy).
-            scenario.onActivity { kotlinx.coroutines.MainScope().launch { vm.savedGrid.scrollToItem(0) } }
-            val own = AppThemes.all.filter { it.look.mark != ClipMark.Classic }
-            check(own.map { it.id } == listOf("spines", "contact", "house", "atlas")) { "the themes with a look of their own: ${own.map { it.id }}" }
-            check(own.all { it.look.head != Head.Classic } && own.count { it.look.below } == 2) { "two of them have the search below, two at the top: ${own.map { it.look.search }}" }
-            for (t in own) {
-                val id = t.id
-                scenario.onActivity { vm.changeTheme(id) }
-                within("the theme $id wasn't put on") { vm.themeId == id }
-                // Everything on screen was drawn anew: what the test remembers of it is from the theme before.
-                device.waitForIdle(); Thread.sleep(1500); fresh()
-                check(look(By.desc("Turn on SFW mode"), 30_000) != null) { "$id: the saved clips aren't drawn, or have lost the SFW button. On screen: ${onScreen()}" }
-                // The tabs are still found by their plain names, whatever the lettering (or with none, where the theme shows icons only).
-                for (name in listOf("Saved", "Browse", "Online", "Settings")) check(device.hasObject(By.desc(name)) || device.hasObject(By.text(name))) { "$id: the bottom bar lost \"$name\"" }
-                check(device.hasObject(By.text("Filters")) || device.hasObject(By.descStartsWith("Filters"))) { "$id: no way to the filters" }
-                check(device.hasObject(By.descStartsWith("Order"))) { "$id: no way to change the order" }
-                shot("v13-theme-$id")
-
-                // The search, wherever this theme has it: what is typed narrows the list.
-                if (t.look.head == Head.Slim) (look(By.desc("Search")) ?: error("$id: no search button. On screen: ${onScreen()}")).click()
-                // What the test remembers of the screen can be from before the theme changed: a fresh look, when the box isn't found.
-                val box = look(By.clazz("android.widget.EditText")) ?: error("$id: no search box. On screen: ${onScreen()}")
-                if (t.look.below) check(box.visibleBounds.top > device.displayHeight / 2) { "$id: the search isn't at the bottom: ${box.visibleBounds}" }
-                else check(box.visibleBounds.bottom < device.displayHeight / 2) { "$id: the search isn't at the top: ${box.visibleBounds}" }
-                box.click()
-                box.text = "sun"
-                within("$id: typing in the search didn't reach the list: \"${vm.query}\"") { vm.query == "sun" }
-                device.waitForIdle()
-                // With the keyboard up the box has to be above it, not behind it.
-                if (keyboardUp()) {
-                    val keys = InstrumentationRegistry.getInstrumentation().uiAutomation.windows.first { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-                    val top = android.graphics.Rect().also { keys.getBoundsInScreen(it) }.top
-                    val now = device.findObject(By.clazz("android.widget.EditText"))?.visibleBounds
-                    check(now != null && now.bottom <= top + 4) { "$id: the search box is behind the keyboard: box $now, keyboard from $top" }
-                }
-                shot("v13-theme-$id-search")
-                if (keyboardUp()) device.pressBack()
-                // Where the search takes the place of the name, its cross closes it and brings the name back.
-                if (t.look.head == Head.Slim) {
-                    (look(By.desc("Close search")) ?: error("$id: no way to close the search")).click()
-                    within("$id: the cross didn't clear the search: \"${vm.query}\"") { vm.query.isEmpty() }
-                    check(look(By.desc("Search")) != null) { "$id: closing the search didn't bring its button back" }
-                } else onMain { vm.query = "" }
-                within("$id: the search wasn't cleared") { vm.query.isEmpty() }
-                Thread.sleep(800)
-
-                // Another shelf: a label where the theme has labels, the menu behind the name elsewhere.
-                val name = if (vm.filter == Filter.Saved) "All saved" else "All clips"
-                if (t.look.head == Head.Labels || t.look.head == Head.Slim) (look(By.desc("Liked")) ?: error("$id: no label for the liked clips. On screen: ${onScreen()}")).click()
-                else {
-                    (device.findObjects(By.desc(name)).minByOrNull { it.visibleBounds.top } ?: error("$id: the name of the list isn't there. On screen: ${onScreen()}")).click()
-                    (device.wait(Until.findObject(By.text("Liked")), 15_000) ?: error("$id: the menu behind the name didn't open")).click()
-                }
-                within("$id: the liked clips weren't opened: ${vm.origin}") { vm.origin == Origin.Liked }
-                onMain { vm.showScope(Origin.All) }
-                within("$id: not back on everything") { vm.origin == Origin.All }
-
-                // The Online tab in the same theme: the feeds to pick from and the search are there.
-                scenario.onActivity { vm.showOnline(feed(mine)) }
-                // A keyboard left up from the search covers the bottom bar.
-                Thread.sleep(500)
-                if (keyboardUp()) { device.pressBack(); Thread.sleep(500) }
-                bar("Online")
-                check(look(By.desc("For you"), 20_000) != null || look(By.text("For you"), 5_000) != null) { "$id: the feeds to pick from aren't on the Online tab. On screen: ${onScreen()}" }
-                check(t.look.head == Head.Slim || device.hasObject(By.clazz("android.widget.EditText"))) { "$id: no search on the Online tab" }
-                shot("v13-theme-$id-online")
-                bar("Saved")
-                check(look(By.descStartsWith("Order"), 20_000) != null) { "$id: the saved clips didn't come back. On screen: ${onScreen()}" }
-            }
-        } finally {
-            scenario.onActivity { vm.changeTheme(before ?: AppThemes.default.id); vm.query = ""; vm.showScope(Origin.All) }
-            lib.removeCopy(copy)
-        }
-        check(vm.themeId == (before ?: AppThemes.default.id)) { "the theme wasn't put back: ${vm.themeId}" }
-    }
-
-    /** What those themes carry past the lists: the clip view, "Add to collection", Browse and Settings, each still with all it had. */
-    @Test fun themesReachFurther() = withApp { scenario, vm, _ ->
-        val lib = vm.library
-        val before = vm.themeId
-        fun within(what: String, ms: Long = 20_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what }
-        fun awaitNamed(name: String, what: String) = check(device.wait(Until.hasObject(By.text(name)), 20_000) || device.wait(Until.hasObject(By.desc(name)), 10_000)) { "$what. On screen: ${onScreen()}" }
-        tab("Saved")
-        check(device.wait(Until.hasObject(By.textContains("on phone")), 120_000)) { "the library didn't come up" }
-        val list = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
-        val at = list.indexOfFirst { !it.isCopy && it.id in vm.state.value.saved && it.user.isNotEmpty() }
-        check(at >= 0) { "no saved clip with a name to open" }
-        val clip = list[at]
-        val col = lib.localCollection("Loops")
-        lib.setLocalMembers(listOf(clip.id), setOf(col.id), emptySet())
-        try {
-            within("the clip wasn't put in the collection") { vm.state.value.clips.firstOrNull { it.id == clip.id }?.cols?.contains(col.id) == true }
-            for (t in AppThemes.all.filter { it.look.mark != ClipMark.Classic }) {
-                val id = t.id
-                scenario.onActivity { vm.changeTheme(id) }
-                within("the theme $id wasn't put on") { vm.themeId == id }
-                device.waitForIdle(); Thread.sleep(1500); fresh()
-
-                // The clip view: the theme's own mark says the clip is on the phone; Contact sheet says its number too.
-                scenario.onActivity { vm.openPlayer(visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection), at) }
-                await("WhatsApp")
-                check(look(By.descContains("saved on this phone")) != null) { "$id: the clip view doesn't say the clip is on the phone. On screen: ${onScreen()}" }
-                if (t.look.mark == ClipMark.Ring) check(device.hasObject(By.descStartsWith("${at + 1}, "))) { "$id: no frame number in the clip view" }
-                check(device.hasObject(By.text("Saved")) && device.hasObject(By.text("Loops"))) { "$id: the clip view lost its Saved button or the clip's collection" }
-                shot("v13-theme-$id-clip")
-
-                // "Add to collection", from the clip view: the collection is listed under its own name.
-                scenario.onActivity { vm.organise(vm.state.value.clips.first { it.id == clip.id }) }
-                await("On this phone")
-                check(device.findObjects(By.text("Loops")).size + device.findObjects(By.desc("Loops")).size >= 1) { "$id: the collection isn't in the list" }
-                shot("v13-theme-$id-collect")
-                scenario.onActivity { vm.closeCollecting(); vm.closePlayer() }
-                within("$id: the clip view didn't close") { vm.player == null }
-
-                // Browse: the collections, each with its sign where the theme has one. "Mine" lists the app's own.
-                bar("Browse")
-                awaitNamed("Likes", "$id: Browse doesn't list the likes")
-                shot("v13-theme-$id-browse")
-                // The row of tabs is wider than the screen in a wide lettering: "Mine", its last, is brought in first.
-                fun mine() = device.findObject(By.textStartsWith("Mine")) ?: device.findObject(By.descStartsWith("Mine"))
-                if (mine() == null) {
-                    val y = (look(By.textStartsWith("Collections")) ?: error("$id: no row of tabs in Browse. On screen: ${onScreen()}")).visibleBounds.centerY()
-                    device.swipe(device.displayWidth - 60, y, 60, y, 40)
-                    device.waitForIdle(); Thread.sleep(1500); fresh(); Thread.sleep(500)
-                }
-                // The app's own collections, when their tab can be reached by a swipe (the picture above has the sign either way).
-                val own = mine()
-                if (own == null) android.util.Log.i("RedGrabTest", "$id: \"Mine\" wasn't reached in Browse; tabs seen: " + device.findObjects(By.textContains(" · ")).map { it.text.substringBefore(" ·") })
-                else {
-                    own.click()
-                    awaitNamed("Loops", "$id: Browse doesn't list the collection")
-                    shot("v13-theme-$id-mine")
-                }
-
-                // Settings: the list of groups, then one group with its headings.
-                bar("Settings")
-                check(device.wait(Until.hasObject(By.text("Privacy")), 20_000)) { "$id: Settings doesn't list its groups. On screen: ${onScreen()}" }
-                onMain { vm.settingsPage = SettingsGroup.Privacy }
-                check(look(By.desc("Back to Settings"), 10_000) != null) { "$id: the Privacy page didn't open" }
-                shot("v13-theme-$id-settings")
-                onMain { vm.settingsPage = null }
-                bar("Saved")
-                check(look(By.descStartsWith("Order"), 15_000) != null) { "$id: the saved clips didn't come back. On screen: ${onScreen()}" }
-            }
-        } finally {
-            scenario.onActivity { vm.closeCollecting(); vm.closePlayer(); vm.settingsPage = null; vm.changeTheme(before ?: AppThemes.default.id); vm.deleteCollection(col.id) }
-        }
-        check(vm.themeId == (before ?: AppThemes.default.id)) { "the theme wasn't put back: ${vm.themeId}" }
-    }
-
     @Test fun online() = withApp { scenario, vm, mine ->
         val feed = feed(mine)
         scenario.onActivity { vm.showOnline(feed) }
@@ -695,6 +763,25 @@ class ScreenshotsTest {
         // Picture size: a filter and "largest first", offered on every site.
         await("Any size"); await("Largest first")
         shot("v13-online")
+        // The row is wider than the screen: its last chips come in with a swipe, and the row goes back after.
+        // (The swipes start well inside the screen: from its edge they are the system's "Back".)
+        val row = device.findObject(By.text("Any size")).visibleBounds.centerY()
+        val w = device.displayWidth
+        for (attempt in 1..3) {
+            if (device.hasObject(By.text("Videos only"))) break
+            device.swipe(w * 4 / 5, row, w / 10, row, 30)
+            device.waitForIdle(); Thread.sleep(1500); fresh()
+        }
+        check(device.wait(Until.hasObject(By.text("Videos only")), 20_000)) {
+            // What the row shows instead, so a failure says why. (Sample content: the feed is the test's own.)
+            val texts = device.findObjects(By.clazz("android.widget.TextView")).mapNotNull { runCatching { it.text }.getOrNull() }.filter { it.isNotBlank() }.take(14)
+            "\"Videos only\" didn't come in with a swipe; online ${vm.onlineNow}, showing $texts"
+        }
+        for (attempt in 1..3) {
+            if (device.hasObject(By.text("Any size")) && device.hasObject(By.desc("Order"))) break
+            device.swipe(w / 5, row, w * 9 / 10, row, 30)
+            device.waitForIdle(); Thread.sleep(1500); fresh()
+        }
         // Picking clips (a long press does this) turns the bar into "n selected" with one button that saves them all.
         scenario.onActivity { vm.toggleOnlinePick(feed[0].id); vm.toggleOnlinePick(feed[1].id) }
         await("2 selected"); await("Save 2")
@@ -703,8 +790,9 @@ class ScreenshotsTest {
         scenario.onActivity { vm.onlinePicked = emptySet() }
         await("For you")
         // SFW from the Online bar: on in one tap; the tab then shows that browsing is paused.
+        // SFW mode pauses the online side: the same tab shows the library, and the feed again once it is off.
         scenario.onActivity { vm.changeSfw(true) }
-        await("Online browsing is paused in SFW mode")
+        check(device.wait(Until.hasObject(By.textContains("on phone")), 60_000) && !vm.onlineNow) { "SFW mode left the feed up" }
         scenario.onActivity { vm.changeSfw(false) }
         await("For you")
         // Categories: the sites' own lists as one. What both sites have is one entry; here, on RedGifs, only what RedGifs has is offered.
@@ -739,6 +827,13 @@ class ScreenshotsTest {
         scenario.onActivity { vm.changeMinSide(720); vm.changeLargestFirst(true) }
         check(vm.minSide == 720 && vm.largestFirst && vm.library.prefs.minSide == 720) { "the size filter wasn't kept" }
         scenario.onActivity { vm.changeMinSide(0); vm.changeLargestFirst(false) }
+        // "Videos only" is kept as it is set.
+        check(!vm.videosOnly) { "Videos only is on before it was pressed" }
+        scenario.onActivity { vm.changeSource(OnlineSource.RedGifs); vm.changeVideosOnly(true) }
+        check(vm.videosOnly && vm.library.prefs.videosOnly) { "Videos only wasn't kept" }
+        // (The chips are a row that scrolls sideways and "Pictures" is past its edge, so what is on screen says nothing about it: the app is asked.)
+        scenario.onActivity { vm.changeVideosOnly(false) }
+        check(!vm.videosOnly && !vm.library.prefs.videosOnly) { "Videos only didn't turn off" }
         // A page loaded a short while ago is shown again without asking the site. (Put in place directly: the sample sign-in loads nothing.)
         val kept = Feed.Tags(listOf("Sunrise"))
         val keptPage = OnlinePage(feed.take(5), 1, 3)
@@ -865,13 +960,16 @@ class ScreenshotsTest {
         Thread.sleep(3000)
         device.waitForIdle()
         val before = vm.savedGrid.firstVisibleItemIndex
+        // For the message, should the place be lost: how far into that clip the list was, and how many it had.
+        fun place() = "${vm.savedGrid.firstVisibleItemIndex} + ${vm.savedGrid.firstVisibleItemScrollOffset} px of ${vm.savedGrid.layoutInfo.totalItemsCount}, ${vm.savedGrid.layoutInfo.viewportSize}"
+        val was = place()
         check(before > 0) { "the grid didn't scroll (at $before)" }
         tab("Settings"); await("Accounts")
         // The Saved tab's own title line ("17 on phone · …") stays put while the grid is scrolled.
         fun awaitSaved() = check(device.wait(Until.hasObject(By.textContains("on phone")), 120_000)) { "the Saved tab didn't come up" }
         tab("Saved"); awaitSaved()
         Thread.sleep(1500)
-        check(vm.savedGrid.firstVisibleItemIndex == before) { "place lost: was at $before, now at ${vm.savedGrid.firstVisibleItemIndex}" }
+        check(vm.savedGrid.firstVisibleItemIndex == before) { "place lost: was at $was, now at ${place()}" }
         // Back: from Settings to Saved, not out of the app.
         tab("Settings"); await("Accounts")
         device.pressBack()
@@ -1255,10 +1353,11 @@ class ScreenshotsTest {
     }
 
     /**
-     * A tag tapped in the clip view opens on the clip's site, also for a clip of your own opened from the Saved tab.
-     * Without a connection it is your own clips of the tag. Back returns to the clip either way.
+     * A tag tapped in the clip view of a clip of your own opens the site's list of it, with nothing of yours put
+     * first. Without a connection it is your own clips of the tag. Back returns to the clip either way.
      */
     @Test fun aTagInTheClipViewOpensOnline() = withApp { scenario, vm, _ ->
+        tab("Saved")
         val shown = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
         val at = shown.indexOfFirst { it.tags.isNotEmpty() && !it.isCopy && it.id in vm.state.value.saved }
         check(at >= 0) { "no saved sample clip has a tag" }
@@ -1267,21 +1366,24 @@ class ScreenshotsTest {
             scenario.onActivity { vm.openPlayer(shown, at) }
             await("WhatsApp")
             device.findObject(By.text(tag)).click()
-            check((1..40).any { Thread.sleep(250); vm.player == null && vm.tabShown == 4 }) { "the tag didn't open the Online tab: tab ${vm.tabShown}, clip view open ${vm.player != null}" }
-            check(vm.discover.feed == vm.feedFor(OnlineSource.RedGifs, tag) && vm.facet == null) { "the tag opened ${vm.discover.feed}, and ${vm.facet} in the library" }
+            check((1..40).any { Thread.sleep(250); vm.player == null && !vm.libraryOpen }) { "the tag didn't open the online side: library open ${vm.libraryOpen}, clip view open ${vm.player != null}" }
+            check(vm.discover.feed == vm.feedOf(Facet(Facet.Kind.Tag, tag), "", OnlineSource.RedGifs) && vm.discover.onlineOnly) { "the tag opened ${vm.discover.feed}, the site's clips only: ${vm.discover.onlineOnly}" }
             device.pressBack()
             await("WhatsApp")
-            check(vm.player != null && vm.tabShown == 0) { "Back didn't return to the clip: tab ${vm.tabShown}" }
+            check(vm.player != null && vm.libraryOpen) { "Back didn't return to the clip in the library: library open ${vm.libraryOpen}" }
             // No connection: the site can't be used, so it is what you have of the tag.
             scenario.onActivity { vm.offline = true }
             Thread.sleep(1000)
             device.findObject(By.text(tag)).click()
-            check((1..40).any { Thread.sleep(250); vm.player == null && vm.facet == Facet(Facet.Kind.Tag, tag) && vm.tabShown == 0 }) { "without a connection the tag opened tab ${vm.tabShown}, ${vm.facet}" }
+            check((1..40).any { Thread.sleep(250); vm.player == null && vm.libraryOpen && vm.facet == Facet(Facet.Kind.Tag, tag) }) { "without a connection the tag opened ${vm.facet}, library open ${vm.libraryOpen}" }
             device.pressBack()
             await("WhatsApp")
         } finally {
             scenario.onActivity { vm.offline = false; vm.closePlayer(); vm.facet = null }
         }
+        // Opened by hand (from Browse, a chip, a search), a tag's list isn't tied to the site's clips: "Saved clips first" decides.
+        scenario.onActivity { vm.browse(Facet(Facet.Kind.Tag, tag)) }
+        check((1..40).any { Thread.sleep(250); !vm.libraryOpen && !vm.discover.onlineOnly }) { "a tag opened by hand is the site's clips only, whatever the setting" }
     }
 
     /** Paging through clips in the clip view moves the grid behind it; closing leaves you at the last clip seen. */
@@ -1484,8 +1586,7 @@ class ScreenshotsTest {
     }
 
     /** Settings: the switches used most, a short list of groups that each open as a page, and a search that finds single rows. */
-    @Test fun settings() = withApp { scenario, vm, _ ->
-        fun onMain(f: () -> Unit) = scenario.onActivity { f() }
+    @Test fun settings() = withApp { _, vm, _ ->
         // Looks for a text, scrolling down a few times if it isn't on screen yet.
         fun seen(text: String): Boolean {
             repeat(4) {
@@ -1520,7 +1621,7 @@ class ScreenshotsTest {
         tab("Settings")
         await("Accounts")
         // On top: the quick switches. No row of a group is on this list.
-        check(device.hasObject(By.text("Update automatically")) && device.hasObject(By.text("Start clips muted")) && device.hasObject(By.text("SFW mode")) && device.hasObject(By.text("Use mobile data"))) { "the quick switches aren't on top of Settings" }
+        check(device.hasObject(By.text("Update automatically")) && device.hasObject(By.text("Online")) && device.hasObject(By.text("SFW mode")) && device.hasObject(By.text("Use mobile data"))) { "the quick switches aren't on top of Settings" }
         check(!device.hasObject(By.text("App lock")) && !device.hasObject(By.text("Fill the screen"))) { "rows of a group are on the list of groups" }
         shot("v13-settings")
         check(vm.settingsQuery.isEmpty()) { "something was typed into the search by itself; ${screen()}" }
@@ -1590,7 +1691,7 @@ class ScreenshotsTest {
             scenario.onActivity { vm.changeSettingsFront(2) }
             await("Start muted")
             device.waitForIdle()
-            check(!device.hasObject(By.text("Use mobile data")) && device.hasObject(By.text("Auto-update")) && device.hasObject(By.text("Mobile data"))) { "the tiles aren't the four switches" }
+            check(!device.hasObject(By.text("Use mobile data")) && device.hasObject(By.text("Online")) && device.hasObject(By.text("Mobile data"))) { "the tiles aren't the four switches" }
             check(device.findObjects(By.text("On")).size + device.findObjects(By.text("Off")).size == 4) { "a tile doesn't say whether it is on" }
             val was = vm.startMuted
             device.findObject(By.text("Start muted")).click()
@@ -1707,7 +1808,7 @@ class ScreenshotsTest {
         shot("v13-first-start-saved")
         tab("Settings")
         await("Start muted"); await("Accounts")
-        check(device.hasObject(By.text("Auto-update")) && !device.hasObject(By.text("Update automatically"))) { "Settings doesn't start as tiles" }
+        check(device.hasObject(By.text("Mobile data")) && !device.hasObject(By.text("Update automatically"))) { "Settings doesn't start as tiles" }
         shot("v13-first-start-settings")
     }
 
@@ -1812,11 +1913,12 @@ class ScreenshotsTest {
             check((1..40).any { Thread.sleep(250); vm.player != null }) { "a tap on a clip in Statistics didn't open it" }
             check(vm.player!!.let { it.ids[it.index] } == mine[0].id) { "Statistics opened another clip than the one tapped" }
             Thread.sleep(5000)
-            // A tag picked in the clip view is listed in the Saved tab; Back returns to the clip, and from it to Statistics.
-            scenario.onActivity { vm.fromPlayer { vm.browse(Facet(Facet.Kind.Tag, mine[0].tags.first())) } }
-            check(look(By.desc("View and sync")) != null && vm.player == null) { "a tag picked in a clip opened from Statistics isn't listed in the Saved tab. ${onScreen()}" }
+            // A collection picked in the clip view is listed among the saved clips; Back returns to the clip, and from it to Statistics.
+            // (A collection, not a tag: with Online on, a tag opens online here.)
+            scenario.onActivity { vm.fromPlayer { vm.browse(Facet(Facet.Kind.Collection, app.library.localCollection("Favourites").id)) } }
+            check(look(By.desc("View and sync")) != null && vm.player == null) { "a collection picked in a clip opened from Statistics isn't listed among the saved clips. ${onScreen()}" }
             device.pressBack()
-            check((1..40).any { Thread.sleep(250); vm.player != null }) { "Back from the tag's list didn't return to the clip" }
+            check((1..40).any { Thread.sleep(250); vm.player != null }) { "Back from the collection's list didn't return to the clip" }
             Thread.sleep(1000)
             device.pressBack()
             check((1..40).any { Thread.sleep(250); vm.player == null }) { "Back didn't close the clip" }

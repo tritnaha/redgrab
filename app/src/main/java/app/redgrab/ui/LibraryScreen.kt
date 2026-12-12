@@ -65,6 +65,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Downloading
 import androidx.compose.material.icons.filled.Hd
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Sd
 import androidx.compose.material.icons.filled.Tune
@@ -214,6 +215,9 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     // Search lives in the top bar: closed it's an icon, open it replaces the title.
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     val searching = searchOpen || vm.query.isNotEmpty()
+    // With Online on, the library was opened from the feed: Back leads there again. (Set up first: closing a search or a selection comes before it.)
+    val fromFeed = vm.onlineNow && vm.libraryOpen
+    BackHandler(fromFeed && vm.returnStack.isEmpty()) { vm.closeLibrary() }
     BackHandler(searching && !selecting && vm.returnStack.isEmpty()) { vm.query = ""; searchOpen = false }
     // Back with clips picked puts the picking away, nothing else.
     BackHandler(selecting) { vm.selection = emptySet() }
@@ -308,8 +312,9 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                 onClick = { close(); vm.managingCollections = true })
         }
     }
-    // SFW and the menu: at the end of the top, in every theme.
+    // The switch, SFW and the menu: at the end of the top, in every theme.
     val tools: @Composable RowScope.() -> Unit = {
+        if (!searching || themed) OnlineSwitch(vm)
         // With floating search the eye is down there too; while SFW is on it shows here, where it can't slide away.
         if (!floating || vm.sfw || vm.floating == ListLayout.CORNER) IconButton(onClick = { if (vm.sfw) unlockSfw() else vm.changeSfw(true) }) {
             Icon(if (vm.sfw) Icons.Default.VisibilityOff else Icons.Default.Visibility,
@@ -344,6 +349,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     }
     val parts = if (!themed) null else HeadParts(
         name = title, sub = sub,
+        back = if (fromFeed) vm::closeLibrary else null, backLabel = "Back to online",
         nameMenu = { open, close -> DropdownMenu(open, close) { ScopeItems(close) } },
         // One tap to another shelf, where the theme shows them: in the order of the menu, collections with their band.
         labels = if (l.head != Head.Labels && l.head != Head.Slim) emptyList() else buildList {
@@ -407,6 +413,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                 TopAppBar(
                     expandedHeight = TopBarHeight, scrollBehavior = bars,
                     colors = TopAppBarDefaults.topAppBarColors(scrolledContainerColor = MaterialTheme.colorScheme.surface),
+                    navigationIcon = { if (fromFeed && !searching) IconButton(onClick = vm::closeLibrary) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to online") } },
                     title = {
                         if (searching) {
                             BarSearchField(vm.query, { vm.query = it }, "Search tags, performers, IDs…",
@@ -449,7 +456,8 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
             modifier = Modifier.padding(pad).fillMaxSize(),
         ) {
             // Moving previews: the first few eligible tiles on screen, once scrolling stops.
-            val streamOk = vm.previewUnsaved && !vm.offline
+            // Unsaved clips play from their site only while Online is on and usable: with it off nothing is loaded from any site.
+            val streamOk = vm.previewUnsaved && vm.onlineNow
             val shownById = remember(shown) { shown.associateBy { it.id } }
             val moving = rememberActivePreviews(gridState, vm.previewsActive, vm.previewLimit, changeKey = s.saved.size,
                 cost = { id -> previewCost(shownById[id], s.qualities[id], vm.previewCopies && id in s.localPreviews) }) { id ->

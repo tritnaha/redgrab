@@ -1,0 +1,1441 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T00:00:00Z",
+  "title": "Design System: RedGrab",
+  "extensions": {
+    "colorMeta": {
+      "shared-error": {
+        "role": "neutral",
+        "displayName": "Shared: error",
+        "canonical": "#FF6B6B",
+        "tonalRamp": [
+          "#200001",
+          "#500009",
+          "#7F0819",
+          "#B4202E",
+          "#DE4D50",
+          "#FE7876",
+          "#FFB9B5",
+          "#FEE9E7"
+        ]
+      },
+      "shared-error-container": {
+        "role": "neutral",
+        "displayName": "Shared: error container",
+        "canonical": "#6B1616",
+        "tonalRamp": [
+          "#1D0202",
+          "#490E0D",
+          "#75201E",
+          "#9C443E",
+          "#C36760",
+          "#E98980",
+          "#FEBAB3",
+          "#FFE9E6"
+        ]
+      },
+      "shared-on-error-container": {
+        "role": "neutral",
+        "displayName": "Shared: ink on the error container",
+        "canonical": "#FFDAD6",
+        "tonalRamp": [
+          "#120807",
+          "#34201F",
+          "#573A37",
+          "#7A5A57",
+          "#9E7D79",
+          "#C19E9A",
+          "#E2C6C3",
+          "#FBEAE8"
+        ]
+      },
+      "shared-black": {
+        "role": "neutral",
+        "displayName": "Shared: black",
+        "canonical": "#000000",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#262626",
+          "#424242",
+          "#636363",
+          "#868686",
+          "#A8A8A8",
+          "#CECECE",
+          "#EEEEEE"
+        ]
+      },
+      "shared-white": {
+        "role": "neutral",
+        "displayName": "Shared: white",
+        "canonical": "#FFFFFF",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#262626",
+          "#424242",
+          "#636363",
+          "#868686",
+          "#A8A8A8",
+          "#CECECE",
+          "#EEEEEE"
+        ]
+      },
+      "spines-primary": {
+        "role": "primary",
+        "displayName": "Spines: accent (primary)",
+        "canonical": "#DDD5BF",
+        "tonalRamp": [
+          "#0D0B05",
+          "#2B2619",
+          "#49422F",
+          "#6A634F",
+          "#8D8671",
+          "#AFA792",
+          "#D3CDBD",
+          "#F2EEE4"
+        ]
+      },
+      "spines-on-primary": {
+        "role": "primary",
+        "displayName": "Spines: ink on the accent",
+        "canonical": "#1A1D1E",
+        "tonalRamp": [
+          "#0A0B0C",
+          "#252728",
+          "#404344",
+          "#606465",
+          "#838788",
+          "#A4A8AA",
+          "#CBCECF",
+          "#EDEFEF"
+        ]
+      },
+      "spines-primary-container": {
+        "role": "primary",
+        "displayName": "Spines: accent container",
+        "canonical": "#3A372E",
+        "tonalRamp": [
+          "#0C0B08",
+          "#282620",
+          "#454239",
+          "#666359",
+          "#89867C",
+          "#ABA89D",
+          "#D0CEC5",
+          "#F0EEE9"
+        ]
+      },
+      "spines-on-primary-container": {
+        "role": "primary",
+        "displayName": "Spines: ink on the accent container",
+        "canonical": "#EFE8D6",
+        "tonalRamp": [
+          "#0D0B06",
+          "#2A261C",
+          "#484233",
+          "#696353",
+          "#8C8675",
+          "#AEA796",
+          "#D3CDC0",
+          "#F1EEE6"
+        ]
+      },
+      "spines-background": {
+        "role": "neutral",
+        "displayName": "Spines: background",
+        "canonical": "#131617",
+        "tonalRamp": [
+          "#0A0B0C",
+          "#242728",
+          "#404344",
+          "#606465",
+          "#838788",
+          "#A4A8AA",
+          "#CBCECF",
+          "#EDEFEF"
+        ]
+      },
+      "spines-surface-low": {
+        "role": "neutral",
+        "displayName": "Spines: bar and dock",
+        "canonical": "#171A1C",
+        "tonalRamp": [
+          "#0A0B0C",
+          "#242728",
+          "#3F4345",
+          "#606466",
+          "#838789",
+          "#A4A8AB",
+          "#CBCED0",
+          "#EDEFF0"
+        ]
+      },
+      "spines-surface": {
+        "role": "neutral",
+        "displayName": "Spines: group card",
+        "canonical": "#1B1F21",
+        "tonalRamp": [
+          "#0A0B0C",
+          "#242728",
+          "#3F4345",
+          "#5F6466",
+          "#82878A",
+          "#A3A9AB",
+          "#CACED0",
+          "#ECEFF0"
+        ]
+      },
+      "spines-surface-high": {
+        "role": "neutral",
+        "displayName": "Spines: field and tile ground",
+        "canonical": "#1E2325",
+        "tonalRamp": [
+          "#0A0B0C",
+          "#232729",
+          "#3E4346",
+          "#5E6467",
+          "#81878A",
+          "#A2A9AB",
+          "#CACFD1",
+          "#ECEFF0"
+        ]
+      },
+      "spines-surface-variant": {
+        "role": "neutral",
+        "displayName": "Spines: rule and variant",
+        "canonical": "#262C2E",
+        "tonalRamp": [
+          "#090C0C",
+          "#232729",
+          "#3D4446",
+          "#5E6567",
+          "#80888A",
+          "#A2A9AC",
+          "#C9CFD1",
+          "#ECEFF0"
+        ]
+      },
+      "spines-surface-highest": {
+        "role": "neutral",
+        "displayName": "Spines: highest surface",
+        "canonical": "#2B3134",
+        "tonalRamp": [
+          "#090C0D",
+          "#232729",
+          "#3D4347",
+          "#5E6468",
+          "#80878B",
+          "#A2A9AD",
+          "#C9CFD2",
+          "#ECEFF1"
+        ]
+      },
+      "spines-text": {
+        "role": "neutral",
+        "displayName": "Spines: text",
+        "canonical": "#D6D8D2",
+        "tonalRamp": [
+          "#0B0B0A",
+          "#262724",
+          "#41433E",
+          "#62645F",
+          "#858781",
+          "#A7A9A3",
+          "#CDCECA",
+          "#EEEFEC"
+        ]
+      },
+      "spines-text-dim": {
+        "role": "neutral",
+        "displayName": "Spines: dim text",
+        "canonical": "#8F9691",
+        "tonalRamp": [
+          "#0A0C0A",
+          "#232825",
+          "#3E4440",
+          "#5F6560",
+          "#818883",
+          "#A3AAA5",
+          "#CACFCB",
+          "#ECEFED"
+        ]
+      },
+      "spines-outline": {
+        "role": "neutral",
+        "displayName": "Spines: outline",
+        "canonical": "#3A4244",
+        "tonalRamp": [
+          "#090C0C",
+          "#222829",
+          "#3C4446",
+          "#5C6567",
+          "#7F888A",
+          "#A0AAAC",
+          "#C8CFD1",
+          "#EBEFF0"
+        ]
+      },
+      "spines-secondary": {
+        "role": "secondary",
+        "displayName": "Spines: scheme secondary",
+        "canonical": "#C3C7C1",
+        "tonalRamp": [
+          "#0A0C0A",
+          "#252724",
+          "#40443F",
+          "#61645F",
+          "#848782",
+          "#A5A9A3",
+          "#CCCFCA",
+          "#EDEFEC"
+        ]
+      },
+      "spines-saved": {
+        "role": "secondary",
+        "displayName": "Spines: saved",
+        "canonical": "#4FAAA7",
+        "tonalRamp": [
+          "#000F0E",
+          "#012D2C",
+          "#044D4B",
+          "#0F7270",
+          "#3A9794",
+          "#5FB9B6",
+          "#9CDCD9",
+          "#D2F7F5"
+        ]
+      },
+      "spines-warning": {
+        "role": "secondary",
+        "displayName": "Spines: warning",
+        "canonical": "#C9973B",
+        "tonalRamp": [
+          "#130900",
+          "#352200",
+          "#583D03",
+          "#815B0B",
+          "#AD7C16",
+          "#D09E43",
+          "#EEC788",
+          "#FFECCD"
+        ]
+      },
+      "spines-edited": {
+        "role": "secondary",
+        "displayName": "Spines: edited",
+        "canonical": "#9A86CC",
+        "tonalRamp": [
+          "#0D061C",
+          "#2B1C47",
+          "#493472",
+          "#695597",
+          "#8C78BD",
+          "#AE9AE1",
+          "#D2C4FB",
+          "#F0EBFF"
+        ]
+      },
+      "spines-band-1": {
+        "role": "tertiary",
+        "displayName": "Spines: band 1",
+        "canonical": "#C9973B",
+        "tonalRamp": [
+          "#130900",
+          "#352200",
+          "#583D03",
+          "#815B0B",
+          "#AD7C16",
+          "#D09E43",
+          "#EEC788",
+          "#FFECCD"
+        ]
+      },
+      "spines-band-2": {
+        "role": "tertiary",
+        "displayName": "Spines: band 2",
+        "canonical": "#3F9C9A",
+        "tonalRamp": [
+          "#000F0E",
+          "#012D2D",
+          "#034D4C",
+          "#0D7270",
+          "#399795",
+          "#5EB9B7",
+          "#9BDCDA",
+          "#D1F7F6"
+        ]
+      },
+      "spines-band-3": {
+        "role": "tertiary",
+        "displayName": "Spines: band 3",
+        "canonical": "#B5533F",
+        "tonalRamp": [
+          "#1E0100",
+          "#4C0900",
+          "#791B07",
+          "#A0402D",
+          "#C96550",
+          "#EF8770",
+          "#FEBBAC",
+          "#FFE9E4"
+        ]
+      },
+      "spines-band-4": {
+        "role": "tertiary",
+        "displayName": "Spines: band 4",
+        "canonical": "#6E8F4E",
+        "tonalRamp": [
+          "#050F00",
+          "#192D00",
+          "#2F4C06",
+          "#4F6E2E",
+          "#719251",
+          "#92B572",
+          "#BDD8A6",
+          "#E4F5D6"
+        ]
+      },
+      "spines-band-5": {
+        "role": "tertiary",
+        "displayName": "Spines: band 5",
+        "canonical": "#5C7FA8",
+        "tonalRamp": [
+          "#020C19",
+          "#102741",
+          "#234469",
+          "#44668D",
+          "#6689B3",
+          "#86ABD6",
+          "#B4D1F2",
+          "#E4F0FE"
+        ]
+      },
+      "spines-band-6": {
+        "role": "tertiary",
+        "displayName": "Spines: band 6",
+        "canonical": "#B07A8C",
+        "tonalRamp": [
+          "#16060B",
+          "#3B1A26",
+          "#603142",
+          "#845263",
+          "#AA7486",
+          "#CD95A8",
+          "#ECC0CE",
+          "#FEE8EE"
+        ]
+      },
+      "spines-band-7": {
+        "role": "tertiary",
+        "displayName": "Spines: band 7",
+        "canonical": "#BDAE82",
+        "tonalRamp": [
+          "#0F0B01",
+          "#2F2508",
+          "#4E4117",
+          "#706239",
+          "#94855B",
+          "#B6A77B",
+          "#D9CDAC",
+          "#F5EEDA"
+        ]
+      },
+      "spines-band-likes": {
+        "role": "tertiary",
+        "displayName": "Spines: likes band",
+        "canonical": "#7E6BB0",
+        "tonalRamp": [
+          "#0D061D",
+          "#2A1C48",
+          "#483473",
+          "#695598",
+          "#8B78BF",
+          "#AD9AE3",
+          "#D1C4FD",
+          "#EFEBFE"
+        ]
+      },
+      "contact-primary": {
+        "role": "primary",
+        "displayName": "Contact sheet: accent (primary)",
+        "canonical": "#C9722F",
+        "tonalRamp": [
+          "#190500",
+          "#3F1B00",
+          "#673200",
+          "#974C06",
+          "#C36D28",
+          "#E88E4E",
+          "#FDBE95",
+          "#FEEADD"
+        ]
+      },
+      "contact-on-primary": {
+        "role": "primary",
+        "displayName": "Contact sheet: ink on the accent",
+        "canonical": "#1A0F08",
+        "tonalRamp": [
+          "#0F0A07",
+          "#2D241F",
+          "#4D3F37",
+          "#6E6057",
+          "#928379",
+          "#B4A49A",
+          "#D7CBC3",
+          "#F4EDE8"
+        ]
+      },
+      "contact-primary-container": {
+        "role": "primary",
+        "displayName": "Contact sheet: accent container",
+        "canonical": "#3A2114",
+        "tonalRamp": [
+          "#120905",
+          "#342118",
+          "#563B2D",
+          "#795C4D",
+          "#9D7E6F",
+          "#C0A090",
+          "#E1C8BB",
+          "#FBEBE3"
+        ]
+      },
+      "contact-on-primary-container": {
+        "role": "primary",
+        "displayName": "Contact sheet: ink on the accent container",
+        "canonical": "#F3D2B8",
+        "tonalRamp": [
+          "#120903",
+          "#342212",
+          "#563C26",
+          "#795D46",
+          "#9D7F67",
+          "#C0A188",
+          "#E1C9B5",
+          "#FBEBE0"
+        ]
+      },
+      "contact-background": {
+        "role": "neutral",
+        "displayName": "Contact sheet: background",
+        "canonical": "#110D0B",
+        "tonalRamp": [
+          "#0C0B0A",
+          "#292624",
+          "#46413F",
+          "#67625F",
+          "#8A8582",
+          "#ACA6A3",
+          "#D1CDCA",
+          "#F1EEEC"
+        ]
+      },
+      "contact-surface-low": {
+        "role": "neutral",
+        "displayName": "Contact sheet: bar and dock",
+        "canonical": "#161110",
+        "tonalRamp": [
+          "#0D0B0A",
+          "#292524",
+          "#474140",
+          "#686160",
+          "#8B8483",
+          "#ADA6A4",
+          "#D2CCCB",
+          "#F1EDED"
+        ]
+      },
+      "contact-surface": {
+        "role": "neutral",
+        "displayName": "Contact sheet: group card",
+        "canonical": "#1A1412",
+        "tonalRamp": [
+          "#0D0A0A",
+          "#2A2524",
+          "#48413E",
+          "#69615F",
+          "#8C8481",
+          "#AEA6A3",
+          "#D3CCCA",
+          "#F1EDEC"
+        ]
+      },
+      "contact-surface-high": {
+        "role": "neutral",
+        "displayName": "Contact sheet: field and tile ground",
+        "canonical": "#1D1612",
+        "tonalRamp": [
+          "#0D0A09",
+          "#2B2522",
+          "#49403C",
+          "#6A615C",
+          "#8D847F",
+          "#AFA5A0",
+          "#D4CCC8",
+          "#F2EDEB"
+        ]
+      },
+      "contact-surface-variant": {
+        "role": "neutral",
+        "displayName": "Contact sheet: rule and variant",
+        "canonical": "#261D18",
+        "tonalRamp": [
+          "#0E0A08",
+          "#2C2521",
+          "#4A403A",
+          "#6C615B",
+          "#8F837D",
+          "#B1A59E",
+          "#D5CCC6",
+          "#F3EDEA"
+        ]
+      },
+      "contact-surface-highest": {
+        "role": "neutral",
+        "displayName": "Contact sheet: highest surface",
+        "canonical": "#2C221C",
+        "tonalRamp": [
+          "#0E0A08",
+          "#2C2520",
+          "#4B4039",
+          "#6C6159",
+          "#90837C",
+          "#B2A59D",
+          "#D6CBC5",
+          "#F3EDE9"
+        ]
+      },
+      "contact-text": {
+        "role": "neutral",
+        "displayName": "Contact sheet: text",
+        "canonical": "#D6CBC0",
+        "tonalRamp": [
+          "#0E0A07",
+          "#2B251F",
+          "#4A4137",
+          "#6B6158",
+          "#8E847A",
+          "#B0A69B",
+          "#D4CCC4",
+          "#F3EDE8"
+        ]
+      },
+      "contact-text-dim": {
+        "role": "neutral",
+        "displayName": "Contact sheet: dim text",
+        "canonical": "#9A8B7F",
+        "tonalRamp": [
+          "#0F0A07",
+          "#2D241D",
+          "#4D3F35",
+          "#6E6055",
+          "#928377",
+          "#B4A498",
+          "#D7CBC2",
+          "#F4EDE7"
+        ]
+      },
+      "contact-outline": {
+        "role": "neutral",
+        "displayName": "Contact sheet: outline",
+        "canonical": "#43362D",
+        "tonalRamp": [
+          "#0F0A07",
+          "#2D241E",
+          "#4D3F36",
+          "#6E6056",
+          "#928378",
+          "#B4A499",
+          "#D7CBC3",
+          "#F4EDE8"
+        ]
+      },
+      "contact-secondary": {
+        "role": "secondary",
+        "displayName": "Contact sheet: scheme secondary",
+        "canonical": "#E0B98F",
+        "tonalRamp": [
+          "#140800",
+          "#372104",
+          "#5B3A11",
+          "#7E5B34",
+          "#A37E56",
+          "#C6A077",
+          "#E6C8A9",
+          "#FDEBD8"
+        ]
+      },
+      "contact-saved": {
+        "role": "secondary",
+        "displayName": "Contact sheet: saved",
+        "canonical": "#C9722F",
+        "tonalRamp": [
+          "#190500",
+          "#3F1B00",
+          "#673200",
+          "#974C06",
+          "#C36D28",
+          "#E88E4E",
+          "#FDBE95",
+          "#FEEADD"
+        ]
+      },
+      "contact-warning": {
+        "role": "secondary",
+        "displayName": "Contact sheet: warning",
+        "canonical": "#D9A441",
+        "tonalRamp": [
+          "#130900",
+          "#342301",
+          "#583D02",
+          "#815C0A",
+          "#AD7C14",
+          "#D29D39",
+          "#EFC783",
+          "#FFECCD"
+        ]
+      },
+      "contact-edited": {
+        "role": "secondary",
+        "displayName": "Contact sheet: edited",
+        "canonical": "#B79AD0",
+        "tonalRamp": [
+          "#100717",
+          "#2F1D3D",
+          "#4F3564",
+          "#715687",
+          "#9578AC",
+          "#B79AD0",
+          "#D9C3ED",
+          "#F4E9FF"
+        ]
+      },
+      "house-primary": {
+        "role": "primary",
+        "displayName": "House lights: accent (primary)",
+        "canonical": "#B89B5E",
+        "tonalRamp": [
+          "#120900",
+          "#332400",
+          "#553E00",
+          "#7A5F20",
+          "#9E8245",
+          "#C1A467",
+          "#E2CB9D",
+          "#FBEDD2"
+        ]
+      },
+      "house-on-primary": {
+        "role": "primary",
+        "displayName": "House lights: ink on the accent",
+        "canonical": "#15121A",
+        "tonalRamp": [
+          "#0C0A0E",
+          "#27252C",
+          "#44404A",
+          "#65616B",
+          "#88848F",
+          "#A9A5B1",
+          "#CFCCD5",
+          "#EFEDF3"
+        ]
+      },
+      "house-primary-container": {
+        "role": "primary",
+        "displayName": "House lights: accent container",
+        "canonical": "#3A3122",
+        "tonalRamp": [
+          "#0E0B06",
+          "#2C251B",
+          "#4A4131",
+          "#6C6251",
+          "#8F8573",
+          "#B1A694",
+          "#D5CDBF",
+          "#F3EEE5"
+        ]
+      },
+      "house-on-primary-container": {
+        "role": "primary",
+        "displayName": "House lights: ink on the accent container",
+        "canonical": "#EBDDBB",
+        "tonalRamp": [
+          "#0F0B03",
+          "#2E2511",
+          "#4D4124",
+          "#6E6244",
+          "#928566",
+          "#B4A786",
+          "#D7CDB4",
+          "#F4EEDF"
+        ]
+      },
+      "house-background": {
+        "role": "neutral",
+        "displayName": "House lights: background",
+        "canonical": "#15121A",
+        "tonalRamp": [
+          "#0C0A0E",
+          "#27252C",
+          "#44404A",
+          "#65616B",
+          "#88848F",
+          "#A9A5B1",
+          "#CFCCD5",
+          "#EFEDF3"
+        ]
+      },
+      "house-surface-low": {
+        "role": "neutral",
+        "displayName": "House lights: bar and dock",
+        "canonical": "#19151F",
+        "tonalRamp": [
+          "#0C0A0E",
+          "#28252D",
+          "#44404C",
+          "#65616D",
+          "#888391",
+          "#AAA5B3",
+          "#CFCBD6",
+          "#EFEDF4"
+        ]
+      },
+      "house-surface": {
+        "role": "neutral",
+        "displayName": "House lights: group card",
+        "canonical": "#1D1823",
+        "tonalRamp": [
+          "#0C0A0F",
+          "#28242D",
+          "#45404C",
+          "#66606E",
+          "#898391",
+          "#ABA4B3",
+          "#D0CBD7",
+          "#F0EDF4"
+        ]
+      },
+      "house-surface-high": {
+        "role": "neutral",
+        "displayName": "House lights: field and tile ground",
+        "canonical": "#201A27",
+        "tonalRamp": [
+          "#0C0A0F",
+          "#29242E",
+          "#463F4E",
+          "#67606F",
+          "#8A8293",
+          "#ABA4B5",
+          "#D1CBD8",
+          "#F0EDF5"
+        ]
+      },
+      "house-surface-variant": {
+        "role": "neutral",
+        "displayName": "House lights: rule and variant",
+        "canonical": "#2A2332",
+        "tonalRamp": [
+          "#0C0A10",
+          "#29242F",
+          "#463F4F",
+          "#675F71",
+          "#8A8294",
+          "#ACA3B7",
+          "#D1CAD9",
+          "#F0ECF6"
+        ]
+      },
+      "house-surface-highest": {
+        "role": "neutral",
+        "displayName": "House lights: highest surface",
+        "canonical": "#302838",
+        "tonalRamp": [
+          "#0D0A10",
+          "#29242F",
+          "#473E4F",
+          "#685F71",
+          "#8B8295",
+          "#ADA3B7",
+          "#D2CADA",
+          "#F1ECF6"
+        ]
+      },
+      "house-text": {
+        "role": "neutral",
+        "displayName": "House lights: text",
+        "canonical": "#D9D3DE",
+        "tonalRamp": [
+          "#0C0A0D",
+          "#28252B",
+          "#454049",
+          "#66616A",
+          "#89848E",
+          "#ABA5B0",
+          "#D0CCD4",
+          "#F0EDF2"
+        ]
+      },
+      "house-text-dim": {
+        "role": "neutral",
+        "displayName": "House lights: dim text",
+        "canonical": "#948B9C",
+        "tonalRamp": [
+          "#0D0A0F",
+          "#29242E",
+          "#473F4D",
+          "#685F6F",
+          "#8B8293",
+          "#ADA3B5",
+          "#D2CAD8",
+          "#F1ECF5"
+        ]
+      },
+      "house-outline": {
+        "role": "neutral",
+        "displayName": "House lights: outline",
+        "canonical": "#443B4D",
+        "tonalRamp": [
+          "#0D0A10",
+          "#2A2330",
+          "#473E50",
+          "#685F72",
+          "#8B8196",
+          "#ADA3B8",
+          "#D2CADA",
+          "#F1ECF6"
+        ]
+      },
+      "house-secondary": {
+        "role": "secondary",
+        "displayName": "House lights: scheme secondary",
+        "canonical": "#D9C08A",
+        "tonalRamp": [
+          "#120A00",
+          "#332400",
+          "#543F03",
+          "#77602C",
+          "#9B834F",
+          "#BDA570",
+          "#DFCCA4",
+          "#F9EDD5"
+        ]
+      },
+      "house-saved": {
+        "role": "secondary",
+        "displayName": "House lights: saved",
+        "canonical": "#B89B5E",
+        "tonalRamp": [
+          "#120900",
+          "#332400",
+          "#553E00",
+          "#7A5F20",
+          "#9E8245",
+          "#C1A467",
+          "#E2CB9D",
+          "#FBEDD2"
+        ]
+      },
+      "house-warning": {
+        "role": "secondary",
+        "displayName": "House lights: warning",
+        "canonical": "#D9A441",
+        "tonalRamp": [
+          "#130900",
+          "#342301",
+          "#583D02",
+          "#815C0A",
+          "#AD7C14",
+          "#D29D39",
+          "#EFC783",
+          "#FFECCD"
+        ]
+      },
+      "house-edited": {
+        "role": "secondary",
+        "displayName": "House lights: edited",
+        "canonical": "#9E8AD0",
+        "tonalRamp": [
+          "#0D061C",
+          "#2B1C47",
+          "#493472",
+          "#6A5597",
+          "#8C78BD",
+          "#AE9AE1",
+          "#D2C4FB",
+          "#F0EBFF"
+        ]
+      },
+      "atlas-primary": {
+        "role": "primary",
+        "displayName": "Night atlas: accent (primary)",
+        "canonical": "#D8C27C",
+        "tonalRamp": [
+          "#110A00",
+          "#302500",
+          "#504104",
+          "#766117",
+          "#9A853F",
+          "#BCA661",
+          "#DDCD9A",
+          "#F8EED0"
+        ]
+      },
+      "atlas-on-primary": {
+        "role": "primary",
+        "displayName": "Night atlas: ink on the accent",
+        "canonical": "#0A0F17",
+        "tonalRamp": [
+          "#090B0F",
+          "#22272D",
+          "#3D434D",
+          "#5D646E",
+          "#808792",
+          "#A1A8B4",
+          "#C8CED7",
+          "#EBEFF4"
+        ]
+      },
+      "atlas-primary-container": {
+        "role": "primary",
+        "displayName": "Night atlas: accent container",
+        "canonical": "#343019",
+        "tonalRamp": [
+          "#0D0B04",
+          "#2A2716",
+          "#47432B",
+          "#68644B",
+          "#8B876D",
+          "#ADA98E",
+          "#D2CFBA",
+          "#F1EFE2"
+        ]
+      },
+      "atlas-on-primary-container": {
+        "role": "primary",
+        "displayName": "Night atlas: ink on the accent container",
+        "canonical": "#EFE4B8",
+        "tonalRamp": [
+          "#0F0B01",
+          "#2D260A",
+          "#4C421B",
+          "#6D633B",
+          "#91865D",
+          "#B3A87E",
+          "#D6CEAE",
+          "#F4EFDB"
+        ]
+      },
+      "atlas-background": {
+        "role": "neutral",
+        "displayName": "Night atlas: background",
+        "canonical": "#0A0F17",
+        "tonalRamp": [
+          "#090B0F",
+          "#22272D",
+          "#3D434D",
+          "#5D646E",
+          "#808792",
+          "#A1A8B4",
+          "#C8CED7",
+          "#EBEFF4"
+        ]
+      },
+      "atlas-surface-low": {
+        "role": "neutral",
+        "displayName": "Night atlas: bar and dock",
+        "canonical": "#0E141D",
+        "tonalRamp": [
+          "#090B0F",
+          "#22272E",
+          "#3C434E",
+          "#5C646F",
+          "#7F8793",
+          "#A0A8B5",
+          "#C8CED8",
+          "#EBEFF5"
+        ]
+      },
+      "atlas-surface": {
+        "role": "neutral",
+        "displayName": "Night atlas: group card",
+        "canonical": "#121A26",
+        "tonalRamp": [
+          "#080B10",
+          "#202730",
+          "#3A4351",
+          "#5A6473",
+          "#7D8797",
+          "#9EA9B9",
+          "#C6CEDB",
+          "#EAEFF7"
+        ]
+      },
+      "atlas-surface-high": {
+        "role": "neutral",
+        "displayName": "Night atlas: field and tile ground",
+        "canonical": "#17212F",
+        "tonalRamp": [
+          "#080B11",
+          "#1F2732",
+          "#384353",
+          "#586475",
+          "#7B8799",
+          "#9CA9BB",
+          "#C4CFDD",
+          "#E9EFF8"
+        ]
+      },
+      "atlas-surface-variant": {
+        "role": "neutral",
+        "displayName": "Night atlas: rule and variant",
+        "canonical": "#1F2B3B",
+        "tonalRamp": [
+          "#070B12",
+          "#1E2733",
+          "#374354",
+          "#576477",
+          "#79879B",
+          "#9AA9BD",
+          "#C3CFDF",
+          "#E8EFF9"
+        ]
+      },
+      "atlas-surface-highest": {
+        "role": "neutral",
+        "displayName": "Night atlas: highest surface",
+        "canonical": "#263243",
+        "tonalRamp": [
+          "#070B12",
+          "#1E2733",
+          "#374355",
+          "#576477",
+          "#79879B",
+          "#9AA9BE",
+          "#C3CFDF",
+          "#E8EFF9"
+        ]
+      },
+      "atlas-text": {
+        "role": "neutral",
+        "displayName": "Night atlas: text",
+        "canonical": "#C8D0DB",
+        "tonalRamp": [
+          "#090B0F",
+          "#22272D",
+          "#3C434C",
+          "#5D646D",
+          "#7F8791",
+          "#A1A8B3",
+          "#C8CED6",
+          "#EBEFF4"
+        ]
+      },
+      "atlas-text-dim": {
+        "role": "neutral",
+        "displayName": "Night atlas: dim text",
+        "canonical": "#8491A2",
+        "tonalRamp": [
+          "#080B11",
+          "#1F2731",
+          "#384352",
+          "#586474",
+          "#7B8798",
+          "#9CA9BA",
+          "#C4CFDC",
+          "#E9EFF8"
+        ]
+      },
+      "atlas-outline": {
+        "role": "neutral",
+        "displayName": "Night atlas: outline",
+        "canonical": "#334256",
+        "tonalRamp": [
+          "#070B13",
+          "#1D2735",
+          "#344357",
+          "#54657A",
+          "#77889E",
+          "#98A9C1",
+          "#C1CFE2",
+          "#E7EFFB"
+        ]
+      },
+      "atlas-secondary": {
+        "role": "secondary",
+        "displayName": "Night atlas: scheme secondary",
+        "canonical": "#9FB4CC",
+        "tonalRamp": [
+          "#060C13",
+          "#1B2735",
+          "#324458",
+          "#52657B",
+          "#74889F",
+          "#95AAC2",
+          "#BFD0E2",
+          "#E6F0FB"
+        ]
+      },
+      "atlas-saved": {
+        "role": "secondary",
+        "displayName": "Night atlas: saved",
+        "canonical": "#D8C27C",
+        "tonalRamp": [
+          "#110A00",
+          "#302500",
+          "#504104",
+          "#766117",
+          "#9A853F",
+          "#BCA661",
+          "#DDCD9A",
+          "#F8EED0"
+        ]
+      },
+      "atlas-warning": {
+        "role": "secondary",
+        "displayName": "Night atlas: warning",
+        "canonical": "#D9A441",
+        "tonalRamp": [
+          "#130900",
+          "#342301",
+          "#583D02",
+          "#815C0A",
+          "#AD7C14",
+          "#D29D39",
+          "#EFC783",
+          "#FFECCD"
+        ]
+      },
+      "atlas-edited": {
+        "role": "secondary",
+        "displayName": "Night atlas: edited",
+        "canonical": "#A99BD6",
+        "tonalRamp": [
+          "#0D0719",
+          "#291F42",
+          "#46386B",
+          "#67598F",
+          "#8A7CB5",
+          "#AB9DD8",
+          "#D0C6F4",
+          "#EFEBFE"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "shared-body": {
+        "displayName": "Shared: body",
+        "purpose": "Search field and other read text; the phone's own face in every theme."
+      },
+      "shared-on-picture": {
+        "displayName": "Shared: on picture",
+        "purpose": "The length on a picture: the theme's small label at 10sp."
+      },
+      "shared-tab-name": {
+        "displayName": "Shared: tab name",
+        "purpose": "A tab's name in the bottom bar: the theme's small label at 10sp."
+      },
+      "spines-label-large": {
+        "displayName": "Spines: label large",
+        "purpose": "The name in the Slim head; a tab's name beside the icons; the frame number in the clip view."
+      },
+      "spines-label-medium": {
+        "displayName": "Spines: label medium",
+        "purpose": "Tape labels, group headings, the line beside the name."
+      },
+      "spines-label-small": {
+        "displayName": "Spines: label small",
+        "purpose": "Counts, the strip under a picture, star labels, the line under the name."
+      },
+      "contact-title-medium": {
+        "displayName": "Contact sheet: title medium",
+        "purpose": "The name in the Line head; group headings in House lights."
+      },
+      "contact-label-large": {
+        "displayName": "Contact sheet: label large",
+        "purpose": "The name in the Slim head; a tab's name beside the icons; the frame number in the clip view."
+      },
+      "contact-label-medium": {
+        "displayName": "Contact sheet: label medium",
+        "purpose": "Tape labels, group headings, the line beside the name."
+      },
+      "contact-label-small": {
+        "displayName": "Contact sheet: label small",
+        "purpose": "Counts, the strip under a picture, star labels, the line under the name."
+      },
+      "house-headline-small": {
+        "displayName": "House lights: headline small",
+        "purpose": "The name of the list in the Bill head."
+      },
+      "house-title-medium": {
+        "displayName": "House lights: title medium",
+        "purpose": "The name in the Line head; group headings in House lights."
+      },
+      "house-label-large": {
+        "displayName": "House lights: label large",
+        "purpose": "The name in the Slim head; a tab's name beside the icons; the frame number in the clip view."
+      },
+      "house-label-medium": {
+        "displayName": "House lights: label medium",
+        "purpose": "Tape labels, group headings, the line beside the name."
+      },
+      "house-label-small": {
+        "displayName": "House lights: label small",
+        "purpose": "Counts, the strip under a picture, star labels, the line under the name."
+      },
+      "atlas-label-large": {
+        "displayName": "Night atlas: label large",
+        "purpose": "The name in the Slim head; a tab's name beside the icons; the frame number in the clip view."
+      },
+      "atlas-label-medium": {
+        "displayName": "Night atlas: label medium",
+        "purpose": "Tape labels, group headings, the line beside the name."
+      },
+      "atlas-label-small": {
+        "displayName": "Night atlas: label small",
+        "purpose": "Counts, the strip under a picture, star labels, the line under the name."
+      }
+    },
+    "shadows": [],
+    "motion": [],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "Spines: tape labels",
+      "kind": "nav",
+      "refersTo": "spines-tape-label",
+      "description": "The Labels head: one row of labels to switch between; the one on show is label stock, a collection's label has its band.",
+      "html": "<div class=\"ds-tape-row\"><button class=\"ds-tape ds-tape-on\"><span class=\"ds-tape-t\">ALL</span><span class=\"ds-tape-n\">120</span></button><button class=\"ds-tape\"><i class=\"ds-tape-band\" style=\"background:#7E6BB0\"></i><span class=\"ds-tape-t\">LIKED</span><span class=\"ds-tape-n\">31</span></button><button class=\"ds-tape\"><i class=\"ds-tape-band\" style=\"background:#C9973B\"></i><span class=\"ds-tape-t\">SHELF</span></button></div>",
+      "css": ".ds-tape-row{display:flex;gap:5px;padding:9px 8px;background:#131617}.ds-tape{display:flex;align-items:center;height:30px;padding:0;border:0;border-radius:2px;overflow:hidden;background:#1E2325;color:#D6D8D2;font:500 10.56px/16px 'Azeret Mono', ui-monospace, monospace;cursor:pointer}.ds-tape:focus-visible{outline:2px solid #DDD5BF;outline-offset:2px}.ds-tape:active{opacity:.8}.ds-tape-on{background:#DDD5BF;color:#1A1D1E}.ds-tape-band{width:5px;align-self:stretch}.ds-tape-t{padding:0 8px}.ds-tape-n{font-size:9.68px;opacity:.6;margin-left:-2px;padding-right:8px}"
+    },
+    {
+      "name": "Spines: tile with band",
+      "kind": "card",
+      "refersTo": "spines-tile",
+      "description": "A saved clip: a 4dp band in its collection's colour down the left edge, the length over a fade, the number of edited copies on label stock.",
+      "html": "<div class=\"ds-sp-tile\"><i class=\"ds-sp-band\"></i><span class=\"ds-sp-len\">0:00</span><span class=\"ds-sp-copies\">2</span></div>",
+      "css": ".ds-sp-tile{position:relative;width:120px;height:160px;border-radius:3px;overflow:hidden;background:linear-gradient(#3a4a5a, #1c2630)}.ds-sp-tile::after{content:'';position:absolute;left:0;right:0;bottom:0;height:30px;background:linear-gradient(transparent,rgba(0,0,0,.65))}.ds-sp-band{position:absolute;left:0;top:0;bottom:0;width:4px;background:#3F9C9A;z-index:1}.ds-sp-len{position:absolute;left:9px;bottom:4px;z-index:1;color:#fff;font:500 10px/16px 'Azeret Mono', ui-monospace, monospace}.ds-sp-copies{position:absolute;right:4px;bottom:4px;z-index:1;padding:1px 5px;border-radius:2px;background:#DDD5BF;color:#1A1D1E;font:500 10px/16px 'Azeret Mono', ui-monospace, monospace}"
+    },
+    {
+      "name": "Contact sheet: frame and strip",
+      "kind": "card",
+      "refersTo": "contact-frame-strip",
+      "description": "The picture is left untouched; the strip under it has the frame number, a pencil ring when the clip is kept, and the length.",
+      "html": "<div class=\"ds-ct\"><div class=\"ds-ct-pic\"></div><div class=\"ds-ct-strip\"><span class=\"ds-ct-num\">7</span><span class=\"ds-ct-len\">0:00</span></div></div>",
+      "css": ".ds-ct{width:120px;background:#110D0B}.ds-ct-pic{height:160px;background:linear-gradient(#3a4a5a, #1c2630)}.ds-ct-strip{display:flex;align-items:center;justify-content:space-between;height:22px;padding:0 6px 0 2px;color:#9A8B7F;font:500 11px/16px 'Barlow Condensed', 'Arial Narrow', sans-serif;letter-spacing:.05em}.ds-ct-num{padding:2px 6px;color:#D6CBC0;border:1.5px solid #C9722F;border-right-color:transparent;border-radius:50%;transform:rotate(-6deg)}"
+    },
+    {
+      "name": "Contact sheet: bottom bar with search",
+      "kind": "nav",
+      "refersTo": "contact-nav-bar",
+      "description": "The search sits in the bottom bar; the tabs are icons at its end, the one on show with a short rule under it.",
+      "html": "<div class=\"ds-ctbar\"><input class=\"ds-ctbar-field\" placeholder=\"Search\"><button class=\"ds-ctbar-tab ds-ctbar-on\" aria-label=\"Clips\"><svg viewBox=\"0 0 24 24\" width=\"23\" height=\"23\"><rect x=\"7\" y=\"3\" width=\"10\" height=\"18\" rx=\"2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg></button><button class=\"ds-ctbar-tab\" aria-label=\"Browse\"><svg viewBox=\"0 0 24 24\" width=\"23\" height=\"23\"><circle cx=\"12\" cy=\"12\" r=\"9\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg></button><button class=\"ds-ctbar-tab\" aria-label=\"Settings\"><svg viewBox=\"0 0 24 24\" width=\"23\" height=\"23\"><circle cx=\"12\" cy=\"12\" r=\"4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><circle cx=\"12\" cy=\"12\" r=\"9\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-dasharray=\"4 3\"/></svg></button></div>",
+      "css": ".ds-ctbar{display:flex;align-items:center;height:52px;padding-left:8px;background:#161110}.ds-ctbar-field{flex:1;min-width:0;height:40px;margin-right:2px;padding:0 10px;border:0;border-radius:2px;background:#1D1612;color:#D6CBC0;caret-color:#C9722F;font:400 14px/20px system-ui, Roboto, sans-serif;letter-spacing:.25px}.ds-ctbar-field::placeholder{color:#9A8B7F}.ds-ctbar-field:focus-visible{outline:1px solid #C9722F}.ds-ctbar-tab{position:relative;width:50px;height:52px;border:0;background:none;color:#9A8B7F;cursor:pointer}.ds-ctbar-tab:focus-visible{outline:2px solid #C9722F;outline-offset:-4px}.ds-ctbar-on{color:#C9722F}.ds-ctbar-on::after{content:'';position:absolute;left:16px;bottom:7px;width:18px;height:2px;background:#C9722F}"
+    },
+    {
+      "name": "House lights: tile with stub",
+      "kind": "card",
+      "refersTo": "house-stub-kept",
+      "description": "The picture is left untouched; under it a ticket stub torn along a perforation, brass when the clip is kept.",
+      "html": "<div class=\"ds-hs\"><div class=\"ds-hs-pic\"></div><div class=\"ds-hs-stub\"><span>KEPT</span><span>0:00</span></div></div>",
+      "css": ".ds-hs{width:120px;border-radius:6px;overflow:hidden;background:#15121A}.ds-hs-pic{height:160px;background:linear-gradient(#3a4a5a, #1c2630)}.ds-hs-stub{position:relative;display:flex;align-items:center;justify-content:space-between;height:24px;padding:0 8px;background:#B89B5E;color:#15121A;font:500 11px/16px 'Barlow Condensed', 'Arial Narrow', sans-serif;letter-spacing:.07em;border-top:1.5px dashed #15121A}.ds-hs-stub::before,.ds-hs-stub::after{content:'';position:absolute;top:-5px;width:8px;height:8px;border-radius:50%;background:#15121A}.ds-hs-stub::before{left:-4px}.ds-hs-stub::after{right:-4px}"
+    },
+    {
+      "name": "House lights: Bill head",
+      "kind": "custom",
+      "refersTo": "house-head-bill",
+      "description": "The name of the list set large with a line under it, then the search field.",
+      "html": "<div class=\"ds-bill\"><div class=\"ds-bill-name\">ALL SAVED</div><div class=\"ds-bill-sub\">120 on phone</div><input class=\"ds-bill-field\" placeholder=\"Search\"></div>",
+      "css": ".ds-bill{padding:4px 10px 4px;background:#15121A}.ds-bill-name{padding-left:4px;color:#D9D3DE;font:600 24px/32px 'Barlow Condensed', 'Arial Narrow', sans-serif}.ds-bill-sub{padding-left:4px;color:#948B9C;font:500 11px/16px 'Barlow Condensed', 'Arial Narrow', sans-serif;letter-spacing:.07em}.ds-bill-field{display:block;width:100%;box-sizing:border-box;height:40px;margin-top:6px;padding:0 10px;border:0;border-radius:6px;background:#201A27;color:#D9D3DE;caret-color:#B89B5E;font:400 14px/20px system-ui, Roboto, sans-serif}.ds-bill-field::placeholder{color:#948B9C}.ds-bill-field:focus-visible{outline:1px solid #B89B5E}"
+    },
+    {
+      "name": "Night atlas: tile with dot",
+      "kind": "card",
+      "refersTo": "atlas-tile",
+      "description": "A hairline around the tile in place of a gap; a dot in the corner, filled for a saved clip, with a ring when it is also liked.",
+      "html": "<div class=\"ds-at\"><span class=\"ds-at-dot\"><i></i></span><span class=\"ds-at-len\">0:00</span></div>",
+      "css": ".ds-at{position:relative;width:120px;height:160px;box-sizing:border-box;border:.5px solid #334256;background:linear-gradient(#3a4a5a, #1c2630)}.ds-at::after{content:'';position:absolute;left:0;right:0;bottom:0;height:30px;background:linear-gradient(transparent,rgba(0,0,0,.65))}.ds-at-dot{position:absolute;top:5px;right:5px;width:13px;height:13px;border-radius:50%;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center}.ds-at-dot i{width:5px;height:5px;border-radius:50%;background:#D8C27C;box-shadow:0 0 0 1px rgba(0,0,0,0),0 0 0 2.5px transparent;outline:1.5px solid #D8C27C;outline-offset:1px}.ds-at-len{position:absolute;left:6px;bottom:4px;z-index:1;color:#fff;font:500 10px/16px system-ui, Roboto, sans-serif;letter-spacing:.12em}"
+    },
+    {
+      "name": "Night atlas: star labels",
+      "kind": "nav",
+      "refersTo": "atlas-star-label",
+      "description": "What the list can be switched to, each name with its own small figure of dots and a line; the one on show is underlined.",
+      "html": "<div class=\"ds-star-row\"><button class=\"ds-star ds-star-on\"><svg viewBox=\"0 0 18 18\" width=\"18\" height=\"18\"><path d=\"M2 14 8 4 15 11\" fill=\"none\" stroke=\"currentColor\" stroke-opacity=\".5\"/><circle cx=\"2\" cy=\"14\" r=\"1.2\" fill=\"currentColor\"/><circle cx=\"8\" cy=\"4\" r=\"1.9\" fill=\"currentColor\"/><circle cx=\"15\" cy=\"11\" r=\"1.2\" fill=\"currentColor\"/></svg><span>ALL</span></button><button class=\"ds-star\"><svg viewBox=\"0 0 18 18\" width=\"18\" height=\"18\"><path d=\"M3 5 7 12 11 8 16 13\" fill=\"none\" stroke=\"currentColor\" stroke-opacity=\".5\"/><circle cx=\"3\" cy=\"5\" r=\"1.2\" fill=\"currentColor\"/><circle cx=\"7\" cy=\"12\" r=\"1.2\" fill=\"currentColor\"/><circle cx=\"11\" cy=\"8\" r=\"1.9\" fill=\"currentColor\"/><circle cx=\"16\" cy=\"13\" r=\"1.2\" fill=\"currentColor\"/></svg><span>LIKED</span></button></div>",
+      "css": ".ds-star-row{display:flex;gap:14px;height:38px;padding:0 12px;background:#0A0F17;border-top:.5px solid #1F2B3B;border-bottom:.5px solid #1F2B3B}.ds-star{display:flex;align-items:center;gap:6px;padding:0;border:0;background:none;color:#8491A2;font:500 11px/16px system-ui, Roboto, sans-serif;letter-spacing:.12em;cursor:pointer}.ds-star:focus-visible{outline:1px solid #D8C27C;outline-offset:2px}.ds-star-on{color:#D8C27C;box-shadow:inset 0 -1.5px 0 #D8C27C}.ds-star-on span{color:#C8D0DB}"
+    },
+    {
+      "name": "Spines: bottom bar",
+      "kind": "nav",
+      "refersTo": "spines-nav-bar",
+      "description": "The bottom bar of the three themes without a search in it: icon over the name in capitals, the tab on show in the accent.",
+      "html": "<div class=\"ds-nav\"><button class=\"ds-nav-tab ds-nav-on\"><svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\"><rect x=\"7\" y=\"3\" width=\"10\" height=\"18\" rx=\"2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>CLIPS</button><button class=\"ds-nav-tab\"><svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\"><circle cx=\"12\" cy=\"12\" r=\"9\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>BROWSE</button><button class=\"ds-nav-tab\"><svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\"><circle cx=\"12\" cy=\"12\" r=\"4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><circle cx=\"12\" cy=\"12\" r=\"9\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-dasharray=\"4 3\"/></svg>SETTINGS</button></div>",
+      "css": ".ds-nav{display:flex;height:52px;background:#171A1C}.ds-nav-tab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;border:0;background:none;color:#8F9691;font:500 10px/13px 'Azeret Mono', ui-monospace, monospace;cursor:pointer}.ds-nav-tab:focus-visible{outline:2px solid #DDD5BF;outline-offset:-4px}.ds-nav-on{color:#DDD5BF}"
+    },
+    {
+      "name": "Save button (clip view)",
+      "kind": "button",
+      "refersTo": "house-save-button",
+      "description": "The main button of the clip view, on black: the theme's accent with its dark ink and the theme's small-piece corner. Shown for House lights.",
+      "html": "<div class=\"ds-save-wrap\"><button class=\"ds-save\">Save</button><button class=\"ds-save ds-save-done\">Saved</button></div>",
+      "css": ".ds-save-wrap{display:flex;gap:8px;padding:12px;background:#000}.ds-save{padding:6px 11px;border:0;border-radius:6px;background:#B89B5E;color:#15121A;font:500 13px/20px system-ui, Roboto, sans-serif;cursor:pointer}.ds-save:focus-visible{outline:2px solid #fff;outline-offset:2px}.ds-save:active{opacity:.85}.ds-save-done{background:rgba(255,255,255,.15);color:#fff}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Four identities on one frame",
+    "overview": "This file records the dev build's theme system as it is built. The app has sixteen selectable themes (`ui/Themes.kt`). Twelve of them change colours only and share the app's own look, called Classic here. Four have a look and a layout of their own: Spines, Contact sheet, House lights and Night atlas. All four are dark. This file documents those four and the frame they share.\n\nThe frame is the `Look` a theme carries beside its colour scheme: the mark it puts on a clip, a label face and a title face, letter spacing, a label scale, capitals, the corner, gap and side margin of the clip grid, an optional hairline, an optional list of band colours, the kind of head at the top of a list, and where the search sits. Each screen hands its parts to the theme (`HeadParts`), and the theme decides where they go. No theme leaves a part out.\n\nTokens are namespaced. `shared-` holds in every theme. `classic-` is the app's own look, kept by the twelve colour-only themes and used as the fallback for any `Look` value left unset. `spines-`, `contact-`, `house-` and `atlas-` belong to one theme each. Classic's colours differ per colour-only theme and are not listed here.",
+    "keyCharacteristics": [
+      "One frame, four identities: every difference between themes is a value of `Look` or a colour.",
+      "Dark only in the four; each has one accent, used for the tab on show, the label on show and the main button.",
+      "A clip's state is said by the theme's one mark, not by a set of icons.",
+      "Labels on clips, in heads and in the bottom bar are capitals; body text is the phone's own face.",
+      "Flat: no shadows; bars, groups and fields are told apart by tone and hairlines.",
+      "Search and chips move to the bottom in two themes (Spines, Contact sheet)."
+    ],
+    "rules": [
+      {
+        "name": "The One Accent Rule",
+        "body": "A theme has one accent and it equals its primary. The tab on show, the label on show and the main button take it; nothing else introduces a second accent.",
+        "section": "colors"
+      },
+      {
+        "name": "The Online Line Rule",
+        "body": "Besides the switch, the online side is shown by one thing: the rule under the head takes the primary at 70% alpha (Contact sheet, Night atlas), or the name takes the primary (House lights).",
+        "section": "colors"
+      },
+      {
+        "name": "The Capitals Rule",
+        "body": "Capitals come from `Look.text()`, never from the string. Labels on clips, in heads, in group headings and in the bottom bar pass through it; the screen's own chips and all body text do not. The plain string stays as the content description.",
+        "section": "typography"
+      },
+      {
+        "name": "The Two Faces Rule",
+        "body": "A theme sets at most a label face and a title face. Body text is never restyled.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat Rule",
+        "body": "Tone and hairlines separate surfaces. No shadow is used to lift a bar, a card or a tile.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do express a theme's difference as a value of `Look` or a colour, and give every unset value Classic's fallback.",
+      "Do say a clip's state with the theme's one mark: Band, Ring, Stub or Dot.",
+      "Do leave the picture untouched in a theme whose mark is a strip (Contact sheet, House lights); the strip carries the state, the copies and the length.",
+      "Do pass labels through `Look.text()` and keep the plain string as the content description.",
+      "Do take corners from the theme: the tile as given, small pieces with a 2dp floor, groups at twice the value.",
+      "Do place every part of `HeadParts` somewhere in every theme: head, dock or bottom bar.",
+      "Do keep the wall the same in every theme: no margin, 2dp gap, square corners.",
+      "Do put what belongs to the search (chips, suggestions) at the bottom with it when the theme's search is below."
+    ],
+    "donts": [
+      "Don't put anything on a clip's picture but the theme's mark, the length and the copies badge; the classic icons are drawn only in the Classic look.",
+      "Don't add a second accent to a theme.",
+      "Don't restyle body text; a theme sets a label face and a title face only.",
+      "Don't add shadows to bars, cards or tiles.",
+      "Don't give Contact sheet rows a card, or Night atlas a filled card; they use plain rows and a 0.5dp line.",
+      "Don't let a theme drop a part a screen hands it.",
+      "Don't write capitals into a string."
+    ]
+  }
+}

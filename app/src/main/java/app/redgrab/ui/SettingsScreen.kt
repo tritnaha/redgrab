@@ -152,8 +152,8 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
             if (page == null || searching) BarSearchField(query, { vm.settingsQuery = it }, "Search settings", leadingIcon = true,
                 onClose = if (searching) ({ vm.settingsQuery = "" }) else null)
             if (page == null && !searching) {
-                // What gets changed most, one tap away. Three forms of it (Settings → Browsing → Appearance): the full list,
-                // a shorter one that leaves the updates to "About", and tiles.
+                // What gets changed most, one tap away. Three forms of it (Settings → Browsing → Appearance): as it was, a shorter
+                // list that leaves the updates to "About" and Online to its own switch, and tiles.
                 val front = vm.settingsFront
                 val sfw: (Boolean) -> Unit = { on -> if (on) vm.changeSfw(true) else confirmIdentity("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } }
                 Spacer(Modifier.height(12.dp))
@@ -166,7 +166,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             QuickTile(Icons.Default.Wifi, "Mobile data", vm.mobileData, Modifier.weight(1f)) { if (vm.mobileData) vm.changeMobileData(false) else askData = true }
-                            QuickTile(Icons.Default.Sync, "Auto-update", vm.autoUpdate, Modifier.weight(1f)) { vm.changeAutoUpdate(!vm.autoUpdate) }
+                            QuickTile(Icons.Default.Public, "Online", vm.onlineMode, Modifier.weight(1f)) { vm.changeOnlineMode(!vm.onlineMode) }
                         }
                     }
                     if (askData) MobileDataQuestion({ askData = false }) { askData = false; vm.changeMobileData(true) }
@@ -175,6 +175,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         if (front == 0) {
                             UpdateRow(vm, compact = true)
                             QuickSwitch(Icons.Default.Sync, "Update automatically", vm.autoUpdate, vm::changeAutoUpdate)
+                            QuickSwitch(Icons.Default.Public, "Online", vm.onlineMode, vm::changeOnlineMode)
                         }
                         QuickSwitch(Icons.Default.VisibilityOff, "SFW mode", vm.sfw, sfw)
                         if (front == 0) MobileDataRow(vm, compact = true)
@@ -188,7 +189,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         val update by Updater.state.collectAsStateWithLifecycle()
                         SettingsGroup.entries.forEach { g ->
                             // The shorter forms say what is in a group under its name and how it stands at the end of the row.
-                            val state = if (front == 0) "" else g.state(vm, update)
+                            val state = if (front == 0) "" else g.state(vm, update, tiles = front == 2)
                             val waiting = g == SettingsGroup.About && (update is Updater.State.Available || update is Updater.State.Ready)
                             ListItem(
                                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -222,7 +223,13 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("Reddit", SettingsGroup.Accounts, find = "reddit account client id sign in sign out") {
+            Section("Online", SettingsGroup.Browsing) {
+                SwitchRow(Icons.Default.Public, "Online", "Off: only saved clips; sites are hidden.", vm.onlineMode, onChange = vm::changeOnlineMode)
+                if (vm.onlineMode) SwitchRow(Icons.Default.Bookmark, "Saved clips first", "Lists you open start with your saved clips.",
+                    vm.savedFirst, onChange = vm::changeSavedFirst)
+            }
+
+            if (vm.onlineMode) Section("Reddit", SettingsGroup.Accounts, find = "reddit account client id sign in sign out") {
                 // The ID of the "installed app" you create at reddit.com/prefs/apps; FikFap and sex.com need nothing.
                 var id by remember(vm.redditClientId) { mutableStateOf(vm.redditClientId) }
                 OutlinedTextField(id, { id = it.trim() }, singleLine = true, label = { Text("Client ID") },
@@ -241,7 +248,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("sex.com", SettingsGroup.Accounts, find = "sex.com account sign in favorites playlists check lists") {
+            if (vm.onlineMode) Section("sex.com", SettingsGroup.Accounts, find = "sex.com account sign in favorites playlists check lists") {
                 // Browsing sex.com needs no account. Signing in is for your Favorites and Playlists there, which are being built.
                 Row_(Icons.Default.AccountCircle, if (vm.sexSignedIn) "Signed in to sex.com" else "Not signed in",
                     "For your Favorites and Playlists. Not through Google.")
@@ -254,8 +261,8 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("Online filter", SettingsGroup.Browsing) {
-                // The same filter as the button on the Online tab.
+            if (vm.onlineMode) Section("Online filter", SettingsGroup.Browsing) {
+                // The same filter as the button of the online view.
                 var showPrefs by remember { mutableStateOf(false) }
                 if (showPrefs) ContentPrefsDialog(vm) { showPrefs = false }
                 Find("show filter what to show straight gay lesbian trans content") {
@@ -403,11 +410,11 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 SwitchRow(Icons.Default.History, "Back goes to the previous tab",
                     "Off: Back leaves the app from any tab.", vm.backToTabs, onChange = vm::changeBackToTabs)
                 // Which site the online view opens on; "last site" keeps the one used last.
-                Find("open on saved online site last site start") {
+                if (vm.onlineMode) Find("open on site last site start") {
                     Text("Open on", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val options = listOf("saved" to "Saved", "online" to "Online (last site)") + app.redgrab.OnlineSource.entries.map { "online:${it.name}" to it.label }
-                        options.forEach { (value, label) -> androidx.compose.material3.FilterChip(vm.startView == value, { vm.changeStartView(value) }, { Text(label) }) }
+                        val options = listOf("online" to "Last site") + app.redgrab.OnlineSource.entries.map { "online:${it.name}" to it.label }
+                        options.forEach { (value, label) -> androidx.compose.material3.FilterChip(vm.startView == value || (value == "online" && vm.startView == "saved"), { vm.changeStartView(value) }, { Text(label) }) }
                     }
                 }
             }
@@ -485,7 +492,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
                 }
                 SwitchRow(Icons.Default.Downloading, "Triple-tap to save",
-                    "On Online previews. Single taps open slower.",
+                    "On unsaved previews. Single taps open slower.",
                     vm.tripleTapSave, onChange = vm::changeTripleTapSave)
                 SwitchRow(Icons.Default.HighQuality, "Original GIFs from sex.com",
                     "Larger and slower. Off: WebP.",
@@ -510,7 +517,8 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     "Silent loops in the lists.",
                     vm.previews, onChange = vm::changePreviews)
                 if (vm.previews) {
-                    SwitchRow(Icons.Default.Public, "Also for clips that aren't saved",
+                    // Only with Online on: with it off nothing is loaded from any site, previews included.
+                    if (vm.onlineMode) SwitchRow(Icons.Default.Public, "Also for clips that aren't saved",
                         "Streams a small version. Uses data.",
                         vm.previewUnsaved, onChange = vm::changePreviewUnsaved)
                     SwitchRow(Icons.Default.Compress, "Small preview copies",
@@ -792,8 +800,8 @@ enum class SettingsGroup(val title: String, val icon: ImageVector, val more: Str
 
     /** What is in the group, with its main value where there is one: the line under its name. */
     fun summary(vm: MainViewModel): String = when (this) {
-        Accounts -> (if (vm.signedIn) "RedGifs signed in" else "RedGifs not signed in") + " · Reddit, sex.com"
-        Browsing -> "${AppThemes.byId(vm.themeId).name} · layout, previews, player"
+        Accounts -> (if (vm.signedIn) "RedGifs signed in" else "RedGifs not signed in") + if (vm.onlineMode) " · Reddit, sex.com" else ""
+        Browsing -> (if (vm.onlineMode) "Online on" else "Online off") + " · theme, previews, player"
         Library -> listOfNotNull(vm.folderLabel?.takeIf { it.isNotBlank() }, "saving, sync, storage").joinToString(" · ")
         Privacy -> (if (vm.appLock) "App lock on" else "App lock off") + " · SFW mode, notifications"
         About -> "RedGrab ${BuildConfig.VERSION_NAME} · updates, what's new"
@@ -801,17 +809,17 @@ enum class SettingsGroup(val title: String, val icon: ImageVector, val more: Str
 
     /** What is in the group, and nothing else: the line under its name where its state has a place of its own. */
     fun contents(vm: MainViewModel): String = when (this) {
-        Accounts -> "RedGifs, Reddit, sex.com"
+        Accounts -> if (vm.onlineMode) "RedGifs, Reddit, sex.com" else "RedGifs"
         Browsing -> "Theme, previews, player"
         Library -> "Saving, sync, storage"
         Privacy -> "Lock, SFW mode, alerts"
         About -> "Updates, what's new, log"
     }
 
-    /** How the group stands, in a word or two. */
-    fun state(vm: MainViewModel, update: Updater.State): String = when (this) {
+    /** How the group stands, in a word or two. [tiles]: Online has a tile of its own, so Browsing names the theme. */
+    fun state(vm: MainViewModel, update: Updater.State, tiles: Boolean): String = when (this) {
         Accounts -> if (vm.signedIn) "Signed in" else "Signed out"
-        Browsing -> AppThemes.byId(vm.themeId).name
+        Browsing -> if (tiles) AppThemes.byId(vm.themeId).name else if (vm.onlineMode) "Online on" else "Online off"
         Library -> vm.folderLabel?.takeIf { it.isNotBlank() } ?: ""
         Privacy -> if (vm.appLock) "Lock on" else "Lock off"
         About -> when (update) {
