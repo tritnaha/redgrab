@@ -149,12 +149,71 @@ object ClipExporter {
         if (mute && withContext(Dispatchers.IO) { hasSound(out) }) { out.delete(); error("the copy still has sound") }
     }
 
-    /** Writes [src] to [out] without its sound, and checks that none is left; if some is, this throws and [out] is gone. */
+    /**
+     * Writes [src] to [out] without its sound, and checks that none is left; if some is, this throws and [out] is gone.
+     * The picture is copied as it is, sample for sample ([copyPicture]); only where the phone can't put it in an MP4
+     * that way is the clip written anew.
+     */
     suspend fun removeSound(ctx: Context, src: File, out: File, onProgress: (Int) -> Unit = {}) {
-        val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(src))).setRemoveAudio(true).build()
         out.delete()
-        coroutineScope { run(ctx, edited, out, onProgress) }
+        val copied = withContext(Dispatchers.IO) {
+            runCatching { copyPicture(src, out) }.onFailure { out.delete(); AppLog.w("Picture of ${src.name} not copied as it is (${it.message}); written anew") }.isSuccess
+        }
+        if (!copied) {
+            val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(src))).setRemoveAudio(true).build()
+            coroutineScope { run(ctx, edited, out, onProgress) }
+        }
         if (withContext(Dispatchers.IO) { hasSound(out) }) { out.delete(); error("the copy still has sound") }
+    }
+
+    /** The picture track(s) of [src] in a new MP4 [out], every sample as it is in the file: nothing is decoded or encoded. */
+    fun copyPicture(src: File, out: File) {
+        val ex = android.media.MediaExtractor()
+        var muxer: android.media.MediaMuxer? = null
+        try {
+            ex.setDataSource(src.path)
+            val tracks = (0 until ex.trackCount).filter { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+            require(tracks.isNotEmpty()) { "no picture in the file" }
+            muxer = android.media.MediaMuxer(out.path, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            // A clip filmed turned keeps its turn: the file says by how much, and the copy says the same.
+            val first = ex.getTrackFormat(tracks[0])
+            if (first.containsKey(android.media.MediaFormat.KEY_ROTATION)) muxer.setOrientationHint(first.getInteger(android.media.MediaFormat.KEY_ROTATION))
+            val into = tracks.associateWith { muxer.addTrack(ex.getTrackFormat(it)) }
+            tracks.forEach(ex::selectTrack)
+            muxer.start()
+            var buf = java.nio.ByteBuffer.allocate(1 shl 20)
+            val info = android.media.MediaCodec.BufferInfo()
+            var written = 0
+            while (true) {
+                val size = ex.sampleSize
+                if (size < 0) break
+                if (size > buf.capacity()) buf = java.nio.ByteBuffer.allocate(size.toInt())
+                val n = ex.readSampleData(buf, 0)
+                if (n < 0) break
+                info.set(0, n, ex.sampleTime, if (ex.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                muxer.writeSampleData(into.getValue(ex.sampleTrackIndex), buf, info)
+                written++
+                if (!ex.advance()) break
+            }
+            require(written > 0) { "no picture in the file" }
+            muxer.stop()
+        } finally {
+            runCatching { muxer?.release() }
+            ex.release()
+        }
+    }
+
+    /** The sizes in bytes of every picture sample of [file], in file order: two files with the same list hold the same picture data. */
+    fun pictureSamples(file: File): List<Long> {
+        val ex = android.media.MediaExtractor()
+        try {
+            ex.setDataSource(file.path)
+            val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true } ?: return emptyList()
+            ex.selectTrack(track)
+            val out = ArrayList<Long>()
+            while (ex.sampleSize >= 0) { out += ex.sampleSize; if (!ex.advance()) break }
+            return out
+        } finally { ex.release() }
     }
 
     /** Whether [file] has a sound track. A file that can't be read counts as having one: nothing is called silent unseen. */

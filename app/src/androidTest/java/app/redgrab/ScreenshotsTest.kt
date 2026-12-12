@@ -385,9 +385,12 @@ class ScreenshotsTest {
             val src = files[2]
             val lengths = lengthMs(src) to lengthMs(made[2])
             check(kotlin.math.abs(lengths.first - lengths.second) < 150) { "muting changed the length: $lengths" }
-            val carried = ClipExporter.keyFrameSizes(src) == ClipExporter.keyFrameSizes(made[2])
-            android.util.Log.i("RedGrabTest", "several to WhatsApp: sound $sound, opens on the blur $blurred; muted only: length ${lengths.first} -> ${lengths.second} ms, " +
-                "picture ${if (carried) "carried over as it was" else "written anew"}, ${src.length() / 1000} -> ${made[2].length() / 1000} KB; " +
+            // Its picture is the file's own, sample for sample: nothing was encoded again, and the copy is no larger than the clip.
+            val samples = ClipExporter.pictureSamples(src) to ClipExporter.pictureSamples(made[2])
+            check(samples.first.isNotEmpty() && samples.first == samples.second) { "muting wrote the picture anew: ${samples.first.size} samples of ${samples.first.sum()} B -> ${samples.second.size} of ${samples.second.sum()} B" }
+            check(made[2].length() <= src.length()) { "the muted copy is larger than the clip: ${src.length()} -> ${made[2].length()} B" }
+            android.util.Log.i("RedGrabTest", "several to WhatsApp: sound $sound, the two blurred open on the blur; muted only: length ${lengths.first} -> ${lengths.second} ms, " +
+                "picture copied as it was (${samples.first.size} samples), ${src.length() / 1000} -> ${made[2].length() / 1000} KB; " +
                 "the edit went in place of the first clip, whose own file was gone; all three made in ${took / 1000} s")
 
             // Cancel takes the question away and the edit with it.
