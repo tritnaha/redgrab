@@ -258,11 +258,11 @@ fun Library.listNamesChecked(): List<String>? {
     }.onFailure { AppLog.w("Could not list the save folder: ${it.message}") }.getOrNull()
 }
 
-/** Files in the save folder with size and date, read with one provider query. */
-fun Library.listEntries(): List<Library.Entry> {
+/** Files in the save folder with size and date, read with one provider query. [inside]: a folder in it (its document ID) instead. */
+fun Library.listEntries(inside: String? = null): List<Library.Entry> {
     val folder = prefs.folderUri ?: return emptyList()
     return runCatching {
-        val parentId = if (DocumentsContract.isDocumentUri(ctx, folder)) DocumentsContract.getDocumentId(folder)
+        val parentId = inside ?: if (DocumentsContract.isDocumentUri(ctx, folder)) DocumentsContract.getDocumentId(folder)
         else DocumentsContract.getTreeDocumentId(folder)
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(folder, parentId)
         val cols = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_DOCUMENT_ID,

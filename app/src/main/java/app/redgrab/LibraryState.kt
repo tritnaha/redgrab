@@ -133,6 +133,10 @@ data class LibraryState(
     val duplicates: Map<String, String> = emptyMap(),
     /** Clips that arrived in a sync and haven't been opened yet. */
     val unseen: Set<String> = emptySet(),
+    /** Bytes on the phone per clip ID, as the save folder was when it was last measured (see [measure]). Empty until then. */
+    val sizes: Map<String, Long> = emptyMap(),
+    /** What each clip's site said when it was last asked for the clip ([StillOnline]): true = still there, false = gone. Not in it: never asked. */
+    val online: Map<String, Boolean> = emptyMap(),
 ) {    /** Every collection, the app's own first. */
     val shelves: List<Shelf> by lazy { Shelf.all(localCollections, collections) }
 
@@ -153,6 +157,22 @@ data class LibraryState(
     val pending: List<Clip> get() = originals.filter { it.id !in saved && it.id !in dead }
     val newCount get() = originals.count { it.id !in saved && it.id !in dead }
     val savedCount get() = originals.count { it.id in saved }
+    /**
+     * Whether the clip (for an edited copy: the clip it was made from) could be had again: true = its site still has it,
+     * false = only the phone has it (an imported file, or deleted on its site), null = not known.
+     */
+    fun reach(c: Clip): Boolean? {
+        val id = c.copyOf ?: c.id
+        return when {
+            StillOnline.ownFile(c) || id in dead || online[id] == false -> false
+            online[id] == true -> true
+            else -> null
+        }
+    }
+    /** Saved clips that only the phone has. */
+    val onlyHere: Int by lazy { originals.count { it.id in saved && reach(it) == false } }
+    /** What every saved file takes together. */
+    val bytes: Long by lazy { sizes.values.sum() }
 }
 
 /**

@@ -36,12 +36,16 @@ data class Facet(val kind: Kind, val value: String) {
 enum class Sort(val label: String) {
     Saved("Last saved"), Liked("Liked order"), Newest("Newest upload"), Oldest("Oldest upload"), Views("Most viewed"),
     Likes("Most liked"), Longest("Longest"), Shortest("Shortest"), Collection("Collection"),
+    Largest("Largest file"), Smallest("Smallest file"),
 }
 
 enum class Length(val label: String, val range: ClosedFloatingPointRange<Double>) {
     Any("Any length", 0.0..Double.MAX_VALUE), Short("Under 15 s", 0.0..15.0),
     Medium("15–60 s", 15.0..60.0), Long("Over 1 min", 60.0..Double.MAX_VALUE),
 }
+
+/** Whether a saved clip could be had again from its site (see [LibraryState.reach]). */
+enum class Reach(val label: String) { Any("Any"), Online("Still online"), Here("Only on this phone"), Unknown("Not checked") }
 
 /** Extra filters from the "Filters" sheet. Null/Any = don't filter. */
 data class AdvFilters(
@@ -53,8 +57,12 @@ data class AdvFilters(
     val sexuality: String? = null,
     /** Only videos (true) or only GIFs and still pictures (false); null = both. */
     val video: Boolean? = null,
+    /** Only clips whose files take this many bytes or more (see [Sizes.STEPS]); 0 = any. */
+    val minBytes: Long = 0,
+    /** Only saved clips that could, couldn't or might be had again. */
+    val reach: Reach = Reach.Any,
 ) {
-    val activeCount get() = listOf(length != Length.Any, vertical != null, sound != null, sexuality != null, video != null).count { it }
+    val activeCount get() = listOf(length != Length.Any, vertical != null, sound != null, sexuality != null, video != null, minBytes > 0, reach != Reach.Any).count { it }
 
     companion object {
         /** As [sexuality]: the clips RedGifs gave no audience at all. */
@@ -97,6 +105,8 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
             (adv.vertical == null || c.isVertical == adv.vertical) &&
             (adv.sound == null || c.hasAudio == adv.sound) &&
             (adv.video == null || c.isImage != adv.video) &&
+            (adv.minBytes <= 0 || (s.sizes[c.id] ?: 0L) >= adv.minBytes) &&
+            (adv.reach == Reach.Any || (c.id in s.saved && s.reach(c) == when (adv.reach) { Reach.Online -> true; Reach.Here -> false; else -> null })) &&
             (!adv.verifiedOnly || c.verified) &&
             (adv.sexuality == null || (if (adv.sexuality == AdvFilters.NO_LABEL) c.sexuality.isEmpty() else c.sexuality.any { it.equals(adv.sexuality, true) })) &&
             words.all { c.searchText.contains(it) }
@@ -112,6 +122,9 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
             Sort.Likes -> list.sortedByDescending { it.likes }
             Sort.Longest -> list.sortedByDescending { it.duration }
             Sort.Shortest -> list.sortedBy { it.duration }
+            // By what a clip's files take on the phone. Clips with no file come last either way.
+            Sort.Largest -> list.sortedByDescending { s.sizes[it.id] ?: 0L }
+            Sort.Smallest -> list.sortedWith(compareBy<Clip> { it.id !in s.sizes }.thenBy { s.sizes[it.id] ?: 0L })
             // By the name of the collection a clip is in, A to Z; what is in none comes last. Last saved first within each.
             Sort.Collection -> {
                 val names = s.shelves.associate { it.id to it.name.lowercase() }

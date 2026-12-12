@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.ViewModelProvider
 import coil3.request.allowHardware
 import androidx.test.core.app.ActivityScenario
@@ -1928,5 +1929,114 @@ class ScreenshotsTest {
             scenario.onActivity { vm.closeEditor() }
             video.delete()
         }
+    }
+
+    /**
+     * What the library takes on the phone is said above the list and in Settings, measured from the files themselves; the
+     * list is filtered and ordered by it. Asking the sites marks the clips that only the phone still has, which have a
+     * filter of their own. (The sites are stand-ins here: whether the real ones answer this way is only seen on a phone.)
+     */
+    @Test fun theLibrarySaysWhatItTakesAndWhatOnlyThePhoneHas() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        val small = File(PrivateDocs.dir(app), Quality.HD.fileName(mine[0].id))
+        val large = File(PrivateDocs.dir(app), Quality.HD.fileName(mine[1].id))
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        fun shown() = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection).map { it.id }
+        try {
+            lib.prefs.folderUri = PrivateDocs.TREE
+            small.writeBytes(ByteArray(4_000) { 3 })
+            large.outputStream().use { o -> val block = ByteArray(1_000_000) { 5 }; repeat(26) { o.write(block) } }
+            lib.measure()
+            val s = vm.state.value
+            check(s.sizes[mine[0].id] == 4_000L && s.sizes[mine[1].id] == 26_000_000L) { "the files weren't measured: ${s.sizes.size} sizes, ${s.sizes[mine[0].id]} and ${s.sizes[mine[1].id]}" }
+            check(s.bytes == 26_004_000L) { "the library takes ${s.bytes}" }
+            // Above the list, beside the count.
+            check(device.wait(Until.hasObject(By.textContains(Format.size(s.bytes))), 20_000)) { "the list's title doesn't say what the library takes (${Format.size(s.bytes)}); on screen: ${onScreen()}" }
+            scenario.onActivity { vm.adv = vm.adv.copy(minBytes = 25_000_000) }
+            await("Filters · 1")
+            check(shown() == listOf(mine[1].id)) { "25 MB and more shows ${shown().size} clips" }
+            scenario.onActivity { vm.adv = vm.adv.copy(minBytes = 0, sort = Sort.Largest) }
+            check(shown().take(2) == listOf(mine[1].id, mine[0].id)) { "largest first begins with ${shown().take(2)}" }
+            scenario.onActivity { vm.adv = vm.adv.copy(sort = Sort.Saved) }
+
+            // The sites are asked: RedGifs no longer has the first clip, and has the others.
+            redGifs = { req ->
+                val id = req.url.encodedPath.substringAfterLast('/')
+                asked += id
+                if (id == mine[0].id) 404 to """{"error":{"code":"GifNotFound"}}"""
+                else 200 to """{"gif":{"id":"$id","urls":{"hd":"https://example.invalid/$id.mp4"},"width":1080,"height":1920,"duration":9,"userName":"northlight","tags":["sunset"],"createDate":1760000000}}"""
+            }
+            StillOnline.clientForTests = okhttp3.OkHttpClient.Builder().addInterceptor { throw java.io.IOException("no other site is asked in these tests") }.build()
+            val saved = vm.state.value.let { st -> st.originals.count { it.id in st.saved } }
+            StillOnline.start(app)
+            check((1..240).any { Thread.sleep(250); StillOnline.progress.value.let { !it.running && it.total > 0 } }) { "asking the sites didn't finish: ${StillOnline.progress.value}" }
+            val p = StillOnline.progress.value
+            check(p.total == saved && p.done == saved && p.gone == 1 && p.message == null) { "asked about ${p.done} of ${p.total} ($saved saved), ${p.gone} gone, ${p.message}" }
+            check(asked.size == saved && asked.distinct().size == saved) { "RedGifs was asked ${asked.size} times for $saved clips" }
+            val after = vm.state.value
+            check(after.online[mine[0].id] == false && after.online.count { it.value } == saved - 1 && after.onlyHere == 1) { "${after.online.size} answers kept, ${after.onlyHere} only here" }
+            scenario.onActivity { vm.adv = vm.adv.copy(reach = Reach.Here) }
+            await("Filters · 1")
+            check(shown() == listOf(mine[0].id)) { "\"Only on this phone\" shows ${shown().size} clips" }
+            scenario.onActivity { vm.adv = vm.adv.copy(reach = Reach.Unknown) }
+            check(shown().isEmpty()) { "after asking, ${shown().size} clips still count as not checked" }
+            scenario.onActivity { vm.clearFilters() }
+            // Asked again straight away, nothing is due: what was there is asked about after a week, what is gone never again.
+            asked.clear()
+            StillOnline.start(app)
+            check((1..40).any { Thread.sleep(250); !StillOnline.progress.value.running }) { "the second run didn't end" }
+            check(asked.isEmpty() && StillOnline.progress.value.total == 0) { "a second run asked about ${asked.size} clips again" }
+            // The answers are in the database: they are there after the app has been closed.
+            check(lib.onlineChecks().size == saved) { "${lib.onlineChecks().size} answers in the database" }
+
+            // Settings says both, and has the row for comparing formats.
+            tab("Settings"); await("Accounts")
+            scenario.onActivity { vm.settingsQuery = "still online" }
+            await("Still online?")
+            check(device.wait(Until.hasObject(By.textContains("1 only on this phone")), 20_000)) { "Settings doesn't count the clip that is only here; on screen: ${onScreen()}" }
+            check(device.hasObject(By.textContains(Format.size(after.bytes)))) { "Settings doesn't say what the library takes; on screen: ${onScreen()}" }
+            check(device.hasObject(By.text("Compare formats"))) { "no row for comparing formats; on screen: ${onScreen()}" }
+            shot("v13-settings-library")
+            Log.i("RedGrabTest", "library size: 2 files measured; sites asked about $saved clips, 1 gone, none asked twice")
+        } finally {
+            StillOnline.clientForTests = null
+            small.delete(); large.delete()
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+            lib.store.deleteOnlineChecks(lib.onlineChecks().keys.toList())
+            lib._state.value = lib._state.value.copy(online = emptyMap(), sizes = emptyMap())
+            scenario.onActivity { vm.settingsQuery = ""; vm.clearFilters() }
+        }
+    }
+
+    /**
+     * "Compare formats" makes a clip again with each encoder the device has and measures what comes out against the
+     * original: every try ends in a size and a likeness or in a reason, and H.264 (which every device has) is measured.
+     * What the numbers are on the owner's phone is only seen there; this shows that the trial runs and measures.
+     */
+    @Test fun formatsAreCompared() {
+        val src = File(app.cacheDir, "samples/detail.mp4").apply { parentFile!!.mkdirs() }
+        InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { input -> src.outputStream().use { input.copyTo(it) } }
+        try {
+            kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(12 * 60_000L) { FormatTrial.run(app, listOf(Uri.fromFile(src)), seconds = 2, shares = listOf(0.6f, 0.3f)) } }
+            val t = FormatTrial.state.value
+            check(!t.running && t.message == null) { "the trial ended with: ${t.message}" }
+            check(t.encoders.any { it.codec == FormatTrial.Codec.H264 }) { "no H.264 encoder found: ${t.encoders.map { it.label }}" }
+            check(t.samples.size == 1 && t.samples[0].bytes > 10_000 && t.samples[0].width == 320 && t.samples[0].height == 568) { "the original was read as ${t.samples}" }
+            check(t.lines.size == t.encoders.size * 2) { "${t.lines.size} tries for ${t.encoders.size} encoders" }
+            val measured = t.lines.filter { it.note == null }
+            check(measured.all { it.bytes > 1_000 && it.db in 15.0..99.0 && it.ms > 0 }) { "a try without a sensible result: ${measured.map { "${it.bytes} B ${it.db} dB" }}" }
+            val h264 = measured.filter { it.encoder.codec == FormatTrial.Codec.H264 }
+            check(h264.isNotEmpty()) { "H.264 wasn't measured: ${t.lines.filter { it.encoder.codec == FormatTrial.Codec.H264 }.map { it.note }}" }
+            // The picture that comes out is the original's (not a black or shifted one): well above what unrelated pictures give.
+            check(h264.maxOf { it.db } > 24.0) { "H.264 came out at ${h264.map { it.db }} dB" }
+            check(!File(app.cacheDir, "formats").exists()) { "the tries were left in the cache" }
+            val text = FormatTrial.report(t, "test")
+            check("Clip 1: 320×568" in text && "H.264" in text) { "the report doesn't hold the results" }
+            Log.i("RedGrabTest", "formats: " + t.encoders.joinToString(", ") { it.label } + "; " + measured.size + " of " + t.lines.size + " tries measured" +
+                t.lines.filter { it.note != null }.map { it.encoder.label + " " + it.note }.distinct().let { if (it.isEmpty()) "" else " (" + it.joinToString("; ") + ")" })
+            Log.i("RedGrabTest", "formats, original " + t.samples[0].bytes + " B: " + measured.joinToString(", ") {
+                it.encoder.label + " " + (it.share * 100).toInt() + "% → " + (it.bytes * 100 / t.samples[0].bytes) + "% of it, " + "%.1f".format(it.db) + " dB, " + it.ms + " ms" })
+        } finally { src.delete() }
     }
 }

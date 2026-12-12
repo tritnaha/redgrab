@@ -7,6 +7,9 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
@@ -412,6 +415,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refreshFolderInfo()
         // What was shown long ago is new again. (This is also what reads the record, off the main thread.)
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { library.seen.prune(); seenCount = library.seen.size } }
+        // What the saved files take is measured again whenever a file comes or goes (a download, an edit, a delete, a look at the folder).
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            library.state.map { it.qualities to it.clips.size }.distinctUntilChanged().collectLatest {
+                // Not after every clip of a download run: once what is saved has stood still for a moment.
+                kotlinx.coroutines.delay(1500)
+                runCatching { library.measure() }.onFailure { AppLog.w("The save folder couldn't be measured: ${it.message}") }
+            }
+        }
         // When a download run ends, no Save button is left showing progress.
         viewModelScope.launch {
             var was = false

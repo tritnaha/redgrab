@@ -42,7 +42,7 @@ fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
     fun set(f: AdvFilters) { vm.adv = f }
     val unlabelled = remember(s.clips) { s.clips.any { it.sexuality.isEmpty() } }
     val audiences = remember(s.clips) { s.clips.flatMap { it.sexuality }.map { it.lowercase() }.distinct().sorted() }
-    val matching = remember(s.clips, s.saved, s.failures, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection) { visibleClips(s, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection).size }
+    val matching = remember(s.clips, s.saved, s.failures, s.sizes, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection) { visibleClips(s, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection).size }
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp).navigationBarsPadding()) {
@@ -68,6 +68,18 @@ fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
             Label("Length")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Length.entries.forEach { l -> FilterChip(a.length == l, { set(a.copy(length = l)) }, { Text(l.label) }) }
+            }
+
+            // What a clip's files take on the phone. Clips that aren't saved have none and are left out by any step.
+            Label("File size")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Sizes.STEPS.forEach { step -> FilterChip(a.minBytes == step, { set(a.copy(minBytes = step)) }, { Text(Sizes.label(step)) }) }
+            }
+
+            // Whether a saved clip could be had again: asked of the sites from Settings ("Still online?").
+            Label("Online")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                app.redgrab.Reach.entries.forEach { r -> FilterChip(a.reach == r, { set(a.copy(reach = r)) }, { Text(r.label) }) }
             }
 
             Label("Orientation")

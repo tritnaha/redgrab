@@ -6,11 +6,30 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.84 (build 97) · 2026-12-12
+
+### Added
+- Library size, the file-size filter and order, "Still online?" and "Compare formats" are in this build too (13.83, below).
+
+## 13.83 (build 96) · 2026-12-12
+
+### Added
+- What the library takes on the phone is said above the Saved list and under Settings → Library → Space; a clip's size is in its details.
+- Filters has "File size" (10, 25, 50, 100 MB and more), and the order can be "Largest file" or "Smallest file".
+- "Still online?", also there, asks each saved clip's site whether it still has the clip. It can be stopped and carried on.
+- A clip its site has deleted says "Only on this phone" in its details; Filters has "Online" to list those, the rest, or the unchecked.
+- "Compare formats", also there, tries every video format the phone can make on your 3 largest videos.
+- It measures size, time and how close the picture stays, and replaces nothing. "Copy" takes the results as text.
+
+[Details](https://github.com/tritnaha/redgrab/commit/6604646)
+
 ## 13.82 (build 95) · 2026-12-09
 
 ### Changed
 - The security fixes, the no-sound mark and always HD are in this build too (13.81, below).
 - The published file is built in a step of its own, away from the emulator tests; a twin of it is started there instead.
+
+[Details](https://github.com/tritnaha/redgrab/commit/380f7d8)
 
 ## 13.81 (build 94) · 2026-12-09
 
