@@ -1983,6 +1983,77 @@ class ScreenshotsTest {
     }
 
     /**
+     * A clip that was asked for and waits in the queue says so online, on its tile and on its Save button, also after
+     * the app was left and come back to. "Resume" from there saves it, and only once, even where the queue has it twice.
+     */
+    @Test fun aQueuedClipSaysSoAfterTheAppWasLeft() = withApp { scenario, vm, _ ->
+        val lib = app.library
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        val ids = listOf("quone", "qutwo")
+        fun gif(id: String) = """{"id":"$id","urls":{"hd":"https://example.invalid/$id.mp4"},"width":1080,"height":1920,"duration":9,"userName":"queuer","tags":["sunset"],"createDate":1760000000}"""
+        redGifs = { req -> if ("/users/queuer/search" in req.url.encodedPath) 200 to """{"gifs":[${ids.joinToString(",") { gif(it) }}],"pages":1}""" else 200 to "{}" }
+        val video = InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { it.readBytes() }
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val file = File(PrivateDocs.dir(app), Quality.HD.fileName(ids[0]))
+        try {
+            lib.prefs.folderUri = PrivateDocs.TREE
+            DownloadWorker.clear(app)
+            lib.prefs.downloadSaved = 0
+            DownloadWorker.clientForTests = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+                asked.incrementAndGet()
+                okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+                    .header("Content-Length", video.size.toString()).body(okhttp3.ResponseBody.create(null, video)).build()
+            }.build()
+            scenario.onActivity { vm.pageCache.clear(); vm.openCreator(Creators.Creator(OnlineSource.RedGifs, "queuer")) }
+            tab("Online")
+            check((1..120).any { Thread.sleep(250); vm.discover.items.map { it.id } == ids }) { "the profile's list didn't load: ${vm.discover.items.size} clips, ${vm.discover.error}" }
+            val clip = vm.discover.items[0]
+            check(!device.hasObject(By.descContains("Queued"))) { "a clip is marked as queued before any was asked for; ${onScreen()}" }
+            // What a run that stopped leaves behind, as the app finds it when it is opened again: the clip in the stored queue
+            // (twice, as an older version could leave it), and no run working.
+            lib.addExtra(clip)
+            lib.setQueue(listOf("${clip.id} HD", clip.id))
+            lib.updateDownload { DownloadProgress(paused = true, left = 1, message = "1 clip(s) waiting from last time.") }
+            check(vm.queued.value == setOf(clip.id)) { "${vm.queued.value.size} clips count as queued" }
+            check(device.wait(Until.hasObject(By.descContains("Queued")), 20_000)) { "the queued clip's tile doesn't say so; ${onScreen()}" }
+            // The app is left and come back to.
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            Thread.sleep(1500)
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            fresh()
+            check(device.wait(Until.hasObject(By.descContains("Queued")), 20_000)) { "back in the app, the queued clip's tile doesn't say so; ${onScreen()}" }
+            check(device.findObjects(By.descContains("Queued")).size == 1) { "${device.findObjects(By.descContains("Queued")).size} tiles are marked as queued" }
+            shot("v13-queued-tile")
+            scenario.onActivity { vm.openOnlinePlayer(vm.discover.items, 0) }
+            check(look(By.text("Queued")) != null) { "the clip's Save button doesn't say \"Queued\"; ${onScreen()}" }
+            check(asked.get() == 0 && clip.id !in lib.state.value.saved) { "something was fetched before it was asked for: ${asked.get()}" }
+            shot("v13-queued")
+            // A tap says what it waits for, with the way on.
+            device.findObject(By.text("Queued")).click()
+            (look(By.text("Resume")) ?: error("no \"Resume\" after a tap on \"Queued\"; ${onScreen()}")).click()
+            check((1..480).any { Thread.sleep(250); clip.id in lib.state.value.saved && !lib.download.value.running }) { "the clip wasn't saved: ${lib.download.value.copy(currentId = null)}" }
+            check(asked.get() == 1) { "the file was asked for ${asked.get()} times" }
+            check(file.length() == video.size.toLong()) { "the file has ${file.length()} of ${video.size} bytes" }
+            check(lib.download.value.message.startsWith("Saved 1 clips")) { "the run says: ${lib.download.value.message}" }
+            check(lib.readQueue().isEmpty() && vm.queued.value.isEmpty()) { "${lib.readQueue().size} entries left, ${vm.queued.value.size} count as queued" }
+            check(!vm.saveWaits(clip.id, lib.download.value, lib.state.value, vm.queued.value)) { "a saved clip still counts as waiting" }
+            // Asked for again: nothing is fetched a second time.
+            DownloadWorker.start(app, listOf(clip.id))
+            check((1..80).any { Thread.sleep(250); !lib.download.value.running && lib.readQueue().isEmpty() }) { "the second request didn't end: ${lib.download.value.copy(currentId = null)}" }
+            check(asked.get() == 1) { "a saved clip was fetched again: ${asked.get()} requests" }
+            Log.i("RedGrabTest", "queued: the clip said so on its tile and its button after the app was left; Resume saved it with ${asked.get()} request (${file.length()} B); asked for again, ${asked.get()} request")
+        } finally {
+            DownloadWorker.clientForTests = null
+            DownloadWorker.clear(app)
+            runCatching { scenario.onActivity { vm.closePlayer() } }
+            runCatching { lib.delete(ids, emptyList(), hide = false) }
+            file.delete()
+            lib.prefs.downloadSaved = 0
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+        }
+    }
+
+    /**
      * What the library takes on the phone is said above the list and in Settings, measured from the files themselves; the
      * list is filtered and ordered by it. Asking the sites marks the clips that only the phone still has, which have a
      * filter of their own. (The sites are stand-ins here: whether the real ones answer this way is only seen on a phone.)

@@ -124,12 +124,33 @@ fun MainViewModel.organise(clip: Clip) = collect(listOf(clip))
  * Where the saving of a clip stands, for its Save button: null = not being saved, -1 = being
  * saved or waiting its turn with no known size, else 0..1.
  */
-fun MainViewModel.saveProgress(id: String, dl: DownloadProgress, s: LibraryState): Float? = when {
+fun MainViewModel.saveProgress(id: String, dl: DownloadProgress, s: LibraryState, queued: Set<String> = emptySet()): Float? = when {
     id in savingImages -> savingFraction[id] ?: -1f
     id in s.saved -> null
     dl.running && dl.currentId == id -> if (dl.currentTotal > 0) (dl.currentBytes.toFloat() / dl.currentTotal).coerceIn(0f, 1f) else -1f
-    id in saveRequested && id !in s.failures && !dl.paused -> -1f
+    saveWaits(id, dl, s, queued) -> null
+    (id in saveRequested && !dl.paused || id in queued && dl.running) && id !in s.failures -> -1f
     else -> null
+}
+
+/**
+ * A clip that was asked for and is in the queue while no run is working: it waits for Wi-Fi or a connection, or for
+ * "Resume" after a stop. Its Save button says "Queued". This comes from the stored queue, so it is the same after
+ * the app was left, closed or restarted. (Just asked for, with the run about to begin, is "Saving".)
+ */
+fun MainViewModel.saveWaits(id: String, dl: DownloadProgress, s: LibraryState, queued: Set<String>): Boolean =
+    id in queued && id !in s.saved && id !in s.failures && id !in savingImages && !dl.running &&
+        (id !in saveRequested || dl.waiting || dl.paused || dl.left > 0)
+
+/** A tap on "Queued": what the clip waits for, with the way on. */
+fun MainViewModel.queuedTapped(id: String) {
+    val dl = library.download.value
+    when {
+        dl.waiting && prefs.downloadWifiOnly -> say("Waiting for Wi-Fi", "Save now") { startDownload(listOf(id)) }
+        dl.waiting -> say("Waiting for a connection")
+        checkWaiting -> say("RedGifs wants a quick human check", "Verify") { openCheck() }
+        else -> say("Queued", "Resume") { resumeDownload() }
+    }
 }
 
 /**
@@ -155,14 +176,20 @@ fun MainViewModel.saveOnlineMany(clips: List<Clip>) {
     onlinePicked = emptySet()
     if (todo.isEmpty()) return say("Already saved")
     todo.forEach { startSave(it, null, emptySet(), batch = todo.size > 1) }
-    say("Saving %,d".format(todo.size), "Add to collection") { collect(todo) }
+    // Several at once follow the mobile-data setting: without Wi-Fi they are queued, and that is said.
+    val waits = todo.size > 1 && !mobileData && todo.any { !OnlineSource.keepsOwnFile(it) } && !DownloadWorker.networkOk(getApplication(), wifiOnly = true)
+    say((if (waits) "Queued %,d. Waiting for Wi-Fi." else "Saving %,d").format(todo.size), "Add to collection") { collect(todo) }
 }
+
+/** Where a save from Online is got under way: it outlives the screen it was asked on. */
+private val saves = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
 
 private fun MainViewModel.startSave(clip: Clip, q: Quality?, to: Set<String>, batch: Boolean = false) {
     collecting = null
     if (OnlineSource.keepsOwnFile(clip)) { applyCollections(listOf(clip), to, emptySet(), quiet = true); return saveOnlineFile(clip) }
     saveRequested = saveRequested + clip.id
-    viewModelScope.launch(Dispatchers.IO) {
+    // (Not the screen's own scope: a save asked for in the moment the app is left is still queued.)
+    saves.launch {
         // A RedGifs clip found on Reddit has no video addresses until RedGifs is asked for them.
         val c = if (clip.hd == null && clip.sd == null) resolveOnline(clip) else clip
         if (c == null) {

@@ -48,7 +48,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         @Volatile var writing: String? = null
             private set
 
-        private fun networkOk(ctx: Context, wifiOnly: Boolean): Boolean {
+        internal fun networkOk(ctx: Context, wifiOnly: Boolean): Boolean {
             val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java) ?: return true
             val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
             return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
@@ -66,9 +66,10 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             val p = lib.prefs
             if (active && executing && !chain) {
                 // What the running one already has (a sync asks for everything still unsaved, every time) isn't queued a second time.
-                val known = (lib.readQueue() + p.downloadNext + p.downloadNextWifi).toHashSet()
-                val fresh = items.filter { it !in known }
+                val known = lib.readQueue() + p.downloadNext + p.downloadNextWifi
+                val fresh = QueueLines.merge(known + items).filter { it !in known }
                 if (wifiOnly) p.downloadNextWifi = (p.downloadNextWifi + fresh).distinct() else p.downloadNext = (p.downloadNext + fresh).distinct()
+                lib.noteQueued()
                 AppLog.i("Download queued behind the running one: ${fresh.size} clips" + if (wifiOnly) " (Wi-Fi only)" else "")
                 return false
             }
@@ -78,11 +79,12 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             if (!chain && stored.isEmpty() && p.downloadNext.isEmpty() && p.downloadNextWifi.isEmpty()) p.downloadSaved = 0
             // Clips that wait for Wi-Fi keep waiting: a request for any connection goes first, and they follow it.
             val overtakes = stored.isNotEmpty() && p.downloadWifiOnly && !wifiOnly
-            if (overtakes) p.downloadNextWifi = (p.downloadNextWifi + (stored - items.toSet())).distinct()
+            if (overtakes) items.mapTo(HashSet(), QueueLines::id).let { asked -> p.downloadNextWifi = (p.downloadNextWifi + stored.filter { QueueLines.id(it) !in asked }).distinct() }
+            // A clip is in the queue once, however often it was asked for.
             val queue = when {
-                overtakes -> items
-                wifiOnly -> (stored + items).distinct()
-                else -> (items + stored).distinct()
+                overtakes -> QueueLines.merge(items)
+                wifiOnly -> QueueLines.merge(stored + items)
+                else -> QueueLines.merge(items + stored)
             }
             val wifi = !overtakes && (wifiOnly || (stored.isNotEmpty() && p.downloadWifiOnly))
             active = true
@@ -117,8 +119,9 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             val lib = ctx.library
             val p = lib.prefs
             if (executing || (p.downloadNext.isEmpty() && p.downloadNextWifi.isEmpty())) return
-            lib.setQueue((lib.readQueue() + p.downloadNext + p.downloadNextWifi).distinct())
+            lib.setQueue(QueueLines.merge(lib.readQueue() + p.downloadNext + p.downloadNextWifi))
             p.downloadNext = emptyList(); p.downloadNextWifi = emptyList()
+            lib.noteQueued()
         }
 
         /** Pauses: the run stops after the current chunk; what's left stays queued for "Resume". */
@@ -149,6 +152,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             ctx.library.clearQueue()
             ctx.library.prefs.downloadNext = emptyList()
             ctx.library.prefs.downloadNextWifi = emptyList()
+            ctx.library.noteQueued()
             ctx.library.updateDownload { DownloadProgress() }
         }
 
@@ -199,7 +203,8 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     private var attempted: Set<String> = emptySet()
 
     override suspend fun doWork(): Result {
-        executing = true
+        // (Under the lock a request is started with: one that is being queued this instant is in the queue before this run reads it.)
+        synchronized(Companion) { executing = true }
         var result: Result? = null
         try { result = run(); return result } finally { settle(result) }
     }
@@ -228,8 +233,9 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         } else if (next.isNotEmpty() || nextWifi.isNotEmpty()) {
             // Paused, stopped or waiting to try again: they join what is left.
             p.downloadNext = emptyList(); p.downloadNextWifi = emptyList()
-            lib.setQueue((lib.readQueue() + next + nextWifi).distinct())
+            lib.setQueue(QueueLines.merge(lib.readQueue() + next + nextWifi))
         }
+        lib.noteQueued()
     }
 
     private suspend fun run(): Result = withContext(Dispatchers.IO) {
@@ -270,7 +276,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             // Fall back to the other quality if RedGifs has no file for this one.
             val actual = if (clip.url(q) != null) q else if (q == Quality.HD) Quality.SD else Quality.HD
             if (actual in have || clip.url(actual) == null) null else clip to actual
-        }
+        }.distinctBy { (clip, q) -> clip.id to q }
         attempted = todo.mapTo(HashSet()) { it.first.id }
         AppLog.i("Download started: ${todo.size} clips")
         // What earlier runs of this queue saved: the numbers shown are for the queue, not for one run of it.

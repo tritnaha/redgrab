@@ -3,6 +3,7 @@ package app.redgrab.ui
 import app.redgrab.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.imePadding
@@ -128,6 +129,7 @@ import coil3.compose.AsyncImage
 @Composable
 fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -> Unit) {
     val s by vm.state.collectAsStateWithLifecycle()
+    val queued by vm.queued.collectAsStateWithLifecycle()
     val d = vm.discover
     val source = d.feed.source
     // Kept in the view model, so the place in a feed survives a visit to another tab.
@@ -686,7 +688,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             itemsIndexed(d.items, key = { _, c -> c.id }) { i, c ->
                 val mine = byId[c.id]
                 OnlineTile(c, wall = vm.wall, corner = m.corner, compact = columns >= 5, even = even, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
-                    saved = c.id in s.saved, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
+                    saved = c.id in s.saved, queued = c.id in queued && c.id !in s.saved && c.id !in s.failures, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
                     band = mine?.let { look.band(it.cols, shelfOrder, it.liked) }, number = i + 1,
                     preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                     spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
@@ -732,7 +734,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     itemsIndexed(picks, key = { _, c -> c.id }) { i, c ->
                         val mine = byId[c.id]
                         OnlineTile(c, wall = vm.wall, corner = m.corner, compact = columns >= 5, even = even, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
-                            saved = c.id in s.saved, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
+                            saved = c.id in s.saved, queued = c.id in queued && c.id !in s.saved && c.id !in s.failures, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
                             band = mine?.let { look.band(it.cols, shelfOrder, it.liked) }, number = d.items.size + i + 1,
                             preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                             spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
@@ -879,7 +881,7 @@ private fun OnlineListSheet(vm: MainViewModel, source: OnlineSource, feeds: List
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, even: Int = 0, liked: Boolean, inCollection: Boolean, saved: Boolean, sfw: Boolean, fresh: Boolean = false,
+private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, even: Int = 0, liked: Boolean, inCollection: Boolean, saved: Boolean, queued: Boolean = false, sfw: Boolean, fresh: Boolean = false,
                        band: Color? = null, number: Int = 0, preview: (@Composable () -> Unit)?, spot: Boolean = false, picked: Boolean = false, sharpMode: String = app.redgrab.ChanFrames.OFF,
                        onLong: () -> Unit = {}, onClick: () -> Unit) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -917,6 +919,11 @@ private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, eve
         if (classic && (liked || inCollection || saved)) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
             // Same icon language as the Saved tab: heart / bookmark / globe, green and filled once it's on the phone.
             SourceIcon(liked = liked, inCollection = inCollection, saved = saved, size = if (compact) 14.dp else 18.dp)
+        }
+        // Asked for and not on the phone yet (being saved, or waiting in the queue): a clock, in every theme.
+        if (queued && !saved) Box(Modifier.align(Alignment.BottomEnd).padding(4.dp).size(if (compact) 16.dp else 20.dp).background(Color.Black.copy(alpha = 0.55f), androidx.compose.foundation.shape.CircleShape),
+            contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Schedule, "Queued", tint = Color.White, modifier = Modifier.size(if (compact) 11.dp else 14.dp))
         }
         // New to you: not on screen before this list was opened.
         if (fresh && !picked) NewDot(Modifier.align(Alignment.TopStart).padding(6.dp).semantics { contentDescription = "New" }, small = compact)

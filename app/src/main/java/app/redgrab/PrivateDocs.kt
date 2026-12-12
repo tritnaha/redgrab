@@ -81,7 +81,8 @@ class PrivateDocs : DocumentsProvider() {
     override fun queryChildDocuments(parentDocumentId: String, projection: Array<out String>?, sortOrder: String?): Cursor {
         own()
         val c = MatrixCursor(projection ?: COLUMNS)
-        file(parentDocumentId).listFiles()?.forEach { row(c, it) }
+        // A folder that can't be read is not an empty one: whoever asks is told, and takes no file as gone.
+        (file(parentDocumentId).listFiles() ?: throw FileNotFoundException("Can't list the folder")).forEach { row(c, it) }
         return c
     }
 

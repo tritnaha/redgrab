@@ -78,14 +78,36 @@ internal fun Library.mergeQ(a: Map<String, Set<Quality>>, b: Map<String, Set<Qua
 }
 
 /** Queue entries: "<id>" (preferred quality) or "<id> HD"/"<id> SD". */
-fun Library.setQueue(items: List<String>) = tx {
-    store.clearQueue()
-    store.putQueue(items.filter { it.isNotBlank() }.mapIndexed { i, e -> QueueRow(i, e) })
+fun Library.setQueue(items: List<String>) {
+    tx {
+        store.clearQueue()
+        store.putQueue(items.filter { it.isNotBlank() }.mapIndexed { i, e -> QueueRow(i, e) })
+    }
+    noteQueued()
 }
 
 fun Library.readQueue(): List<String> = store.queue()
 
-fun Library.clearQueue() { store.clearQueue() }
+fun Library.clearQueue() { store.clearQueue(); noteQueued() }
+
+/** Brings [Library.queued] up to date: called wherever the queue, or what follows the run that is working, changes. */
+fun Library.noteQueued() {
+    _queued.value = (store.queue() + prefs.downloadNext + prefs.downloadNextWifi).mapTo(HashSet(), QueueLines::id)
+}
+
+/** The download queue's lines: a clip's id (HD, else SD), or "<id> HD" / "<id> SD" for one quality. */
+object QueueLines {
+    fun id(line: String) = line.substringBefore(' ')
+
+    /**
+     * [lines] in their order, each clip once: a plain id is left out where the same clip is there with a quality too.
+     * (A run that stops writes what is left with its quality; the same clip asked for again comes as a plain id.)
+     */
+    fun merge(lines: List<String>): List<String> {
+        val withQuality = lines.filter { ' ' in it }.mapTo(HashSet(), ::id)
+        return lines.filter { it.isNotBlank() && (' ' in it || it !in withQuality) }.distinct()
+    }
+}
 
 fun Library.updateDownload(f: (DownloadProgress) -> DownloadProgress) = _download.update(f)
 

@@ -41,6 +41,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal val prefs = library.prefs
     val state = library.state
     val download = library.download
+    /** Clips asked for and not saved yet (kept across a restart, as the download queue is). */
+    val queued = library.queued
 
     /** One-off messages for the snackbar. */
     internal val _messages = Channel<Message>(Channel.BUFFERED)
