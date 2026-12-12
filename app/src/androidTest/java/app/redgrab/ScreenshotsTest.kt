@@ -596,6 +596,9 @@ class ScreenshotsTest {
 
                 // The Online tab in the same theme: the feeds to pick from and the search are there.
                 scenario.onActivity { vm.showOnline(feed(mine)) }
+                // A keyboard left up from the search covers the bottom bar.
+                Thread.sleep(500)
+                if (keyboardUp()) { device.pressBack(); Thread.sleep(500) }
                 bar("Online")
                 check(look(By.desc("For you"), 20_000) != null || look(By.text("For you"), 5_000) != null) { "$id: the feeds to pick from aren't on the Online tab. On screen: ${onScreen()}" }
                 check(t.look.head == Head.Slim || device.hasObject(By.clazz("android.widget.EditText"))) { "$id: no search on the Online tab" }

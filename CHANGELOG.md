@@ -6,11 +6,31 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.87 (build 100) · 2026-12-12
+
+### Added
+- "Follow" is on a profile's list on every site that has profiles. On RedGifs your account is asked to follow too.
+- "Creators" on the Online tab lists the profiles you follow, with how many clips are new since you last looked.
+- The search box, with nothing typed, lists your last searches: a tap opens one again, the cross removes it.
+- Settings → Privacy has "Keep search history" (Off, 1 day, 7 days, 30 days, Always) and "Clear".
+- A clip that waits in the download queue has a clock on its tile online and says "Queued" on its Save button; a tap says why.
+
+### Changed
+- "Blur preview" for WhatsApp opens the clip on its own first picture, blurred as in SFW mode, instead of grey grain.
+- Several clips saved at once without Wi-Fi say "Queued. Waiting for Wi-Fi." instead of "Saving".
+
+### Fixed
+- A clip waiting in the queue showed "Save" again after the app was left. It stays "Queued" until it is on the phone.
+- A clip asked for twice was counted twice in "Saved N clips"; it is in the queue once now.
+- A save asked for as the app is left, or in the instant a download run begins, is no longer lost.
+
 ## 13.85 (build 98) · 2026-12-12
 
 ### Changed
 - A full phone pauses the downloads: the clips stay queued, and "Resume" carries on once there is room. Before, each one failed.
 - "Still online?" under Settings → Library → Space is called "Removed online". The filter has the same name, with "Not removed".
+
+[Details](https://github.com/tritnaha/redgrab/commit/b4f8f94)
 
 ## 13.83 (build 96) · 2026-12-12
 
