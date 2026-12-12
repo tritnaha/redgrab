@@ -244,10 +244,10 @@ fun VideoPreview(vm: MainViewModel, clip: Clip, allowStream: Boolean, modifier: 
                 val ua = vm.library.prefs.userAgent ?: runCatching { WebSettings.getDefaultUserAgent(ctx) }.getOrDefault("Mozilla/5.0")
                 val upstream = DefaultDataSource.Factory(ctx, OkHttpDataSource.Factory(RedGifsApi.clientFor(ua)))
                 DefaultMediaSourceFactory(
-                    CacheDataSource.Factory().setCache((ctx.applicationContext as RedGrabApp).mediaCache).setUpstreamDataSourceFactory(upstream)
+                    CacheDataSource.Factory().setCache((ctx.applicationContext as RedGrabApp).streamCache.cache).setUpstreamDataSourceFactory(upstream)
                 )
             }
-            exo.setMediaSource(factory.createMediaSource(MediaItem.fromUri(uri)))
+            exo.setMediaSource(factory.createMediaSource(if (local) MediaItem.fromUri(uri) else app.redgrab.StreamCache.item(clip, uri)))
             exo.prepare()
         }.onFailure { AppLog.w("Preview for ${clip.id} couldn't start: ${it.message}") }
     }

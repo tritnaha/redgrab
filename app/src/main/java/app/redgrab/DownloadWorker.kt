@@ -668,15 +668,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
-    private fun isPlayable(uri: android.net.Uri): Boolean = runCatching {
-        val r = android.media.MediaMetadataRetriever()
-        try {
-            r.setDataSource(applicationContext, uri)
-            val hasVideo = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
-            val dur = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
-            hasVideo && dur > 0
-        } finally { r.release() }
-    }.getOrDefault(false)
+    private fun isPlayable(uri: android.net.Uri): Boolean = playableVideo(applicationContext, uri)
 
     private fun notifyVerify() = runCatching {
         val i = Intent(applicationContext, VerifyActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

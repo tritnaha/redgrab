@@ -91,6 +91,8 @@ import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Cached
 import app.redgrab.AppLock
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
@@ -337,7 +339,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("Space", SettingsGroup.Library, find = "library size space saved clips removed online deleted gone only on this phone check compare formats smaller") {
+            Section("Space", SettingsGroup.Library, find = "library size space saved clips removed online deleted gone only on this phone check compare formats smaller online only cache cloud free up remove from phone keep online") {
                 Row_(Icons.Default.SdStorage, "%,d clips".format(s.savedCount) + if (s.bytes > 0) " · ${Format.size(s.bytes)}" else "", "Saved on this phone.")
                 // Asks each saved clip's site whether it still has the clip. One that is gone exists only here.
                 val asking by app.redgrab.StillOnline.progress.collectAsStateWithLifecycle()
@@ -354,6 +356,41 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         else TextButton(onClick = { app.redgrab.StillOnline.start(ctx) }) { Text("Check") }
                     },
                 )
+                // Clips kept online only, and the saved ones that could be: their files leave the phone, each after RedGifs has said it still has the clip.
+                val offloading by app.redgrab.KeepOnline.progress.collectAsStateWithLifecycle()
+                val could = remember(s.clips, s.qualities, s.online, s.failures) { s.originals.filter(s::canOffload) }
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = { Icon(Icons.Default.Cloud, null) },
+                    headlineContent = { Text("Online only") },
+                    supportingContent = {
+                        Text(if (offloading.running) "Removing from phone: %,d of %,d".format(offloading.done, offloading.total)
+                        else "%,d clips".format(s.keptOnline.size) + if (could.isEmpty()) "" else
+                            " · %,d saved ones are on RedGifs too".format(could.size) + could.sumOf { s.sizes[it.id] ?: 0L }.let { if (it > 0) " (${Format.size(it)})" else "" })
+                    },
+                    trailingContent = {
+                        if (offloading.running) TextButton(onClick = { app.redgrab.KeepOnline.stop() }) { Text("Stop") }
+                        else if (could.isNotEmpty()) TextButton(onClick = { vm.offloadAll() }) { Text("Free up") }
+                    },
+                )
+                // What was played from the sites, kept for replays: online-only clips are watched from it.
+                var used by remember { mutableStateOf(-1L) }
+                LaunchedEffect(vm.streamCacheMb) { used = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ctx.streamCache.bytes } }
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = { Icon(Icons.Default.Cached, null) },
+                    headlineContent = { Text("Online cache") },
+                    supportingContent = { Text(if (used < 0) "" else "${Format.size(used)} used") },
+                    trailingContent = { TextButton(enabled = used > 0, onClick = { vm.clearStreamCache { used = 0 } }) { Text("Clear") } },
+                )
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp)) {
+                    val options = app.redgrab.StreamCache.SIZES_MB
+                    options.forEachIndexed { i, mb ->
+                        SegmentedButton(vm.streamCacheMb == mb, { vm.changeStreamCache(mb) }, SegmentedButtonDefaults.itemShape(i, options.size)) {
+                            Text(if (mb < 1024) "$mb MB" else "${mb / 1024} GB")
+                        }
+                    }
+                }
                 // Which format keeps the most picture for its size on this phone: measured, nothing replaced.
                 var formats by remember { mutableStateOf(false) }
                 if (formats) FormatTrialDialog { formats = false }

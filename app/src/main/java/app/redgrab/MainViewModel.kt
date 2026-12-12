@@ -313,8 +313,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * The "which collections" sheet is open for these clips. [save]: the one clip is an online clip
      * that is saved once the answer is in ([quality] null = the usual one).
      */
-    data class Collecting(val clips: List<Clip>, val save: Boolean = false, val quality: Quality? = null)
+    data class Collecting(val clips: List<Clip>, val save: Boolean = false, val quality: Quality? = null,
+                          /** The clips are to be kept online only: one of your RedGifs collections is picked for them. */
+                          val online: Boolean = false)
     var collecting by mutableStateOf<Collecting?>(null)
+    /** Asked before a RedGifs video is saved from Online: to the phone, or kept online only. [ask]: the save was asked for with "where to". */
+    class SaveChoice(val clips: List<Clip>, val ask: Boolean = false)
+    var saveChoice by mutableStateOf<SaveChoice?>(null)
+    /** Saved clips waiting for "remove from phone?" ([KeepOnline]); and whether its progress is showing. */
+    var offloadAsk by mutableStateOf<List<Clip>?>(null)
+    var offloadShown by mutableStateOf(false)
+    var streamCacheMb by mutableStateOf(prefs.streamCacheMb)
+        internal set
     var managingCollections by mutableStateOf(false)
     /** Statistics ([app.redgrab.ui.StatsScreen]): the view that is open (viewed, shared, history) and the period, in days back; null = all. */
     var statsView by mutableStateOf(0)

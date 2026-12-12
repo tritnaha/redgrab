@@ -167,6 +167,8 @@ class Prefs(context: Context) : RedditStore {
     var saveMode: String? by text("saveMode")
     /** The category or collection chosen last when saving ("cat\nName" / "col\nID"). */
     var lastSaveTo: String? by text("lastSaveTo")
+    /** How much of what is played from the sites is kept for replays, in MB ([StreamCache]). */
+    var streamCacheMb: Int by int("streamCacheMb", StreamCache.DEFAULT_MB, 100..20_480)
     /** sex.com: fetch the original GIF instead of the smaller WebP. */
     var sexGif: Boolean by bool("sexGif", false)
     /** Selected design theme ID. */

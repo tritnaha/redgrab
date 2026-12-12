@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
@@ -173,11 +174,11 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
 
-    val shown = remember(s.clips, s.qualities, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection, s.savedAt, s.sizes) {
+    val shown = remember(s.clips, s.qualities, s.onlineOnly, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection, s.savedAt, s.sizes) {
         visibleClips(s, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
     }
     // Counts for the title's menu, within the current state filter, search, tag and filters.
-    val scopeBase = remember(s.clips, s.qualities, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv, s.sizes) {
+    val scopeBase = remember(s.clips, s.qualities, s.onlineOnly, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv, s.sizes) {
         visibleClips(s, vm.filter, vm.query, vm.facet, vm.adv)
     }
     // The two numbers under the title are for what the title names: one collection, a kind of clip, a tag or a search,
@@ -187,7 +188,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
         if (!narrowedTo) null else visibleClips(s, Filter.All, vm.query, vm.facet, AdvFilters(), vm.origin, vm.collection).filter { !it.isCopy }
     }
     val onPhone = titled?.count { it.id in s.saved } ?: s.savedCount
-    val toSave = titled?.count { it.id !in s.saved && it.id !in s.dead } ?: s.newCount
+    val toSave = titled?.count { it.id !in s.saved && it.id !in s.dead && it.id !in s.onlineOnly } ?: s.newCount
     // What those files take, edited copies included; nothing is said until the folder has been measured.
     val room = remember(titled, s.sizes) { (titled?.let { Sizes.of(s, it) } ?: s.bytes).takeIf { it > 0 }?.let(Format::size) }
     val originCounts = remember(scopeBase) { Origin.entries.associateWith { o -> scopeBase.count { o.matches(s, it) } } }
@@ -219,11 +220,11 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     BackHandler(selecting) { vm.selection = emptySet() }
     // Chip counts follow the current search/tag/performer filter.
     val narrowed = remember(s.clips, s.qualities, vm.query, vm.facet, vm.adv, s.sizes) { visibleClips(s, Filter.All, vm.query, vm.facet, vm.adv, fold = false) }
-    val counts = remember(narrowed, s.qualities) {
+    val counts = remember(narrowed, s.qualities, s.onlineOnly) {
         // As many as there are tiles under each filter: a clip and its edited copies are one, except under "Edited".
         intArrayOf(
-            narrowed.count { !it.isCopy && it.id !in s.saved && it.id !in s.dead },
-            foldCopies(narrowed.filter { it.id in s.saved }).size,
+            narrowed.count { !it.isCopy && it.id !in s.saved && it.id !in s.dead && it.id !in s.onlineOnly },
+            foldCopies(narrowed.filter { it.id in s.saved || it.id in s.onlineOnly }).size,
             narrowed.count { Quality.HD in (s.qualities[it.id] ?: emptySet()) },
             narrowed.count { Quality.SD in (s.qualities[it.id] ?: emptySet()) },
             narrowed.count { it.isCopy || it.metaEdited },
@@ -394,6 +395,10 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                                     onClick = { selMenu = false; vm.selectAllNew() })
                                 DropdownMenuItem(text = { Text("Edit info (performer, tags…)") }, leadingIcon = { Icon(Icons.Default.EditNote, null) },
                                     onClick = { selMenu = false; vm.editInfo(vm.selection) })
+                                // Saved clips that are in your RedGifs likes or collections: the file goes, the clip stays and plays from RedGifs.
+                                if (s.originals.any { it.id in vm.selection && s.canOffload(it) }) DropdownMenuItem(
+                                    text = { Text("Remove from phone, keep online") }, leadingIcon = { Icon(Icons.Default.Cloud, null) },
+                                    onClick = { selMenu = false; vm.offloadSelected() })
                                 DropdownMenuItem(text = { Text("Download in SD") }, leadingIcon = { Icon(Icons.Default.Sd, null) },
                                     onClick = { selMenu = false; vm.downloadSelectedAs(Quality.SD) })
                                 DropdownMenuItem(text = { Text("Download in HD") }, leadingIcon = { Icon(Icons.Default.Hd, null) },
@@ -533,6 +538,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                         sfw = vm.sfw,
                         failed = clip.id in s.failed,
                         dead = clip.id in s.dead,
+                        kept = clip.id in s.onlineOnly,
                         spot = clip.id == spot,
                         downloading = dlRunning && dlCurrent == clip.id,
                         selected = clip.id in vm.selection,
@@ -719,7 +725,7 @@ private fun DownloadCard(p: DownloadProgress, failedCount: Int, vm: MainViewMode
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ClipTile(
-    clip: Clip, unseen: Boolean, thumb: Any?, wall: Boolean, corner: Dp, compact: Boolean, even: Int = 0, preview: (@Composable () -> Unit)?, saved: Boolean, copies: Int, band: Color?, number: Int, partial: Boolean, sfw: Boolean, failed: Boolean, dead: Boolean = false, spot: Boolean = false, downloading: Boolean,
+    clip: Clip, unseen: Boolean, thumb: Any?, wall: Boolean, corner: Dp, compact: Boolean, even: Int = 0, preview: (@Composable () -> Unit)?, saved: Boolean, copies: Int, band: Color?, number: Int, partial: Boolean, sfw: Boolean, failed: Boolean, dead: Boolean = false, kept: Boolean = false, spot: Boolean = false, downloading: Boolean,
     selected: Boolean, selecting: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, onDoubleClick: (() -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -778,6 +784,8 @@ private fun ClipTile(
                     modifier = Modifier.size(20.dp))
                 dead && !saved -> Icon(Icons.Default.LinkOff, "Removed from the site", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
                 failed && !saved -> Icon(Icons.Default.ErrorOutline, "Failed", tint = RgAmber, modifier = Modifier.size(20.dp))
+                // Kept online only: no file on the phone, played from its site. The same in every theme.
+                kept && !saved -> Icon(Icons.Default.Cloud, "Online only", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(if (compact) 14.dp else 18.dp))
                 !classic -> {}
                 // One mark for where it came from and whether it is on the phone: heart, bookmark or globe; outline = not saved,
                 // green = saved. Quality is in the clip view; a video without sound has a small mark beside its length.
@@ -910,17 +918,21 @@ private fun SavedStates(vm: MainViewModel, s: LibraryState, basic: Boolean) {
     if (vm.facet != null || a.activeCount > 0 || vm.filter !in setOf(Filter.Saved, Filter.All)) TextButton(onClick = vm::clearFilters) { Text("Clear") }
     // On by default: only what's on the phone. Off: everything, saved or not.
     if (basic) FilterChip(vm.filter == Filter.Saved, { vm.filter = if (vm.filter == Filter.Saved) Filter.All else Filter.Saved },
-        { Text("On phone") },
+        { Text(if (s.keptOnline.isEmpty()) "On phone" else "Kept") },
         leadingIcon = if (vm.filter == Filter.Saved) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
     else if (vm.filter == Filter.All) on("Everything") { vm.filter = Filter.Saved }
     vm.facet?.let { f -> on("${f.kind.label}: ${f.value}") { vm.facet = null } }
-    when (vm.filter) { Filter.New -> "Not saved"; Filter.HD -> "HD"; Filter.SD -> "SD"; Filter.Edited -> "Edited"; else -> null }?.let { on(it) { vm.filter = Filter.Saved } }
+    when (vm.filter) { Filter.New -> "Not saved"; Filter.HD -> "HD"; Filter.SD -> "SD"; Filter.Edited -> "Edited"; Filter.Phone -> "On phone"; else -> null }?.let { on(it) { vm.filter = Filter.Saved } }
     if (a.length != Length.Any) on(a.length.label) { vm.adv = a.copy(length = Length.Any) }
     a.vertical?.let { v -> on(if (v) "Vertical" else "Horizontal") { vm.adv = a.copy(vertical = null) } }
     a.sound?.let { v -> on(if (v) "With sound" else "Silent") { vm.adv = a.copy(sound = null) } }
     a.video?.let { v -> on(if (v) "Videos" else "GIFs and pictures") { vm.adv = a.copy(video = null) } }
     a.sexuality?.let { x -> on(if (x == AdvFilters.NO_LABEL) "No label" else x.replaceFirstChar { it.uppercase() }) { vm.adv = a.copy(sexuality = null) } }
-    // Shown only when there is something: new arrivals, failed downloads, clips the site has deleted.
+    // Shown only when there is something: clips kept online only, new arrivals, failed downloads, clips the site has deleted.
+    if (s.keptOnline.isNotEmpty()) FilterChip(vm.filter == Filter.Online,
+        { vm.filter = if (vm.filter == Filter.Online) Filter.Saved else Filter.Online },
+        { Text("Online only · %,d".format(s.keptOnline.size)) },
+        leadingIcon = { Icon(Icons.Default.Cloud, null, Modifier.size(16.dp)) })
     if (s.unseen.isNotEmpty()) FilterChip(vm.filter == Filter.Unseen,
         { vm.filter = if (vm.filter == Filter.Unseen) Filter.Saved else Filter.Unseen },
         { Text("New · %,d".format(s.unseen.size)) })

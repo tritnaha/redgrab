@@ -80,6 +80,7 @@ fun CollectionSheet(vm: MainViewModel, c: MainViewModel.Collecting) {
     fun finish() {
         val add = picked.filter { (id, on) -> on && (before[id] ?: 0) < n }.keys.toSet()
         val remove = picked.filter { (id, on) -> !on && (before[id] ?: 0) > 0 }.keys.toSet()
+        if (c.online) return vm.keepOnline(clips, add)
         if (c.save) return vm.saveOnline(clips.first(), c.quality, to = add)
         val shelves = s.shelves.associateBy { it.id }
         if (remove.any { id -> shelves[id]?.let { vm.removalReachesRedGifs(it, clips) } == true }) confirm = add to remove
@@ -88,7 +89,7 @@ fun CollectionSheet(vm: MainViewModel, c: MainViewModel.Collecting) {
 
     ModalBottomSheet(onDismissRequest = vm::closeCollecting, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(bottom = 12.dp).navigationBarsPadding()) {
-            Text(if (c.save) "Save to" else if (n == 1) "Add to collection" else "Add %,d clips to".format(n),
+            Text(if (c.online) (if (n == 1) "Keep online in" else "Keep %,d online in".format(n)) else if (c.save) "Save to" else if (n == 1) "Add to collection" else "Add %,d clips to".format(n),
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 20.dp))
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
                 if (!naming) Row(Modifier.fillMaxWidth().clickable { naming = true }.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -98,21 +99,23 @@ fun CollectionSheet(vm: MainViewModel, c: MainViewModel.Collecting) {
                 } else Column(Modifier.padding(horizontal = 20.dp)) {
                     OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("New collection") })
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (vm.signedIn) Row(Modifier.clickable { alsoRedGifs = !alsoRedGifs }, verticalAlignment = Alignment.CenterVertically) {
+                        // (Kept online only: the collection is always one on RedGifs.)
+                        if (vm.signedIn && !c.online) Row(Modifier.clickable { alsoRedGifs = !alsoRedGifs }, verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(alsoRedGifs, { alsoRedGifs = it })
                             Text("Also on RedGifs", style = MaterialTheme.typography.bodyMedium)
                         }
                         Spacer(Modifier.weight(1f))
                         TextButton(enabled = name.isNotBlank(), onClick = {
                             creating = true
-                            vm.newCollection(name, alsoRedGifs) { id -> picked[id] = true; creating = false }
+                            vm.newCollection(name, alsoRedGifs || c.online) { id -> picked[id] = true; creating = false }
                             name = ""; naming = false; alsoRedGifs = false
                         }) { Text("Create") }
                     }
                 }
-                val own = s.shelves.filter { it.local }
+                // Kept online only: every collection that is on RedGifs, the app's own that are linked to one among them.
+                val own = if (c.online) emptyList() else s.shelves.filter { it.local }
                 // RedGifs' own collections take RedGifs clips only.
-                val theirs = if (anyRedGifs) s.shelves.filter { !it.local } else emptyList()
+                val theirs = if (c.online) s.shelves.filter { it.rgId != null } else if (anyRedGifs) s.shelves.filter { !it.local } else emptyList()
                 if (own.isNotEmpty()) Label("On this phone")
                 val l = look
                 val order = remember(s.shelves) { s.shelves.map { it.id } }
@@ -122,7 +125,7 @@ fun CollectionSheet(vm: MainViewModel, c: MainViewModel.Collecting) {
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 // For clips that are on the phone: delete them from here. One tap, with "Undo" on the message that follows.
-                if (!c.save && clips.all { !it.isCopy && it.id in s.saved }) TextButton(onClick = { vm.deleteWithUndo(clips) },
+                if (!c.save && !c.online && clips.all { !it.isCopy && it.id in s.saved }) TextButton(onClick = { vm.deleteWithUndo(clips) },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                     Icon(Icons.Default.DeleteOutline, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -131,7 +134,11 @@ fun CollectionSheet(vm: MainViewModel, c: MainViewModel.Collecting) {
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = vm::closeCollecting) { Text("Cancel") }
                 Spacer(Modifier.width(8.dp))
-                Button(onClick = ::finish, enabled = !creating) { Text(if (creating) "Creating…" else if (c.save) "Save" else "Done") }
+                // Kept online only: at least one collection on RedGifs, or there would be nowhere the clip is kept.
+                val onRedGifs = remember(s.shelves) { s.shelves.filter { it.rgId != null }.mapTo(HashSet()) { it.id } }
+                Button(onClick = ::finish, enabled = !creating && (!c.online || picked.any { (id, on) -> on && id in onRedGifs })) {
+                    Text(if (creating) "Creating…" else if (c.online) "Keep online" else if (c.save) "Save" else "Done")
+                }
             }
         }
     }

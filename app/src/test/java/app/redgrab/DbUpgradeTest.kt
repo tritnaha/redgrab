@@ -79,4 +79,35 @@ class DbUpgradeTest {
         assertEquals(listOf("b"), store.onlineChecks().map { it.id })
         db.close()
     }
+
+    @Test
+    fun theUpdateFrom13_91KeepsWhatWasThereAndRemembersWhatIsKeptOnlineOnly() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val name = "upgrade-9.db"
+        AppDb.open(ctx, name).apply {
+            store().putHidden(listOf(HiddenRow("before")))
+            store().putSaved(listOf(SavedRow("before", Quality.HD.name, 7)))
+            store().putOnlineChecks(listOf(OnlineCheckRow("before", StillOnline.THERE, 10)))
+            close()
+        }
+        // What 13.91 left on the phone: version 8, without the table that is new.
+        SQLiteDatabase.openDatabase(ctx.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("DROP TABLE online_only")
+            it.version = 8
+        }
+
+        val db = AppDb.open(ctx, name)
+        val store = db.store()
+        assertEquals(listOf("before"), store.hidden())
+        assertEquals(listOf(SavedRow("before", Quality.HD.name, 7)), store.saved())
+        assertEquals(listOf(OnlineCheckRow("before", StillOnline.THERE, 10)), store.onlineChecks())
+        assertTrue(store.onlineOnly().isEmpty())
+        store.putOnlineOnly(listOf(OnlineOnlyRow("a", 10), OnlineOnlyRow("b", 20)))
+        // Marked again: it stays marked, once.
+        store.putOnlineOnly(listOf(OnlineOnlyRow("a", 30)))
+        assertEquals(listOf("a", "b"), store.onlineOnly().sorted())
+        store.deleteOnlineOnly(listOf("a"))
+        assertEquals(listOf("b"), store.onlineOnly())
+        db.close()
+    }
 }

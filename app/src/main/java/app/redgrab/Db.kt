@@ -160,6 +160,10 @@ data class Tally(val id: String, val n: Int, val at: Long)
 @Entity(tableName = "online_check")
 data class OnlineCheckRow(@PrimaryKey val id: String, val state: Int, val at: Long)
 
+/** A clip that is kept online only: listed and played from its site, and not downloaded unless that is asked for by hand. */
+@Entity(tableName = "online_only")
+data class OnlineOnlyRow(@PrimaryKey val id: String, val at: Long)
+
 /** The download queue the worker picks up ("<id>" or "<id> HD"/"<id> SD"). */
 @Entity(tableName = "queue")
 data class QueueRow(@PrimaryKey val pos: Int, val entry: String)
@@ -258,6 +262,10 @@ interface Store {
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putOnlineChecks(rows: List<OnlineCheckRow>)
     @Query("DELETE FROM online_check WHERE id IN (:ids)") fun deleteOnlineChecks(ids: List<String>)
 
+    @Query("SELECT id FROM online_only") fun onlineOnly(): List<String>
+    @Insert(onConflict = OnConflictStrategy.IGNORE) fun putOnlineOnly(rows: List<OnlineOnlyRow>)
+    @Query("DELETE FROM online_only WHERE id IN (:ids)") fun deleteOnlineOnly(ids: List<String>)
+
     // download queue
     @Query("SELECT entry FROM queue ORDER BY pos") fun queue(): List<String>
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putQueue(rows: List<QueueRow>)
@@ -265,10 +273,11 @@ interface Store {
 }
 
 @Database(
-    version = 8, exportSchema = false,
+    version = 9, exportSchema = false,
     entities = [ClipRow::class, OverrideRow::class, CopyRow::class, HiddenRow::class, SavedRow::class, FailureRow::class,
         FileRow::class, NicheRow::class, PerformerRow::class, CollectionRow::class, WatchedRow::class, SyncRow::class, QueueRow::class,
-        UnseenRow::class, LocalColRow::class, LocalMemberRow::class, ShownRow::class, EventRow::class, OnlineCheckRow::class],
+        UnseenRow::class, LocalColRow::class, LocalMemberRow::class, ShownRow::class, EventRow::class, OnlineCheckRow::class,
+        OnlineOnlyRow::class],
 )
 abstract class AppDb : RoomDatabase() {
     abstract fun store(): Store
@@ -357,11 +366,18 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
+        /** 13.91 to 13.93: the clips that are kept online only. */
+        private val V8_9 = object : androidx.room.migration.Migration(8, 9) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `online_only` (`id` TEXT NOT NULL, `at` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+            }
+        }
+
         fun open(ctx: Context, name: String = "redgrab.db"): AppDb =
             Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, name)
                 // The library is small and is read once at start, like the files were; writes are single rows.
                 .allowMainThreadQueries()
-                .addMigrations(V1_2, V2_3, V3_4, V4_5, V5_6, V6_7, V7_8)
+                .addMigrations(V1_2, V2_3, V3_4, V4_5, V5_6, V6_7, V7_8, V8_9)
                 .build()
     }
 }

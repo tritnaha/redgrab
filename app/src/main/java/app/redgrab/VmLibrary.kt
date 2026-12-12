@@ -95,6 +95,33 @@ fun MainViewModel.downloadSelected() {
     startDownload(ids)
 }
 
+/** "Remove from phone, keep online" for the selection, or for every saved clip that is on RedGifs too: asked first. */
+fun MainViewModel.offloadSelected() { val s = state.value; askOffload(s.originals.filter { it.id in selection && s.canOffload(it) }) }
+fun MainViewModel.offloadAll() { val s = state.value; askOffload(s.originals.filter(s::canOffload)) }
+private fun MainViewModel.askOffload(clips: List<Clip>) {
+    if (!signedIn) return say("Sign in to RedGifs first.")
+    if (KeepOnline.progress.value.running) { offloadShown = true; return }
+    if (clips.isEmpty()) return say("None of them is in your RedGifs likes or collections.")
+    offloadAsk = clips
+}
+fun MainViewModel.confirmOffload() {
+    val clips = offloadAsk ?: return
+    offloadAsk = null
+    selection = emptySet()
+    offloadShown = true
+    KeepOnline.start(getApplication(), clips.map { it.id })
+}
+
+/** How much of what is played from the sites is kept for replays. A smaller size takes effect at once. */
+fun MainViewModel.changeStreamCache(mb: Int) {
+    prefs.streamCacheMb = mb
+    streamCacheMb = mb
+    viewModelScope.launch(Dispatchers.IO) { getApplication<android.app.Application>().streamCache.resize(mb * 1024L * 1024L) }
+}
+fun MainViewModel.clearStreamCache(done: () -> Unit) {
+    viewModelScope.launch(Dispatchers.IO) { getApplication<android.app.Application>().streamCache.clear(); withContext(Dispatchers.Main) { done() } }
+}
+
 /** "Save all": everything the header counts as "to save". Asking by hand gives clips whose downloads had given up another go. */
 fun MainViewModel.downloadAllNew() {
     val ids = state.value.pending.map { it.id }
