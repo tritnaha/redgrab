@@ -6,10 +6,12 @@ enum class Filter { All, New, Saved, HD, SD, Edited, Failed, Dead, Unseen }
 /** Where a clip comes from. */
 enum class Origin(val label: String) {
     // "From Online": where the clip was found, not where it is. Saved ones are on the phone like any other.
-    All("All"), Liked("Liked"), Collections("Collections"), Synced("Synced"), Imported("Imported"), Online("From Online");
+    All("All"), Unsorted("Unsorted"), Liked("Liked"), Collections("Collections"), Synced("Synced"), Imported("Imported"), Online("From Online");
 
     fun matches(s: LibraryState, c: Clip): Boolean = when (this) {
         All -> true
+        // In no collection: what is still to be sorted.
+        Unsorted -> c.cols.isEmpty()
         Liked -> c.liked
         Collections -> c.colIds.isNotEmpty()
         Synced -> (Library.WATCH_LIKES in s.watched && c.liked) || c.colIds.any { it in s.watched }
@@ -27,13 +29,14 @@ data class Facet(val kind: Kind, val value: String) {
         Kind.Category -> c.category.equals(value, ignoreCase = true)
         Kind.Niche -> c.niches.any { it.equals(value, ignoreCase = true) }
         // value = collection ID, or Library.WATCH_LIKES for your likes
-        Kind.Collection -> if (value == Library.WATCH_LIKES) c.liked else value in c.colIds
+        Kind.Collection -> if (value == Library.WATCH_LIKES) c.liked else value in c.cols
     }
 }
 
 enum class Sort(val label: String) {
-    Liked("Liked order"), Newest("Newest upload"), Oldest("Oldest upload"), Views("Most viewed"),
-    Likes("Most liked"), Longest("Longest"), Shortest("Shortest"),
+    Saved("Last saved"), Liked("Liked order"), Newest("Newest upload"), Oldest("Oldest upload"), Views("Most viewed"),
+    Likes("Most liked"), Longest("Longest"), Shortest("Shortest"), Collection("Collection"),
+    Largest("Largest file"), Smallest("Smallest file"),
 }
 
 enum class Length(val label: String, val range: ClosedFloatingPointRange<Double>) {
@@ -41,27 +44,52 @@ enum class Length(val label: String, val range: ClosedFloatingPointRange<Double>
     Medium("15–60 s", 15.0..60.0), Long("Over 1 min", 60.0..Double.MAX_VALUE),
 }
 
+/** Whether a saved clip could be had again from its site (see [LibraryState.reach]). */
+enum class Reach(val label: String) { Any("Any"), Online("Not removed"), Here("Only on this phone"), Unknown("Not checked") }
+
 /** Extra filters from the "Filters" sheet. Null/Any = don't filter. */
 data class AdvFilters(
-    val sort: Sort = Sort.Liked,
+    val sort: Sort = Sort.Saved,
     val length: Length = Length.Any,
     val vertical: Boolean? = null,
     val sound: Boolean? = null,
     val verifiedOnly: Boolean = false,
     val sexuality: String? = null,
+    /** Only videos (true) or only GIFs and still pictures (false); null = both. */
+    val video: Boolean? = null,
+    /** Only clips whose files take this many bytes or more (see [Sizes.STEPS]); 0 = any. */
+    val minBytes: Long = 0,
+    /** Only saved clips that could, couldn't or might be had again. */
+    val reach: Reach = Reach.Any,
 ) {
-    val activeCount get() = listOf(length != Length.Any, vertical != null, sound != null, sexuality != null).count { it }
+    val activeCount get() = listOf(length != Length.Any, vertical != null, sound != null, sexuality != null, video != null, minBytes > 0, reach != Reach.Any).count { it }
+
+    companion object {
+        /** As [sexuality]: the clips RedGifs gave no audience at all. */
+        const val NO_LABEL = ""
+    }
 }
 
-/** Clips shown in the Library grid (and paged through in the player). */
+/** One entry per clip: an edited copy whose original is on the same list is reached through it, not listed beside it. */
+fun foldCopies(list: List<Clip>): List<Clip> {
+    if (list.none { it.isCopy }) return list
+    val here = list.mapTo(HashSet()) { it.id }
+    return list.filter { it.copyOf == null || it.copyOf !in here }
+}
+
+/**
+ * Clips shown in the Library grid (and paged through in the player). [fold]: edited copies are left to their
+ * originals (see [foldCopies]); the "Edited" filter lists them one by one.
+ */
 fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, adv: AdvFilters = AdvFilters(),
-                 origin: Origin = Origin.All): List<Clip> {
+                 origin: Origin = Origin.All, collection: String? = null, fold: Boolean = filter != Filter.Edited): List<Clip> {
     val words = query.lowercase().split(" ").map { it.trim() }.filter { it.isNotEmpty() }
     return s.clips.filter { c ->
         val q = s.qualities[c.id] ?: emptySet()
         when (filter) {
             Filter.All -> true
-            Filter.New -> c.id !in s.saved
+            // "Not saved" is what can still be saved: a clip its site removed is under "Removed", as in the count above the list.
+            Filter.New -> c.id !in s.saved && c.id !in s.dead
             Filter.Saved -> c.id in s.saved // everything on the phone, edited copies included
             Filter.HD -> Quality.HD in q
             Filter.SD -> Quality.SD in q
@@ -71,15 +99,22 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
             Filter.Unseen -> c.id in s.unseen
         } &&
             origin.matches(s, c) &&
+            (collection == null || collection in c.cols) &&
             (facet == null || facet.matches(c)) &&
             c.duration in adv.length.range &&
             (adv.vertical == null || c.isVertical == adv.vertical) &&
             (adv.sound == null || c.hasAudio == adv.sound) &&
+            (adv.video == null || c.isImage != adv.video) &&
+            (adv.minBytes <= 0 || (s.sizes[c.id] ?: 0L) >= adv.minBytes) &&
+            (adv.reach == Reach.Any || (c.id in s.saved && s.reach(c) == when (adv.reach) { Reach.Online -> true; Reach.Here -> false; else -> null })) &&
             (!adv.verifiedOnly || c.verified) &&
-            (adv.sexuality == null || c.sexuality.any { it.equals(adv.sexuality, true) }) &&
+            (adv.sexuality == null || (if (adv.sexuality == AdvFilters.NO_LABEL) c.sexuality.isEmpty() else c.sexuality.any { it.equals(adv.sexuality, true) })) &&
             words.all { c.searchText.contains(it) }
     }.let { list ->
         when (adv.sort) {
+            // What you saved last comes first, wherever it is from; clips not on the phone follow in their usual order.
+            // (An edited copy was saved when it was made.)
+            Sort.Saved -> list.sortedByDescending { s.savedAt[it.id] ?: if (it.isCopy) it.created else 0L }
             Sort.Liked -> list
             Sort.Newest -> list.sortedByDescending { it.created }
             Sort.Oldest -> list.sortedBy { it.created }
@@ -87,8 +122,17 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
             Sort.Likes -> list.sortedByDescending { it.likes }
             Sort.Longest -> list.sortedByDescending { it.duration }
             Sort.Shortest -> list.sortedBy { it.duration }
+            // By what a clip's files take on the phone. Clips with no file come last either way.
+            Sort.Largest -> list.sortedByDescending { s.sizes[it.id] ?: 0L }
+            Sort.Smallest -> list.sortedWith(compareBy<Clip> { it.id !in s.sizes }.thenBy { s.sizes[it.id] ?: 0L })
+            // By the name of the collection a clip is in, A to Z; what is in none comes last. Last saved first within each.
+            Sort.Collection -> {
+                val names = s.shelves.associate { it.id to it.name.lowercase() }
+                fun key(c: Clip) = c.cols.mapNotNull { names[it] }.minOrNull()
+                list.sortedWith(compareBy<Clip> { key(it) == null }.thenBy { key(it).orEmpty() }.thenByDescending { s.savedAt[it.id] ?: 0L })
+            }
         }
-    }
+    }.let { if (fold) foldCopies(it) else it }
 }
 
 /**
@@ -113,10 +157,15 @@ fun startViewOf(setting: String): Pair<Int, OnlineSource?> = when {
 /** "My niches" was asked for, but you follow none. */
 class NoNichesException : java.io.IOException("You follow no niches yet")
 
+/** "Discover" has nothing to pick by: no RedGifs clip saved, opened or shown yet. */
+class NoTasteException : java.io.IOException("Nothing to go on yet. Save or open a few clips first.")
+
 /** What the delete screen is asking about. */
 data class DeleteRequest(val originals: List<Clip>, val copies: List<Clip>, val selectedCopies: Set<String>)
 
 /** What the full-screen player is showing: a fixed list of clip IDs and the current one. */
 data class PlayerSession(val ids: List<String>, val index: Int,
                          /** Clips from online browsing that aren't in the library, by ID. */
-                         val online: Map<String, Clip> = emptyMap())
+                         val online: Map<String, Clip> = emptyMap(),
+                         /** Another version of the current clip picked to be shown in its place (its original, or one of its edited copies), by ID. */
+                         val version: String? = null)

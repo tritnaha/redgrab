@@ -48,7 +48,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         @Volatile var writing: String? = null
             private set
 
-        private fun networkOk(ctx: Context, wifiOnly: Boolean): Boolean {
+        internal fun networkOk(ctx: Context, wifiOnly: Boolean): Boolean {
             val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java) ?: return true
             val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
             return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
@@ -57,50 +57,78 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
 
         /**
          * [items]: clip IDs (HD, falling back to SD) or "<id> HD" / "<id> SD" for a specific quality.
-         * Returns false (and changes nothing) if a run is executing. [wifiOnly]: wait for an
-         * unmetered network (background sync with "Wi-Fi only"). [chain]: run after the current one.
+         * Returns false if a run is executing: the clips are then kept and saved when it is done.
+         * [wifiOnly]: wait for an unmetered network (background sync with "Wi-Fi only"). [chain]: run after the current one.
          */
         @Synchronized
         fun start(ctx: Context, items: List<String>, wifiOnly: Boolean = false, chain: Boolean = false): Boolean {
-            if (active && executing && !chain) return false
             val lib = ctx.library
-            // A run that hasn't started yet (waiting for a connection or for Wi-Fi) keeps its clips; new ones go behind them.
-            val pendingRun = active && !executing && !chain
-            val queue = if (lib.prefs.downloadWaiting || pendingRun) (lib.readQueue() + items).distinct() else items
+            val p = lib.prefs
+            if (active && executing && !chain) {
+                // What the running one already has (a sync asks for everything still unsaved, every time) isn't queued a second time.
+                val known = lib.readQueue() + p.downloadNext + p.downloadNextWifi
+                val fresh = QueueLines.merge(known + items).filter { it !in known }
+                if (wifiOnly) p.downloadNextWifi = (p.downloadNextWifi + fresh).distinct() else p.downloadNext = (p.downloadNext + fresh).distinct()
+                lib.noteQueued()
+                AppLog.i("Download queued behind the running one: ${fresh.size} clips" + if (wifiOnly) " (Wi-Fi only)" else "")
+                return false
+            }
+            // What is left of an earlier run (waiting for a connection or for Wi-Fi, paused, cut off) is never dropped by a new request.
+            val stored = lib.readQueue()
+            // A queue that starts from nothing starts its count of saved clips from nothing.
+            if (!chain && stored.isEmpty() && p.downloadNext.isEmpty() && p.downloadNextWifi.isEmpty()) p.downloadSaved = 0
+            // Clips that wait for Wi-Fi keep waiting: a request for any connection goes first, and they follow it.
+            val overtakes = stored.isNotEmpty() && p.downloadWifiOnly && !wifiOnly
+            if (overtakes) items.mapTo(HashSet(), QueueLines::id).let { asked -> p.downloadNextWifi = (p.downloadNextWifi + stored.filter { QueueLines.id(it) !in asked }).distinct() }
+            // A clip is in the queue once, however often it was asked for.
+            val queue = when {
+                overtakes -> QueueLines.merge(items)
+                wifiOnly -> QueueLines.merge(stored + items)
+                else -> QueueLines.merge(items + stored)
+            }
+            val wifi = !overtakes && (wifiOnly || (stored.isNotEmpty() && p.downloadWifiOnly))
             active = true
             userPaused = false
             lib.setQueue(queue)
-            val net = if (wifiOnly) androidx.work.NetworkType.UNMETERED else androidx.work.NetworkType.CONNECTED
+            p.downloadWifiOnly = wifi
+            val net = if (wifi) androidx.work.NetworkType.UNMETERED else androidx.work.NetworkType.CONNECTED
             val req = OneTimeWorkRequestBuilder<DownloadWorker>()
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 // Only run with a connection; if it drops, Android restarts the run when it's back.
                 .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(net).build())
                 .setBackoffCriteria(androidx.work.BackoffPolicy.LINEAR, 30, java.util.concurrent.TimeUnit.SECONDS)
-                .setInputData(androidx.work.workDataOf("wifi" to wifiOnly))
+                .setInputData(androidx.work.workDataOf("wifi" to wifi))
                 .build()
-            val policy = when {
-                chain -> ExistingWorkPolicy.APPEND_OR_REPLACE
-                // A request from you replaces one that is still waiting (e.g. for Wi-Fi), keeping its clips.
-                pendingRun -> ExistingWorkPolicy.REPLACE
-                // KEEP: if Android already restored a queued run after a restart, it simply picks up this queue.
-                else -> ExistingWorkPolicy.KEEP
-            }
+            // No run is working here, so one that is still waiting (for Wi-Fi, or restored by Android after a restart) is
+            // replaced by this one, which carries its clips and the connection that fits them.
+            val policy = if (chain) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE
             WorkManager.getInstance(ctx).enqueueUniqueWork(NAME, policy, req)
-            if (!chain && !networkOk(ctx, wifiOnly)) {
+            if ((!chain || wifi) && !networkOk(ctx, wifi)) {
                 lib.updateDownload {
                     DownloadProgress(waiting = true, left = queue.size,
-                        message = (if (wifiOnly) "Waiting for Wi-Fi. " else "Waiting for a connection. ") + "${queue.size} clip(s) queued; starts automatically.")
+                        message = (if (wifi) "Waiting for Wi-Fi. " else "Waiting for a connection. ") + "${queue.size} clip(s) queued; starts automatically.")
                 }
             }
             AppLog.i("Download queued: ${items.size} clips" + if (wifiOnly) " (Wi-Fi only)" else "")
             return true
         }
 
+        /** With no run working: what was set aside to follow one joins the stored queue, so it is counted and resumed with it. */
+        @Synchronized
+        private fun foldNext(ctx: Context) {
+            val lib = ctx.library
+            val p = lib.prefs
+            if (executing || (p.downloadNext.isEmpty() && p.downloadNextWifi.isEmpty())) return
+            lib.setQueue(QueueLines.merge(lib.readQueue() + p.downloadNext + p.downloadNextWifi))
+            p.downloadNext = emptyList(); p.downloadNextWifi = emptyList()
+            lib.noteQueued()
+        }
+
         /** Pauses: the run stops after the current chunk; what's left stays queued for "Resume". */
         fun stop(ctx: Context) {
             userPaused = true
             WorkManager.getInstance(ctx).cancelUniqueWork(NAME)
-            ctx.library.prefs.downloadWaiting = false
+            foldNext(ctx)
             if (!executing) {
                 // Nothing was running (it was waiting for a connection), so no worker will report back: do it here.
                 active = false
@@ -114,6 +142,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
 
         /** Continues a paused or interrupted run from its saved queue. */
         fun resume(ctx: Context): Boolean {
+            foldNext(ctx)
             val left = ctx.library.readQueue()
             return left.isNotEmpty() && start(ctx, left)
         }
@@ -121,9 +150,24 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         /** Drops a paused run's queue. */
         fun clear(ctx: Context) {
             ctx.library.clearQueue()
-            ctx.library.prefs.downloadWaiting = false
+            ctx.library.prefs.downloadNext = emptyList()
+            ctx.library.prefs.downloadNextWifi = emptyList()
+            ctx.library.noteQueued()
             ctx.library.updateDownload { DownloadProgress() }
         }
+
+        /** The client the downloads go through, when a test stands in for the sites. */
+        @Volatile internal var clientForTests: okhttp3.OkHttpClient? = null
+
+        /** Under this much free room, a file that couldn't be written is taken as "the storage is full". */
+        private const val NO_ROOM_BYTES = 16L shl 20
+
+        /**
+         * True when the phone had no room for the file. Nothing is wrong with the clip and trying again changes
+         * nothing, so the run stops there and keeps its queue.
+         */
+        fun isStorageFull(e: Throwable): Boolean =
+            generateSequence(e) { it.cause }.take(8).any { it.message?.let { m -> "ENOSPC" in m || m.contains("No space left", true) } == true }
 
         /** True when the failure is "no usable connection", not something wrong with the clip. */
         fun isNetworkError(e: Throwable): Boolean =
@@ -143,7 +187,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             e is javax.net.ssl.SSLHandshakeException || e is javax.net.ssl.SSLPeerUnverifiedException ->
                 "Secure connection refused (this network may be blocking or inspecting it)"
             isNetworkError(e) -> "Connection lost"
-            e.message?.contains("ENOSPC") == true || e.message?.contains("No space", true) == true -> "The phone's storage is full"
+            isStorageFull(e) -> "The phone's storage is full"
             e.message?.contains("playable", true) == true -> "The file wasn't a playable video"
             e.message?.contains("incomplete", true) == true -> "The download was cut short"
             e.message?.contains("folder", true) == true || e.message?.contains("create file", true) == true -> "Couldn't write to the save folder"
@@ -155,28 +199,50 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     private var lastNotify = 0L
     private fun isGone(code: Int) = code == 404 || code == 410
 
-    override suspend fun getForegroundInfo(): ForegroundInfo = foreground(lib.download.value)
-
     /** Clips this run tried, so a follow-up run doesn't immediately retry its failures. */
     private var attempted: Set<String> = emptySet()
 
     override suspend fun doWork(): Result {
-        executing = true
-        val result = try { run() } finally { executing = false; active = false; writing = null }
+        // (Under the lock a request is started with: one that is being queued this instant is in the queue before this run reads it.)
+        synchronized(Companion) { executing = true }
+        var result: Result? = null
+        try { result = run(); return result } finally { settle(result) }
+    }
+
+    /** The run is over: what was asked for meanwhile is saved next, or joins what is left. */
+    private fun settle(result: Result?) = synchronized(Companion) {
+        executing = false; active = false; writing = null
+        val p = lib.prefs
+        val next = p.downloadNext
+        val nextWifi = p.downloadNextWifi
         if (result == Result.success()) {
-            // Collections switched to "sync" while this was running: save their clips next.
-            val more = lib.pendingWatched().filter { it !in attempted }
-            if (more.isNotEmpty()) {
-                AppLog.i("${more.size} more clip(s) from synced collections; continuing")
-                start(applicationContext, more, wifiOnly = inputData.getBoolean("wifi", false), chain = true)
+            if (next.isNotEmpty()) {
+                // Asked for while this run was working. (What waits for Wi-Fi follows after that.)
+                p.downloadNext = emptyList()
+                AppLog.i("${next.size} more clip(s) asked for meanwhile; continuing")
+                start(applicationContext, next, chain = true)
+            } else {
+                // Collections switched to "sync" while this was running: save their clips next.
+                val more = lib.pendingWatched().filter { it !in attempted }
+                if (nextWifi.isNotEmpty() || more.isNotEmpty()) {
+                    p.downloadNextWifi = emptyList()
+                    AppLog.i("${(nextWifi + more).distinct().size} more clip(s) queued; continuing")
+                    start(applicationContext, (nextWifi + more).distinct(), wifiOnly = nextWifi.isNotEmpty() || inputData.getBoolean("wifi", false), chain = true)
+                }
             }
+        } else if (next.isNotEmpty() || nextWifi.isNotEmpty()) {
+            // Paused, stopped or waiting to try again: they join what is left.
+            p.downloadNext = emptyList(); p.downloadNextWifi = emptyList()
+            lib.setQueue(QueueLines.merge(lib.readQueue() + next + nextWifi))
         }
-        return result
+        lib.noteQueued()
     }
 
     private suspend fun run(): Result = withContext(Dispatchers.IO) {
-        active = true // also covers a run Android restarted after the app was killed
         val prefs = lib.prefs
+        // Clips are being moved in or out: this run waits (Android tries again shortly) rather than write where files are being taken from.
+        if (prefs.storageJob != null) { AppLog.i("Download waits for the move to finish"); return@withContext Result.retry() }
+        active = true // also covers a run Android restarted after the app was killed
         val folder = lib.folder()
         val token = prefs.token
         val ua = applicationContext.userAgent
@@ -186,13 +252,13 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         if (folder == null || (api == null && queuedOther.isEmpty())) {
             val why = if (folder == null) "Save folder is missing or not writable. Choose it again in Settings." else "Not signed in."
             AppLog.e("Download not started: $why")
-            lib.updateDownload { DownloadProgress(message = why) }
+            lib.updateDownload { DownloadProgress(message = why, problem = true, left = lib.readQueue().size) }
             return@withContext Result.failure()
         }
         if (api == null && queuedRedGifs.isNotEmpty()) AppLog.w("Not signed in to RedGifs: its clips in this run are skipped")
         // Leftovers of a stream download that was cut off (only one run works at a time).
         java.io.File(applicationContext.cacheDir, "hls").deleteRecursively()
-        val http = api?.http ?: RedGifsApi.clientFor(ua)
+        val http = clientForTests ?: api?.http ?: RedGifsApi.clientFor(ua)
         val byId = lib.state.value.clips.associateBy { it.id }
         // HD by default; SD only when HD doesn't exist or the queue entry asks for SD.
         val preferred = Quality.HD
@@ -210,11 +276,22 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             // Fall back to the other quality if RedGifs has no file for this one.
             val actual = if (clip.url(q) != null) q else if (q == Quality.HD) Quality.SD else Quality.HD
             if (actual in have || clip.url(actual) == null) null else clip to actual
-        }
+        }.distinctBy { (clip, q) -> clip.id to q }
         attempted = todo.mapTo(HashSet()) { it.first.id }
         AppLog.i("Download started: ${todo.size} clips")
+        // What earlier runs of this queue saved: the numbers shown are for the queue, not for one run of it.
+        val carried = prefs.downloadSaved
+        // A follow-up run with nothing left to do (everything it was asked for is saved by now) leaves the result that is showing alone.
+        if (todo.isEmpty() && carried > 0) {
+            lib.clearQueue()
+            lib.updateDownload {
+                it.copy(running = false, waiting = false, paused = false, problem = false, left = 0, currentId = null, etaSec = -1,
+                    message = if (it.message.startsWith("Saved")) it.message else "Saved $carried clips.")
+            }
+            return@withContext Result.success()
+        }
 
-        var progress = DownloadProgress(running = true, queued = todo.size, message = "Starting…")
+        var progress = DownloadProgress(running = true, queued = todo.size, saved = carried, message = "Starting…")
         lib.updateDownload { progress }
         runCatching { setForeground(foreground(progress)) }
 
@@ -227,7 +304,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         var stoppedForAuth = false
         var needsCheck: String? = null
         var lostNetwork = false
-        prefs.downloadWaiting = false
+        var storageFull = false
 
         try {
             for ((i, item) in todo.withIndex()) {
@@ -258,6 +335,9 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                     }
                     lib.markSaved(clip.id, quality)
                     finishedOk++
+                    prefs.downloadSaved = carried + finishedOk
+                    if (prefs.downloadFullSaid) prefs.downloadFullSaid = false
+                    progress = progress.copy(saved = carried + finishedOk)
                     // Its small preview copy is made straight away, so the grid can play it at once.
                     runCatching { lib.fileUri(quality.fileName(clip.id))?.let { PreviewMaker.request(applicationContext, clip, it, onScreen = false) } }
                 } catch (e: CancellationException) {
@@ -273,6 +353,12 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                     if (isNetworkError(e) && !online()) {
                         lostNetwork = true
                         AppLog.w("Connection lost during ${clip.id}; the run will continue when it's back")
+                        break
+                    }
+                    // No room on the phone is not this clip's fault either: it stays queued with the ones after it.
+                    if (isStorageFull(e) || (e !is HttpException && e !is GoneException && e !is HlsSaver.Unsupported && !isNetworkError(e) && noRoom())) {
+                        storageFull = true
+                        AppLog.w("No room left on the phone during ${clip.id}; the run stops and keeps its queue")
                         break
                     }
                     if (e is GoneException) {
@@ -302,15 +388,14 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             if (userPaused || left.isEmpty()) {
                 lib.updateDownload {
                     progress.copy(running = false, paused = left.isNotEmpty(), left = left.size, currentId = null, etaSec = -1,
-                        message = "Paused. ${progress.done - progress.failed} saved, ${left.size} left.")
+                        message = "Paused. ${carried + finishedOk} saved, ${left.size} left.")
                 }
             } else {
                 // Android stopped the run because the connection went away; it starts it again when it's back.
-                prefs.downloadWaiting = true
                 AppLog.w("Connection lost; ${left.size} clip(s) left. The run continues when it's back")
                 lib.updateDownload {
                     progress.copy(running = false, waiting = true, left = left.size, currentId = null, etaSec = -1,
-                        message = "Waiting for a connection. ${progress.done - progress.failed} saved, ${left.size} left; continues automatically.")
+                        message = "Waiting for a connection. ${carried + finishedOk} saved, ${left.size} left; continues automatically.")
                 }
             }
             throw e
@@ -319,7 +404,6 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         if (lostNetwork) {
             val left = todo.drop(progress.done).map { (c, q) -> "${c.id} ${q.name}" }
             lib.setQueue(left)
-            prefs.downloadWaiting = true
             lib.updateDownload {
                 progress.copy(running = false, waiting = true, left = left.size, currentId = null, etaSec = -1,
                     message = "Waiting for a connection. ${left.size} clip(s) left; continues automatically.")
@@ -327,10 +411,23 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             return@withContext Result.retry() // WorkManager runs it again once a network is available
         }
 
-        // Keep what's left in the queue so "Continue" picks up exactly where this stopped.
+        if (storageFull) {
+            val left = todo.drop(progress.done).map { (c, q) -> "${c.id} ${q.name}" }
+            lib.setQueue(left)
+            val msg = "Storage is full. ${left.size} clip(s) left. Free up space, then resume."
+            AppLog.w("Download stopped: $msg")
+            lib.updateDownload { progress.copy(running = false, currentId = null, etaSec = -1, message = msg, problem = true, left = left.size) }
+            // Said once: a sync that starts the queue again while the phone is still full doesn't repeat it.
+            if (!prefs.downloadFullSaid) { prefs.downloadFullSaid = true; notifyDone(Notices.FULL) }
+            return@withContext Result.failure()
+        }
+
+        // Keep what's left in the queue so "Resume" picks up exactly where this stopped.
+        var waiting = 0
         if (stoppedForAuth || needsCheck != null) {
             val left = todo.drop(progress.done).map { (c, q) -> "${c.id} ${q.name}" }
             lib.setQueue(left)
+            waiting = left.size
         } else {
             lib.clearQueue() // finished: nothing left to resume
         }
@@ -340,19 +437,20 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             notifyVerify()
         }
         val msg = when {
-            needsCheck != null -> "Paused: RedGifs wants a quick human check. Tap Verify to continue."
-            stoppedForAuth -> "Session expired. Sign in again, then continue."
-            progress.failed > 0 -> "Saved $finishedOk clips, ${progress.failed} failed. Open the Failed filter to see why and retry."
-            else -> "Saved $finishedOk clips."
+            // The check continues the download by itself once it is passed (see VerifyActivity).
+            needsCheck != null -> "Paused: RedGifs wants a quick human check."
+            stoppedForAuth -> "Session expired. Sign in again, then resume."
+            progress.failed > 0 -> "Saved ${carried + finishedOk} clips, ${progress.failed} failed. Open the Failed filter to see why and retry."
+            else -> "Saved ${carried + finishedOk} clips."
         } + if (gone > 0 && needsCheck == null && !stoppedForAuth) " $gone no longer exist." else ""
         AppLog.i("Download finished: $msg (${Format.size(runBytes)})")
-        lib.updateDownload { progress.copy(running = false, currentId = null, etaSec = -1, message = msg) }
+        lib.updateDownload { progress.copy(running = false, currentId = null, etaSec = -1, message = msg, problem = stoppedForAuth || needsCheck != null, left = waiting) }
         // A run that only found deleted clips has nothing worth a notification.
         // A "finished" notification is for when you aren't looking: not while the app is on screen (it shows the
         // result itself), and not for a single clip. Something that needs you (a check, a sign-in) is always said.
         val needsYou = stoppedForAuth || needsCheck != null
         if (needsYou || (!RedGrabApp.inFront && todo.size > 1 && (finishedOk > 0 || progress.failed > 0)))
-            notifyDone(Notices.done(finishedOk, progress.failed, needsCheck != null, stoppedForAuth))
+            notifyDone(Notices.done(carried + finishedOk, progress.failed, needsCheck != null, stoppedForAuth))
         if (stoppedForAuth || needsCheck != null) Result.failure() else Result.success()
     }
 
@@ -373,7 +471,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 save(http, api, folder, clip, q, onBytes)
                 return
             } catch (e: java.io.IOException) {
-                val permanent = e is AuthException || e is VerificationRequiredException || e is HlsSaver.Unsupported || e is GoneException ||
+                val permanent = e is AuthException || e is VerificationRequiredException || e is HlsSaver.Unsupported || e is GoneException || isStorageFull(e) ||
                     (e is HttpException && e.code in 400..499 && e.code != 408 && e.code != 429)
                 if (permanent || attempt >= 2) {
                     // Nothing was downloaded at all: don't leave an empty partial file lying around.
@@ -497,16 +595,24 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             fileHave = if (resumed) have else 0
             fileTotal = expected
             if (have > 0) AppLog.i(if (resumed) "Resuming ${clip.id} from ${Format.size(have)}" else "Server can't resume ${clip.id}; starting over")
-            resolver.openOutputStream(partUri, if (resumed) "wa" else "wt")!!.use { out ->
+            // An answer that says it is larger than any clip, or that never ends, is not written out to the end.
+            var room = HlsSaver.MAX_BYTES - fileHave
+            val tooLarge = expected > HlsSaver.MAX_BYTES
+            if (!tooLarge) resolver.openOutputStream(partUri, if (resumed) "wa" else "wt")!!.use { out ->
                 val input = r.body!!.byteStream()
                 val buf = ByteArray(64 * 1024)
-                while (true) {
+                while (room >= 0) {
                     currentCoroutineContext().ensureActive()
                     val n = input.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)
                     onBytes(n)
+                    room -= n
                 }
+            }
+            if (tooLarge || room < 0) {
+                runCatching { DocumentsContract.deleteDocument(resolver, partUri) }
+                throw HlsSaver.Unsupported("The file is larger than ${HlsSaver.MAX_BYTES shr 30} GB")
             }
         }
         // A connection that drops early must not be saved as a finished clip.
@@ -525,7 +631,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 // The target appeared meanwhile and the provider chose another name: keep the existing file.
                 runCatching { DocumentsContract.deleteDocument(resolver, renamed) }
             } else {
-                AppLog.w("Saved ${clip.id} as \"$finalName\" (the storage provider changed the name)")
+                AppLog.w("Saved ${clip.id} as ${AppLog.name(finalName)} (the storage provider changed the name)")
             }
         }
         lib.setPartial(clip.id, false)
@@ -551,6 +657,9 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         // Size and length, for sites that don't say (FikFap, Reddit GIFs).
         if (clip.width == 0 || clip.duration == 0.0) lib.learnFromFile(clip.id, saved)
     }
+
+    /** Next to nothing is free on the phone's own storage (where the app's files and a folder you chose both are). */
+    private fun noRoom(): Boolean = runCatching { applicationContext.filesDir.usableSpace < NO_ROOM_BYTES }.getOrDefault(false)
 
     private fun online(): Boolean {
         val cm = applicationContext.getSystemService(android.net.ConnectivityManager::class.java) ?: return true

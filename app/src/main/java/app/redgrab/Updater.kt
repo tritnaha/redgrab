@@ -21,9 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -61,10 +59,6 @@ object Updater {
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
     private val lock = Mutex()
-    /** GitHub turned the stored token down at the last check: the download doesn't send it either. */
-    @Volatile private var tokenRefused = false
-    private fun tokenFor(ctx: Context): String? = ctx.library.prefs.githubToken.takeUnless { tokenRefused }
-
     private const val API = "https://api.github.com/repos/${BuildConfig.GITHUB_REPO}"
     const val PAGE = "https://github.com/${BuildConfig.GITHUB_REPO}"
     private val ASSET_BUILD = Regex("-(\\d+)\\.apk$", RegexOption.IGNORE_CASE)
@@ -90,15 +84,13 @@ object Updater {
         return null
     }
 
-    private fun request(url: String, token: String?, accept: String) = Request.Builder().url(url)
+    // The repository is public: its releases are asked for as anyone would, with nothing that identifies you.
+    private fun request(url: String, accept: String) = Request.Builder().url(url)
         .header("Accept", accept).header("X-GitHub-Api-Version", "2022-11-28")
-        .apply { if (!token.isNullOrBlank()) header("Authorization", "Bearer $token") }
 
-    private fun explain(code: Int, hasToken: Boolean) = when {
-        code == 404 && !hasToken -> "Repository is private: updates need a token (Settings → Troubleshooting)."
-        code == 404 -> "No release found, or the token can't read this repository."
-        code == 401 -> "GitHub didn't accept the token."
-        code == 403 || code == 429 -> "GitHub refused the request (HTTP $code). Try later."
+    private fun explain(code: Int) = when (code) {
+        404 -> "No release found."
+        403, 429 -> "GitHub refused the request (HTTP $code). Try later."
         else -> "GitHub returned an error (HTTP $code)."
     }
 
@@ -108,23 +100,16 @@ object Updater {
         _state.value = State.Checking
         try {
             val http = RedGifsApi.clientFor(ctx.userAgent)
-            var token = prefs.githubToken
-            // Releases of a public repository need no token. One that GitHub no longer accepts must not get in the way.
-            if (!token.isNullOrBlank()) {
-                val refused = http.newCall(request("$API/releases/latest", token, "application/vnd.github+json").build()).execute().use { it.code == 401 || it.code == 403 }
-                if (refused) { AppLog.w("GitHub didn't accept the stored token; checking for updates without it"); token = null }
-            }
-            tokenRefused = token == null && !prefs.githubToken.isNullOrBlank()
-            http.newCall(request("$API/releases/latest", token, "application/vnd.github+json").build()).execute().use { r ->
+            http.newCall(request("$API/releases/latest", "application/vnd.github+json").build()).execute().use { r ->
                 val body = r.text()
-                if (r.code == 404 && repoIsPublic(ctx) == true) {
-                    // The repository can be read, so "not found" means nothing has been published yet.
+                if (r.code == 404) {
+                    // "Not found" for the latest release of a repository anyone can read: nothing has been published yet.
                     prefs.lastUpdateCheck = System.currentTimeMillis()
                     AppLog.i("Update check: no release has been published yet")
                     _state.value = State.NoRelease
                     return@withContext null
                 }
-                if (!r.isSuccessful) throw HttpException(r.code, explain(r.code, !token.isNullOrBlank()))
+                if (!r.isSuccessful) throw HttpException(r.code, explain(r.code))
                 prefs.lastUpdateCheck = System.currentTimeMillis()
                 val release = parseRelease(body)
                 if (release == null || release.build <= BuildConfig.VERSION_CODE) {
@@ -149,13 +134,16 @@ object Updater {
         lock.withLock {
             val out = file(ctx, r)
             if (out.exists() && out.length() == r.size) { _state.value = State.Ready(r); return@withLock true }
+            // A file that was fetched and found unusable is not fetched again and again; a new release (or a replaced file) is.
+            val mark = "${r.build}/${r.size}"
+            if (ctx.library.prefs.updateRejected == mark) { _state.value = State.Failed("This build's file isn't usable."); return@withLock false }
             try {
                 out.parentFile?.let { dir -> dir.mkdirs(); dir.listFiles()?.forEach { it.delete() } } // older downloads
                 _state.value = State.Downloading(r, 0)
                 val http = RedGifsApi.clientFor(ctx.userAgent)
                 // The asset's API address answers with the file itself when asked for "octet-stream".
-                http.newCall(request(r.assetUrl, tokenFor(ctx), "application/octet-stream").build()).execute().use { resp ->
-                    if (!resp.isSuccessful) throw HttpException(resp.code, explain(resp.code, !tokenFor(ctx).isNullOrBlank()))
+                http.newCall(request(r.assetUrl, "application/octet-stream").build()).execute().use { resp ->
+                    if (!resp.isSuccessful) throw HttpException(resp.code, explain(resp.code))
                     val part = File(out.path + ".part")
                     part.outputStream().use { o ->
                         val input = resp.body!!.byteStream()
@@ -167,6 +155,7 @@ object Updater {
                             if (n < 0) break
                             o.write(buf, 0, n)
                             done += n
+                            if (done > (if (r.size > 0) r.size else 500_000_000L)) throw java.io.IOException("The file is larger than announced")
                             val pct = if (r.size > 0) (done * 100 / r.size).toInt().coerceIn(0, 100) else 0
                             if (pct != shown) { shown = pct; _state.value = State.Downloading(r, pct) }
                         }
@@ -174,10 +163,14 @@ object Updater {
                     if (r.size > 0 && part.length() != r.size) throw java.io.IOException("The download was cut short")
                     // It must be this app, and a newer build, before it is offered to the installer.
                     val info = ctx.packageManager.getPackageArchiveInfo(part.path, 0)
-                    if (info == null || info.packageName != ctx.packageName) throw java.io.IOException("The file isn't a RedGrab build")
-                    // Android's installer refuses an older build or another signer anyway; checking here avoids handing it one again and again.
-                    if (androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info) <= BuildConfig.VERSION_CODE) throw java.io.IOException("The file isn't newer than this build")
-                    if (signedDifferently(ctx, part.path)) throw java.io.IOException("The file is signed with a different key")
+                    val wrong = when {
+                        info == null || info.packageName != ctx.packageName -> "The file isn't a RedGrab build"
+                        // Android's installer refuses an older build or another signer anyway; checking here avoids handing it one again and again.
+                        androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info) <= BuildConfig.VERSION_CODE -> "The file isn't newer than this build"
+                        signedDifferently(ctx, part.path) -> "The file is signed with a different key"
+                        else -> null
+                    }
+                    if (wrong != null) { ctx.library.prefs.updateRejected = mark; throw java.io.IOException(wrong) }
                     if (!part.renameTo(out)) throw java.io.IOException("Couldn't store the update")
                 }
                 AppLog.i("Update ${r.version} downloaded (${Format.size(out.length())})")
@@ -185,6 +178,7 @@ object Updater {
                 true
             } catch (e: Exception) {
                 AppLog.w("Update download failed: ${e.message}")
+                File(out.path + ".part").delete()
                 _state.value = State.Failed(if (e is HttpException) e.message ?: "GitHub returned an error." else "Download failed: ${e.message}")
                 false
             }
@@ -223,6 +217,8 @@ object Updater {
                 }
                 val result = Intent(ctx, UpdateReceiver::class.java).setAction(UpdateReceiver.ACTION).putExtra(UpdateReceiver.VERSION, r.version)
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                // You were using the app: once it is replaced it should come back by itself (see ReopenReceiver).
+                ctx.library.prefs.reopenAfterUpdate = if (RedGrabApp.inFront) System.currentTimeMillis() else 0
                 session.commit(PendingIntent.getBroadcast(ctx, id, result, flags).intentSender)
             }
             AppLog.i("Installing update ${r.version} (build ${r.build})")
@@ -236,31 +232,6 @@ object Updater {
     }
 
     internal fun failed(message: String) { _state.value = State.Failed(message) }
-
-    /** Whether the repository is public (anyone can read its issues and releases); null when GitHub can't be asked. */
-    suspend fun repoIsPublic(ctx: Context): Boolean? = withContext(Dispatchers.IO) {
-        runCatching {
-            RedGifsApi.clientFor(ctx.userAgent).newCall(request(API, ctx.library.prefs.githubToken, "application/vnd.github+json").build()).execute().use { r ->
-                // Without a token a private repository answers "not found".
-                if (r.code == 404 && ctx.library.prefs.githubToken.isNullOrBlank()) return@runCatching false
-                if (!r.isSuccessful) return@runCatching null
-                !JSONObject(r.text()).optBoolean("private", true)
-            }
-        }.getOrNull()
-    }
-
-    /** Files a report as an issue on the repository. Returns the issue's address. */
-    suspend fun sendReport(ctx: Context, title: String, body: String): String = withContext(Dispatchers.IO) {
-        val token = ctx.library.prefs.githubToken?.takeIf { it.isNotBlank() } ?: throw java.io.IOException("Add a GitHub token first (Settings → Troubleshooting).")
-        val json = JSONObject().put("title", title.take(120)).put("body", body).toString().toRequestBody("application/json".toMediaType())
-        RedGifsApi.clientFor(ctx.userAgent).newCall(request("$API/issues", token, "application/vnd.github+json").post(json).build()).execute().use { r ->
-            val text = r.text()
-            if (!r.isSuccessful) throw java.io.IOException(
-                if (r.code == 403 || r.code == 404) "The token can't create issues on this repository (it needs Issues: read and write)."
-                else "GitHub returned an error (HTTP ${r.code}).")
-            JSONObject(text).optString("html_url")
-        }
-    }
 }
 
 /** Looks for a newer release twice a day and, with "Update automatically" on, installs it when the app isn't in use. */
@@ -338,21 +309,84 @@ class UpdateReceiver : BroadcastReceiver() {
     }
 }
 
+/**
+ * Android tells the new version that it has replaced the old one. If the update was started while
+ * you were using the app, the app is opened again. Android only lets an app open itself from the
+ * background when it may "appear on top" (Settings → About offers that); otherwise the start is
+ * silently dropped, so a notification that opens the app is put up as well and is taken away again
+ * as soon as the app is in front. An update installed while you weren't using the app opens nothing.
+ */
+class ReopenReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val prefs = ctx.library.prefs
+        val asked = prefs.reopenAfterUpdate
+        prefs.reopenAfterUpdate = 0
+        if (System.currentTimeMillis() - asked !in 0..WINDOW_MS) return
+        val open = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        runCatching {
+            val tap = PendingIntent.getActivity(ctx, NOTIFICATION, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val n = Notices.builder(ctx, RedGrabApp.CH_DONE).setContentTitle("RedGrab ${BuildConfig.VERSION_NAME} is installed").setContentText("Tap to open.")
+                .setContentIntent(tap).setAutoCancel(true).build()
+            ctx.getSystemService(NotificationManager::class.java).notify(NOTIFICATION, n)
+        }
+        val direct = runCatching { ctx.startActivity(open) }.isSuccess
+        AppLog.i("Updated to ${BuildConfig.VERSION_NAME}; reopening" + if (canOpenItself(ctx)) "" else " (Android may not allow it without \"appear on top\"; a notification is up)" + if (direct) "" else " (start refused)")
+    }
+
+    companion object {
+        const val NOTIFICATION = 8
+        /** An update that takes longer than this to install no longer counts as "you were just using the app". */
+        private const val WINDOW_MS = 10 * 60_000L
+        /** Whether Android lets the app bring itself to the front: only with the "appear on top" permission. */
+        fun canOpenItself(ctx: Context): Boolean = android.provider.Settings.canDrawOverlays(ctx)
+        fun clearNotice(ctx: Context) = runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION) }
+    }
+}
+
 /** Gathers what's needed to look into a problem: the app and phone details, a few settings, and the recent log. */
 object BugReport {
 
     /** Things that must never leave the phone: anything that looks like a sign-in token. */
     private val TOKEN = Regex("(eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{5,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")
 
-    /** Removes anything shaped like a token, and the exact values in [known] (the stored sign-ins, whatever they look like). */
+    private val ACCOUNT = Regex("(Signed in to Reddit as |/user/|\\bu/)[A-Za-z0-9_-]{3,20}")
+
+    /** A name as the log marks it (see [AppLog.name]). */
+    private val NAME = Regex("‹[^›\n]*›")
+
+    /** Lines written before names were marked: where a feed, a collection, a search, a niche or a folder was named, by the line's wording. */
+    private val UNMARKED = listOf(
+        Regex("(Online failed \\([^,\n]+, )(?!‹)([^\n]*?)(\\): )"),
+        Regex("(the RedGifs collection )(?!‹)([^\n]*?)(: [^:\n]*$|$)", RegexOption.MULTILINE),
+        Regex("(ollowing the niche )(?!‹)([^\n]*)($)", RegexOption.MULTILINE),
+        Regex("( [IWE] Reddit )(?!‹)([^\n]*?)(: \\d+ post\\(s\\))"),
+        Regex("( [IWE] )(?!‹)([^\n]*?)(: first page has |: the empty answer holds )"),
+        Regex("( [IWE] My feed: )(?!‹)([^\n]*?)( page \\d+: )"),
+        Regex("(Save folder set: |Created and switched to subfolder: |Save folder is no longer accessible: |Could not import )(?!‹)([^\n]*?)(: [^:\n]*$|$)", RegexOption.MULTILINE),
+        Regex("(HTTP \\d{3} for (?:reddit )?)(?!\\S*‹)(\\S+?)(: |$)", RegexOption.MULTILINE),
+    )
+
+    /**
+     * Removes anything shaped like a token, the exact values in [known] (the stored sign-ins, whatever they look like), and
+     * the names of what was opened: feeds, collections, searches, niches, folders and the paths of requests.
+     */
     fun redact(text: String, known: List<String?> = emptyList()): String {
         var out = text
         for (k in known) if (k != null && k.length >= 6) out = out.replace(k, "[removed]")
+        for (r in UNMARKED) out = r.replace(out) { "${it.groupValues[1]}‹name›${it.groupValues[3]}" }
+        out = NAME.replace(out, "‹name›")
+        // Account names in older lines, whatever the account was and however short its name.
+        out = ACCOUNT.replace(out) { "${it.groupValues[1]}#" }
         return TOKEN.replace(out, "[token removed]")
     }
 
     /** The stored sign-ins and account names, for [redact]. */
-    fun secrets(ctx: Context): List<String?> = ctx.library.prefs.let { listOf(it.token, it.redditAccess, it.redditRefresh, it.githubToken, it.redditUser) }
+    fun secrets(ctx: Context): List<String?> = ctx.library.prefs.let {
+        // sex.com's session: the cookie line as a whole and each cookie's value on its own.
+        listOf(it.token, it.redditAccess, it.redditRefresh, it.redditUser, it.sexCookie) +
+            it.sexCookie.orEmpty().split(';').map { c -> c.substringAfter('=', "").trim() }.filter { v -> v.length >= 8 }
+    }
 
     /** The app, phone and state details as "name: value" lines. */
     fun details(ctx: Context): String {

@@ -8,12 +8,17 @@
 #
 # The work is split into jobs so that the signing key and the right to publish are never in the
 # same place as code from outside this repository:
-#   build      has the signing key; runs only GitHub's own actions; hands the APKs on as an artifact
+#   build      has the signing key; runs only GitHub's own actions and takes nothing from an earlier run (no cache);
+#              hands the APKs on as an artifact, and the release APK's checksum on beside it
 #   test       no secrets, read-only: the last release is installed on an emulator, updated to this
 #              build, and has to start (.github/scripts/upgrade-smoke.sh)
-#   publish    may write releases; publishes exactly the APK the build job made
+#   publish    may write releases; publishes exactly the APK the build job made (its checksum has to be the one that
+#              job noted: the jobs in between run other people's code and could have put another file in its place)
 #   behaviour  no secrets: the on-device tests (.github/scripts/behaviour-tests.sh); can't hold a release up
 #   screenshots may write: pushes the pictures the on-device tests took to the branch ci-screenshots
+#   flows      no secrets: the app driven by touch with Maestro (.github/scripts/flows.sh, .maestro/): the file that
+#              is published from a first start, and the debug build with a sample library through the clip view
+#              and the editor; can't hold a release up
 #   updater    no secrets: after publishing, the release before is installed and has to update
 #              itself through the app's own updater (.github/scripts/updater-e2e.sh); can't hold a release up
 #
@@ -29,8 +34,13 @@
 # and differs from it in workflow files. That is what kept 13.9 from being published, and 13.12 at
 # the first attempt.
 #
+# Only main and online-sources are built: a run started by hand on any other branch stops before the signing key is
+# read, so no signed APK is left as an artifact from a branch that isn't released from. (This guards against a slip.
+# Who may push a branch can change this file there; only GitHub's own settings can keep the key from such a run.)
+#
 # "Run workflow" with "smoke" ticked builds and tests without publishing anything; with "updater"
-# ticked it runs the in-app update test against the two latest releases.
+# ticked it runs the in-app update test against the two latest releases; with "renewal" ticked the
+# emulator tests also open redgifs.com out of sight, as a visitor, and note counts (RenewalLookTest).
 name: Release
 
 on:
@@ -45,6 +55,10 @@ on:
         default: false
       updater:
         description: Run the in-app update test against the two latest published releases
+        type: boolean
+        default: false
+      renewal:
+        description: With "smoke" - also load redgifs.com out of sight on the emulator, as a visitor, and note in numbers what the renewal meets there
         type: boolean
         default: false
 
@@ -64,6 +78,7 @@ jobs:
       build: ${{ steps.version.outputs.build }}
       published: ${{ steps.version.outputs.published }}
       work: ${{ steps.version.outputs.work }}
+      sha: ${{ steps.sum.outputs.sha }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -83,8 +98,14 @@ jobs:
           if gh release view "v$name" > /dev/null 2>&1; then published=true; else published=false; fi
           echo "published=$published" >> "$GITHUB_OUTPUT"
           # Build and test when there is something to publish, or when asked to just test.
-          if [ "$published" = false ] || [ "$SMOKE" = "true" ]; then echo "work=true" >> "$GITHUB_OUTPUT"; else echo "work=false" >> "$GITHUB_OUTPUT"; fi
-          echo "Version $name (build $build), published: $published"
+          if [ "$published" = false ] || [ "$SMOKE" = "true" ]; then work=true; else work=false; fi
+          # Only the two branches that are released from: nothing is built or signed for any other.
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/heads/online-sources) ;;
+            *) work=false; echo "::notice::Release builds only main and online-sources. Nothing is built from $GITHUB_REF_NAME." ;;
+          esac
+          echo "work=$work" >> "$GITHUB_OUTPUT"
+          echo "Version $name (build $build), published: $published, to do: $work"
 
       - name: Signing key
         if: steps.version.outputs.work == 'true'
@@ -105,17 +126,8 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      # Gradle's downloads and its build cache, carried from the most recent run. (A cache keyed on the
-      # build files would be thrown away by every version bump.)
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        if: steps.version.outputs.work == 'true'
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ github.sha }}
-          restore-keys: gradle-${{ runner.os }}-
-
+      # No cache here: this job signs, so it builds from the checked-out code and from downloads that are checked
+      # against gradle/verification-metadata.xml, and from nothing an earlier run left behind.
       - name: Build
         if: steps.version.outputs.work == 'true'
         env:
@@ -126,11 +138,21 @@ jobs:
           REDDIT_CLIENT_ID: ${{ vars.REDDIT_CLIENT_ID }}
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          ./gradlew --no-daemon --build-cache testDebugUnitTest assembleRelease assembleDebug assembleDebugAndroidTest
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease assembleDebug assembleDebugAndroidTest
 
       - name: Remove the signing key
         if: always()
         run: rm -rf signing
+
+      # What the publish job has to find in the artifact, noted where the jobs in between can't change it.
+      - name: Note the release APK's checksum
+        id: sum
+        if: steps.version.outputs.work == 'true'
+        run: |
+          sha=$(sha256sum app/build/outputs/apk/release/app-release.apk | cut -d' ' -f1)
+          test ${#sha} = 64
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Release APK: $sha"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.version.outputs.work == 'true'
@@ -177,7 +199,8 @@ jobs:
 
   publish:
     needs: [build, test]
-    if: needs.build.outputs.published == 'false'
+    # Only from the two release branches: a manual run started on any other branch builds and tests, and publishes nothing.
+    if: needs.build.outputs.published == 'false' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/online-sources')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -195,9 +218,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ needs.build.outputs.name }}
           BUILD: ${{ needs.build.outputs.build }}
+          SHA: ${{ needs.build.outputs.sha }}
         run: |
           apk="RedGrab-$NAME-$BUILD.apk"
           cp app/build/outputs/apk/release/app-release.apk "$apk"
+          # The file has to be the one the build job signed.
+          test ${#SHA} = 64
+          if ! echo "$SHA  $apk" | sha256sum -c - > /dev/null; then echo "::error::The APK to publish is not the one the build job made. Nothing is published."; exit 1; fi
+          echo "Checked: $apk is the build job's file"
           # Release notes: this version's part of CHANGELOG.md (the app shows them before installing).
           awk -v v="$NAME" '/^## /{on = ($2 == v)} on && !/^## / && !/^\[Details\]/' CHANGELOG.md | sed -e '/./,$!d' > notes.md
           if [ ! -s notes.md ]; then echo "::error::CHANGELOG.md has no entry for version $NAME"; exit 1; fi
@@ -210,7 +238,7 @@ jobs:
     needs: build
     if: needs.build.outputs.work == 'true'
     runs-on: ${{ vars.EMULATOR_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     continue-on-error: true
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -234,7 +262,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: bash .github/scripts/behaviour-tests.sh
+          script: LIVE_RENEWAL=${{ inputs.renewal && '1' || '' }} bash .github/scripts/behaviour-tests.sh
       # The screenshots the tests took, to put in the README.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
@@ -273,6 +301,44 @@ jobs:
           git add -- *.png
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Screenshots from run $GITHUB_RUN_ID ($GITHUB_SHA)"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-screenshots
+
+  # The app driven by touch, as a person would: taps and swipes on what is on screen, with Maestro. First the
+  # file that is published (signed and shrunk), from a first start; then the debug build with the tests'
+  # sample library put in place, through the grid, the clip view and the editor (crop, an edited copy).
+  # Maestro is code from outside this repository: this job has no secrets and can only read.
+  flows:
+    needs: build
+    if: needs.build.outputs.work == 'true'
+    runs-on: ${{ vars.EMULATOR_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 35
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: apks
+          path: app/build/outputs/apk
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Allow the emulator to use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Flows on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: failed=0; bash .github/scripts/flows.sh app release app/build/outputs/apk/release/app-release.apk app.redgrab || failed=1; bash .github/scripts/flows.sh app library || failed=1; exit $failed
 
   # The app's own updater, end to end: the release before the latest is installed and has to find,
   # download and install the latest by itself. Depends on GitHub answering the emulator without a

@@ -28,7 +28,11 @@ data class Clip(
     val tags: List<String> = emptyList(),
     val views: Long = 0,
     val likes: Long = 0,
-    /** User-set category (RedGifs has none of its own). */
+    /** The collections the clip is in, as the app lists them (see [Shelf.of]): the app's own and RedGifs'. */
+    val cols: Set<String> = emptySet(),
+    /** The names of the app's own collections among [cols], so the search box finds a clip by them. */
+    val colNames: List<String> = emptyList(),
+    /** Not used since 13.21: categories became collections. */
     val category: String = "",
     /** True when performer/tags/category were edited in the app. */
     val metaEdited: Boolean = false,
@@ -50,7 +54,8 @@ data class Clip(
     val colIds: Set<String> = emptySet(),
 ) {
     val isVertical get() = height > width
-    fun url(preferHd: Boolean): String? = if (preferHd) hd ?: sd else sd ?: hd
+    /** What is played and sent: HD, or SD when a clip has no HD. */
+    val stream: String? get() = hd ?: sd
     fun url(q: Quality): String? = when (q) { Quality.HD -> hd; Quality.SD -> sd; Quality.LEGACY -> hd ?: sd }
     val isCopy get() = copyOf != null
     /** A file kept in the save folder's "imported" subfolder: one you imported, or a picture saved from online. */
@@ -80,13 +85,18 @@ data class Clip(
 
     /** Lower-cased text searched by the search box. */
     val searchText: String by lazy {
-        (listOf(id, user, category, copyNote, description) + tags + sources + niches + sexuality).joinToString(" ").lowercase()
+        (listOf(id, user, copyNote, description) + tags + sources + niches + sexuality + colNames).joinToString(" ").lowercase()
     }
 
     companion object {
         private val ID_RE = Regex("[a-z0-9_-]{1,80}")
         /** IDs are used in file names: letters, digits, dash and underscore only. */
         fun validId(id: String) = ID_RE.matches(id)
+        /**
+         * In [sources]: a clip that was in your likes or RedGifs collections and no longer is, kept because it is saved
+         * here. Not "found online": you had it listed yourself.
+         */
+        const val UNLIKED = "Unliked"
         val IMAGE_EXT = setOf("gif", "webp", "png", "jpg", "jpeg")
         val VIDEO_EXT = setOf("mp4", "webm", "m4v", "mov", "mkv")
         fun fromJson(j: JSONObject) = Clip(

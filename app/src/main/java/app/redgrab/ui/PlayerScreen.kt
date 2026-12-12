@@ -5,12 +5,19 @@ import android.app.Activity
 import android.net.Uri
 import android.webkit.WebSettings
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.ui.graphics.SolidColor
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -85,6 +92,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -146,18 +156,31 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     val s by vm.state.collectAsStateWithLifecycle()
     val dl by vm.download.collectAsStateWithLifecycle()
     val byId = remember(s.clips) { s.clips.associateBy { it.id } }
-    val clipId = session.ids[session.index]
+    // The clip of the list, or another version of it picked here: its original and its edited copies are one entry of the list.
+    val listedId = session.ids[session.index]
+    val rootId = byId[listedId]?.copyOf ?: listedId
+    val versions = remember(rootId, s.clips) { listOfNotNull(byId[rootId]) + (s.copiesOf[rootId] ?: emptyList()) }
+    val clipId = session.version?.takeIf { v -> versions.any { it.id == v } } ?: listedId
     val clip: Clip = byId[clipId] ?: session.online[clipId] ?: run { vm.closePlayer(); return }
     val saved = clip.id in s.saved
     /** A clip from online browsing that isn't in the library (yet). */
     val online = clipId !in byId
+    // A tag, niche or creator tapped here opens on the clip's site, whichever list the clip was opened from and whether or
+    // not it is saved. Only when the site can't be used (no connection, SFW mode, not signed in) is it your own clips.
+    val clipSite = if (clip.imported) vm.discover.feed.source else OnlineSource.of(clip.copyOf ?: clip.id)
+    val goOnline = vm.canBrowseOnline(clipSite)
     val currentClip by rememberUpdatedState(clip)
     // Save button: a ring while the clip is being saved, then the "saved" mark for a moment.
-    val saveProgress = vm.saveProgress(clip.id, dl, s)
+    val queued by vm.queued.collectAsStateWithLifecycle()
+    val saveProgress = vm.saveProgress(clip.id, dl, s, queued)
+    // Asked for and waiting (for Wi-Fi, a connection, or "Resume"): said on the button, also after the app was left.
+    val saveWaits = vm.saveWaits(clip.id, dl, s, queued)
     var wasSaving by remember(clip.id) { mutableStateOf(false) }
     var justSaved by remember(clip.id) { mutableStateOf(false) }
     LaunchedEffect(clip.id, saveProgress != null) { if (saveProgress != null) wasSaving = true }
     LaunchedEffect(clip.id, saved) { if (saved && wasSaving) { justSaved = true; delay(1_800); justSaved = false } }
+    // A clip that stays open for a moment counts as opened (paging past it doesn't).
+    LaunchedEffect(clip.id) { delay(2_000); vm.noteOpened(currentClip) }
 
     var fullscreen by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(true) }
@@ -203,6 +226,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
 
     fun show(icon: ImageVector) { flash = icon; flashKey = System.nanoTime() }
 
+    val life = LocalLifecycleOwner.current.lifecycle
     fun load(c: Clip, source: Source, url: Uri) {
         currentSource = source
         firstFrame = false
@@ -210,8 +234,10 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         val item = MediaItem.fromUri(url)
         exo.setMediaSource((if (source == Source.Saved) localFactory else streamFactory).createMediaSource(item))
         exo.prepare()
-        exo.playWhenReady = true
+        // Never started out of sight: a clip that is loaded while the app is locked or not in front waits.
+        exo.playWhenReady = !app.redgrab.AppLock.locked && life.currentState.isAtLeast(Lifecycle.State.RESUMED)
     }
+    LaunchedEffect(app.redgrab.AppLock.locked) { if (app.redgrab.AppLock.locked) exo.pause() }
 
     // Saved file first (HD, then SD); stream only clips that aren't on the phone.
     LaunchedEffect(clip.id, s.qualities[clip.id], clip.copyFile) {
@@ -241,13 +267,15 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 return@LaunchedEffect
             }
         }
-        val stream = c.url(vm.library.prefs.hd)?.let(Uri::parse)
+        val stream = c.stream?.let(Uri::parse)
+        // Nothing to play: the clip before it doesn't go on playing underneath.
+        fun none(why: String) { exo.stop(); exo.clearMediaItems(); firstFrame = false; error = why }
         when {
             local != null -> load(c, Source.Saved, local.first)
-            c.isCopy -> error = "The edited file is missing from the save folder."
-            c.imported -> error = "The file is missing from the save folder."
+            c.isCopy -> none("The edited file is missing from the save folder.")
+            c.imported -> none("The file is missing from the save folder.")
             stream != null -> load(c, Source.Stream, stream)
-            else -> error = "No video available for this clip."
+            else -> none("No video available for this clip.")
         }
     }
 
@@ -257,6 +285,10 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = exo.playWhenReady }
             override fun onPlaybackStateChanged(state: Int) { buffering = state == Player.STATE_BUFFERING }
             override fun onRenderedFirstFrame() { firstFrame = true }
+            // A clip that plays through and starts again: noted, as a sign of what is watched.
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) vm.noteLooped(currentClip.id)
+            }
             override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) {
                 if (v.width > 0 && v.height > 0) mediaSize = (v.width * v.pixelWidthHeightRatio).toInt() to v.height
             }
@@ -269,7 +301,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     // Saved file unreadable → stream instead. Stream URL expired → fetch a fresh one from the clip's site.
                     val fresh = vm.refreshClip(clip)
                     if (currentClip.id != clip.id) return@launch // you've moved on to another clip
-                    val url = if (clip.isCopy) null else (fresh ?: clip).url(vm.library.prefs.hd)
+                    val url = if (clip.isCopy) null else (fresh ?: clip).stream
                     if (url != null) load(clip, Source.Stream, Uri.parse(url))
                     else error = "Can't play this clip. See Log."
                 }
@@ -360,15 +392,21 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         else { exo.play(); playing = true; show(Icons.Default.PlayArrow) }
     }
 
-    Box(Modifier.fillMaxSize().onSizeChanged { boxSize = it }.background(Color.Black.copy(alpha = if (cover) 1f else 0.6f))) {
+    val l = look
+    // House lights: the list behind goes darker while a clip plays, and comes back up when it is paused.
+    val lights by androidx.compose.animation.core.animateFloatAsState(
+        if (cover) 1f else if (l.mark == ClipMark.Stub && playing && !clip.isImage) 0.9f else 0.6f, androidx.compose.animation.core.tween(600), label = "lights")
+    val shelfOrder = remember(s.shelves) { s.shelves.map { it.id } }
+    val mark = MarkState(saved, clip.liked, l.band(clip.cols, shelfOrder, clip.liked), copies = 0, number = session.index + 1, length = "", silent = false)
+    Box(Modifier.fillMaxSize().onSizeChanged { boxSize = it }.background(Color.Black.copy(alpha = lights))) {
       // The clip's frame: the whole screen when it fills it, otherwise inset so the grid shows around it.
       Box(
         (if (cover) Modifier.fillMaxSize()
         else {
             // Between the bar above and the panel below (neither passes taps on), and clear of both sides,
-            // so there is always background left to tap: at least a tenth of the width on each side.
+            // so there is always background left to tap: a good seventh of the width on each side, wide enough for a thumb.
             val d = LocalDensity.current
-            val side = with(d) { maxOf(40.dp, (boxSize.width * (if (boxSize.width > boxSize.height) 0.14f else 0.10f)).toDp()) }
+            val side = with(d) { maxOf(56.dp, (boxSize.width * (if (boxSize.width > boxSize.height) 0.16f else 0.15f)).toDp()) }
             val gap = 16.dp
             val room = with(d) { (boxSize.height * 0.42f).toDp() } // the panel never takes more than this from the clip
             // Sideways there isn't the height to stack bar, clip and panel: the clip takes the height and the
@@ -458,10 +496,11 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(48.dp), color = Color.White, strokeWidth = 3.dp)
         }
         error?.let {
-            Text(it, color = Color.White, modifier = Modifier.align(Alignment.Center)
-                .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(16.dp))
+            Column(Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(it, color = Color.White)
+                if (!clip.isImage) androidx.compose.material3.TextButton(onClick = { error = null; exo.prepare(); exo.playWhenReady = true }) { Text("Try again") }
+            }
         }
-
         // Brief feedback icon for taps.
         LaunchedEffect(flashKey) { if (flash != null) { delay(550); flash = null } }
         AnimatedVisibility(flash != null, Modifier.align(Alignment.Center), enter = fadeIn(), exit = fadeOut()) {
@@ -469,7 +508,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 flash?.let { Icon(it, null, tint = Color.White, modifier = Modifier.size(48.dp)) }
             }
         }
-        if (!playing && flash == null && error == null && !buffering) {
+        if (!playing && flash == null && error == null && !buffering && imageUri == null) {
             Icon(Icons.Default.PlayArrow, "Paused", tint = Color.White.copy(alpha = 0.8f),
                 modifier = Modifier.align(Alignment.Center).size(72.dp))
         }
@@ -497,10 +536,16 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = vm::closePlayer) { Icon(Icons.Default.Close, "Close", tint = Color.White) }
+                // Previous and next sit beside the count, so the sides of the screen are free: a tap there only goes back.
+                IconButton(onClick = { prev() }, enabled = hasPrev, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous clip", tint = Color.White.copy(alpha = if (hasPrev) 1f else 0.3f))
+                }
                 Text("${session.index + 1} / ${session.ids.size}", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                if (currentSource == Source.Stream && error == null) OnlinePill(Modifier.padding(start = 10.dp))
+                IconButton(onClick = { next() }, enabled = hasNext, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next clip", tint = Color.White.copy(alpha = if (hasNext) 1f else 0.3f))
+                }
                 Spacer(Modifier.weight(1f))
-                if (!clip.isImage) IconButton(onClick = { vm.changePlayMuted(!vm.playMuted) }) {
+                if (!clip.isImage) IconButton(onClick = { vm.muteThisView(!vm.playMuted) }) {
                     Icon(if (vm.playMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                         if (vm.playMuted) "Unmute" else "Mute", tint = Color.White)
                 }
@@ -508,33 +553,42 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     Icon(if (vm.playerFill) Icons.Default.FitScreen else Icons.Default.ZoomOutMap,
                         if (vm.playerFill) "Show the whole clip" else "Fill the screen", tint = Color.White)
                 }
+                // Details (size, site, description, which qualities are saved) are a tap away, not always in the way.
+                IconButton(onClick = { vm.changePlayerInfo(!vm.playerInfo) }) {
+                    Icon(if (vm.playerInfo) Icons.Default.Info else Icons.Outlined.Info, if (vm.playerInfo) "Hide details" else "Show details", tint = if (vm.playerInfo) RgRed else Color.White)
+                }
                 IconButton(onClick = { fullscreen = true }) { Icon(Icons.Default.Fullscreen, "Hide controls", tint = Color.White) }
             }
 
             // Bottom panel: info, tags, progress, actions.
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
+                    // Over the grid the panel is solid, so what lies behind doesn't show through the text; over a clip that fills the screen it fades in.
+                    .background(if (cover) Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))) else SolidColor(Color(0xF20B0B0E)))
                     .onSizeChanged { bottomPanel = it.height }
                     // Clear of the camera cut-out when the phone is held sideways.
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                    .navigationBarsPadding().pointerInput(Unit) { detectTapGestures { } }.padding(horizontal = 16.dp, vertical = 8.dp),
+                    .navigationBarsPadding().pointerInput(Unit) { detectTapGestures { } }.padding(horizontal = 16.dp, vertical = 6.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                val info = vm.playerInfo
+                if (clip.user.isNotEmpty() || info) Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         if (clip.user.isNotEmpty()) {
                             Row(verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.clickable {
-                                    if (online) vm.openPerformerOnline(clip.user, OnlineSource.of(clip.id)) else vm.browse(Facet(Facet.Kind.Performer, clip.user))
+                                    vm.fromPlayer { if (goOnline) vm.openPerformerOnline(clip.user, clipSite) else vm.browse(Facet(Facet.Kind.Performer, clip.user)) }
                                 }) {
+                                ClipBand(mark)
                                 Text(clip.user, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                // Night atlas: the clip's star beside its name.
+                                if (l.mark == ClipMark.Dot && !clip.isCopy) ClipSign(mark) {}
                             }
                         }
-                        if (clip.description.isNotBlank()) {
-                            Text(clip.description, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 2,
+                        if (info && clip.description.isNotBlank()) {
+                            Text(clip.description, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 3,
                                 overflow = TextOverflow.Ellipsis)
                         }
-                        Text(
+                        if (info) Text(
                             buildString {
                                 // Some sites don't say how long a clip is; the length is left out then.
                                 listOfNotNull(
@@ -542,32 +596,40 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                                     if (clip.width <= 0) null else if (clip.isImage) "${clip.width}×${clip.height}" else "${clip.height}p",
                                     "no sound".takeIf { !clip.hasAudio && !clip.isImage },
                                     "%,d views".format(clip.views).takeIf { clip.views > 0 },
+                                    // From "Discover": what it was picked for.
+                                    vm.discoverWhy[clip.id]?.let { "for $it" },
                                 ).joinTo(this, " · ")
                             },
                             color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp,
                         )
                     }
-                    // Same status icon as the grids: heart / bookmark / globe, green and filled once saved.
-                    if (!clip.isCopy) SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = 24.dp, imported = "Imported" in clip.sources)
+                    // The theme's own mark, or the same status icon as the grids: heart / bookmark / globe, green and filled once saved.
+                    if (!clip.isCopy && l.mark != ClipMark.Dot) ClipSign(mark) {
+                        SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = 24.dp, imported = "Imported" in clip.sources, unliked = Clip.UNLIKED in clip.sources)
+                    }
                 }
-                if (clip.tags.isNotEmpty() || clip.niches.isNotEmpty() || clip.category.isNotBlank()) {
-                    Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        // Category (yours) and niches (RedGifs communities) first, then tags.
-                        if (clip.category.isNotBlank()) {
-                            Text(clip.category, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clip(RoundedCornerShape(50)).background(RgRed.copy(alpha = 0.55f))
-                                    .clickable { vm.browse(Facet(Facet.Kind.Category, clip.category)) }.padding(horizontal = 10.dp, vertical = 4.dp))
+                if (clip.tags.isNotEmpty() || clip.niches.isNotEmpty() || clip.cols.isNotEmpty()) {
+                    Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // The collections it is in and its niches (RedGifs communities) first, then tags.
+                        s.shelves.filter { it.id in clip.cols }.forEach { shelf ->
+                            // Spines: in the colour of the collection's band.
+                            Text(shelf.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                modifier = Modifier.clip(l.chip).background((l.band(setOf(shelf.id), shelfOrder, false) ?: RgRed).copy(alpha = 0.55f))
+                                    // A collection that is also on RedGifs opens there; one made in the app only is your clips in it.
+                                    .clickable { vm.fromPlayer { shelf.rgId?.takeIf { vm.canBrowseOnline(OnlineSource.RedGifs) }?.let { vm.openCollectionOnline(it, shelf.name) } ?: vm.browse(Facet(Facet.Kind.Collection, shelf.id)) } }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                         clip.niches.forEach { n ->
                             Text("◆ $n", color = Color.White, fontSize = 12.sp,
-                                modifier = Modifier.clip(RoundedCornerShape(50)).background(RgPurple.copy(alpha = 0.45f))
-                                    .clickable { if (online) vm.openNicheOnline(n) else vm.browse(Facet(Facet.Kind.Niche, n)) }
+                                modifier = Modifier.clip(l.chip).background(RgPurple.copy(alpha = 0.45f))
+                                    // (A niche of your own has no list on RedGifs: your clips of it.)
+                                    .clickable { vm.fromPlayer { if (vm.canBrowseOnline(OnlineSource.RedGifs) && vm.library.nicheId(n) != null) vm.openNicheOnline(n) else vm.browse(Facet(Facet.Kind.Niche, n)) } }
                                     .padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                         clip.tags.forEach { t ->
                             Text(t, color = Color.White, fontSize = 12.sp,
-                                modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.15f))
-                                    .clickable { if (online) vm.searchOnline(t, OnlineSource.of(clip.id)) else vm.browse(Facet(Facet.Kind.Tag, t)) }
+                                modifier = Modifier.clip(l.chip).background(Color.White.copy(alpha = 0.15f))
+                                    .clickable { vm.fromPlayer { if (goOnline) vm.searchOnline(t, clipSite) else vm.browse(Facet(Facet.Kind.Tag, t)) } }
                                     .padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                     }
@@ -592,15 +654,19 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         androidx.compose.material3.TextButton(onClick = { vm.retryFailed(listOf(clip.id)) }) { Text(if (f.dead) "Check again" else "Retry") }
                     }
                 }
-                // Where it's playing from and which qualities are saved (tap a missing one to save it).
+                // Where it's playing from and which qualities are saved (tap a missing one to save it). Part of the details.
                 val have = s.qualities[clip.id] ?: emptySet()
-                Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                // What its files take on the phone, once the save folder has been measured.
+                val onPhone = s.sizes[clip.id]?.let(Format::size)
+                // Deleted on its site since it was saved: this file is the only one there is.
+                val onlyHere = "Only on this phone".takeIf { clip.id in s.saved && !clip.isCopy && !app.redgrab.StillOnline.ownFile(clip) && s.reach(clip) == false }
+                if (info) Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (clip.isCopy) {
-                        Text("Edited copy · ${clip.copyNote}", color = RgPurple.copy(alpha = 0.95f), fontSize = 12.sp,
+                        Text(listOfNotNull("Edited copy", clip.copyNote, onPhone).joinToString(" · "), color = RgPurple.copy(alpha = 0.95f), fontSize = 12.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     } else if (clip.imported || OnlineSource.keepsOwnFile(clip)) {
                         // Where it's from ("Imported", or the site a picture was saved from), then the file once it's on the phone.
-                        Text(listOfNotNull(clip.sources.firstOrNull() ?: "Imported", clip.copyFile?.substringAfterLast('/')).joinToString(" · "),
+                        Text(listOfNotNull(clip.sources.firstOrNull() ?: "Imported", clip.copyFile?.substringAfterLast('/'), onPhone, onlyHere).joinToString(" · "),
                             color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     } else {
@@ -613,31 +679,47 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         }
                         Spacer(Modifier.weight(1f))
                         Text(
-                            when {
+                            listOfNotNull(when {
                                 currentSource == Source.Stream -> "Streaming from ${OnlineSource.of(clip.id).label}"
                                 playingQuality == Quality.LEGACY -> "Playing saved file"
                                 playingQuality != null -> "Playing saved ${playingQuality!!.label}"
-                                else -> ""
-                            },
+                                else -> null
+                            }, onPhone, onlyHere).joinToString(" · "),
                             color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp,
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else "WhatsApp", RgGreen.copy(alpha = 0.9f)) {
-                        vm.shareToWhatsApp(clip)
+                // The clip's versions, when it has edited copies: the original first, then the copies as they were made.
+                // The one that is picked plays, and is what WhatsApp gets.
+                if (versions.size > 1) Row(Modifier.padding(bottom = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    var n = 0
+                    versions.forEach { v ->
+                        val label = if (v.isCopy) "Edit ${++n}" else "Original"
+                        val on = v.id == clip.id
+                        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1,
+                            modifier = Modifier.clip(l.chip).background(if (on) RgPurple else Color.White.copy(alpha = 0.15f))
+                                .semantics { selected = on }
+                                .clickable(enabled = !on) { vm.showVersion(v.id) }.padding(horizontal = 12.dp, vertical = 5.dp))
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     // Save → ring with the progress → "Saved". A saved video then offers Edit; pictures can't be trimmed.
-                    if (saved && !justSaved && !clip.isImage) PillButton(Icons.Default.ContentCut, "Edit", Color.White.copy(alpha = 0.15f)) { vm.openEditor(clip) }
-                    else if (!saved || justSaved) SaveButton(saveProgress, saved) {
+                    // "Saved" stays and opens where the clip belongs; holding Save asks first, whatever the setting.
+                    SaveButton(saveProgress, saved, waits = saveWaits, onWaits = { vm.queuedTapped(clip.id) }, onDone = { vm.organise(clip) }, onLong = if (online) ({ vm.saveOnline(clip, ask = true) }) else null) {
                         if (online) vm.saveOnline(clip) else vm.downloadShown(clip.id)
                     }
+                    PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else "WhatsApp", Color.White.copy(alpha = 0.15f)) {
+                        vm.shareToWhatsApp(clip)
+                    }
                     Spacer(Modifier.weight(1f))
+                    if (saved && !clip.isImage && !clip.isCopy) IconButton(onClick = { vm.openEditor(clip) }, modifier = Modifier.size(42.dp)) {
+                        Icon(Icons.Default.ContentCut, "Edit", tint = Color.White)
+                    }
                     if (clip.isCopy) {
                         IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.DeleteOutline, "Delete edited copy", tint = Color.White) }
                     } else {
                         // Related: RedGifs' own "more like this" list for the clip, shown in Discover.
-                        if (!clip.imported && !clip.isImage && OnlineSource.of(clip.id) == OnlineSource.RedGifs) IconButton(onClick = { vm.openRelated(clip) }, modifier = Modifier.size(42.dp)) {
+                        if (!clip.imported && !clip.isImage && OnlineSource.of(clip.id) == OnlineSource.RedGifs) IconButton(onClick = { vm.fromPlayer { vm.openRelated(clip) } }, modifier = Modifier.size(42.dp)) {
                             Icon(Icons.Default.DynamicFeed, "Related clips", tint = Color.White)
                         }
                         if (!online) IconButton(onClick = { vm.editInfo(listOf(clip.id)) }, modifier = Modifier.size(42.dp)) {
@@ -652,7 +734,6 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         }
     }
 
-    vm.saveRequest?.let { CategoryDialog(vm, it) }
     if (confirmDelete) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -682,18 +763,24 @@ private fun QualityChip(q: Quality, saved: Boolean, available: Boolean, download
 
 /**
  * The Save button. [progress]: null = not saving, -1 = saving with no known size (a spinning
- * ring), 0..1 = how far (the ring fills). [done] = the clip is on the phone.
+ * ring), 0..1 = how far (the ring fills). [done] = the clip is on the phone. [waits] = asked for and
+ * in the queue while nothing is being saved: "Queued", and a tap ([onWaits]) says what it waits for.
  */
 @Composable
-private fun SaveButton(progress: Float?, done: Boolean, onClick: () -> Unit) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun SaveButton(progress: Float?, done: Boolean, waits: Boolean = false, onWaits: () -> Unit = {}, onDone: () -> Unit, onLong: (() -> Unit)?, onClick: () -> Unit) {
     val busy = progress != null && !done
+    val queued = waits && !done && !busy
     val shown by androidx.compose.animation.core.animateFloatAsState((progress ?: 0f).coerceIn(0f, 1f), label = "save")
+    // A theme with a pale accent of its own sets the button in its dark ink; on the app's red it stays white.
+    val ink = if (done || busy || queued || look.mark == ClipMark.Classic) Color.White else MaterialTheme.colorScheme.onPrimary
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.15f))
-            .clickable(enabled = !busy && !done, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        // The main button of the clip view: in the app's red until the clip is saved.
+        Modifier.clip(look.chip).background(if (done || busy || queued) Color.White.copy(alpha = 0.15f) else RgRed)
+            .combinedClickable(enabled = !busy, onLongClick = onLong.takeIf { !done && !queued }, onClick = if (done) onDone else if (queued) onWaits else onClick).padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        androidx.compose.animation.Crossfade(if (done) 2 else if (busy) 1 else 0, label = "save icon") { state ->
+        androidx.compose.animation.Crossfade(if (done) 2 else if (busy) 1 else if (queued) 3 else 0, label = "save icon") { state ->
             Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
                 when (state) {
                     2 -> Icon(Icons.Default.CheckCircle, null, tint = RgGreen, modifier = Modifier.size(18.dp))
@@ -701,74 +788,28 @@ private fun SaveButton(progress: Float?, done: Boolean, onClick: () -> Unit) {
                         CircularProgressIndicator(progress = { shown }, modifier = Modifier.size(18.dp), color = Color.White,
                             strokeWidth = 2.dp, trackColor = Color.White.copy(alpha = 0.25f))
                     else CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                    else -> Icon(Icons.Default.Download, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    3 -> Icon(Icons.Default.Schedule, null, tint = ink, modifier = Modifier.size(18.dp))
+                    else -> Icon(Icons.Default.Download, null, tint = ink, modifier = Modifier.size(18.dp))
                 }
             }
         }
-        Spacer(Modifier.width(6.dp))
-        Text(when { done -> "Saved"; busy && progress != null && progress >= 0f -> "%d%%".format((shown * 100).toInt()); busy -> "Saving"; else -> "Save" },
-            color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1)
+        Spacer(Modifier.width(5.dp))
+        Text(when { done -> "Saved"; busy && progress != null && progress >= 0f -> "%d%%".format((shown * 100).toInt()); busy -> "Saving"; queued -> "Queued"; else -> "Save" },
+            color = ink, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1)
     }
-}
-
-/**
- * Asked when an online clip is saved: where it goes. A category is yours and lives on the phone.
- * A RedGifs clip can also go into one of your RedGifs collections, which changes your account
- * there just as the site's own "add to collection" does. One tap on a chip saves.
- */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun CategoryDialog(vm: MainViewModel, request: MainViewModel.SaveRequest) {
-    val s by vm.state.collectAsStateWithLifecycle()
-    val categories = remember { vm.categories() }
-    val canCollect = vm.canCollect(request.clip)
-    var new by remember { mutableStateOf("") }
-    var alsoOnRedGifs by remember { mutableStateOf(canCollect) }
-    fun save(category: String, collection: app.redgrab.RgCollection? = null, newCollection: String? = null) =
-        vm.saveOnline(request.clip, request.quality, category, collection, newCollection)
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = vm::cancelSave,
-        title = { Text("Save to") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Category · on this phone", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    androidx.compose.material3.AssistChip(onClick = { save("") }, label = { Text("No category") })
-                    categories.take(24).forEach { c -> androidx.compose.material3.AssistChip(onClick = { save(c) }, label = { Text(c, maxLines = 1) }) }
-                }
-                if (canCollect && s.collections.isNotEmpty()) {
-                    Text("Collection · on RedGifs", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 10.dp))
-                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        s.collections.take(40).forEach { c ->
-                            androidx.compose.material3.AssistChip(onClick = { save("", collection = c) }, label = { Text(c.name, maxLines = 1) })
-                        }
-                    }
-                }
-                androidx.compose.material3.OutlinedTextField(new, { new = it.take(40) }, singleLine = true, label = { Text("New") },
-                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
-                if (canCollect) Row(Modifier.fillMaxWidth().clickable { alsoOnRedGifs = !alsoOnRedGifs }, verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.Checkbox(alsoOnRedGifs, { alsoOnRedGifs = it })
-                    Text("Also a collection on RedGifs", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        },
-        confirmButton = {
-            androidx.compose.material3.TextButton(enabled = new.isNotBlank(),
-                onClick = { save(new, newCollection = new.takeIf { canCollect && alsoOnRedGifs }) }) { Text("Save") }
-        },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = vm::cancelSave) { Text("Cancel") } },
-    )
 }
 
 @Composable
 private fun PillButton(icon: ImageVector, label: String, bg: Color, onClick: () -> Unit) {
+    // House lights: a stub to tear off, the icon on the short end of the perforation.
+    val stub = look.mark == ClipMark.Stub
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        Modifier.clip(look.chip).background(bg).clickable(onClick = onClick)
+            .then(if (stub) Modifier.perforated(33.dp, Color.White.copy(alpha = 0.55f)) else Modifier).padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(label, color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(if (stub) 13.dp else 5.dp))
+        Text(label, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

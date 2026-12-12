@@ -93,7 +93,7 @@ internal fun OkHttpClient.getText(url: HttpUrl, headers: Map<String, String> = e
     val req = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
     newCall(req).execute().use { r ->
         val body = r.text()
-        if (!r.isSuccessful) throw HttpException(r.code, "HTTP ${r.code} for ${url.host}${url.encodedPath}: ${body.take(200)}")
+        if (!r.isSuccessful) throw HttpException(r.code, "HTTP ${r.code} for ${url.host}${AppLog.name(url.encodedPath)}: ${body.take(200)}")
         return body
     }
 }
@@ -101,28 +101,50 @@ internal fun OkHttpClient.getText(url: HttpUrl, headers: Map<String, String> = e
 // ---- sex.com ---------------------------------------------------------------------------------
 
 /**
- * sex.com GIF search, as its own site calls it (taken from gallery-dl's sexcom.py):
- * GET /portal/api/gifs/search?search&order&sexual-orientation&page&limit → {data:[{id, uri, title, width, height}], paging:{numberOfPages}}.
- * The files are pictures (GIF/WebP) on imagex1.sx.cdn.live. No sign-in.
+ * sex.com's GIFs, as its own site asks for them (the search from gallery-dl's sexcom.py, the rest
+ * asked of the site from GitHub's runner, 2026-11). No sign-in.
+ *
+ *  - GET /portal/api/gifs?order=likeCount&sexual-orientation&page&limit=40 → {data:[…]}: every GIF, most liked first.
+ *    All four parameters are required and "likeCount" is the only order there is: the site has no "newest".
+ *  - GET /portal/api/gifs/search?search&order&sexual-orientation&page&limit → {data:[…], paging:{numberOfPages}}.
+ *    The search needs two letters or more and ignores the order.
+ *
+ * An item: id, uri, title, width, height. The orientation is straight, gay or trans. The files are
+ * pictures on imagex1.sx.cdn.live: a WebP, and usually the original GIF beside it (4 to 17 times the size).
  */
 class SexComApi(private val http: OkHttpClient) {
 
-    fun search(query: String, page: Int): OnlinePage {
-        val url = "https://www.sex.com/portal/api/gifs/search".toHttpUrl().newBuilder()
-            .addQueryParameter("search", query.trim())
+    private fun list(path: String, page: Int, orientation: String, search: String?): OnlinePage {
+        val url = "https://www.sex.com/portal/api/$path".toHttpUrl().newBuilder()
+            .apply { if (search != null) addQueryParameter("search", search) }
             .addQueryParameter("order", "likeCount")
-            .addQueryParameter("sexual-orientation", "straight")
+            .addQueryParameter("sexual-orientation", orientation.takeIf { it in ORIENTATIONS } ?: "straight")
             .addQueryParameter("page", page.toString())
-            .addQueryParameter("limit", "40")
+            .addQueryParameter("limit", PAGE.toString())
             .build()
-        val j = JSONObject(http.getText(url, mapOf("Accept" to "application/json")))
+        val j = jsonObject(http.getText(url, mapOf("Accept" to "application/json")))
         val arr = j.optJSONArray("data") ?: JSONArray()
-        if (arr.length() > 0 && logged.compareAndSet(false, true)) {
-            AppLog.i("sex.com item fields: " + arr.optJSONObject(0)?.keys()?.asSequence()?.sorted()?.joinToString(", "))
-        }
         val clips = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parse) }.distinctBy { it.id }
-        return OnlinePage(clips, page, j.optJSONObject("paging")?.optInt("numberOfPages", 0) ?: 0)
+        // The plain listing doesn't say how many pages there are: a full page means there may be another.
+        val pages = j.optJSONObject("paging")?.optInt("numberOfPages", 0) ?: 0
+        return OnlinePage(clips, page, pages, more = if (pages > 0) null else arr.length() >= PAGE)
     }
+
+    fun search(query: String, page: Int, orientation: String = "straight") = list("gifs/search", page, orientation, query.trim())
+
+    /**
+     * The site's categories, read from its categories page, in the page's order. A category is one of
+     * the site's tags: its number is in the link, its name is the link's picture description or text.
+     * Its GIFs are found by searching for the name: the site's own list by tag number holds videos and
+     * next to no GIFs (one, for a category tried from GitHub's runner).
+     */
+    fun categories(): List<SexCategory> {
+        val html = http.getText("https://www.sex.com/en/categories".toHttpUrl(), mapOf("Accept" to "text/html"))
+        return parseCategories(html)
+    }
+
+    /** Every GIF, most liked first. */
+    fun popular(page: Int, orientation: String = "straight") = list("gifs", page, orientation, null)
 
     private fun parse(p: JSONObject): Clip? {
         val id = p.opt("id")?.toString()?.takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) }?.lowercase() ?: return null
@@ -154,17 +176,38 @@ class SexComApi(private val http: OkHttpClient) {
 
     companion object {
         const val CDN = "https://imagex1.sx.cdn.live"
-        private val logged = AtomicBoolean(false)
+        private const val PAGE = 40
+        private val CATEGORY_LINK = Regex("<a\\b[^>]*href=\"/[a-z]{2}/categories/(\\d{1,9})\"[^>]*>(.*?)</a>", RegexOption.DOT_MATCHES_ALL)
+        private val ALT = Regex("\\balt=\"([^\"]{1,60})\"")
+        private val MARKUP = Regex("<[^>]*>")
+
+        /** Categories out of the categories page: each numbered link once, with the name it shows. Links without a name are left out. */
+        fun parseCategories(html: String): List<SexCategory> {
+            val out = LinkedHashMap<String, SexCategory>()
+            for (m in CATEGORY_LINK.findAll(html)) {
+                val id = m.groupValues[1]
+                val inner = m.groupValues[2]
+                val name = unescapeHtml(inner.replace(MARKUP, " ")).replace(Regex("\\s+"), " ").trim().ifEmpty { ALT.find(inner)?.groupValues?.get(1)?.let(::unescapeHtml)?.trim().orEmpty() }
+                if (name.isNotEmpty() && name.length <= 60 && id !in out) out[id] = SexCategory(id, name)
+            }
+            return out.values.toList()
+        }
+        val ORIENTATIONS = listOf("straight", "gay", "trans")
+        /** The one orientation the site is asked for: the first of its three that the content filter lets through. */
+        fun orientation(allowed: Set<String>): String = ORIENTATIONS.firstOrNull { it in allowed } ?: "straight"
         /** Text between two HTML tags. */
         private val TAG_RE = Regex(">([^<>]+)<")
 
-        /** Addresses to try when saving, best first: the real GIF behind a WebP, then the file as listed. */
-        fun files(c: Clip): List<String> {
+        /** Addresses to try when saving, best first: the file as listed, or with [gif] the original GIF behind a WebP and then the WebP. */
+        fun files(c: Clip, gif: Boolean): List<String> {
             val url = c.hd ?: return emptyList()
-            return if (url.endsWith(".webp", ignoreCase = true)) listOf(url.dropLast(4) + "gif", url) else listOf(url)
+            return if (gif && url.endsWith(".webp", ignoreCase = true)) listOf(url.dropLast(4) + "gif", url) else listOf(url)
         }
     }
 }
+
+/** One of sex.com's categories: a tag of the site, with the number its lists are asked for by. */
+data class SexCategory(val id: String, val name: String)
 
 // ---- FikFap ----------------------------------------------------------------------------------
 
@@ -193,17 +236,20 @@ class FikFapApi(private val http: OkHttpClient) {
         ))
     }
 
-    fun tagPosts(tag: String, afterId: String?, page: Int) = page(get("hashtags", "label", tag, "posts", params = mapOf("amount" to "$AMOUNT", "afterId" to afterId)), page)
+    /** A hashtag's posts. A hashtag the site doesn't have answers 404 (seen 2026-11): that is an empty list, not a fault. */
+    fun tagPosts(tag: String, afterId: String?, page: Int): OnlinePage = try {
+        page(get("hashtags", "label", tag, "posts", params = mapOf("amount" to "$AMOUNT", "afterId" to afterId)), page)
+    } catch (e: HttpException) { if (e.code == 404) OnlinePage(emptyList(), page, 0, more = false) else throw e }
 
     fun userPosts(user: String, afterId: String?, page: Int) = page(get("profile", "username", user, "posts", params = mapOf("amount" to "$AMOUNT", "afterId" to afterId)), page)
 
     /** Fresh copy of one post (its stream address expires). */
-    fun post(id: String): Clip? = parse(JSONObject(get("posts", id)))
+    fun post(id: String): Clip? = parse(jsonObject(get("posts", id)))
 
     private fun page(body: String, page: Int): OnlinePage {
         val t = body.trimStart()
-        val arr = if (t.startsWith("[")) JSONArray(t)
-        else JSONObject(t).let { j -> j.optJSONArray("posts") ?: j.optJSONArray("data") ?: j.optJSONArray("items") ?: JSONArray() }
+        val arr = if (t.startsWith("[")) jsonArray(t)
+        else jsonObject(t).let { j -> j.optJSONArray("posts") ?: j.optJSONArray("data") ?: j.optJSONArray("items") ?: JSONArray() }
         val posts = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
         if (posts.isNotEmpty() && logged.compareAndSet(false, true)) {
             val p = posts[0]
@@ -266,9 +312,11 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
         const val REDIRECT = "redgrab://reddit"
         private const val SCOPE = "identity read history mysubreddits"
         private const val TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
+        private const val REVOKE_URL = "https://www.reddit.com/api/v1/revoke_token"
         private const val API = "https://oauth.reddit.com"
         /** Reddit asks API clients to name themselves like this rather than pose as a browser. */
         val USER_AGENT = "android:app.redgrab:v${BuildConfig.VERSION_NAME}"
+        private val USER_PATH = Regex("/user/[^/]+/")
         private val NAME_RE = Regex("[A-Za-z0-9_+-]{1,100}")
         private val tokenLock = Any()
 
@@ -326,6 +374,14 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
         name
     }
 
+    /** Signing out: asks Reddit to withdraw the lasting sign-in [refresh] (and what was handed out on it). True when Reddit said it did. */
+    fun revoke(refresh: String): Boolean {
+        val form = FormBody.Builder().add("token", refresh).add("token_type_hint", "refresh_token").build()
+        val req = Request.Builder().url(REVOKE_URL).header("Authorization", okhttp3.Credentials.basic(clientId(), ""))
+            .header("User-Agent", USER_AGENT).post(form).build()
+        return http.newCall(req).execute().use { it.isSuccessful }
+    }
+
     private fun accessToken(): String = synchronized(tokenLock) {
         prefs.redditAccess?.takeIf { System.currentTimeMillis() / 1000 < prefs.redditAccessExp - 60 }?.let { return it }
         val refresh = prefs.redditRefresh
@@ -346,8 +402,9 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
                 when {
                     r.code == 401 && attempt == 0 -> prefs.redditAccess = null // token no longer valid: get a new one once
                     r.code == 401 -> throw RedditAuthException("Reddit sign-in expired. Sign in again in Settings.")
-                    !r.isSuccessful -> throw HttpException(r.code, "HTTP ${r.code} for reddit $path: ${body.take(200)}")
-                    else -> return JSONObject(body)
+                    // The account name is part of some paths; it stays out of messages, which are logged.
+                    !r.isSuccessful -> throw HttpException(r.code, "HTTP ${r.code} for reddit ${AppLog.name(path.replace(USER_PATH, "/user/#/"))}: ${body.take(200)}")
+                    else -> return jsonObject(body)
                 }
             }
             attempt++
@@ -357,7 +414,7 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
     fun me(): String = get("/api/v1/me").text("name")
 
     /** A subreddit as found by search: its name and how many follow it. */
-    data class SubInfo(val name: String, val subscribers: Long, val nsfw: Boolean)
+    data class SubInfo(val name: String, val subscribers: Long)
 
     /** Subreddits matching [query] (adult ones included), or the popular ones when it is blank. */
     fun searchSubreddits(query: String): List<SubInfo> {
@@ -367,7 +424,7 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
         val children = j.optJSONObject("data")?.optJSONArray("children") ?: return emptyList()
         return (0 until children.length()).mapNotNull { i ->
             val d = children.optJSONObject(i)?.optJSONObject("data") ?: return@mapNotNull null
-            d.optString("display_name").takeIf { it.isNotBlank() }?.let { SubInfo(it, d.optLong("subscribers"), d.optBoolean("over18")) }
+            d.optString("display_name").takeIf { it.isNotBlank() }?.let { SubInfo(it, d.optLong("subscribers")) }
         }
     }
 
@@ -396,7 +453,7 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
     fun listing(feed: Feed, order: OnlineOrder, cursor: String?, page: Int): OnlinePage {
         val sort = when (order) { OnlineOrder.Trending -> "hot"; OnlineOrder.New -> "new"; else -> "top" }
         val span = when (order) { OnlineOrder.TopWeek -> "week"; OnlineOrder.TopMonth -> "month"; OnlineOrder.TopAll -> "all"; else -> null }
-        fun name(s: String) = s.takeIf { NAME_RE.matches(it) } ?: throw HttpException(404, "Not a Reddit name: $s")
+        fun name(s: String) = s.takeIf { NAME_RE.matches(it) } ?: throw HttpException(404, "Not a Reddit name: ${AppLog.name(s)}")
         val params = HashMap<String, String?>().apply { put("limit", "100"); put("t", span) }
         val path = when (feed) {
             is Feed.RedditHome -> "/$sort"
@@ -422,7 +479,7 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
             after = d.text("after").ifEmpty { null }
             rounds++
         } while (out.size < 12 && after != null && rounds < 3)
-        AppLog.i("Reddit ${feed.title}: $posts post(s), ${out.size} to play (${out.values.count { it.hd == null }} on RedGifs)")
+        AppLog.i("Reddit ${AppLog.name(feed.title)}: $posts post(s), ${out.size} to play (${out.values.count { it.hd == null }} on RedGifs)")
         return OnlinePage(out.values.toList(), page, 0, cursor = after, more = after != null)
     }
 
@@ -433,9 +490,10 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
         val preview = media.optJSONObject("preview") ?: d.optJSONObject("preview")
         val image = preview?.optJSONArray("images")?.optJSONObject(0)
         val source = image?.optJSONObject("source")
-        // A still for the tile: the smallest preview at least 300 px wide, else the full one, else the thumbnail.
-        val thumb = image?.optJSONArray("resolutions")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
-            ?.firstOrNull { it.optInt("width") >= 300 }?.http("url") ?: source?.http("url") ?: d.http("thumbnail")
+        // A still for the tile: the smallest preview at least 600 px wide (sharp at two or three per row), else the
+        // largest there is, else the full picture, else the thumbnail.
+        val sizes = image?.optJSONArray("resolutions")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
+        val thumb = (sizes.firstOrNull { it.optInt("width") >= 600 } ?: sizes.maxByOrNull { it.optInt("width") })?.http("url") ?: source?.http("url") ?: d.http("thumbnail")
         val title = d.text("title")
         val created = d.optDouble("created_utc", 0.0).toLong()
         val label = setOf(OnlineSource.Reddit.label)
@@ -443,7 +501,8 @@ class RedditApi(private val prefs: RedditStore, private val http: OkHttpClient) 
         // 1. A link to a RedGifs video: the clip itself, under its RedGifs ID. Its video is looked up when opened.
         redgifsId(media.text("url"))?.let { rg ->
             return Clip(id = rg, hd = null, sd = null, thumb = thumb, duration = 0.0, width = source?.optInt("width") ?: 0,
-                height = source?.optInt("height") ?: 0, hasAudio = false, user = "", created = created, sources = label, description = title)
+                height = source?.optInt("height") ?: 0, hasAudio = false, user = "", created = created, sources = label, description = title,
+                tags = listOf(d.text("subreddit")).filter { it.isNotBlank() })
         }
         // 2. Reddit-hosted video, 3. a GIF (Reddit's MP4 copy), 4. Reddit's MP4 preview of an embedded video.
         val video = (media.optJSONObject("secure_media") ?: media.optJSONObject("media"))?.optJSONObject("reddit_video")

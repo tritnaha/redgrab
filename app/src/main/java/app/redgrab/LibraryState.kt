@@ -6,10 +6,6 @@ import org.json.JSONObject
 /** User edits to a clip's info. Null fields = keep RedGifs' value. */
 data class MetaOverride(val user: String? = null, val category: String? = null, val tags: List<String>? = null,
                         val niches: List<String>? = null) {
-    fun toJson() = JSONObject().apply {
-        user?.let { put("user", it) }; category?.let { put("category", it) }; tags?.let { put("tags", JSONArray(it)) }
-        niches?.let { put("niches", JSONArray(it)) }
-    }
     companion object {
         fun fromJson(j: JSONObject) = MetaOverride(
             user = if (j.has("user")) j.getString("user") else null,
@@ -20,13 +16,39 @@ data class MetaOverride(val user: String? = null, val category: String? = null, 
     }
 }
 
+/** A collection made in the app: on the phone, for clips from any site. [rgId] = the RedGifs collection it is also kept in. */
+data class LocalCollection(val id: String, val name: String, val pos: Int, val created: Long, val rgId: String? = null)
+
+/**
+ * A collection as the app lists it: one made in the app ([local]), or one that exists only on your
+ * RedGifs account. [rgId] = the RedGifs collection behind it, if any; changing such a one changes the account.
+ */
+data class Shelf(val id: String, val name: String, val local: Boolean, val rgId: String?) {
+    companion object {
+        /** The app's own collections in their order, then the RedGifs ones that none of them is linked to. */
+        fun all(local: List<LocalCollection>, redGifs: List<RgCollection>): List<Shelf> {
+            val linked = local.mapNotNullTo(HashSet()) { it.rgId }
+            return local.sortedBy { it.pos }.map { Shelf(it.id, it.name, true, it.rgId) } + redGifs.filter { it.id !in linked }.map { Shelf(it.id, it.name, false, it.id) }
+        }
+
+        /**
+         * The collections a clip is in: the app's own it was put into, and its RedGifs ones, where a
+         * RedGifs collection that an app collection is linked to counts as that app collection.
+         */
+        fun of(own: Set<String>, redGifs: Set<String>, link: Map<String, String>): Set<String> =
+            if (redGifs.isEmpty()) own else own + redGifs.map { link[it] ?: it }
+    }
+}
+
 /** An edited copy made in the app, linked to its original. */
-data class EditCopy(val id: String, val originalId: String, val file: String, val note: String, val created: Long, val duration: Double, val hasAudio: Boolean) {
+/** An edited copy. [width], [height]: its picture in pixels; 0 = as the clip it was made from (copies made before 13.51 don't say). */
+data class EditCopy(val id: String, val originalId: String, val file: String, val note: String, val created: Long, val duration: Double, val hasAudio: Boolean,
+                    val width: Int = 0, val height: Int = 0) {
     fun toJson() = JSONObject().put("id", id).put("orig", originalId).put("file", file).put("note", note)
-        .put("created", created).put("duration", duration).put("audio", hasAudio)
+        .put("created", created).put("duration", duration).put("audio", hasAudio).put("w", width).put("h", height)
     companion object {
         fun fromJson(j: JSONObject) = EditCopy(j.getString("id"), j.getString("orig"), j.getString("file"), j.optString("note"),
-            j.optLong("created"), j.optDouble("duration", 0.0), j.optBoolean("audio"))
+            j.optLong("created"), j.optDouble("duration", 0.0), j.optBoolean("audio"), j.optInt("w"), j.optInt("h"))
     }
 }
 
@@ -40,7 +62,6 @@ data class Failure(val reason: String, val first: Long, val last: Long, val atte
                    val dead: Boolean = false) {
     /** After this many failed runs, or this long, automatic retries stop; you can still retry by hand. A dead clip is never retried. */
     val gaveUp get() = dead || attempts >= MAX_ATTEMPTS || last - first > MAX_AGE_MS
-    fun toJson() = JSONObject().put("reason", reason).put("first", first).put("last", last).put("attempts", attempts)
     companion object {
         const val MAX_ATTEMPTS = 5
         const val MAX_AGE_MS = 7 * 86_400_000L
@@ -57,6 +78,8 @@ data class DownloadProgress(
     val running: Boolean = false,
     val queued: Int = 0,
     val done: Int = 0,
+    /** Clips saved since the queue was last empty (not only by the run that is working now). */
+    val saved: Int = 0,
     val failed: Int = 0,
     val currentId: String? = null,
     /** Bytes of the clip being saved that are on the phone, and its full size (-1 = the server didn't say). */
@@ -65,11 +88,12 @@ data class DownloadProgress(
     val bytesPerSec: Long = 0,
     val etaSec: Long = -1,
     val message: String = "",
+    /** The run stopped over something that needs you (a sign-in, a human check, the save folder); [left] clips wait. */
+    val problem: Boolean = false,
 )
 
 /** One finished sync, kept for the history list. */
 data class SyncRecord(val time: Long, val total: Int, val added: Int, val removed: Int, val saved: Int) {
-    fun toJson() = JSONObject().put("t", time).put("total", total).put("added", added).put("removed", removed).put("saved", saved)
     companion object {
         fun fromJson(j: JSONObject) = SyncRecord(j.getLong("t"), j.optInt("total"), j.optInt("added"), j.optInt("removed"), j.optInt("saved"))
     }
@@ -78,8 +102,10 @@ data class SyncRecord(val time: Long, val total: Int, val added: Int, val remove
 data class LibraryState(
     /** RedGifs clips (with the user's info edits applied), each followed by its edited copies. */
     val clips: List<Clip> = emptyList(),
-    /** Saved qualities per clip ID (from the folder plus download history). */
+    /** Saved qualities per clip ID: what the save folder held when it was last looked at, plus what was saved since. */
     val qualities: Map<String, Set<Quality>> = emptyMap(),
+    /** When each clip was last saved to the phone (epoch millis), for "Last saved" order. */
+    val savedAt: Map<String, Long> = emptyMap(),
     /** Downloads that failed, by clip ID, with the reason. Kept across restarts. */
     val failures: Map<String, Failure> = emptyMap(),
     val refreshing: Boolean = false,
@@ -95,6 +121,8 @@ data class LibraryState(
     val partial: Set<String> = emptySet(),
     /** Your RedGifs collections (cached, so they're listed offline too). */
     val collections: List<RgCollection> = emptyList(),
+    /** Collections made in the app. */
+    val localCollections: List<LocalCollection> = emptyList(),
     /** What auto-sync watches: collection IDs, plus [Library.WATCH_LIKES] for your likes. */
     val watched: Set<String> = emptySet(),
     /** Clip IDs with a thumbnail stored on the phone (works offline). */
@@ -105,20 +133,46 @@ data class LibraryState(
     val duplicates: Map<String, String> = emptyMap(),
     /** Clips that arrived in a sync and haven't been opened yet. */
     val unseen: Set<String> = emptySet(),
-) {
+    /** Bytes on the phone per clip ID, as the save folder was when it was last measured (see [measure]). Empty until then. */
+    val sizes: Map<String, Long> = emptyMap(),
+    /** What each clip's site said when it was last asked for the clip ([StillOnline]): true = still there, false = gone. Not in it: never asked. */
+    val online: Map<String, Boolean> = emptyMap(),
+) {    /** Every collection, the app's own first. */
+    val shelves: List<Shelf> by lazy { Shelf.all(localCollections, collections) }
+
     /** Downloads that failed and may still work. */
-    val failed: Set<String> by lazy { failures.filterValues { !it.dead }.keys }
+    // (Of the clips that are listed: a clip that has left the library since leaves no count behind.)
+    private val listed: Set<String> by lazy { clips.mapTo(HashSet()) { it.id } }
+    val failed: Set<String> by lazy { failures.filter { !it.value.dead && it.key in listed }.keys }
     /** Clips the site no longer has (deleted there): listed, but never downloaded again. */
-    val dead: Set<String> by lazy { failures.filterValues { it.dead }.keys }
+    val dead: Set<String> by lazy { failures.filter { it.value.dead && it.key in listed }.keys }
 
     /** IDs with at least one saved file. Edited copies always count as saved. */
     val saved: Set<String> by lazy { qualities.filterValues { it.isNotEmpty() }.keys + clips.filter { it.isCopy || it.imported }.map { it.id } }
     val originals: List<Clip> by lazy { clips.filter { !it.isCopy } }
+    /** The edited copies of each clip, by the clip's ID, oldest first. */
+    val copiesOf: Map<String, List<Clip>> by lazy { clips.filter { it.isCopy }.groupBy { it.copyOf!! }.mapValues { (_, v) -> v.sortedBy { it.created } } }
     /** Clips that can still be saved: not on the phone, and not deleted on their site. */
     /** Clips waiting to be saved: not on the phone, and not deleted on their site or set aside. */
     val pending: List<Clip> get() = originals.filter { it.id !in saved && it.id !in dead }
     val newCount get() = originals.count { it.id !in saved && it.id !in dead }
     val savedCount get() = originals.count { it.id in saved }
+    /**
+     * Whether the clip (for an edited copy: the clip it was made from) could be had again: true = its site still has it,
+     * false = only the phone has it (an imported file, or deleted on its site), null = not known.
+     */
+    fun reach(c: Clip): Boolean? {
+        val id = c.copyOf ?: c.id
+        return when {
+            StillOnline.ownFile(c) || id in dead || online[id] == false -> false
+            online[id] == true -> true
+            else -> null
+        }
+    }
+    /** Saved clips that only the phone has. */
+    val onlyHere: Int by lazy { originals.count { it.id in saved && reach(it) == false } }
+    /** What every saved file takes together. */
+    val bytes: Long by lazy { sizes.values.sum() }
 }
 
 /**

@@ -1,5 +1,9 @@
 package app.redgrab
 
+import app.redgrab.ui.SettingsGroup
+import app.redgrab.ui.AppThemes
+import app.redgrab.ui.ClipMark
+import app.redgrab.ui.Head
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -7,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.ViewModelProvider
 import coil3.request.allowHardware
 import androidx.test.core.app.ActivityScenario
@@ -19,6 +24,7 @@ import androidx.test.uiautomator.Until
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
@@ -116,8 +122,24 @@ class ScreenshotsTest {
 
     // ---- the app, as someone with a small library would see it ------------------------------
 
+    /**
+     * RedGifs, for what the app asks of it through the signed-in session: a stand-in, so that nothing these tests do
+     * reaches an account or the site. Null: there is no route (as without a connection). A test that needs answers gives them here.
+     */
+    @Volatile private var redGifs: ((okhttp3.Request) -> Pair<Int, String>)? = null
+
     private fun seed(): List<Clip> {
         val lib = app.library
+        redGifs = null
+        // No test opens the real site to renew the sign-in: the visit finds nothing unless a test says what it finds.
+        visitForTests = { null }
+        SessionRenewer.forget()
+        redGifsClientForTests = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val (code, body) = redGifs?.invoke(req) ?: throw java.io.IOException("no route to RedGifs in these tests")
+            okhttp3.Response.Builder().request(req).protocol(okhttp3.Protocol.HTTP_1_1).code(code).message("x")
+                .body(okhttp3.ResponseBody.create(null, body)).build()
+        }.build()
         // Plain bitmaps, so the pictures also draw where the screen is drawn in software (some emulators).
         coil3.SingletonImageLoader.setUnsafe(coil3.ImageLoader.Builder(app).allowHardware(false).build())
         lib.prefs.apply {
@@ -126,6 +148,7 @@ class ScreenshotsTest {
             tokenExp = System.currentTimeMillis() / 1000 + 20 * 3600
             lastSynced = System.currentTimeMillis() - 40 * 60_000   // recent: opening the app doesn't sync
             lastUpdateCheck = System.currentTimeMillis()
+            lastFolderScan = System.currentTimeMillis()             // the samples' "saved" marks have no files behind them: the folder isn't looked at
             previews = false                                        // there is no video behind the samples
             // A save folder, so the "choose a folder" card isn't the first thing in the picture. Nothing is written to it.
             folderUri = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AMovies%2FRedGrab")
@@ -133,6 +156,8 @@ class ScreenshotsTest {
             lastSeenBuild = BuildConfig.VERSION_CODE
             contentPrefsAsked = true                                // the first-run question isn't part of these pictures
             searchIndexAt = System.currentTimeMillis()              // the lists below count as fresh: nothing is fetched
+            sexCategories = "3=Dancing\n9=Night Sky\n31=Yoga"          // sex.com's categories, as kept from the last read
+            sexCategoriesAt = System.currentTimeMillis()
         }
         // What the search box suggests from: a few tags and niches, in the form the app stores RedGifs' lists.
         File(app.filesDir, "search-index.tsv").writeText(
@@ -147,13 +172,13 @@ class ScreenshotsTest {
         mine.forEachIndexed { i, c -> if (i != 2 && i != 9) lib.markSaved(c.id, if (i % 6 == 5) Quality.SD else Quality.HD) }
         lib.markSaved("saved40", Quality.HD)
         lib.markFailed(mine[9].id, "No longer on RedGifs", dead = true)
-        lib.setCategory(mine[0].id, "Favourites")
-        lib.setCategory(mine[4].id, "Coast")
+        lib.setLocalMembers(listOf(mine[0].id), setOf(lib.localCollection("Favourites").id), emptySet())
+        lib.setLocalMembers(listOf(mine[4].id), setOf(lib.localCollection("Coast").id), emptySet())
         return mine
     }
 
     /** Waits until [text] is on screen: the sign that a screen has been drawn (a slow emulator can take a while). */
-    private fun await(text: String) = check(device.wait(Until.hasObject(By.text(text)), 120_000)) { "\"$text\" didn't appear" }
+    private fun await(text: String) = check(device.wait(Until.hasObject(By.text(text)), 120_000)) { "\"$text\" didn't appear; on screen: ${onScreen()}" }
 
     private fun shot(name: String) {
         device.waitForIdle()
@@ -163,25 +188,72 @@ class ScreenshotsTest {
         File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    /** What the test remembers of the screen is dropped, so its next look is a fresh one (a list that moved, a bar that changed). */
+    private fun fresh() { InstrumentationRegistry.getInstrumentation().uiAutomation.let { it.serviceInfo = it.serviceInfo } }
+
+    /** Finds something on screen, with a fresh look when what the test remembers of the screen doesn't have it. */
+    private fun look(what: androidx.test.uiautomator.BySelector, ms: Long = 15_000) =
+        device.wait(Until.findObject(what), ms) ?: run { fresh(); Thread.sleep(500); device.wait(Until.findObject(what), ms) }
+
+    private fun onMain(block: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(block)
+
+    /** A tab of the bottom bar by its name: written out, or (where a theme shows icons only) what the icon is called. */
+    private fun bar(name: String) {
+        check(device.wait(Until.hasObject(By.text(name)), 20_000) || device.wait(Until.hasObject(By.desc(name)), 10_000)) { "no \"$name\" in the bottom bar. On screen: ${onScreen()}" }
+        // The screen may be redrawn between finding the tab and tapping it: then it is found again.
+        fun tap() = ((device.findObjects(By.text(name)) + device.findObjects(By.desc(name))).maxByOrNull { it.visibleBounds.top } ?: error("no \"$name\" on screen")).click()
+        try { tap() } catch (e: androidx.test.uiautomator.StaleObjectException) { fresh(); Thread.sleep(800); tap() }
+        device.waitForIdle(); Thread.sleep(1500)
+    }
+
+    /** What the screen holds, for a failure to say: its texts, and what its buttons without text are called. */
+    private fun onScreen(): String = "texts " + device.findObjects(By.clazz("android.widget.TextView")).mapNotNull { runCatching { it.text }.getOrNull() }.filter { it.isNotBlank() }.take(30) +
+        "; named " + device.findObjects(By.descStartsWith("")).mapNotNull { runCatching { it.contentDescription }.getOrNull() }.filter { it.isNotBlank() }.distinct().take(30) +
+        "; keyboard " + device.executeShellCommand("dumpsys input_method").lineSequence().firstOrNull { "mInputShown" in it }?.trim()
+
+    /**
+     * Brings [text] into view in the row of chips that [anchor] is in: on a small screen the row is wider than the screen.
+     * (The swipes start well inside the screen: from its edge they are the system's "Back".)
+     */
+    private fun along(anchor: String, text: String) {
+        val y = (device.wait(Until.findObject(By.text(anchor)), 60_000) ?: error("no \"$anchor\" on screen")).visibleBounds.centerY()
+        val w = device.displayWidth
+        for (attempt in 1..4) {
+            if (device.hasObject(By.text(text))) return
+            device.swipe(w * 4 / 5, y, w / 10, y, 30)
+            device.waitForIdle(); Thread.sleep(1500); fresh()
+        }
+    }
+
     /** Taps a tab of the bar at the bottom, as a finger would. */
     private fun tab(label: String) {
         device.wait(Until.hasObject(By.text(label)), 20_000)
-        (device.findObjects(By.text(label)).maxByOrNull { it.visibleBounds.top } ?: error("no \"$label\" on screen")).click()
+        (device.findObjects(By.text(label)).maxByOrNull { it.visibleBounds.top } ?: error("no \"$label\" on screen: ${onScreen()}")).click()
         device.waitForIdle()
         Thread.sleep(1500)
     }
 
     private fun MainViewModel.showOnline(clips: List<Clip>) {
-        val next = discover.copy(items = clips, page = 1, firstPage = 1, pages = 40, pageStarts = listOf(0), hasMore = false, loading = false, error = null)
+        val next = discover.copy(items = clips, page = 1, firstPage = 1, pages = 40, pageStarts = listOf(0), hasMore = false, loading = false, error = null,
+            openedAt = System.currentTimeMillis())
         discover = next
     }
 
-    /** Opens the app with the sample library and hands over its view model once the first screen is up. */
-    private fun withApp(block: (ActivityScenario<MainActivity>, MainViewModel, List<Clip>) -> Unit) {
+    /**
+     * Opens the app with the sample library and hands over its view model once the first screen is up. Most checks here read
+     * the Classic layout with its full row of filters and Settings in its full form, so that is what they start from;
+     * [asShipped] leaves the layout and the Settings page as a first start has them.
+     */
+    private fun withApp(asShipped: Boolean = false, block: (ActivityScenario<MainActivity>, MainViewModel, List<Clip>) -> Unit) {
         val mine = seed()
+        if (asShipped) app.getSharedPreferences("redgrab", android.content.Context.MODE_PRIVATE).edit()
+            .apply { listOf("controls", "searchAt", "filterRow", "floating", "settingsFront").forEach { remove(it) } }.commit()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             lateinit var vm: MainViewModel
-            scenario.onActivity { vm = ViewModelProvider(it)[MainViewModel::class.java] }
+            scenario.onActivity {
+                vm = ViewModelProvider(it)[MainViewModel::class.java]
+                if (!asShipped) { vm.changeLayout(ListLayout.Classic); vm.changeFilterRow(ListLayout.FULL_ROW); vm.changeFloating(ListLayout.HIDES); vm.changeSettingsFront(0) }
+            }
             // A busy emulator can take a while to draw the first screen, and may put one of its own dialogs
             // ("... isn't responding") on top: that one is answered with "Wait".
             var up = false
@@ -212,16 +284,567 @@ class ScreenshotsTest {
         return c.copy(hd = url, sd = url)
     }
 
+    /**
+     * Not a test of anything: puts the sample library in place and keeps it there, for the flows that drive the app
+     * by touch afterwards (.maestro, run by .github/scripts/flows.sh). One clip gets a real video, kept inside the
+     * app, so there is something to play, edit and crop. Does nothing unless it is asked for with "-e flows 1".
+     */
+    @Test fun seedForFlows() {
+        if (InstrumentationRegistry.getArguments().getString("flows") != "1") return
+        val mine = seed()
+        val lib = app.library
+        // What a sync would have stored: the list is there again when the app is started by hand.
+        lib.saveLibrary()
+        lib.prefs.folderUri = PrivateDocs.TREE
+        lib.prefs.folderLabel = "Inside the app"
+        val video = File(PrivateDocs.dir(app), Quality.HD.fileName(mine[0].id))
+        InstrumentationRegistry.getInstrumentation().context.assets.open("sample.mp4").use { input -> video.outputStream().use { input.copyTo(it) } }
+        check(lib.localFile(mine[0]) != null) { "the clip's video isn't found where the app looks for it" }
+        // Settings are written in the background: they are on disk before this process ends.
+        Thread.sleep(3000)
+    }
+
     // One picture per test, so each can be retaken by itself.
 
-    @Test fun saved() = withApp { _, _, _ -> shot("v13-saved") }
+    @Test fun saved() = withApp { _, _, _ ->
+        // A video without sound has a mark beside its length (every third sample clip has none).
+        check(device.wait(Until.hasObject(By.desc("No sound")), 20_000)) { "no clip is marked as having no sound; on screen: ${onScreen()}" }
+        shot("v13-saved")
+    }
+
+    /**
+     * Several clips to WhatsApp at once. Each goes without sound and opening blurred unless it is set apart on its row,
+     * one can be edited for the send without anything being saved, and what is made ready is checked on the files:
+     * no sound track where it was muted, the blurred opening where it was blurred.
+     * (No WhatsApp here: the question is put up directly, and the files are made as Send makes them.)
+     */
+    @Test fun severalClipsGoToWhatsAppMutedAndBlurred() = withApp { scenario, vm, mine ->
+        fun within(what: String, ms: Long = 20_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what }
+        val lib = app.library
+        lib.prefs.folderUri = PrivateDocs.TREE
+        lib.prefs.folderLabel = "Inside the app"
+        // Three saved videos that are listed as having sound, in the best quality.
+        val sent = listOf(mine[1], mine[4], mine[7])
+        val files = sent.map { File(PrivateDocs.dir(app), Quality.HD.fileName(it.id)) }
+        val shares = File(app.cacheDir, "share")
+        fun lengthMs(f: File): Long = android.media.MediaMetadataRetriever().let { r ->
+            try { r.setDataSource(f.path); r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong() } finally { r.release() }
+        }
+        try {
+            files.forEach { f -> InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { input -> f.outputStream().use { input.copyTo(it) } } }
+            check(sent.all { it.hasAudio && lib.localFile(it) != null } && files.all { ClipExporter.hasSound(it) }) { "the samples aren't three saved videos with sound" }
+            val clipsBefore = vm.state.value.clips.size
+            scenario.onActivity { vm.shareChoice = MainViewModel.ShareChoice(sent.map { ShareItem(it) }, mapOf("com.whatsapp" to "WhatsApp")) }
+            await("Send 3 to WhatsApp"); await("Mute"); await("Blur preview"); await("Send")
+            fun items() = vm.shareChoice?.items ?: error("the question is gone")
+            check(items().all { it.mute && it.blur && it.edited == null }) { "a send doesn't start with every clip muted and blurred" }
+            fun rows(desc: String) = device.findObjects(By.desc(desc)).sortedBy { it.visibleBounds.top }
+            within("the three clips aren't listed with their marks. On screen: ${onScreen()}") { rows("Sound off").size == 3 && rows("Blurred").size == 3 && rows("Edit").size == 3 }
+            shot("v13-whatsapp-many")
+
+            // The second keeps its sound, the third goes unblurred: set on their own rows, the others as they were.
+            rows("Sound off")[1].click()
+            within("the second clip's sound wasn't turned on by its row") { !items()[1].mute && items()[0].mute && items()[2].mute }
+            rows("Blurred")[2].click()
+            within("the third clip's blur wasn't turned off by its row") { !items()[2].blur && items()[0].blur && items()[1].blur }
+
+            // The first is edited for this send: the editor opens on it and "Use" brings what it made back to the question.
+            rows("Edit")[0].click()
+            await("Edit for WhatsApp")
+            check(vm.shareEditing == sent[0].id && !device.hasObject(By.text("Send 3 to WhatsApp"))) { "the question stayed over the editor" }
+            val strip = device.wait(Until.findObject(By.descStartsWith("Trim: ")), 60_000) ?: error("no trim strip in the editor")
+            within("the editor never got the clip's length: ${strip.contentDescription}", 90_000) {
+                (device.findObject(By.descStartsWith("Trim: "))?.contentDescription ?: "").substringAfter(" to ").trim() !in setOf("", "0:00.00")
+            }
+            check(!device.hasObject(By.text("Save as copy"))) { "the editor offers to save, opened for a send" }
+            (look(By.text("Use")) ?: error("no \"Use\" in the editor. On screen: ${onScreen()}")).click()
+            within("the edit wasn't brought back to the question: editing ${vm.editing?.id}, edited ${vm.shareChoice?.items?.firstOrNull()?.edited}", 6 * 60_000L) {
+                vm.editing == null && vm.shareChoice?.items?.firstOrNull()?.edited != null
+            }
+            await("Send 3 to WhatsApp")
+            val edit = items()[0].edited!!
+            check(edit.exists() && items()[0].note == "muted" && items()[0].mute && !ClipExporter.hasSound(edit)) { "the edit: there ${edit.exists()}, note ${items()[0].note}, mute ${items()[0].mute}" }
+            check(!items()[1].mute && !items()[2].blur) { "editing one clip changed the others" }
+            check(vm.state.value.clips.size == clipsBefore) { "editing for a send added a clip to the library" }
+            shot("v13-whatsapp-edited")
+
+            // Made ready as Send makes them. The first clip's own file is gone by then: what goes is the edit.
+            files[0].delete()
+            val began = System.currentTimeMillis()
+            val steps = ArrayList<Int>()
+            val uris = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(12 * 60_000L) { WhatsAppShare.prepare(app, items()) { steps += it } } }
+            val took = System.currentTimeMillis() - began
+            val dir = shares.listFiles()!!.filter { it.isDirectory && it.name.all(Char::isDigit) }.maxBy { it.name.toLong() }
+            val made = uris.map { File(dir, it.lastPathSegment!!) }
+            check(made.size == 3 && made.all { it.exists() } && steps == listOf(0, 1, 2)) { "made ${made.map { it.name to it.exists() }}, steps $steps" }
+            val sound = made.map { ClipExporter.hasSound(it) }
+            val blurred = made.map { ClipExporter.opensOnPlaceholder(it) }
+            check(sound == listOf(false, true, false)) { "sound in what was made: $sound (wanted none, some, none)" }
+            check(blurred[0] && blurred[1]) { "the blurred clips don't open on the blur: $blurred" }
+            // The clip that was only muted is the clip itself otherwise: its length, and its opening is not the blur's.
+            val src = files[2]
+            val lengths = lengthMs(src) to lengthMs(made[2])
+            check(kotlin.math.abs(lengths.first - lengths.second) < 150) { "muting changed the length: $lengths" }
+            // Its picture is the file's own, sample for sample: nothing was encoded again, and the copy is no larger than the clip.
+            val samples = ClipExporter.pictureSamples(src) to ClipExporter.pictureSamples(made[2])
+            check(samples.first.isNotEmpty() && samples.first == samples.second) { "muting wrote the picture anew: ${samples.first.size} samples of ${samples.first.sum()} B -> ${samples.second.size} of ${samples.second.sum()} B" }
+            check(made[2].length() <= src.length()) { "the muted copy is larger than the clip: ${src.length()} -> ${made[2].length()} B" }
+            android.util.Log.i("RedGrabTest", "several to WhatsApp: sound $sound, the two blurred open on the blur; muted only: length ${lengths.first} -> ${lengths.second} ms, " +
+                "picture copied as it was (${samples.first.size} samples), ${src.length() / 1000} -> ${made[2].length() / 1000} KB; " +
+                "the edit went in place of the first clip, whose own file was gone; all three made in ${took / 1000} s")
+
+            // Cancel takes the question away and the edit with it.
+            tab("Cancel")
+            check(vm.shareChoice == null && !edit.exists()) { "Cancel left the question up or the edit behind" }
+        } finally {
+            scenario.onActivity { vm.cancelShareChoice(); vm.closeEditor() }
+            files.forEach { it.delete() }
+            shares.deleteRecursively()
+        }
+    }
+
+    /**
+     * WhatsApp with a blurred preview: the copy that is sent opens on a blur of the clip's own first picture (the chat's
+     * picture of a clip is made from its opening) and is the clip itself after that, with its sound. Measured on a real export.
+     */
+    @Test fun blurredOpeningForWhatsApp() {
+        val src = File(app.cacheDir, "samples/detail.mp4").apply { parentFile!!.mkdirs() }
+        InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { input -> src.outputStream().use { input.copyTo(it) } }
+        val out = File(app.cacheDir, "samples/detail-blurred.mp4").apply { delete() }
+        val began = System.currentTimeMillis()
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8 * 60_000L) { ClipExporter.hideOpening(app, src, out) } }
+        val took = System.currentTimeMillis() - began
+        fun frame(f: File, atMs: Long): android.graphics.Bitmap = android.media.MediaMetadataRetriever().let { r ->
+            try { r.setDataSource(f.path); r.getFrameAtTime(atMs * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: error("no frame at $atMs ms in ${f.name}") } finally { r.release() }
+        }
+        // How much fine detail a picture has: the mean difference between neighbouring pixels of a small copy.
+        fun detail(frame: android.graphics.Bitmap): Double {
+            val b = android.graphics.Bitmap.createScaledBitmap(frame.copy(android.graphics.Bitmap.Config.ARGB_8888, false), 160, 284, true)
+            var sum = 0L
+            for (y in 0 until b.height) for (x in 0 until b.width - 1) sum += kotlin.math.abs(((b.getPixel(x, y) shr 8) and 0xff) - ((b.getPixel(x + 1, y) shr 8) and 0xff))
+            return sum.toDouble() / (b.height * (b.width - 1))
+        }
+        fun lengthMs(f: File): Long = android.media.MediaMetadataRetriever().let { r ->
+            try { r.setDataSource(f.path); r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong() } finally { r.release() }
+        }
+        fun tracks(f: File): List<String> = android.media.MediaExtractor().let { ex ->
+            try { ex.setDataSource(f.path); (0 until ex.trackCount).map { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME).orEmpty().substringBefore('/') } } finally { ex.release() }
+        }
+        val own = frame(src, 0)
+        val shown = frame(out, 0)
+        // What the opening should be: the clip's own first picture, blurred, the right way up (stretched a little past the frame's edges).
+        val whole = ClipExporter.blurred(own)
+        val cw = (whole.width / 1.05f).toInt(); val ch = (whole.height / 1.05f).toInt()
+        val expected = android.graphics.Bitmap.createBitmap(whole, (whole.width - cw) / 2, (whole.height - ch) / 2, cw, ch)
+        val upsideDown = android.graphics.Bitmap.createBitmap(expected, 0, 0, cw, ch, android.graphics.Matrix().apply { postScale(1f, -1f) }, false)
+        val toBlur = ClipExporter.pictureDistance(shown, expected)
+        val toUpsideDown = ClipExporter.pictureDistance(shown, upsideDown)
+        // (Against the blur itself before it was written into the video: wide blocks of colour keep their soft edges in both.)
+        val opening = Triple(detail(own), detail(shown), detail(expected))
+        val later = detail(frame(src, 1000)) to detail(frame(out, 1000))
+        val fmt = { d: Double -> "%.2f".format(d) }
+        val keys = ClipExporter.keyFrameSizes(out)
+        // For the eye: the clip's first picture beside the one the copy opens on.
+        runCatching {
+            val h = 568; val w1 = own.width * h / own.height; val w2 = shown.width * h / shown.height
+            val pair = android.graphics.Bitmap.createBitmap(w1 + w2 + 12, h, android.graphics.Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(pair).apply {
+                drawColor(android.graphics.Color.BLACK)
+                drawBitmap(android.graphics.Bitmap.createScaledBitmap(own.copy(android.graphics.Bitmap.Config.ARGB_8888, false), w1, h, true), 0f, 0f, null)
+                drawBitmap(android.graphics.Bitmap.createScaledBitmap(shown.copy(android.graphics.Bitmap.Config.ARGB_8888, false), w2, h, true), w1 + 12f, 0f, null)
+            }
+            File(this.out, "v13-share-blur.png").outputStream().use { pair.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        android.util.Log.i("RedGrabTest", "hidden opening: first frame is $toBlur from the clip's own blurred ($toUpsideDown from that upside down; 0..255); its detail ${fmt(opening.first)} -> ${fmt(opening.second)} (the blur by itself ${fmt(opening.third)}); " +
+            "one second in, detail ${fmt(later.first)} -> ${fmt(later.second)}; key frames in bytes $keys; length ${lengthMs(src)} -> ${lengthMs(out)} ms; " +
+            "${src.length() / 1024} -> ${out.length() / 1024} KB; tracks ${tracks(out)}; made in ${took / 1000} s")
+        check(toBlur < 14 && toBlur <= toUpsideDown) { "the first frame isn't the clip's own picture blurred: $toBlur from it, $toUpsideDown from it upside down" }
+        check(opening.second < opening.first * 0.6 && opening.second < opening.third * 1.5 + 0.5) { "the opening has more in it than the blur: detail ${fmt(opening.first)} -> ${fmt(opening.second)}, the blur by itself ${fmt(opening.third)}" }
+        // Both ways a chat picture can be picked give the blurred opening: the frame at the start, and Android's "representative" frame (one key frame only).
+        check(ClipExporter.opensOnPlaceholder(out) && keys.size == 1) { "the copy doesn't open on the blurred picture by both rules: key frames $keys" }
+        check(later.second > later.first * 0.8) { "the clip isn't sharp after its opening: ${fmt(later.first)} -> ${fmt(later.second)}" }
+        check(kotlin.math.abs(lengthMs(out) - lengthMs(src)) < 300) { "the length changed: ${lengthMs(src)} -> ${lengthMs(out)} ms" }
+        check(tracks(out).sorted() == listOf("audio", "video")) { "tracks of the copy: ${tracks(out)}" }
+    }
+
+    /**
+     * Crop, measured on a real export: the copy has the size of the frame and shows the part of the picture
+     * that was inside it, not another part.
+     */
+    @Test fun cropKeepsWhatIsInTheFrame() {
+        val src = File(app.cacheDir, "samples/detail.mp4").apply { parentFile!!.mkdirs() }
+        InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { input -> src.outputStream().use { input.copyTo(it) } }
+        fun frame(f: File, atMs: Long): android.graphics.Bitmap = android.media.MediaMetadataRetriever().let { r ->
+            try { r.setDataSource(f.path); r.getFrameAtTime(atMs * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: error("no frame at $atMs ms in ${f.name}") } finally { r.release() }
+        }
+        val (w, h) = ClipExporter.pictureSize(app, Uri.fromFile(src)) ?: error("the sample's picture size can't be read")
+        // The right half of the picture, the middle half of its height.
+        val crop = CropRect(0.5f, 0.25f, 1f, 0.75f).snapped(w, h)
+        val want = crop.pixels(w, h)
+        val began = System.currentTimeMillis()
+        val out = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8 * 60_000L) {
+            ClipExporter.export(app, Uri.fromFile(src), EditParams(0, 1500, 0, 0, mute = false, crop = crop)) {}
+        } }
+        val got = ClipExporter.pictureSize(app, Uri.fromFile(out)) ?: error("the copy's picture size can't be read")
+        val whole = frame(src, 500)
+        val shown = frame(out, 500)
+        val kept = android.graphics.Bitmap.createBitmap(whole, want[0], want[1], want[2], want[3])
+        val other = android.graphics.Bitmap.createBitmap(whole, 0, want[1], want[2], want[3]) // the left half instead
+        val toKept = ClipExporter.pictureDistance(shown, kept)
+        val toOther = ClipExporter.pictureDistance(shown, other)
+        android.util.Log.i("RedGrabTest", "crop: ${w}x$h -> asked ${want[2]}x${want[3]}, written ${got.first}x${got.second}; a frame is $toKept from the part in the frame and $toOther from the other half (0..255); " +
+            "${out.length() / 1024} KB, made in ${(System.currentTimeMillis() - began) / 1000} s")
+        // An encoder may round a size to what it can write: a few pixels, no more.
+        check(kotlin.math.abs(got.first - want[2]) <= 16 && kotlin.math.abs(got.second - want[3]) <= 16) { "the copy is ${got.first}x${got.second}, the frame was ${want[2]}x${want[3]}" }
+        check(toKept < 20 && toOther > toKept + 20) { "the copy doesn't show the part in the frame: $toKept from it, $toOther from the other half" }
+        // The same edit without a frame keeps the whole picture.
+        val plain = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8 * 60_000L) { ClipExporter.export(app, Uri.fromFile(src), EditParams(0, 1500, 0, 0, mute = false)) {} } }
+        check(ClipExporter.pictureSize(app, Uri.fromFile(plain)) == w to h) { "an edit without a crop changed the picture size to ${ClipExporter.pictureSize(app, Uri.fromFile(plain))}" }
+    }
+
+    /**
+     * A clip and its edited copies are one tile, with the number of copies on it. The clip view lists the
+     * versions: the original is shown first, the one that is picked is shown in its place, and the next clip starts
+     * on its original again. "Edited" lists the copies one by one.
+     */
+    @Test fun editedCopiesAreReachedThroughTheirClip() = withApp { scenario, vm, _ ->
+        val lib = app.library
+        tab("Saved")
+        check(device.wait(Until.hasObject(By.textContains("on phone")), 120_000)) { "the Saved tab didn't come up" }
+        val filterBefore = vm.filter
+        val clip = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection).first { !it.isCopy && it.id in vm.state.value.saved }
+        val copies = listOf("${clip.id}-edit-1", "${clip.id}-edit-2")
+        try {
+            lib.addCopy(EditCopy(copies[0], clip.id, "${copies[0]}.mp4", "Trim 0:01–0:03", System.currentTimeMillis() - 60_000, 2.0, false))
+            lib.addCopy(EditCopy(copies[1], clip.id, "${copies[1]}.mp4", "cropped", System.currentTimeMillis(), 8.0, false, 608, 1080))
+            fun shown() = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
+            check((1..40).any { Thread.sleep(250); vm.state.value.copiesOf[clip.id]?.size == 2 }) { "the copies weren't added" }
+            val list = shown()
+            check(list.none { it.isCopy } && list.count { it.id == clip.id } == 1) { "copies are listed beside their clip: ${list.count { it.isCopy }}" }
+            check(vm.state.value.clips.first { it.id == copies[1] }.let { it.width == 608 && it.height == 1080 }) { "the cropped copy doesn't have its own picture size" }
+            check(device.wait(Until.hasObject(By.descContains("2 edited copies")), 30_000)) { "the tile doesn't say it has two edited copies" }
+            shot("v13-copies")
+            // The clip view: the original is what opens; a version that is picked is shown in its place.
+            scenario.onActivity { vm.openPlayer(list, list.indexOfFirst { it.id == clip.id }) }
+            await("Original"); await("Edit 1"); await("Edit 2")
+            check(vm.player?.version == null) { "a copy was shown before one was picked" }
+            device.findObject(By.text("Edit 2")).click()
+            check((1..40).any { Thread.sleep(250); vm.player?.version == copies[1] }) { "picking a version didn't show it: ${vm.player?.version}" }
+            await("Original")
+            shot("v13-copies-clip")
+            device.findObject(By.text("Original")).click()
+            check((1..40).any { Thread.sleep(250); vm.player?.version == null }) { "picking the original didn't go back to it" }
+            // The next clip starts on its own original.
+            scenario.onActivity { vm.showVersion(copies[0]); vm.movePlayer(1) }
+            check(vm.player?.version == null && vm.player?.index == list.indexOfFirst { it.id == clip.id } + 1) { "the next clip kept the picked version: ${vm.player}" }
+            // "Edited" lists the copies themselves, the newest first.
+            scenario.onActivity { vm.closePlayer(); vm.filter = Filter.Edited }
+            check(shown().filter { it.isCopy }.map { it.id } == copies.reversed()) { "under Edited: ${shown().map { it.id }}" }
+        } finally {
+            scenario.onActivity { vm.closePlayer(); vm.filter = filterBefore }
+            copies.forEach { lib.removeCopy(it) }
+        }
+    }
+
+    /**
+     * 4chan's thumbnails are tiny, so previews are taken from the files themselves. Tried here against
+     * real files: a video's frame is read over the network, a GIF's first frame from the file. Left
+     * out when the site can't be reached from where the test runs.
+     */
+    @Test fun chanPreviewsAreTakenFromTheFile() {
+        val http = RedGifsApi.clientFor(app.userAgent)
+        val clips = runCatching { FourChanApi(http).threads("", null, 1).clips }.getOrNull()
+        if (clips.isNullOrEmpty()) { android.util.Log.i("RedGrabTest", "4chan couldn't be reached: full-size previews not tried"); return }
+        val tried = clips.filter { it.fileExt in setOf("webm", "mp4") }.take(4) + clips.filter { it.fileExt == "gif" }.take(1)
+        val sizes = ArrayList<String>()
+        for (c in tried) {
+            ChanFrames.file(app, c.id).delete()
+            val f = kotlinx.coroutines.runBlocking { ChanFrames.get(app, c) } ?: continue
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(f.path, o)
+            // Not a thumbnail's size: 126 or more on the long side, unless the file itself is smaller (a preview is never bigger than its file).
+            val least = minOf(126, maxOf(c.width, c.height))
+            check(maxOf(o.outWidth, o.outHeight) in least..ChanFrames.SIDE) { "a full-size preview of ${o.outWidth}x${o.outHeight} for a ${c.width}x${c.height} ${c.fileExt}" }
+            sizes += "${c.fileExt} ${c.width}x${c.height} -> ${o.outWidth}x${o.outHeight}, ${f.length() / 1024} KB"
+            // The second time it comes from the cache: the same file, nothing fetched.
+            check(kotlinx.coroutines.runBlocking { ChanFrames.get(app, c) } == f)
+        }
+        android.util.Log.i("RedGrabTest", "full-size 4chan previews: ${sizes.size} of ${tried.size} made: $sizes")
+        check(tried.isEmpty() || sizes.isNotEmpty()) { "no full-size preview could be made from ${tried.size} 4chan files" }
+        check(!ChanFrames.allowed(app, ChanFrames.OFF) && ChanFrames.allowed(app, ChanFrames.ALWAYS))
+    }
+
+    /** Collections made in the app: kept in the database, shown from the title, and gone without taking their clips along. */
+    @Test fun collectionsOfYourOwn() = withApp { scenario, vm, _ ->
+        val lib = vm.library
+        val clips = vm.state.value.clips.filter { !it.isCopy }.take(3)
+        val ids = clips.map { it.id }
+        val col = lib.localCollection("Loops")
+        check(lib.localCollection(" loops ").id == col.id) { "the same name made a second collection" }
+        lib.setLocalMembers(ids, setOf(col.id), emptySet())
+        check(lib.store.localMembers().count { it.colId == col.id } == 3 && lib.store.localCollections().any { it.id == col.id && it.name == "Loops" }) { "not in the database" }
+        fun shown(origin: Origin = Origin.All, c: String? = null) = visibleClips(vm.state.value, Filter.All, "", null, vm.adv, origin, c).map { it.id }
+        check(shown(c = col.id).toSet() == ids.toSet()) { "the collection shows ${shown(c = col.id)}" }
+        check(shown(Origin.Unsorted).none { it in ids }) { "clips in a collection are listed as unsorted" }
+        scenario.onActivity { vm.showScope(Origin.All, col.id) }
+        scenario.onActivity { vm.collect(vm.state.value.clips.filter { it.id in ids }) }
+        await("Add 3 clips to"); await("On this phone"); await("Loops")
+        scenario.onActivity { vm.closeCollecting() }
+        // Taking one out, then deleting the collection: the clips stay.
+        lib.setLocalMembers(ids.take(1), emptySet(), setOf(col.id))
+        check(shown(c = col.id).size == 2) { "a clip wasn't taken out" }
+        scenario.onActivity { vm.deleteCollection(col.id); check(vm.collection == null) { "the deleted collection is still what the tab shows" } }
+        Thread.sleep(1500)
+        check(vm.state.value.localCollections.none { it.id == col.id } && lib.store.localMembers().none { it.colId == col.id }) { "the collection wasn't deleted" }
+        check(vm.state.value.clips.map { it.id }.containsAll(ids)) { "deleting a collection took clips along" }
+    }
+
+    /** The Saved tab's title picks what is shown, the row under it names the order and carries each filter that is on. */
+    @Test fun savedTitleAndRow() = withApp { scenario, vm, _ ->
+        await("All saved"); await("Last saved"); await("Filters")
+        // Tapping the title opens the list of what can be shown; picking from it changes what the grid holds.
+        tab("All saved")
+        await("Unsorted"); await("Liked")
+        tab("Unsorted")
+        scenario.onActivity { check(vm.origin == Origin.Unsorted && vm.collection == null) { "picking Unsorted from the title's list did nothing: ${vm.origin}" } }
+        // A filter that is on is counted on "Filters", with "Clear" beside it (its own chip may be off the screen's edge).
+        scenario.onActivity { vm.adv = vm.adv.copy(length = Length.Short) }
+        await("Filters · 1"); await("Clear")
+        scenario.onActivity { vm.clearFilters(); check(vm.origin == Origin.All && vm.collection == null && vm.adv.length == Length.Any) { "filters weren't cleared" } }
+    }
+
+    /**
+     * The themes with a look of their own (Spines, Contact sheet, House lights, Night atlas): each draws the saved clips and
+     * the online side its own way, and nothing the lists could do is lost: the filters, the order, the search (above the
+     * keyboard, where the theme has it at the bottom), another shelf, the feeds to pick from.
+     */
+    @Test fun themesOfTheirOwn() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val before = vm.themeId
+        val copy = "${mine[0].id}-edit-1"
+        fun within(what: String, ms: Long = 20_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what }
+        fun keyboardUp() = InstrumentationRegistry.getInstrumentation().uiAutomation.windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        try {
+            lib.addCopy(EditCopy(copy, mine[0].id, "$copy.mp4", "cropped", System.currentTimeMillis(), 4.0, false, 608, 1080))
+            tab("Saved")
+            check(device.wait(Until.hasObject(By.textContains("on phone")), 120_000)) { "the library didn't come up" }
+            // From the top, so the pictures show the first clips (one of them with its edited copy).
+            scenario.onActivity { kotlinx.coroutines.MainScope().launch { vm.savedGrid.scrollToItem(0) } }
+            val own = AppThemes.all.filter { it.look.mark != ClipMark.Classic }
+            check(own.map { it.id } == listOf("spines", "contact", "house", "atlas")) { "the themes with a look of their own: ${own.map { it.id }}" }
+            check(own.all { it.look.head != Head.Classic } && own.count { it.look.below } == 2) { "two of them have the search below, two at the top: ${own.map { it.look.search }}" }
+            for (t in own) {
+                val id = t.id
+                scenario.onActivity { vm.changeTheme(id) }
+                within("the theme $id wasn't put on") { vm.themeId == id }
+                // Everything on screen was drawn anew: what the test remembers of it is from the theme before.
+                device.waitForIdle(); Thread.sleep(1500); fresh()
+                check(look(By.desc("Turn on SFW mode"), 30_000) != null) { "$id: the saved clips aren't drawn, or have lost the SFW button. On screen: ${onScreen()}" }
+                // The tabs are still found by their plain names, whatever the lettering (or with none, where the theme shows icons only).
+                for (name in listOf("Saved", "Browse", "Online", "Settings")) check(device.hasObject(By.desc(name)) || device.hasObject(By.text(name))) { "$id: the bottom bar lost \"$name\"" }
+                check(device.hasObject(By.text("Filters")) || device.hasObject(By.descStartsWith("Filters"))) { "$id: no way to the filters" }
+                check(device.hasObject(By.descStartsWith("Order"))) { "$id: no way to change the order" }
+                shot("v13-theme-$id")
+
+                // The search, wherever this theme has it: what is typed narrows the list.
+                if (t.look.head == Head.Slim) (look(By.desc("Search")) ?: error("$id: no search button. On screen: ${onScreen()}")).click()
+                // What the test remembers of the screen can be from before the theme changed: a fresh look, when the box isn't found.
+                val box = look(By.clazz("android.widget.EditText")) ?: error("$id: no search box. On screen: ${onScreen()}")
+                if (t.look.below) check(box.visibleBounds.top > device.displayHeight / 2) { "$id: the search isn't at the bottom: ${box.visibleBounds}" }
+                else check(box.visibleBounds.bottom < device.displayHeight / 2) { "$id: the search isn't at the top: ${box.visibleBounds}" }
+                box.click()
+                box.text = "sun"
+                within("$id: typing in the search didn't reach the list: \"${vm.query}\"") { vm.query == "sun" }
+                device.waitForIdle()
+                // With the keyboard up the box has to be above it, not behind it.
+                if (keyboardUp()) {
+                    val keys = InstrumentationRegistry.getInstrumentation().uiAutomation.windows.first { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                    val top = android.graphics.Rect().also { keys.getBoundsInScreen(it) }.top
+                    val now = device.findObject(By.clazz("android.widget.EditText"))?.visibleBounds
+                    check(now != null && now.bottom <= top + 4) { "$id: the search box is behind the keyboard: box $now, keyboard from $top" }
+                }
+                shot("v13-theme-$id-search")
+                if (keyboardUp()) device.pressBack()
+                // Where the search takes the place of the name, its cross closes it and brings the name back.
+                if (t.look.head == Head.Slim) {
+                    (look(By.desc("Close search")) ?: error("$id: no way to close the search")).click()
+                    within("$id: the cross didn't clear the search: \"${vm.query}\"") { vm.query.isEmpty() }
+                    check(look(By.desc("Search")) != null) { "$id: closing the search didn't bring its button back" }
+                } else onMain { vm.query = "" }
+                within("$id: the search wasn't cleared") { vm.query.isEmpty() }
+                Thread.sleep(800)
+
+                // Another shelf: a label where the theme has labels, the menu behind the name elsewhere.
+                val name = if (vm.filter == Filter.Saved) "All saved" else "All clips"
+                if (t.look.head == Head.Labels || t.look.head == Head.Slim) (look(By.desc("Liked")) ?: error("$id: no label for the liked clips. On screen: ${onScreen()}")).click()
+                else {
+                    (device.findObjects(By.desc(name)).minByOrNull { it.visibleBounds.top } ?: error("$id: the name of the list isn't there. On screen: ${onScreen()}")).click()
+                    (device.wait(Until.findObject(By.text("Liked")), 15_000) ?: error("$id: the menu behind the name didn't open")).click()
+                }
+                within("$id: the liked clips weren't opened: ${vm.origin}") { vm.origin == Origin.Liked }
+                onMain { vm.showScope(Origin.All) }
+                within("$id: not back on everything") { vm.origin == Origin.All }
+
+                // The Online tab in the same theme: the feeds to pick from and the search are there.
+                scenario.onActivity { vm.showOnline(feed(mine)) }
+                // A keyboard left up from the search covers the bottom bar.
+                Thread.sleep(500)
+                if (keyboardUp()) { device.pressBack(); Thread.sleep(500) }
+                bar("Online")
+                check(look(By.desc("For you"), 20_000) != null || look(By.text("For you"), 5_000) != null) { "$id: the feeds to pick from aren't on the Online tab. On screen: ${onScreen()}" }
+                check(t.look.head == Head.Slim || device.hasObject(By.clazz("android.widget.EditText"))) { "$id: no search on the Online tab" }
+                shot("v13-theme-$id-online")
+                bar("Saved")
+                check(look(By.descStartsWith("Order"), 20_000) != null) { "$id: the saved clips didn't come back. On screen: ${onScreen()}" }
+            }
+        } finally {
+            scenario.onActivity { vm.changeTheme(before ?: AppThemes.default.id); vm.query = ""; vm.showScope(Origin.All) }
+            lib.removeCopy(copy)
+        }
+        check(vm.themeId == (before ?: AppThemes.default.id)) { "the theme wasn't put back: ${vm.themeId}" }
+    }
+
+    /** What those themes carry past the lists: the clip view, "Add to collection", Browse and Settings, each still with all it had. */
+    @Test fun themesReachFurther() = withApp { scenario, vm, _ ->
+        val lib = vm.library
+        val before = vm.themeId
+        fun within(what: String, ms: Long = 20_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what }
+        fun awaitNamed(name: String, what: String) = check(device.wait(Until.hasObject(By.text(name)), 20_000) || device.wait(Until.hasObject(By.desc(name)), 10_000)) { "$what. On screen: ${onScreen()}" }
+        tab("Saved")
+        check(device.wait(Until.hasObject(By.textContains("on phone")), 120_000)) { "the library didn't come up" }
+        val list = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
+        val at = list.indexOfFirst { !it.isCopy && it.id in vm.state.value.saved && it.user.isNotEmpty() }
+        check(at >= 0) { "no saved clip with a name to open" }
+        val clip = list[at]
+        val col = lib.localCollection("Loops")
+        lib.setLocalMembers(listOf(clip.id), setOf(col.id), emptySet())
+        try {
+            within("the clip wasn't put in the collection") { vm.state.value.clips.firstOrNull { it.id == clip.id }?.cols?.contains(col.id) == true }
+            for (t in AppThemes.all.filter { it.look.mark != ClipMark.Classic }) {
+                val id = t.id
+                scenario.onActivity { vm.changeTheme(id) }
+                within("the theme $id wasn't put on") { vm.themeId == id }
+                device.waitForIdle(); Thread.sleep(1500); fresh()
+
+                // The clip view: the theme's own mark says the clip is on the phone; Contact sheet says its number too.
+                scenario.onActivity { vm.openPlayer(visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection), at) }
+                await("WhatsApp")
+                check(look(By.descContains("saved on this phone")) != null) { "$id: the clip view doesn't say the clip is on the phone. On screen: ${onScreen()}" }
+                if (t.look.mark == ClipMark.Ring) check(device.hasObject(By.descStartsWith("${at + 1}, "))) { "$id: no frame number in the clip view" }
+                check(device.hasObject(By.text("Saved")) && device.hasObject(By.text("Loops"))) { "$id: the clip view lost its Saved button or the clip's collection" }
+                shot("v13-theme-$id-clip")
+
+                // "Add to collection", from the clip view: the collection is listed under its own name.
+                scenario.onActivity { vm.organise(vm.state.value.clips.first { it.id == clip.id }) }
+                await("On this phone")
+                check(device.findObjects(By.text("Loops")).size + device.findObjects(By.desc("Loops")).size >= 1) { "$id: the collection isn't in the list" }
+                shot("v13-theme-$id-collect")
+                scenario.onActivity { vm.closeCollecting(); vm.closePlayer() }
+                within("$id: the clip view didn't close") { vm.player == null }
+
+                // Browse: the collections, each with its sign where the theme has one. "Mine" lists the app's own.
+                bar("Browse")
+                awaitNamed("Likes", "$id: Browse doesn't list the likes")
+                shot("v13-theme-$id-browse")
+                // The row of tabs is wider than the screen in a wide lettering: "Mine", its last, is brought in first.
+                fun mine() = device.findObject(By.textStartsWith("Mine")) ?: device.findObject(By.descStartsWith("Mine"))
+                if (mine() == null) {
+                    val y = (look(By.textStartsWith("Collections")) ?: error("$id: no row of tabs in Browse. On screen: ${onScreen()}")).visibleBounds.centerY()
+                    device.swipe(device.displayWidth - 60, y, 60, y, 40)
+                    device.waitForIdle(); Thread.sleep(1500); fresh(); Thread.sleep(500)
+                }
+                // The app's own collections, when their tab can be reached by a swipe (the picture above has the sign either way).
+                val own = mine()
+                if (own == null) android.util.Log.i("RedGrabTest", "$id: \"Mine\" wasn't reached in Browse; tabs seen: " + device.findObjects(By.textContains(" · ")).map { it.text.substringBefore(" ·") })
+                else {
+                    own.click()
+                    awaitNamed("Loops", "$id: Browse doesn't list the collection")
+                    shot("v13-theme-$id-mine")
+                }
+
+                // Settings: the list of groups, then one group with its headings.
+                bar("Settings")
+                check(device.wait(Until.hasObject(By.text("Privacy")), 20_000)) { "$id: Settings doesn't list its groups. On screen: ${onScreen()}" }
+                onMain { vm.settingsPage = SettingsGroup.Privacy }
+                check(look(By.desc("Back to Settings"), 10_000) != null) { "$id: the Privacy page didn't open" }
+                shot("v13-theme-$id-settings")
+                onMain { vm.settingsPage = null }
+                bar("Saved")
+                check(look(By.descStartsWith("Order"), 15_000) != null) { "$id: the saved clips didn't come back. On screen: ${onScreen()}" }
+            }
+        } finally {
+            scenario.onActivity { vm.closeCollecting(); vm.closePlayer(); vm.settingsPage = null; vm.changeTheme(before ?: AppThemes.default.id); vm.deleteCollection(col.id) }
+        }
+        check(vm.themeId == (before ?: AppThemes.default.id)) { "the theme wasn't put back: ${vm.themeId}" }
+    }
 
     @Test fun online() = withApp { scenario, vm, mine ->
         val feed = feed(mine)
         scenario.onActivity { vm.showOnline(feed) }
         tab("Online")
-        await("For you")
+        await("For you"); await("Discover")
+        // Picture size: a filter and "largest first", offered on every site.
+        await("Any size"); await("Largest first")
         shot("v13-online")
+        // Picking clips (a long press does this) turns the bar into "n selected" with one button that saves them all.
+        scenario.onActivity { vm.toggleOnlinePick(feed[0].id); vm.toggleOnlinePick(feed[1].id) }
+        await("2 selected"); await("Save 2")
+        check(look(By.desc("Share to WhatsApp")) != null) { "the picked clips can't be sent to WhatsApp. On screen: ${onScreen()}" }
+        // (Read from the app, not from the screen: a label that changes in place isn't always refreshed for the test's view of it.)
+        scenario.onActivity { vm.toggleOnlinePick(feed[1].id); check(vm.onlinePicked == setOf(feed[0].id)) { "un-picking left ${vm.onlinePicked}" } }
+        scenario.onActivity { vm.onlinePicked = emptySet() }
+        await("For you")
+        // SFW from the Online bar: on in one tap; the tab then shows that browsing is paused.
+        scenario.onActivity { vm.changeSfw(true) }
+        await("Online browsing is paused in SFW mode")
+        scenario.onActivity { vm.changeSfw(false) }
+        await("For you")
+        // Categories: the sites' own lists as one. What both sites have is one entry; here, on RedGifs, only what RedGifs has is offered.
+        device.findObject(By.desc("Categories")).click()
+        // (The sheet's title is the only text "Categories"; the button carries it as a description.)
+        if (!device.wait(Until.hasObject(By.text("Categories")), 15_000)) device.findObject(By.desc("Categories"))?.click()
+        await("Categories")
+        // (The list is read from the app: with the keyboard left up by an earlier test only its first rows are on screen.)
+        await("Dancing")
+        check((1..40).any { Thread.sleep(250); vm.topics.map { it.name }.containsAll(listOf("Dancing", "Sunset", "Sunrise", "Night Sky", "Yoga")) }) { "the categories kept: ${vm.topics.map { it.name }}" }
+        check(vm.topics.single { it.name == "Dancing" }.sites == listOf(OnlineSource.RedGifs, OnlineSource.SexCom)) { "Dancing isn't one entry for both sites: ${vm.topics}" }
+        check(vm.topics.single { it.name == "Yoga" }.redGifs == null && vm.topics.none { it.name == "Gay" }) { "categories: ${vm.topics}" }
+        tab("Dancing")
+        check(vm.discover.feed == Feed.Tags(listOf("Dancing"))) { "the category opened ${vm.discover.feed}" }
+        // The order is the first chip of the row, a menu of what the feed offers. "Newest" is the site's latest uploads.
+        device.wait(Until.findObject(By.desc("Order")), 20_000).click()
+        await("Newest"); await("Top all time")
+        tab("Newest")
+        check((1..20).any { Thread.sleep(250); vm.discover.order == OnlineOrder.New }) { "the order is ${vm.discover.order}" }
+        // My feed has the three orders a niche has; one it doesn't offer becomes its first.
+        scenario.onActivity { vm.openFeed(Feed.MyNiches, OnlineOrder.TopWeek) }
+        check(vm.discover.order == OnlineOrder.Trending && OnlineOrder.New in vm.discover.feed.orders) { "My feed opened by ${vm.discover.order}" }
+        // History: what was opened before is listed, and opens again.
+        scenario.onActivity { vm.history = listOf(HistoryEntry.of(Feed.Tags(listOf("Night Sky")), System.currentTimeMillis())!!, HistoryEntry.of(Feed.SexSearch("yoga"), 1L)!!) }
+        Thread.sleep(1500)
+        device.findObject(By.desc("History")).click()
+        await("#Night Sky"); await("yoga")
+        tab("yoga")
+        check(vm.discover.feed == Feed.SexSearch("yoga")) { "the history entry opened ${vm.discover.feed}" }
+        scenario.onActivity { vm.changeSource(OnlineSource.RedGifs) }
+        // The size filter is kept, and can be set back.
+        scenario.onActivity { vm.changeMinSide(720); vm.changeLargestFirst(true) }
+        check(vm.minSide == 720 && vm.largestFirst && vm.library.prefs.minSide == 720) { "the size filter wasn't kept" }
+        scenario.onActivity { vm.changeMinSide(0); vm.changeLargestFirst(false) }
+        // A page loaded a short while ago is shown again without asking the site. (Put in place directly: the sample sign-in loads nothing.)
+        val kept = Feed.Tags(listOf("Sunrise"))
+        val keptPage = OnlinePage(feed.take(5), 1, 3)
+        val hitsBefore = vm.pageCache.hits
+        scenario.onActivity {
+            vm.pageCache.put(vm.pageCache.key(kept, OnlineOrder.Trending, 1, null, vm.pageSalt(vm.discover.copy(feed = kept))), keptPage)
+            vm.openFeed(kept, OnlineOrder.Trending)
+        }
+        check((1..60).any { Thread.sleep(250); vm.discover.items.map { it.id } == keptPage.clips.map { it.id } }) { "the kept page wasn't shown: ${vm.discover.items.size} clips, error ${vm.discover.error}" }
+        check(vm.pageCache.hits > hitsBefore && vm.discover.pages == 3) { "the page came from somewhere else" }
+        // "Refresh" forgets it and asks the site.
+        scenario.onActivity { vm.refreshDiscover() }
+        check(vm.pageCache.get(vm.pageCache.key(kept, OnlineOrder.Trending, 1, null, vm.pageSalt(vm.discover))) == null) { "Refresh kept the page" }
+        scenario.onActivity { vm.changeSource(OnlineSource.RedGifs) }
     }
 
     /** Suggestions under the search box: tags and niches that exist, from the lists kept on the phone. */
@@ -246,7 +869,76 @@ class ScreenshotsTest {
         await("For you")
         scenario.onActivity { vm.openOnlinePlayer(feed, 0) }
         await("WhatsApp")
+        // WhatsApp asks first: the clip goes without sound and opening blurred unless that is switched off, for this send only;
+        // then Send. (No WhatsApp here: the question is put up directly.)
+        scenario.onActivity { vm.shareChoice = MainViewModel.ShareChoice(listOf(ShareItem(feed[0])), mapOf("com.whatsapp" to "WhatsApp")) }
+        await("Send to WhatsApp"); await("Send"); await("Mute"); await("Blur preview")
+        fun asked() = vm.shareChoice?.items?.single() ?: error("the question is gone")
+        check(asked().mute && asked().blur) { "a send doesn't start muted and blurred: mute ${asked().mute}, blur ${asked().blur}" }
+        shot("v13-whatsapp")
+        device.findObject(By.text("Blur preview")).click()
+        check((1..20).any { Thread.sleep(250); !asked().blur } && asked().mute) { "the switch didn't turn the blur off" }
+        device.findObject(By.text("Mute")).click()
+        check((1..20).any { Thread.sleep(250); !asked().mute }) { "the switch didn't turn the sound on" }
+        device.findObject(By.text("Mute")).click()
+        check((1..20).any { Thread.sleep(250); asked().mute }) { "the switch didn't turn the sound off again" }
+        tab("Cancel")
+        check(vm.shareChoice == null) { "Cancel left the question up" }
+        // Compact by default: name, tags and buttons. Size, views and where it plays from are behind the "i".
+        check(!vm.playerInfo && device.findObject(By.textContains("views")) == null) { "the details are showing without being asked for" }
         shot("v13-clip")
+        device.findObject(By.desc("Show details")).click()
+        check(device.wait(Until.hasObject(By.textContains("views")), 20_000) && vm.playerInfo) { "the details didn't open" }
+        shot("v13-clip-details")
+        scenario.onActivity { vm.changePlayerInfo(false) }
+        // Sound: the button is for the view that is open, kept from clip to clip in it. The next view opened starts as the setting says.
+        val startMuted = vm.startMuted
+        device.findObject(By.desc(if (startMuted) "Unmute" else "Mute")).click()
+        check((1..20).any { Thread.sleep(250); vm.playMuted != startMuted }) { "the sound button did nothing" }
+        scenario.onActivity { vm.movePlayer(1) }
+        check(vm.playMuted != startMuted && vm.library.prefs.playMuted == startMuted && vm.startMuted == startMuted) { "the sound button changed the setting, or the next clip lost it" }
+        scenario.onActivity { vm.closePlayer(); vm.openOnlinePlayer(feed, 0) }
+        check(vm.playMuted == startMuted) { "a clip opened later kept the sound of the last view" }
+        await("WhatsApp")
+        // From the clip to one of its tags, then Back: the clip again on the list it was opened from, not that list alone.
+        val clipBefore = vm.player!!; val feedBefore = vm.discover.feed; val listBefore = vm.discover.items.map { it.id }
+        scenario.onActivity { vm.fromPlayer { vm.searchOnline("sunset", OnlineSource.RedGifs) } }
+        check(vm.player == null && vm.returnStack.size == 1 && vm.discover.feed != feedBefore) { "the tag didn't open: ${vm.discover.feed}, ${vm.returnStack.size} to go back to" }
+        Thread.sleep(1500)
+        device.pressBack()
+        check((1..20).any { Thread.sleep(250); vm.player != null }) { "Back didn't return to the clip" }
+        check(vm.player!!.ids == clipBefore.ids && vm.player!!.index == clipBefore.index && vm.discover.feed == feedBefore && vm.discover.items.map { it.id } == listBefore && vm.returnStack.isEmpty()) {
+            "Back returned to ${vm.player?.index} of ${vm.discover.feed}"
+        }
+        // Back once more closes the clip and leaves the list it was opened from.
+        Thread.sleep(1000)
+        device.pressBack()
+        check((1..20).any { Thread.sleep(250); vm.player == null } && vm.discover.feed == feedBefore) { "the second Back didn't close the clip" }
+        // Going somewhere else by yourself forgets the clip you left.
+        scenario.onActivity { vm.openOnlinePlayer(feed, 0); vm.fromPlayer { vm.searchOnline("sunset", OnlineSource.RedGifs) } }
+        check(vm.returnStack.size == 1)
+        scenario.onActivity { vm.openFeed(Feed.Search("something else")) }
+        check(vm.returnStack.isEmpty()) { "an old clip is still where Back leads" }
+        // Holding Save asks where the clip goes; the "Saved" button and the message's button only file a clip that is saved.
+        scenario.onActivity { vm.saveOnline(feed[0], ask = true) }
+        await("Save to")
+        scenario.onActivity { check(vm.collecting?.save == true) { "asked as if the clip were saved" }; vm.closeCollecting(); vm.organise(feed[0]) }
+        await("Add to collection")
+        scenario.onActivity { check(vm.collecting?.save == false) { "the clip would be saved a second time" }; vm.closeCollecting() }
+        // SFW mode on after stepping out of a clip: there is nothing left to go back to, so Back can't open the clip again.
+        scenario.onActivity { vm.showOnline(feed); vm.openOnlinePlayer(feed, 0); vm.fromPlayer { vm.searchOnline("sunset", OnlineSource.RedGifs) } }
+        check(vm.returnStack.size == 1) { "no clip to return to before SFW mode" }
+        scenario.onActivity { vm.changeSfw(true) }
+        check(vm.returnStack.isEmpty() && vm.player == null && vm.onlinePicked.isEmpty()) { "SFW mode left ${vm.returnStack.size} clip view(s) to go back to" }
+        scenario.onActivity { check(vm.backToClip() == null && vm.player == null) { "a clip opened in SFW mode" } }
+        // In SFW mode, what would put clips outside the app waits for the phone's unlock: it doesn't happen at once, and the
+        // screen takes the question up. (This emulator has no screen lock, so the question answers itself and the action follows.)
+        var went = false
+        scenario.onActivity { vm.whenItsYou("Export all") { went = true }; check(!went && vm.identityAsk != null) { "in SFW mode the action didn't wait for the unlock" } }
+        check((1..40).any { Thread.sleep(250); went && vm.identityAsk == null }) { "the screen never asked for the unlock, or the action didn't follow it" }
+        // Out of SFW mode nothing is asked.
+        went = false
+        scenario.onActivity { vm.changeSfw(false); vm.whenItsYou("Export all") { went = true }; check(went && vm.identityAsk == null) { "asked for the unlock outside SFW mode" } }
     }
 
     /** The niche list opens (on a device without a route to RedGifs it shows its own "couldn't load" line). */
@@ -254,6 +946,7 @@ class ScreenshotsTest {
         scenario.onActivity { vm.showOnline(feed(mine)) }
         tab("Online")
         await("For you")
+        along("For you", "Browse niches")
         tab("Browse niches")
         await("Most followed")
         shot("v13-niches")
@@ -269,23 +962,427 @@ class ScreenshotsTest {
         device.waitForIdle()
         val before = vm.savedGrid.firstVisibleItemIndex
         check(before > 0) { "the grid didn't scroll (at $before)" }
-        tab("Settings"); await("Account")
+        tab("Settings"); await("Accounts")
         // The Saved tab's own title line ("17 on phone · …") stays put while the grid is scrolled.
         fun awaitSaved() = check(device.wait(Until.hasObject(By.textContains("on phone")), 120_000)) { "the Saved tab didn't come up" }
         tab("Saved"); awaitSaved()
         Thread.sleep(1500)
         check(vm.savedGrid.firstVisibleItemIndex == before) { "place lost: was at $before, now at ${vm.savedGrid.firstVisibleItemIndex}" }
         // Back: from Settings to Saved, not out of the app.
-        tab("Settings"); await("Account")
+        tab("Settings"); await("Accounts")
         device.pressBack()
         awaitSaved()
         check(vm.savedGrid.firstVisibleItemIndex == before) { "place lost after Back: was at $before, now at ${vm.savedGrid.firstVisibleItemIndex}" }
         check(device.currentPackageName == app.packageName) { "Back left the app" }
+        // Back with a clip picked puts the picking away: it doesn't leave the app or change tab.
+        scenario.onActivity { vm.toggle(vm.state.value.clips.first().id) }
+        check((1..20).any { Thread.sleep(250); vm.selection.isNotEmpty() }) { "nothing was picked" }
+        Thread.sleep(1000)
+        device.pressBack()
+        check((1..20).any { Thread.sleep(250); vm.selection.isEmpty() }) { "Back left the clip picked" }
+        awaitSaved()
+        check(device.currentPackageName == app.packageName) { "Back with a clip picked left the app" }
+    }
+
+    /**
+     * Where a RedGifs list ends, a few clips follow under "Suggested": asked from the site by what the list's own clips are
+     * tagged with, without the list's clips, and with what is saved already after what is new.
+     */
+    @Test fun aListThatEndsSuggestsMore() = withApp { scenario, vm, mine ->
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        // A short list, so its end is on screen at once. (The second sample of the library isn't in it.)
+        val list = (0 until 5).map { sample(it, "online", emptySet()) }
+        fun gif(id: String, user: String) = """{"id":"$id","urls":{"hd":"https://example.invalid/$id.mp4"},"width":1080,"height":1920,"duration":9,"userName":"$user","tags":["sunset"],"createDate":1760000000}"""
+        redGifs = { req ->
+            val path = req.url.encodedPath
+            if ("/gifs/search" in path || path.endsWith("/gifs")) {
+                asked += "$path?${req.url.encodedQuery}"
+                200 to """{"gifs":[${gif("pickone", "farshore")},${gif(list[0].id, list[0].user)},${gif(mine[2].id, mine[2].user)},${gif("picktwo", "lowtide")}],"pages":1}"""
+            } else 200 to "{}"
+        }
+        try {
+            scenario.onActivity { vm.showOnline(list) }
+            tab("Online")
+            fun picks() = vm.endPicks?.takeIf { !it.loading }?.clips?.map { it.id }
+            check((1..80).any { Thread.sleep(250); picks()?.isNotEmpty() == true }) { "no clips for the end of the list: ${vm.endPicks}; feed ${vm.discover.feed}; asked $asked" }
+            val got = picks()!!
+            check(got.take(2).toSet() == setOf("pickone", "picktwo") && got.drop(2) == listOf(mine[2].id)) { "the clips for the end of the list: $got" }
+            check(asked.isNotEmpty() && asked.size <= DiscoverMix.AFTER_SOURCES && asked.all { "count=${DiscoverMix.PER_SOURCE}" in it }) { "what RedGifs was asked: $asked" }
+            check((1..40).any { Thread.sleep(250); fresh(); device.hasObject(By.text("Suggested")) }) { "no \"Suggested\" under the list; ${onScreen()}" }
+            shot("v13-online-suggested")
+            // A list opened again asks anew; with the setting off nothing is asked or shown.
+            scenario.onActivity { vm.changeEndSuggestions(false) }
+            check(device.wait(Until.gone(By.text("Suggested")), 10_000) && vm.endPicks == null) { "\"Suggested\" stays with the setting off" }
+            val before = asked.size
+            scenario.onActivity { vm.showOnline(list) }
+            Thread.sleep(3000)
+            check(asked.size == before && vm.endPicks == null) { "asked with the setting off: ${asked.drop(before)}" }
+        } finally {
+            redGifs = null
+            scenario.onActivity { vm.changeEndSuggestions(true) }
+        }
+    }
+
+    /**
+     * A session that has run out is renewed out of sight: the token is replaced and nothing asks you to sign in.
+     * When RedGifs' own login has ended, a list that stops for it offers "Renew" (the step Settings offers), and
+     * loads on by itself once the session is there again.
+     */
+    @Test fun aSessionThatRanOutIsRenewedAndAListThatStoppedOffersRenew() = withApp { scenario, vm, _ ->
+        val prefs = app.library.prefs
+        fun now() = System.currentTimeMillis() / 1000
+        // A token as RedGifs' are: the end of its time is in its middle part.
+        fun token(exp: Long) = "x." + android.util.Base64.encodeToString("""{"exp":$exp}""".toByteArray(), android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP) + ".y"
+        fun gif(id: String) = """{"id":"$id","urls":{"hd":"https://example.invalid/$id.mp4"},"width":1080,"height":1920,"duration":9,"userName":"farshore","tags":["sunset"],"createDate":1760000000}"""
+        try {
+            // Run out, and RedGifs' own login still stands: the visit comes back with a new token.
+            val first = token(now() + 20 * 3600)
+            visitForTests = { first }
+            prefs.tokenExp = now() - 600
+            scenario.onActivity { vm.onResume() }
+            check((1..40).any { Thread.sleep(250); prefs.token == first }) { "the token wasn't replaced: state ${vm.sessionState}" }
+            check(prefs.tokenExp == Session.expiryOf(first) && Session.state(prefs) == Session.State.Valid) { "the renewed session ends ${prefs.tokenExp}" }
+            check((1..20).any { Thread.sleep(250); vm.sessionState == Session.State.Valid && !vm.needsSignIn }) { "after renewing: ${vm.sessionState}, asks to sign in ${vm.needsSignIn}" }
+
+            // RedGifs no longer takes the sign-in and the visit finds nothing: the list stops and offers "Renew".
+            SessionRenewer.forget()
+            visitForTests = { null }
+            redGifs = { 401 to "{}" }
+            scenario.onActivity { vm.openFeed(Feed.Search("far shore")) }
+            tab("Online")
+            check((1..60).any { Thread.sleep(250); vm.discover.signIn }) { "the list didn't stop for the sign-in: ${vm.discover.error}, loading ${vm.discover.loading}" }
+            check((1..40).any { Thread.sleep(250); fresh(); device.hasObject(By.text("Renew")) }) { "no \"Renew\" under the list; ${onScreen()}" }
+            check(!device.hasObject(By.text("Try again"))) { "\"Try again\" beside \"Renew\"; ${onScreen()}" }
+            check(prefs.token == first) { "a visit that found nothing changed the token" }
+
+            // Whatever RedGifs answers: with a session past its time, the list offers "Renew" too.
+            SessionRenewer.forget()
+            redGifs = { 500 to "{}" }
+            prefs.tokenExp = now() - 60
+            scenario.onActivity { vm.openFeed(Feed.Search("low tide")) }
+            check((1..60).any { Thread.sleep(250); vm.discover.error != null }) { "the list didn't stop: loading ${vm.discover.loading}" }
+            check(vm.discover.signIn) { "a list that stopped with the session run out doesn't offer the sign-in: ${vm.discover.error}" }
+            check((1..40).any { Thread.sleep(250); fresh(); device.hasObject(By.text("Renew")) && !device.hasObject(By.text("Try again")) }) { "no \"Renew\" under the list; ${onScreen()}" }
+
+            // The session is there again (renewed out of sight on coming back to the app): the list loads on by itself.
+            SessionRenewer.forget()
+            val second = token(now() + 30 * 3600)
+            visitForTests = { second }
+            redGifs = { req -> if ("gifs" in req.url.encodedPath) 200 to """{"gifs":[${gif("renewedone")},${gif("renewedtwo")}],"pages":1}""" else 200 to "{}" }
+            prefs.tokenExp = now() - 60
+            scenario.onActivity { vm.onResume() }
+            check((1..60).any { Thread.sleep(250); vm.discover.items.isNotEmpty() }) { "the list didn't load on: ${vm.discover.error}, sign-in ${vm.discover.signIn}, token renewed ${prefs.token == second}" }
+            check(prefs.token == second && !vm.discover.signIn && vm.discover.error == null) { "after renewing: ${vm.discover.error}" }
+            check((1..40).any { Thread.sleep(250); fresh(); !device.hasObject(By.text("Renew")) }) { "\"Renew\" stays under a list that loaded; ${onScreen()}" }
+        } finally {
+            redGifs = null
+            visitForTests = { null }
+            SessionRenewer.forget()
+            prefs.token = "sample"
+            prefs.tokenExp = now() + 20 * 3600
+        }
+    }
+
+    /**
+     * The niches you follow are one chip in the row of feeds, not a row of their own: it opens a list that narrows
+     * as you type, and a tap on a niche opens it. (The tags you follow have the same.)
+     */
+    @Test fun followedNichesAreAListToSearch() = withApp { scenario, vm, mine ->
+        val niches = listOf(NicheInfo("slow-dance", "Slow Dance", null, 10, 5), NicheInfo("sun-seekers", "Sun Seekers", null, 20, 6), NicheInfo("night-owls", "Night Owls", null, 3, 1))
+        val tagsBefore = vm.followedTags
+        try {
+            scenario.onActivity { vm.showOnline(feed(mine)); vm.discover = vm.discover.copy(niches = niches, nichesLoaded = true); vm.followedTags = listOf("sunset", "timelapse") }
+            tab("Online")
+            along("For you", "Niches · 3")
+            check(device.wait(Until.hasObject(By.text("Niches · 3")), 60_000)) { "no chip for the niches that are followed; ${onScreen()}" }
+            check(!device.hasObject(By.text("Niches you follow")) && !device.hasObject(By.text("Tags you follow"))) { "the rows of followed niches or tags are still in the list" }
+            device.findObject(By.text("Niches · 3")).click()
+            await("Niches you follow · 3"); await("Night Owls"); await("Slow Dance")
+            shot("v13-followed-niches")
+            // Typing narrows the list. (The box in the sheet is the lower of the two on screen.)
+            val box = device.findObjects(By.clazz("android.widget.EditText")).maxByOrNull { it.visibleBounds.top } ?: error("no search box in the list")
+            box.text = "sun"
+            check(device.wait(Until.gone(By.text("Night Owls")), 20_000) && device.hasObject(By.text("Sun Seekers"))) { "typing didn't narrow the list to the niche that matches" }
+            device.findObject(By.text("Sun Seekers")).click()
+            check((1..40).any { Thread.sleep(250); vm.discover.feed == Feed.Niche("sun-seekers", "Sun Seekers") }) { "the niche didn't open: ${vm.discover.feed}" }
+            check(device.wait(Until.gone(By.text("Niches you follow · 3")), 20_000)) { "the list stayed open" }
+        } finally {
+            scenario.onActivity { vm.followedTags = tagsBefore }
+        }
+    }
+
+    /**
+     * A profile is followed from its own list: kept in the app, and a RedGifs creator is asked of the account too. The
+     * "Creators" list says how many of a profile's clips are new since the last look. The search box lists the last
+     * searches when nothing is typed, and Settings says how long they are kept. (RedGifs is a stand-in here: whether
+     * the real site takes the follow request was never tried.)
+     */
+    @Test fun aProfileIsFollowedAndTheLastSearchesAreUnderTheBox() = withApp { scenario, vm, mine ->
+        val prefs = app.library.prefs
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val c = Creators.Creator(OnlineSource.RedGifs, "northlight")
+        var ids = listOf("crthree", "crtwo", "crone")
+        fun gif(id: String) = """{"id":"$id","urls":{"hd":"https://example.invalid/$id.mp4"},"width":1080,"height":1920,"duration":9,"userName":"northlight","tags":["sunset"],"createDate":1760000000}"""
+        redGifs = { req ->
+            val path = req.url.encodedPath
+            asked += "${req.method} $path"
+            if ("/users/northlight/search" in path) 200 to """{"gifs":[${ids.joinToString(",") { gif(it) }}],"pages":1}""" else 200 to "{}"
+        }
+        val followsBefore = prefs.follows(OnlineSource.RedGifs.name); val historyBefore = prefs.history; val daysBefore = prefs.historyDays
+        val seenBefore = prefs.creatorSeen(OnlineSource.RedGifs.name)
+        try {
+            scenario.onActivity { vm.changeHistoryDays(HistoryKeep.ALWAYS); vm.clearHistory(); vm.pageCache.clear(); vm.openCreator(c) }
+            tab("Online")
+            check((1..120).any { Thread.sleep(250); vm.discover.items.map { it.id } == ids }) { "the profile's list didn't load: ${vm.discover.items.size} clips, ${vm.discover.error}; asked $asked" }
+            // Opening it is something to come back to.
+            check(vm.history.firstOrNull()?.feed() == Feed.Performer("northlight")) { "the profile isn't the newest of the history: ${vm.history.size} entries" }
+            check(!vm.followsCreator(c)) { "followed before it was asked for" }
+            (look(By.text("Follow")) ?: error("no \"Follow\" on the profile's list; ${onScreen()}")).click()
+            check((1..40).any { Thread.sleep(250); vm.followsCreator(c) }) { "the profile isn't followed" }
+            check((1..40).any { Thread.sleep(250); "PUT /v1/me/follows/northlight" in asked }) { "the RedGifs account wasn't asked to follow: $asked" }
+            check(prefs.follows(OnlineSource.RedGifs.name).contains("@northlight")) { "the follow isn't kept: ${prefs.follows(OnlineSource.RedGifs.name).size} entries" }
+            check(prefs.creatorSeen(OnlineSource.RedGifs.name)["northlight"] == ids) { "what was on its list isn't kept as looked at: ${prefs.creatorSeen(OnlineSource.RedGifs.name)["northlight"]}" }
+            await("Following")
+            shot("v13-creator-followed")
+
+            // Two clips are added on its site: the list of profiles says so.
+            ids = listOf("crfive", "crfour") + ids
+            scenario.onActivity { vm.showOnline(feed(mine)); vm.checkCreators(OnlineSource.RedGifs, force = true) }
+            check((1..80).any { Thread.sleep(250); vm.creatorFresh[c.key] == Creators.Fresh(2) }) { "new clips counted: ${vm.creatorFresh[c.key]}; asked $asked" }
+            along("For you", "Creators · 1")
+            (look(By.text("Creators · 1")) ?: error("no chip for the profiles that are followed; ${onScreen()}")).click()
+            await("Creators · 1"); await("@northlight"); await("2 new")
+            shot("v13-creators")
+            device.findObject(By.text("@northlight")).click()
+            check((1..80).any { Thread.sleep(250); vm.discover.feed == Feed.Performer("northlight") && vm.discover.items.size == 5 }) { "the profile didn't open: ${vm.discover.feed}, ${vm.discover.items.size} clips" }
+            // Looked at from the top, newest first: nothing is new any more.
+            check((1..40).any { Thread.sleep(250); vm.creatorFresh[c.key] == Creators.Fresh(0) }) { "still counted as new after it was opened: ${vm.creatorFresh[c.key]}" }
+            check(prefs.creatorSeen(OnlineSource.RedGifs.name)["northlight"] == ids) { "the look wasn't kept" }
+
+            // The search box with nothing typed lists the last searches; a tap opens one again.
+            scenario.onActivity { vm.showOnline(feed(mine)) }
+            Thread.sleep(1000)
+            val box = look(By.clazz("android.widget.EditText")) ?: (look(By.desc("Search")) ?: error("no search on the Online tab; ${onScreen()}")).let { it.click(); look(By.clazz("android.widget.EditText")) }
+                ?: error("no search box; ${onScreen()}")
+            box.click()
+            check(device.wait(Until.hasObject(By.desc("Remove northlight")), 20_000)) { "the last searches aren't under the box; ${onScreen()}" }
+            shot("v13-last-searches")
+            device.findObject(By.text("northlight")).click()
+            check((1..80).any { Thread.sleep(250); vm.discover.feed == Feed.Performer("northlight") }) { "the search wasn't opened again: ${vm.discover.feed}" }
+            if (InstrumentationRegistry.getInstrumentation().uiAutomation.windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }) device.pressBack()
+
+            // Unfollowing asks the account too, and forgets the mark.
+            scenario.onActivity { vm.toggleCreator(c) }
+            check((1..40).any { Thread.sleep(250); "DELETE /v1/me/follows/northlight" in asked }) { "the RedGifs account wasn't asked to stop following: $asked" }
+            check(!vm.followsCreator(c) && prefs.creatorSeen(OnlineSource.RedGifs.name)["northlight"] == null && vm.creatorFresh[c.key] == null) { "the profile is still kept after unfollowing" }
+
+            // "Off" keeps nothing: what there was goes, and nothing opened from then on is remembered.
+            check(vm.history.isNotEmpty()) { "no history to let go of" }
+            scenario.onActivity { vm.changeHistoryDays(0) }
+            check(vm.history.isEmpty() && prefs.history.isEmpty()) { "${vm.history.size} entries are still kept with the history off" }
+            scenario.onActivity { vm.pageCache.clear(); vm.openCreator(c) }
+            check((1..120).any { Thread.sleep(250); vm.discover.items.size == 5 }) { "the list didn't load again" }
+            check(vm.history.isEmpty() && prefs.history.isEmpty()) { "an opened list was remembered with the history off" }
+            // Settings has the choice and the row that clears it.
+            tab("Settings"); await("Accounts")
+            scenario.onActivity { vm.settingsQuery = "search history" }
+            await("Keep search history"); await("Search history")
+            check(device.hasObject(By.text("7 days")) && device.hasObject(By.text("Always")) && device.hasObject(By.text("Clear"))) { "the choices for the search history aren't there; ${onScreen()}" }
+            shot("v13-settings-search-history")
+            Log.i("RedGrabTest", "creators: followed and unfollowed on the stand-in account, 2 new clips counted, last searches under the box, history off keeps nothing")
+        } finally {
+            redGifs = null
+            scenario.onActivity {
+                vm.settingsQuery = ""
+                vm.changeHistoryDays(daysBefore)
+                vm.history = historyBefore; prefs.history = historyBefore
+                prefs.setFollows(OnlineSource.RedGifs.name, followsBefore); vm.siteFollows = vm.siteFollows + (OnlineSource.RedGifs to followsBefore)
+                prefs.setCreatorSeen(OnlineSource.RedGifs.name, seenBefore)
+                vm.creatorFresh = emptyMap()
+            }
+        }
+    }
+
+    /**
+     * "Delete" in the sheet the Saved button opens: the clip is gone at once, "Undo" puts it back exactly as it was
+     * (file, like, collection), and once the time to undo is over the file is deleted and the clip has left its collections.
+     */
+    @Test fun aSavedClipIsDeletedWithUndo() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val clip = vm.state.value.clips.first { it.id == mine[0].id }
+        check(clip.liked && clip.cols.isNotEmpty() && clip.id in vm.state.value.saved) { "the sample clip isn't liked, in a collection and saved: ${clip.cols}" }
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        // A file for it, kept inside the app, so there is something to delete.
+        lib.prefs.folderUri = PrivateDocs.TREE
+        val file = File(PrivateDocs.dir(app), Quality.HD.fileName(clip.id)).apply { writeBytes(ByteArray(5000) { 7 }) }
+        fun inLibrary() = vm.state.value.clips.firstOrNull { it.id == clip.id }
+        try {
+            check(lib.localFile(clip) != null) { "the clip's file isn't found where the app looks" }
+            scenario.onActivity { vm.openPlayer(listOf(clip), 0); vm.organise(clip) }
+            await("Add to collection")
+            device.findObject(By.text("Delete")).click()
+            check((1..40).any { Thread.sleep(250); inLibrary() == null && vm.player == null && vm.collecting == null }) { "the clip is still listed after Delete" }
+            check(file.exists() && lib.prefs.pendingDelete == listOf(clip.id)) { "the file went before the time to undo was over: exists ${file.exists()}, pending ${lib.prefs.pendingDelete.size}" }
+            check(device.wait(Until.hasObject(By.text("Undo")), 5_000)) { "no Undo is offered" }
+            // The message is up for a few seconds only: the picture is taken at once, without the usual wait.
+            InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()?.let { bmp -> File(out, "v13-delete-undo.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+            (device.findObject(By.text("Undo")) ?: error("Undo was gone before it could be tapped")).click()
+            check((1..40).any { Thread.sleep(250); inLibrary() != null }) { "Undo didn't bring the clip back" }
+            val back = inLibrary()!!
+            check(back.liked && back.cols == clip.cols && back.id in vm.state.value.saved && file.length() == 5000L && lib.prefs.pendingDelete.isEmpty() && back.id !in vm.state.value.hidden) {
+                "after Undo: liked ${back.liked}, collections ${back.cols == clip.cols}, saved ${back.id in vm.state.value.saved}, file ${file.length()}, pending ${lib.prefs.pendingDelete.size}"
+            }
+            // Not undone: when the time is over the file is gone, and so are the clip's places in collections.
+            scenario.onActivity { vm.deleteWithUndo(listOf(back)) }
+            check((1..120).any { Thread.sleep(250); !file.exists() }) { "the file is still there after the time to undo" }
+            // The file goes first; what the app knows of it follows a moment later. Only then is the delete over.
+            check((1..40).any { Thread.sleep(250); vm.state.value.qualities[clip.id].isNullOrEmpty() }) { "the clip still counts as saved after its file is gone" }
+            Thread.sleep(1500)
+            check(inLibrary() == null && clip.id in vm.state.value.hidden && lib.prefs.pendingDelete.isEmpty()) { "after the delete: listed ${inLibrary() != null}, hidden ${clip.id in vm.state.value.hidden}" }
+            // Brought back from "Hidden clips", it is a clip that isn't saved and is in no collection of yours.
+            lib.unhide(listOf(clip.id))
+            val later = inLibrary() ?: error("unhiding didn't list the clip again")
+            check(later.id !in vm.state.value.saved && later.cols.isEmpty() && later.liked) { "after unhiding: saved ${later.id in vm.state.value.saved}, collections ${later.cols}" }
+        } finally {
+            lib.unhide(listOf(clip.id))
+            lib.prefs.pendingDelete = emptyList()
+            lib.prefs.pendingUnlist = emptyList()
+            file.delete()
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+        }
+    }
+
+    /**
+     * "Saved" follows the files. A clip whose file was deleted outside the app (with a file manager, say) stops counting as
+     * saved once the folder is looked at; one whose file is there stays. Nothing is concluded from a folder that can't be
+     * read, or while clips are being moved between folders.
+     */
+    @Test fun aFileThatIsGoneStopsCountingAsSaved() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val here = mine[0].id; val gone = mine[1].id
+        fun saved(id: String) = id in vm.state.value.saved
+        check(saved(here) && saved(gone)) { "the sample clips aren't saved to begin with" }
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        val file = File(PrivateDocs.dir(app), Quality.HD.fileName(here))
+        try {
+            // The samples' folder can't be read: a look at it leaves everything as it was.
+            check(!lib.rescan() && saved(here) && saved(gone)) { "an unreadable folder was taken for an empty one" }
+            lib.prefs.folderUri = PrivateDocs.TREE
+            file.writeBytes(ByteArray(4000) { 3 })
+            Thread.sleep(50)
+            // A move between folders is under way: files are in neither place for a moment, so nothing is concluded.
+            lib.prefs.storageJob = "in\ncontent://x\n"
+            check(lib.rescan() && saved(here) && saved(gone)) { "saved marks were dropped during a move" }
+            lib.prefs.storageJob = null
+            scenario.onActivity { vm.checkSavedFiles() }
+            check((1..40).any { Thread.sleep(250); !saved(gone) }) { "a clip without its file still counts as saved" }
+            check(saved(here)) { "the clip whose file is there no longer counts as saved" }
+            check(vm.state.value.qualities[here] == setOf(Quality.HD)) { "the file that is there isn't read as HD: ${vm.state.value.qualities[here]}" }
+            // And it is offered for saving again like any clip that isn't on the phone.
+            check(vm.state.value.clips.first { it.id == gone }.liked) { "the clip left the library with its file" }
+            // The file that was there goes too: the next look says so in words.
+            file.delete()
+            scenario.onActivity { vm.checkSavedFiles() }
+            check(device.wait(Until.hasObject(By.text("1 clip is no longer on this phone")), 15_000)) { "the check didn't say that a file is gone" }
+            check(!saved(here)) { "still saved after its file was deleted" }
+        } finally {
+            lib.prefs.storageJob = null
+            file.delete()
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+        }
+    }
+
+    /**
+     * A delete reaches your RedGifs account and the clip's edited copies. "Undo" brings the copy back with the clip and
+     * asks RedGifs for nothing. Not undone: the clip is unliked and taken out of its collection there, in the way the
+     * site's own pages ask for it; its copy is deleted with it; and nothing of it is left behind, hidden or listed.
+     * (RedGifs is a stand-in here: nothing reaches an account. Whether the site takes the requests is only seen on a phone.)
+     */
+    @Test fun aDeleteReachesRedGifsAndTheCopies() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+        redGifs = { req -> asked += "${req.method} ${req.url.encodedPath}"; 200 to "{}" }
+        val id = mine[1].id
+        val col = RgCollection("rgcol1", "Landscapes")
+        val collectionsBefore = vm.state.value.collections
+        lib.addCollection(col); lib.noteInCollection(listOf(id), col)
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        lib.prefs.folderUri = PrivateDocs.TREE
+        val file = File(PrivateDocs.dir(app), Quality.HD.fileName(id)).apply { writeBytes(ByteArray(5000) { 7 }) }
+        val copyId = "$id-e1"
+        val copyFile = File(PrivateDocs.dir(app), "$copyId.mp4").apply { writeBytes(ByteArray(3000) { 5 }) }
+        lib.addCopy(EditCopy(copyId, id, "$copyId.mp4", "Trim 0:01–0:03", System.currentTimeMillis(), 2.0, false))
+        fun listed(x: String) = vm.state.value.clips.any { it.id == x }
+        fun clip() = vm.state.value.clips.first { it.id == id }
+        try {
+            check(clip().liked && col.id in clip().colIds && listed(copyId) && lib.localFile(clip()) != null) {
+                "not set up: liked ${clip().liked}, in the collection ${col.id in clip().colIds}, copy listed ${listed(copyId)}, file found ${lib.localFile(clip()) != null}"
+            }
+            scenario.onActivity { vm.deleteWithUndo(listOf(clip())) }
+            check((1..40).any { Thread.sleep(250); !listed(id) && !listed(copyId) }) { "after Delete: clip listed ${listed(id)}, its copy listed ${listed(copyId)}" }
+            check(device.wait(Until.hasObject(By.textContains("1 edited copy")), 5_000)) { "the message doesn't say the copy went too" }
+            (device.findObject(By.text("Undo")) ?: error("Undo was gone before it could be tapped")).click()
+            check((1..40).any { Thread.sleep(250); listed(id) && listed(copyId) }) { "after Undo: clip listed ${listed(id)}, its copy listed ${listed(copyId)}" }
+            check(asked.isEmpty() && file.exists() && copyFile.exists() && clip().liked && col.id in clip().colIds && vm.state.value.hidden.none { it == id || it == copyId }) {
+                "after Undo: RedGifs asked ${asked.size} time(s), file ${file.exists()}, copy's file ${copyFile.exists()}, liked ${clip().liked}"
+            }
+            // Not undone: RedGifs is asked once the time to undo is over, and the clip is gone for good.
+            scenario.onActivity { vm.deleteWithUndo(listOf(clip())) }
+            check((1..160).any { Thread.sleep(250); "DELETE /v2/gifs/$id/like" in asked }) { "RedGifs wasn't asked to unlike the clip; asked: $asked" }
+            check("DELETE /v2/me/collections/rgcol1/gifs" in asked && asked.size == 2) { "what RedGifs was asked: $asked" }
+            check((1..40).any { Thread.sleep(250); lib.prefs.pendingUnlist.isEmpty() && id !in vm.state.value.hidden }) {
+                "after the delete: still to do on RedGifs ${lib.prefs.pendingUnlist.size}, hidden ${id in vm.state.value.hidden}"
+            }
+            check(!file.exists() && !copyFile.exists() && !listed(id) && !listed(copyId) && lib.listedClips(listOf(id)).isEmpty() && copyId !in vm.state.value.hidden && lib.copyIdsOf(listOf(id)).isEmpty()) {
+                "after the delete: file ${file.exists()}, copy's file ${copyFile.exists()}, listed ${listed(id)}, copy listed ${listed(copyId)}, on the account ${lib.listedClips(listOf(id)).size}"
+            }
+            check(vm.state.value.collections.first { it.id == col.id }.count == 0) { "the collection still counts the clip" }
+        } finally {
+            redGifs = null
+            lib.removeCopy(copyId)
+            lib.unhide(listOf(id, copyId))
+            lib.prefs.pendingDelete = emptyList()
+            lib.prefs.pendingUnlist = emptyList()
+            lib.saveCollections(collectionsBefore)
+            lib._state.update { it.copy(collections = collectionsBefore) }
+            file.delete(); copyFile.delete()
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+        }
+    }
+
+    /**
+     * A tag tapped in the clip view opens on the clip's site, also for a clip of your own opened from the Saved tab.
+     * Without a connection it is your own clips of the tag. Back returns to the clip either way.
+     */
+    @Test fun aTagInTheClipViewOpensOnline() = withApp { scenario, vm, _ ->
+        val shown = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
+        val at = shown.indexOfFirst { it.tags.isNotEmpty() && !it.isCopy && it.id in vm.state.value.saved }
+        check(at >= 0) { "no saved sample clip has a tag" }
+        val tag = shown[at].tags.first()
+        try {
+            scenario.onActivity { vm.openPlayer(shown, at) }
+            await("WhatsApp")
+            device.findObject(By.text(tag)).click()
+            check((1..40).any { Thread.sleep(250); vm.player == null && vm.tabShown == 4 }) { "the tag didn't open the Online tab: tab ${vm.tabShown}, clip view open ${vm.player != null}" }
+            check(vm.discover.feed == vm.feedFor(OnlineSource.RedGifs, tag) && vm.facet == null) { "the tag opened ${vm.discover.feed}, and ${vm.facet} in the library" }
+            device.pressBack()
+            await("WhatsApp")
+            check(vm.player != null && vm.tabShown == 0) { "Back didn't return to the clip: tab ${vm.tabShown}" }
+            // No connection: the site can't be used, so it is what you have of the tag.
+            scenario.onActivity { vm.offline = true }
+            Thread.sleep(1000)
+            device.findObject(By.text(tag)).click()
+            check((1..40).any { Thread.sleep(250); vm.player == null && vm.facet == Facet(Facet.Kind.Tag, tag) && vm.tabShown == 0 }) { "without a connection the tag opened tab ${vm.tabShown}, ${vm.facet}" }
+            device.pressBack()
+            await("WhatsApp")
+        } finally {
+            scenario.onActivity { vm.offline = false; vm.closePlayer(); vm.facet = null }
+        }
     }
 
     /** Paging through clips in the clip view moves the grid behind it; closing leaves you at the last clip seen. */
     @Test fun gridFollowsTheClipView() = withApp { scenario, vm, _ ->
-        val shown = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin)
+        val shown = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
         check(shown.size >= 16) { "only ${shown.size} sample clips" }
         scenario.onActivity { vm.openPlayer(shown, 0) }
         await("WhatsApp")
@@ -319,14 +1416,18 @@ class ScreenshotsTest {
         scenario.onActivity { vm.suggest("dan") }
         await("Dancing")
         await("Slow Dance")
-        check(vm.suggestions.map { it.label } == listOf("Dancing", "Slow Dance")) { "suggestions for \"dan\": ${vm.suggestions}" }
+        // Creators are looked up on the site as you type: when it answers they join the list. They aren't this test's
+        // to judge, and what the site said is never printed: a failure names the kinds of what was suggested, nothing else.
+        fun stored() = vm.suggestions.filter { it.kind != Suggestion.Kind.Creator && it.kind != Suggestion.Kind.Subreddit }
+        fun kinds() = vm.suggestions.groupingBy { it.kind }.eachCount()
+        check(stored().map { it.label } == listOf("Dancing", "Slow Dance")) { "suggestions for \"dan\": ${kinds()}" }
         // Several words: the ones that are tags stay, the last is completed.
         scenario.onActivity { vm.suggest("sunset dan") }
         await("Sunset + Dancing")
         // "Gay" exists but is filtered out unless asked for.
         scenario.onActivity { vm.suggest("ga") }
         Thread.sleep(1500)
-        check(vm.suggestions.none { it.label == "Gay" }) { "a filtered tag was suggested: ${vm.suggestions}" }
+        check(vm.suggestions.none { it.label == "Gay" }) { "a filtered tag was suggested: ${kinds()}" }
         scenario.onActivity { vm.changeContentPrefs(ContentPrefs.ALL.toSet()); vm.suggest("ga") }
         await("Gay")
         scenario.onActivity { vm.changeContentPrefs(ContentPrefs.DEFAULT); vm.suggest("sun") }
@@ -338,8 +1439,9 @@ class ScreenshotsTest {
         // Typed words that are all tags open those tags; anything else is the site's text search.
         check(vm.feedFor(OnlineSource.RedGifs, "night sky sunset") == Feed.Tags(listOf("Night Sky", "Sunset")))
         check(vm.feedFor(OnlineSource.RedGifs, "night sky over water") == Feed.Search("night sky over water"))
-        // The filter button opens the same dialog as Settings.
-        device.findObject(By.desc("Filter: what to show")).click()
+        // The bar's menu holds the filter, which opens the same dialog as Settings.
+        device.findObject(By.desc("Filter and view")).click()
+        tab("Filter: what to show")
         await("No filter")
         device.pressBack()
     }
@@ -391,13 +1493,17 @@ class ScreenshotsTest {
             File(store, "b-sd.mp4").writeBytes(ByteArray(2500) { 8 })
             val oldFolder = android.provider.DocumentsContract.buildDocumentUriUsingTree(PrivateDocs.TREE, "clips/old")
             check(kotlinx.coroutines.runBlocking { lib.prefs.folderUri = PrivateDocs.TREE; lib.moveIntoApp { } } == (0 to 0)) { "a folder already inside was moved" }
-            val (moved, failed) = kotlinx.coroutines.runBlocking { lib.moveTreeIntoApp(oldFolder) { } }
+            val (moved, failed) = kotlinx.coroutines.runBlocking { lib.moveTreeIntoApp(oldFolder, onProgress = { }) }
             check(moved == 2 && failed == 1) { "moved $moved, failed $failed" }
             check(File(store, "a-hd.mp4").readBytes().let { it.size == 4000 && it.all { b -> b == 1.toByte() } } && File(store, "imported/c.gif").length() == 900L) { "the moved files aren't in place" }
             check(File(store, "b-sd.mp4").readBytes().all { it == 8.toByte() } && File(old, "b-sd.mp4").readBytes().all { it == 2.toByte() }) { "a different file of the same name was overwritten or its original deleted" }
             check(!File(old, "a-hd.mp4").exists() && !File(old, "imported/c.gif").exists()) { "originals were left behind" }
             check(File(store, "elsewhere/not-ours.mp4").length() == 700L && !File(store, "not-ours.mp4").exists()) { "the move reached outside the folder it was given" }
             check(store.walkTopDown().none { it.name.endsWith(".moving") }) { "a half-made copy was left" }
+            // A file in "imported" is listed once, however often the folder is read, and its record leads back to the file.
+            lib.adoptImported(); lib.adoptImported()
+            val listed = lib.state.value.clips.filter { it.imported }
+            check(listed.size == 1 && listed[0].copyFile == "imported/c.gif" && lib.localFile(listed[0]) != null) { "imported files listed: ${listed.map { it.id to it.copyFile }}" }
             // Not everything could be moved, so the old folder is not tidied away.
             check(!kotlinx.coroutines.runBlocking { lib.tidyMovedFolder(oldFolder) } && File(old, ".nomedia").exists())
             File(old, "b-sd.mp4").delete()
@@ -416,6 +1522,36 @@ class ScreenshotsTest {
             check(File(store, "a-hd.mp4").exists()) { "export removed the app's copy" }
             // A second export copies nothing again.
             check(kotlinx.coroutines.runBlocking { lib.exportTo(outTree) { } } == (0 to 0))
+
+            // The same move as background work, the way the app runs it: it finishes by itself and the app then uses its own storage.
+            File(store, "out").deleteRecursively()
+
+            // Export as the app does it: each file under its site, in a folder for every collection its clip is in.
+            val imp = lib.state.value.clips.single { it.imported }
+            val trips = lib.localCollection("Trips"); val odd = lib.localCollection("A/B?")
+            lib.setLocalMembers(listOf(imp.id), setOf(trips.id, odd.id), emptySet())
+            File(store, "sorted").mkdirs()
+            val sortedTree = android.provider.DocumentsContract.buildTreeDocumentUri(PrivateDocs.AUTHORITY, "clips/sorted")
+            val (sc, sb) = kotlinx.coroutines.runBlocking { lib.exportTo(sortedTree, sorted = true) { } }
+            check(sb == 0 && sc == 4) { "sorted export: $sc copied, $sb failed" }
+            check(File(store, "sorted/Imported/Trips/c.gif").length() == 900L && File(store, "sorted/Imported/A_B_/c.gif").length() == 900L) { "a clip in two collections isn't in both folders: ${File(store, "sorted").walkTopDown().map { it.relativeTo(store).path }.toList()}" }
+            check(File(store, "sorted/Other/a-hd.mp4").length() == 4000L && !File(store, "sorted/imported").exists()) { "a file no clip accounts for isn't under Other" }
+            check(kotlinx.coroutines.runBlocking { lib.exportTo(sortedTree, sorted = true) { } } == (0 to 0)) { "a second sorted export copied again" }
+            File(store, "sorted").deleteRecursively()
+            lib.deleteLocalCollection(trips.id); lib.deleteLocalCollection(odd.id)
+
+            val later = File(store, "later").apply { mkdirs() }
+            File(later, "d-hd.mp4").writeBytes(ByteArray(3000) { 4 }); File(later, "e-hd.mp4").writeBytes(ByteArray(1200) { 6 })
+            val laterFolder = android.provider.DocumentsContract.buildDocumentUriUsingTree(PrivateDocs.TREE, "clips/later")
+            lib.prefs.folderUri = laterFolder
+            StorageJob.finished.value = null
+            StorageJob.start(app, StorageJob.IN, laterFolder)
+            val until = System.currentTimeMillis() + 90_000
+            while (lib.prefs.storageJob != null && System.currentTimeMillis() < until) Thread.sleep(500)
+            check(lib.prefs.storageJob == null) { "the background move didn't finish (status: ${StorageJob.status.value})" }
+            check(File(store, "d-hd.mp4").length() == 3000L && File(store, "e-hd.mp4").length() == 1200L && !File(later, "d-hd.mp4").exists()) { "the background move left files behind: ${StorageJob.finished.value}" }
+            check(lib.prefs.folderUri == PrivateDocs.TREE) { "the app didn't switch to its own storage: ${StorageJob.finished.value}" }
+            StorageJob.finished.value = null
         } finally {
             PrivateDocs.dir(app).deleteRecursively()
             lib.prefs.folderUri = before; lib.prefs.folderLabel = label
@@ -443,10 +1579,84 @@ class ScreenshotsTest {
         shot("v13-whats-new")
     }
 
-    @Test fun settings() = withApp { _, _, _ ->
+    /** Settings: the switches used most, a short list of groups that each open as a page, and a search that finds single rows. */
+    @Test fun settings() = withApp { scenario, vm, _ ->
+        fun onMain(f: () -> Unit) = scenario.onActivity { f() }
+        // Looks for a text, scrolling down a few times if it isn't on screen yet.
+        fun seen(text: String): Boolean {
+            repeat(4) {
+                if (device.hasObject(By.text(text))) return true
+                // The page itself is scrolled (a swipe at a fixed place can land on something else).
+                device.findObject(By.scrollable(true))?.scroll(androidx.test.uiautomator.Direction.DOWN, 0.6f)
+                    ?: device.swipe(device.displayWidth / 2, device.displayHeight / 2, device.displayWidth / 2, device.displayHeight / 4, 25)
+                Thread.sleep(800)
+                device.waitForIdle()
+                // The page moved (the picture shows it) while the test kept reading the list as it was before:
+                // what it remembers of the screen is dropped, so the next look is a fresh one.
+                InstrumentationRegistry.getInstrumentation().uiAutomation.let { it.serviceInfo = it.serviceInfo }
+            }
+            return device.hasObject(By.text(text))
+        }
+        // What the screen holds when something isn't found: the app's own labels and whether the keyboard is up.
+        fun screen(): String = "on screen: " + device.findObjects(By.clazz("android.widget.TextView")).mapNotNull { runCatching { it.text }.getOrNull() }.take(40) +
+            "; keyboard " + device.executeShellCommand("dumpsys input_method").lineSequence().firstOrNull { "mInputShown" in it }?.trim() +
+            "; scrollable: " + device.findObjects(By.scrollable(true)).map { "${it.className.substringAfterLast('.')} ${it.visibleBounds.toShortString()}" } +
+            "; windows: " + device.executeShellCommand("dumpsys window windows").lineSequence().filter { "Window #" in it }.map { it.trim().substringAfter("Window{").substringBefore("}").substringAfterLast(' ') }.toList()
+        // The same page moved by the accessibility action instead of a finger: tells a page that can't scroll from touches that don't arrive.
+        fun scrolledByAction(): Boolean {
+            fun find(n: android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo? {
+                if (n == null) return null
+                if (n.isScrollable) return n
+                for (i in 0 until n.childCount) find(n.getChild(i))?.let { return it }
+                return null
+            }
+            val node = find(InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow) ?: return false
+            return node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD).also { Thread.sleep(1000) }
+        }
         tab("Settings")
-        await("Account")
+        await("Accounts")
+        // On top: the quick switches. No row of a group is on this list.
+        check(device.hasObject(By.text("Update automatically")) && device.hasObject(By.text("Start clips muted")) && device.hasObject(By.text("SFW mode")) && device.hasObject(By.text("Use mobile data"))) { "the quick switches aren't on top of Settings" }
+        check(!device.hasObject(By.text("App lock")) && !device.hasObject(By.text("Fill the screen"))) { "rows of a group are on the list of groups" }
         shot("v13-settings")
+        check(vm.settingsQuery.isEmpty()) { "something was typed into the search by itself; ${screen()}" }
+        for (g in SettingsGroup.entries) if (!seen(g.title)) {
+            shot("v13-settings-after-scrolling")
+            val before = screen()
+            val byAction = scrolledByAction()
+            shot("v13-settings-after-action")
+            error("\"${g.title}\" isn't on the list of groups; $before; scrolled by the accessibility action: $byAction, found then: ${device.hasObject(By.text(g.title))}")
+        }
+        // A group opens as a page under its own name; Back leads to the list again, not out of Settings.
+        onMain { vm.settingsPage = SettingsGroup.Privacy }
+        await("App lock"); await("SFW mode")
+        check(!device.hasObject(By.text("Fill the screen")) && !device.hasObject(By.text("Update automatically"))) { "the Privacy page shows rows of other groups" }
+        shot("v13-settings-page")
+        device.pressBack()
+        await("Accounts")
+        check(vm.settingsPage == null && device.currentPackageName == app.packageName) { "Back from a group left Settings" }
+        // The rarely used sections of a group are behind "More".
+        onMain { vm.settingsPage = SettingsGroup.About }
+        await("What's new")
+        check(!device.hasObject(By.text("Activity log"))) { "Troubleshooting isn't folded away" }
+        check(seen("More")) { "no More row on the About page; ${screen()}" }
+        device.findObject(By.text("More")).click()
+        check(seen("Activity log") && seen("Report a problem")) { "More didn't open Troubleshooting" }
+        // The search finds a single row by its name, whichever group it is in, and shows only that row, ready to change.
+        onMain { vm.settingsPage = null; vm.settingsQuery = "muted" }
+        await("Start clips muted")
+        check(device.hasObject(By.text("Browsing · Player"))) { "the found row doesn't say where it is" }
+        check(!device.hasObject(By.text("Fill the screen")) && !device.hasObject(By.text("App lock"))) { "the search shows more than the row it found" }
+        onMain { vm.settingsQuery = "4chan" }
+        await("Full-size 4chan previews")
+        shot("v13-settings-search")
+        onMain { vm.settingsQuery = "activity log" }
+        await("Activity log")
+        onMain { vm.settingsQuery = "zzzz" }
+        await("Nothing found.")
+        // Back clears the search first.
+        device.pressBack()
+        check((1..20).any { Thread.sleep(250); vm.settingsQuery.isEmpty() } && device.wait(Until.hasObject(By.text("Accounts")), 20_000)) { "Back didn't clear the search" }
     }
 
     /** Turned sideways: more clips per row. */
@@ -455,5 +1665,601 @@ class ScreenshotsTest {
         Thread.sleep(4000)
         shot("v13-sideways")
         scenario.onActivity { it.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    }
+
+    /**
+     * The first page of Settings in its shorter forms: the updates are left to "About" and each group says how it stands
+     * at the end of its row, with what is in it under its name in full; as tiles, the switches still switch and each
+     * says whether it is on.
+     */
+    @Test fun theSettingsPageHasShorterForms() = withApp { scenario, vm, _ ->
+        try {
+            scenario.onActivity { vm.settingsQuery = ""; vm.settingsPage = null; vm.changeSettingsFront(1) }
+            tab("Settings")
+            await("About and help")
+            device.waitForIdle()
+            check(!device.hasObject(By.text("Update automatically"))) { "the short page still has the update switch" }
+            check(device.hasObject(By.text("SFW mode")) && device.hasObject(By.text("Use mobile data"))) { "the short page lacks its switches" }
+            check(device.hasObject(By.text("Updates, what's new, log")) && device.hasObject(By.text("Lock, SFW mode, alerts"))) { "a group doesn't say what is in it" }
+            check(device.hasObject(By.textStartsWith("Lock o"))) { "a group doesn't say how it stands" }
+            shot("v13-settings-short")
+            scenario.onActivity { vm.changeSettingsFront(2) }
+            await("Start muted")
+            device.waitForIdle()
+            check(!device.hasObject(By.text("Use mobile data")) && device.hasObject(By.text("Auto-update")) && device.hasObject(By.text("Mobile data"))) { "the tiles aren't the four switches" }
+            check(device.findObjects(By.text("On")).size + device.findObjects(By.text("Off")).size == 4) { "a tile doesn't say whether it is on" }
+            val was = vm.startMuted
+            device.findObject(By.text("Start muted")).click()
+            val began = System.currentTimeMillis()
+            while (vm.startMuted == was) { check(System.currentTimeMillis() - began < 5_000) { "a tile didn't switch" }; Thread.sleep(200) }
+            shot("v13-settings-tiles")
+            scenario.onActivity { vm.changePlayMuted(was) }
+        } finally {
+            scenario.onActivity { vm.changeSettingsFront(0) }
+        }
+    }
+
+    /**
+     * The three layouts move a list's controls and its search: rows of chips and a field (Classic), one row and an icon
+     * (Compact), or nothing but the bar, with everything behind the title and search floating (Open). Classic's row of
+     * filters and the floating search each come three ways.
+     */
+    @Test fun theLayoutsMoveTheControls() = withApp { scenario, vm, mine ->
+        try {
+            scenario.onActivity { vm.changeLayout(ListLayout.Classic); vm.showOnline(feed(mine)) }
+            tab("Online")
+            await("Largest first")
+            // Classic's row of filters: every filter a chip (as here), the same with the kind of clip up front, or one chip for them all.
+            scenario.onActivity { vm.changeFilterRow(ListLayout.VIDEOS_FIRST) }
+            // (With a fresh look when the first one doesn't have it: the row was just redrawn.)
+            check(look(By.text("Videos only")) != null) { "\"Videos first\" doesn't put the kind of clip where it is seen without a swipe. ${onScreen()}" }
+            scenario.onActivity { vm.changeFilterRow(ListLayout.FILTERS) }
+            // (A fresh look each time: chips that left the row can stay in what the test remembers of the screen.)
+            check((1..40).any { Thread.sleep(250); fresh(); !device.hasObject(By.text("Videos only")) && !device.hasObject(By.text("Largest first")) }) {
+                "\"Filters\" still shows the filters as chips (filter row ${vm.filterRow}, controls ${vm.controls}); ${onScreen()}"
+            }
+            await("Filters")
+            shot("v13-layout-classic-filters")
+            device.findObject(By.text("Filters")).click()
+            await("Largest first")
+            device.pressBack()
+            check(device.wait(Until.gone(By.text("Largest first")), 5_000)) { "Classic's filters menu didn't close" }
+            device.waitForIdle()
+            val afterBack = onScreen()
+
+            scenario.onActivity { vm.changeLayout(ListLayout.Compact) }
+            // ("Filters" is on screen already, from Classic: what tells that Compact is drawn is its search icon.)
+            check((1..40).any { Thread.sleep(500); fresh(); device.hasObject(By.desc("Search")) }) {
+                "Compact has no search icon in the bar; SFW ${vm.sfw}, picked ${vm.onlinePicked.size}, controls ${vm.controls}, search ${vm.searchAt}; ${onScreen()}; after Back in Classic: $afterBack"
+            }
+            await("Filters")
+            device.waitForIdle()
+            check(!device.hasObject(By.text("Largest first"))) { "Compact still shows the row of filters" }
+            shot("v13-layout-compact")
+            device.findObject(By.text("Filters")).click()
+            await("Largest first")
+            device.pressBack()
+            check(device.wait(Until.gone(By.text("Largest first")), 5_000)) { "the filters menu didn't close" }
+
+            scenario.onActivity { vm.changeLayout(ListLayout.Open) }
+            check(device.wait(Until.gone(By.text("Filters")), 5_000)) { "Open still shows a row of chips" }
+            device.waitForIdle()
+            check(device.hasObject(By.desc("Search")) && device.hasObject(By.desc("Turn on SFW mode"))) { "Open has no floating search and eye" }
+            shot("v13-layout-open")
+            // The title opens everything that was in the rows.
+            device.findObject(By.desc("Choose source")).click()
+            await("Videos only")
+            check(device.hasObject(By.text("Site")) && device.hasObject(By.text("Size"))) { "the sheet behind the title lacks the site or the sizes" }
+            shot("v13-layout-open-sheet")
+            device.pressBack()
+            check(device.wait(Until.gone(By.text("Videos only")), 5_000)) { "the sheet behind the title didn't close" }
+            // Floating search opens the field at the top.
+            device.findObject(By.desc("Search")).click()
+            check(device.wait(Until.hasObject(By.desc("Close search")), 5_000)) { "floating search opened no field" }
+            device.findObject(By.desc("Close search")).click()
+            check(device.wait(Until.gone(By.desc("Close search")), 5_000)) { "the search field didn't close" }
+            // Floating search as a round button in the corner: search alone, the eye is back in the bar. "Stays" is the pill again.
+            val w = device.displayWidth
+            fun searchAt() = device.findObject(By.desc("Search"))?.visibleBounds?.centerX() ?: -1
+            check(searchAt() in w / 4..w * 3 / 4) { "the floating search isn't in the middle (at ${searchAt()} of $w)" }
+            scenario.onActivity { vm.changeFloating(ListLayout.CORNER) }
+            check((1..20).any { Thread.sleep(500); fresh(); searchAt() > w * 3 / 4 }) { "\"Corner\" didn't move search to the corner (at ${searchAt()} of $w)" }
+            // (A fresh look each time: an icon that joins the bar isn't in what the test remembers of the screen.)
+            fun eyes() = device.findObjects(By.desc("Turn on SFW mode")).map { it.visibleBounds.centerY() }
+            check((1..20).any { Thread.sleep(500); fresh(); eyes().any { it < device.displayHeight / 4 } }) {
+                "with search in the corner the eye isn't in the bar (eyes at ${eyes()} of ${device.displayHeight}; floating ${vm.floating}, search ${vm.searchAt}, SFW ${vm.sfw}); ${onScreen()}"
+            }
+            shot("v13-layout-open-corner")
+            scenario.onActivity { vm.changeFloating(ListLayout.STAYS) }
+            check((1..20).any { Thread.sleep(500); fresh(); searchAt() in w / 4..w * 3 / 4 }) { "\"Stays\" isn't the pill in the middle (at ${searchAt()} of $w)" }
+            scenario.onActivity { vm.changeFloating(ListLayout.HIDES) }
+
+            tab("Saved")
+            await("All saved")
+            device.waitForIdle()
+            fresh()
+            check(!device.hasObject(By.text("Filters"))) { "Open still shows the saved clips' row of chips" }
+            check(device.wait(Until.hasObject(By.desc("Search")), 5_000)) { "Open has no floating search on the saved clips" }
+            shot("v13-layout-open-saved")
+        } finally {
+            scenario.onActivity { vm.changeLayout(ListLayout.Classic); vm.changeFilterRow(ListLayout.FULL_ROW); vm.changeFloating(ListLayout.HIDES) }
+        }
+    }
+
+    /** A first start: the lists in the Compact layout, and Settings as tiles above its groups. */
+    @Test fun aFirstStartIsCompactWithTiles() = withApp(asShipped = true) { scenario, vm, mine ->
+        check(ListLayout.of(vm.controls, vm.searchAt) == ListLayout.Compact) { "a first start isn't Compact: controls ${vm.controls}, search ${vm.searchAt}" }
+        check(vm.filterRow == ListLayout.FILTERS && vm.floating == ListLayout.HIDES && vm.settingsFront == 2) {
+            "a first start has filter row ${vm.filterRow}, floating ${vm.floating}, Settings page ${vm.settingsFront}"
+        }
+        scenario.onActivity { vm.showOnline(feed(mine)) }
+        tab("Online")
+        await("Filters")
+        device.waitForIdle()
+        check(!device.hasObject(By.text("Largest first")) && device.hasObject(By.desc("Search"))) { "the Online list isn't in the Compact layout" }
+        shot("v13-first-start-online")
+        tab("Saved")
+        check(device.wait(Until.hasObject(By.textContains("on phone")), 60_000)) { "the Saved tab didn't come up" }
+        shot("v13-first-start-saved")
+        tab("Settings")
+        await("Start muted"); await("Accounts")
+        check(device.hasObject(By.text("Auto-update")) && !device.hasObject(By.text("Update automatically"))) { "Settings doesn't start as tiles" }
+        shot("v13-first-start-settings")
+    }
+
+    /**
+     * What has been on screen is remembered. A tile that has been in view for a moment counts as shown, one further down
+     * the list doesn't; in the list they were shown in the clips stay marked as new, and in a list opened afterwards
+     * only what hasn't been on screen carries the dot. A clip that is opened is noted as opened. All of it can be forgotten.
+     */
+    @Test fun whatWasOnScreenIsRemembered() = withApp { scenario, vm, _ ->
+        val log = app.library.seen
+        log.clear()
+        val feed = (0 until 60).map { sample(it, "seen", emptySet()) }
+        scenario.onActivity { vm.showOnline(feed) }
+        tab("Online")
+        await("Largest first")
+        // The dot is part of its tile, which says "New" with whatever else it carries.
+        fun dots() = device.findObjects(By.descContains("New")).size
+        check(device.wait(Until.hasObject(By.descContains("New")), 30_000)) { "no clip of a list that was just opened is marked as new" }
+        device.waitForIdle(); Thread.sleep(1500)
+        val before = dots()
+        // In view for well over a second: the first clips are remembered, the last ones (far down the list) are not.
+        val began = System.currentTimeMillis()
+        while (!log.before(feed[0].id, Long.MAX_VALUE)) { check(System.currentTimeMillis() - began < 30_000) { "a clip in view wasn't remembered" }; Thread.sleep(500) }
+        Thread.sleep(2500)
+        check(!log.before(feed.last().id, Long.MAX_VALUE)) { "a clip that was never in view counts as shown" }
+        val shownSoFar = log.size
+        check(shownSoFar in 1 until feed.size) { "$shownSoFar of ${feed.size} clips count as shown, with one screen of them in view" }
+        // In the list they were shown in, they are still the new ones.
+        check(vm.isNew(feed[0]) && dots() >= before) { "a clip stopped being new in the list it was first shown in ($before marked, now ${dots()})" }
+        shot("v13-online-new")
+        fun screen() = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: error("no screenshot")
+        val marked = screen()
+        // The same clips in a list opened now: the ones that were in view aren't new any more.
+        Thread.sleep(50)
+        scenario.onActivity { vm.showOnline(feed) }
+        device.waitForIdle(); Thread.sleep(3000)
+        check(!vm.isNew(feed[0]) && vm.isNew(feed.last())) { "after opening the list again: first new ${vm.isNew(feed[0])}, last new ${vm.isNew(feed.last())}" }
+        // Their dots are gone from the screen: read off the screen itself, in the part where the first rows of clips are
+        // (the same pictures in the same places before and after, so what differs is the dots).
+        val unmarked = screen()
+        File(out, "v13-online-seen.png").outputStream().use { unmarked.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        var differ = 0
+        for (y in marked.height * 27 / 100 until marked.height * 60 / 100) for (x in 0 until marked.width) if (marked.getPixel(x, y) != unmarked.getPixel(x, y)) differ++
+        check(differ in 300..60_000) { "the dots didn't go from the clips that had been in view: $differ pixels of the first rows changed (marked as new by name: $before before, ${dots()} now)" }
+        // "Unseen" would leave exactly those out of a page (the page loader's rule, here on this list).
+        val left = addedByPage(feed, emptySet(), unseenOnly = true, largestFirst = false) { vm.isNew(it) }
+        check(left.size == feed.size - shownSoFar && feed[0] !in left && feed.last() in left) { "Unseen keeps ${left.size} of ${feed.size} with $shownSoFar shown" }
+        // A clip that is opened and stays open is noted as opened.
+        scenario.onActivity { vm.openOnlinePlayer(feed, 40) }
+        Thread.sleep(6000)
+        check(log.before(feed[40].id, Long.MAX_VALUE)) { "a clip that was opened isn't remembered" }
+        scenario.onActivity { vm.closePlayer() }
+        // (Back on the list, at the clip that was open: the tiles now in view are counted before the next step.)
+        Thread.sleep(4000)
+        // And all of it can be forgotten.
+        scenario.onActivity { vm.forgetSeen() }
+        Thread.sleep(2000)
+        check(log.size == 0 && vm.isNew(feed[0])) { "\"Forget\" left ${log.size} clips remembered" }
+    }
+
+    /**
+     * Statistics, from the Saved tab's menu: what was opened and shared most, by period, and the history of it. A clip opened
+     * from there counts, a tag picked in its clip view is listed in the Saved tab with Back returning, and none of it is offered in SFW mode.
+     */
+    @Test fun statisticsListWhatWasOpenedAndShared() = withApp { scenario, vm, mine ->
+        val log = app.library.seen
+        log.clear()
+        try {
+            // Opened four, three and two times and two of them shared, noted as the clip view and a share note it; one more opened forty days ago.
+            repeat(4) { log.opened(mine[0]) }; repeat(3) { log.opened(mine[4]) }; repeat(2) { log.opened(mine[6]) }
+            log.shared(listOf(mine[4].id)); log.shared(listOf(mine[4].id, mine[0].id))
+            SeenLog(RoomSeenStore(app.library.store)) { System.currentTimeMillis() - 40L * 86_400_000 }.opened(mine[7])
+
+            fun find(what: androidx.test.uiautomator.BySelector, name: String) = look(what) ?: error("no $name. On screen: ${onScreen()}")
+            fun y(part: String) = find(By.textContains(part), "\"$part\" in Statistics").visibleBounds.centerY()
+            fun gone(part: String) = (1..40).any { Thread.sleep(250); fresh(); !device.hasObject(By.textContains(part)) }
+            // (The topmost: a row of the history says "Viewed" or "Shared" too.)
+            fun view(name: String) { device.findObjects(By.text(name)).minByOrNull { it.visibleBounds.top }?.click() ?: error("no \"$name\" in Statistics. ${onScreen()}"); device.waitForIdle(); Thread.sleep(1000) }
+            find(By.desc("View and sync"), "menu in the Saved tab").click()
+            find(By.text("Statistics"), "\"Statistics\" in the Saved tab's menu").click()
+            await("History")
+            // Everything that is kept, most first.
+            check(y("4×") < y("3×") && y("3×") < y("2×") && y("2×") < y("1×")) { "what was opened most isn't listed first. ${onScreen()}" }
+            shot("v13-statistics-viewed")
+            // The last 30 days leave out what was opened before them.
+            find(By.text("30 days"), "\"30 days\"").click()
+            check(gone("1×")) { "the last 30 days list what was opened 40 days ago. ${onScreen()}" }
+            check(y("4×") < y("2×")) { "the last 30 days lost what was opened in them" }
+            // Shared: its own count.
+            view("Shared")
+            check(gone("4×")) { "\"Shared\" still lists what was opened. ${onScreen()}" }
+            check(y("2×") < y("1×")) { "what was shared most isn't listed first. ${onScreen()}" }
+            // The history: the newest first, under its day.
+            view("History")
+            check(look(By.text("Today")) != null || look(By.text("Yesterday"), 2_000) != null) { "the history has no day over it. ${onScreen()}" }
+            check(device.findObjects(By.textContains("Shared")).size >= 3) { "the history doesn't list what was shared last. ${onScreen()}" }
+            shot("v13-statistics-history")
+
+            // A clip opened from the ranking is the one that was tapped, and it counts once it has been open for a moment.
+            view("Viewed")
+            find(By.textContains("4×"), "the clip opened four times").click()
+            check((1..40).any { Thread.sleep(250); vm.player != null }) { "a tap on a clip in Statistics didn't open it" }
+            check(vm.player!!.let { it.ids[it.index] } == mine[0].id) { "Statistics opened another clip than the one tapped" }
+            Thread.sleep(5000)
+            // A tag picked in the clip view is listed in the Saved tab; Back returns to the clip, and from it to Statistics.
+            scenario.onActivity { vm.fromPlayer { vm.browse(Facet(Facet.Kind.Tag, mine[0].tags.first())) } }
+            check(look(By.desc("View and sync")) != null && vm.player == null) { "a tag picked in a clip opened from Statistics isn't listed in the Saved tab. ${onScreen()}" }
+            device.pressBack()
+            check((1..40).any { Thread.sleep(250); vm.player != null }) { "Back from the tag's list didn't return to the clip" }
+            Thread.sleep(1000)
+            device.pressBack()
+            check((1..40).any { Thread.sleep(250); vm.player == null }) { "Back didn't close the clip" }
+            check(look(By.textContains("5×")) != null) { "back in Statistics, the clip that was just open doesn't count. ${onScreen()}" }
+            // Back from Statistics: the Saved tab.
+            device.pressBack()
+            check(look(By.desc("View and sync")) != null) { "Back from Statistics didn't return to the Saved tab. ${onScreen()}" }
+
+            // SFW mode: not offered, and left when it is turned on.
+            find(By.desc("View and sync"), "menu in the Saved tab").click()
+            find(By.text("Statistics"), "\"Statistics\" in the Saved tab's menu").click()
+            await("History")
+            scenario.onActivity { vm.changeSfw(true) }
+            find(By.desc("View and sync"), "menu in the Saved tab, in SFW mode").click()
+            await("Sync now")
+            check(!device.hasObject(By.text("Statistics"))) { "Statistics is offered in SFW mode" }
+            device.pressBack()
+        } finally {
+            scenario.onActivity { vm.changeSfw(false) }
+            log.clear()
+        }
+    }
+
+    /**
+     * The editor's trim strip. The picture follows the end that is dragged and the play position between the ends, a
+     * handle that is held moves finely, and the arrows move an end by one picture of the video. Run on a video whose
+     * brightness tells the time (assets/ramp.mp4: six seconds from black to white, thirty pictures a second, made with
+     * ffmpeg), so what is on screen can be checked against where the handle is.
+     */
+    @Test fun theTrimStripShowsWhatIsCut() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        lib.prefs.folderUri = PrivateDocs.TREE
+        lib.prefs.folderLabel = "Inside the app"
+        val video = File(PrivateDocs.dir(app), Quality.HD.fileName(mine[0].id))
+        try {
+            InstrumentationRegistry.getInstrumentation().context.assets.open("ramp.mp4").use { input -> video.outputStream().use { input.copyTo(it) } }
+            scenario.onActivity { vm.editing = mine[0] }
+            await("Edit clip")
+            fun strip() = device.wait(Until.findObject(By.descStartsWith("Trim: ")), 60_000) ?: error("no trim strip on screen")
+            fun ms(t: String) = t.trim().let { val (m, rest) = it.split(":"); val (sec, c) = rest.split("."); m.toInt() * 60_000 + sec.toInt() * 1000 + c.toInt() * 10 }
+            fun ends() = strip().contentDescription.removePrefix("Trim: ").split(" to ").let { ms(it[0]) to ms(it[1]) }
+            // The clip's length is known once the player has it: the strip then spans all six seconds.
+            val began = System.currentTimeMillis()
+            while (ends().second < 5_900) { check(System.currentTimeMillis() - began < 90_000) { "the editor never got the clip's length: ${ends()}" }; Thread.sleep(500) }
+            check(ends().first == 0) { "the trim doesn't start at the beginning: ${ends()}" }
+            // Paused, so the picture stays where an end puts it.
+            val frame = device.wait(Until.findObject(By.descStartsWith("Crop frame")), 60_000) ?: error("no picture in the editor")
+            val picture = frame.visibleBounds
+            /** How bright the picture is right now, 0 to 255, away from its middle (where the play sign is) and its corners (the crop marks). */
+            fun level(): Int {
+                val bmp = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: error("no screenshot")
+                val cx = picture.left + picture.width() / 4; val cy = picture.top + picture.height() / 3
+                var sum = 0
+                for (y in cy - 4..cy + 4) for (x in cx - 4..cx + 4) sum += (bmp.getPixel(x, y) shr 8) and 0xff
+                return sum / 81
+            }
+            /** The same, once the picture has had time to follow what was done. */
+            fun brightness(): Int { device.waitForIdle(); Thread.sleep(2500); return level() }
+            // A tap on the picture pauses it: it then stays as bright as it is. (Read off the screen: while it plays, this
+            // video gets brighter all the time, and starts again from black.)
+            frame.click()
+            Thread.sleep(1500)
+            val still = (0 until 4).map { Thread.sleep(600); level() }
+            check(still.max() - still.min() <= 4) { "a tap on the picture didn't pause it: its brightness went on changing, $still" }
+            val b = strip().visibleBounds
+            val pad = (16 * app.resources.displayMetrics.density).toInt()   // a handle's width; the pictures lie between the two
+            val y = b.centerY()
+            fun x(part: Float) = b.left + pad + ((b.width() - 2 * pad) * part).toInt()
+
+            // The end, dragged to three quarters: the picture is the one from there, a bright one.
+            device.swipe(b.right - pad / 2, y, x(0.75f) + pad / 2, y, 30)
+            val (_, end) = ends()
+            check(end in 4_200..4_800) { "the end was dragged to 4.5 s and is at $end ms" }
+            val atEnd = brightness()
+            shot("v13-editor-trim-end")
+            // The start, dragged to a quarter: the picture is the one from there, a dark one.
+            device.swipe(b.left + pad / 2, y, x(0.25f) - pad / 2, y, 30)
+            val (start, endAfter) = ends()
+            check(start in 1_200..1_800 && endAfter == end) { "the start was dragged to 1.5 s: now $start to $endAfter ms" }
+            val atStart = brightness()
+            // A touch between the ends puts the play position, and the picture, there.
+            device.click(x(0.5f), y)
+            val between = brightness()
+            check(ends() == start to end) { "a touch between the ends moved one of them: ${ends()}" }
+            check(atStart + 40 < between && between + 40 < atEnd) { "the picture doesn't follow what is dragged: $atStart at the start, $between between, $atEnd at the end" }
+            check(atStart in 20..120 && atEnd in 140..235) { "the pictures aren't the ones at 1.5 s and 4.5 s: brightness $atStart and $atEnd" }
+
+            // The arrows: one picture of the video at a time (a thirtieth of a second here), and the picture goes along.
+            (device.findObject(By.desc("End one frame back")) ?: error("no arrow for the end")).click()
+            device.waitForIdle()
+            val stepped = ends().second
+            check(end - stepped in 10..70) { "one picture back took the end from $end to $stepped ms" }
+            (device.findObject(By.desc("Start one frame on")) ?: error("no arrow for the start")).click()
+            device.waitForIdle()
+            val steppedStart = ends().first
+            check(steppedStart - start in 10..70) { "one picture on took the start from $start to $steppedStart ms" }
+
+            // A handle that is held before it is moved goes finely: the same finger travel moves it far less than before.
+            val from = android.graphics.Point(x(steppedStart / 6000f) - pad / 2, y)
+            val travel = (b.width() - 2 * pad) / 4   // a quarter of the strip: a second and a half when not held
+            device.swipe(arrayOf(from, from, android.graphics.Point(from.x + travel, y)), 140)
+            val fine = ends().first
+            check(fine - steppedStart in 100..900) { "held and moved a quarter of the strip, the start went from $steppedStart to $fine ms" }
+            shot("v13-editor-trim")
+        } finally {
+            scenario.onActivity { vm.closeEditor() }
+            video.delete()
+        }
+    }
+
+    /**
+     * A phone with no room left stops the download run instead of failing clip after clip: the clip is asked for once, isn't
+     * marked failed and stays queued, and "Resume" saves it once there is room. (The site is a stand-in, and "no room" is
+     * the error Android gives for it, raised here by the stand-in: a phone that really is full was not tried.)
+     */
+    @Test fun aFullPhonePausesTheDownloadsAndKeepsTheQueue() = withApp { _, _, _ ->
+        val lib = app.library
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        val clip = sample(41, "kept", setOf("Discover"))
+        val file = File(PrivateDocs.dir(app), Quality.HD.fileName(clip.id))
+        val video = InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { it.readBytes() }
+        val full = java.util.concurrent.atomic.AtomicBoolean(true)
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        try {
+            lib.prefs.folderUri = PrivateDocs.TREE
+            lib.prefs.downloadFullSaid = false
+            lib.addExtra(clip)
+            DownloadWorker.clear(app)
+            DownloadWorker.clientForTests = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+                asked.incrementAndGet()
+                if (full.get()) throw java.io.IOException("write failed: ENOSPC (No space left on device)")
+                okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+                    .header("Content-Length", video.size.toString()).body(okhttp3.ResponseBody.create(null, video)).build()
+            }.build()
+            DownloadWorker.start(app, listOf(clip.id))
+            check((1..240).any { Thread.sleep(250); lib.download.value.let { it.problem && !it.running } }) { "the run didn't stop: ${lib.download.value.copy(currentId = null)}" }
+            val stopped = lib.download.value
+            check(stopped.left == 1 && stopped.failed == 0 && stopped.message.startsWith("Storage is full")) { "stopped with ${stopped.left} left, ${stopped.failed} failed: ${stopped.message}" }
+            check(lib.readQueue() == listOf("${clip.id} HD")) { "${lib.readQueue().size} entries are queued" }
+            check(clip.id !in lib.state.value.failures && clip.id !in lib.state.value.saved) { "the clip counts as failed or saved" }
+            check(asked.get() == 1) { "the file was asked for ${asked.get()} times" }
+            check(lib.prefs.downloadFullSaid) { "the notice wasn't noted as said" }
+            // On screen: what happened, and the way on.
+            check(device.wait(Until.hasObject(By.textStartsWith("Storage is full")), 20_000)) { "the list doesn't say the storage is full; on screen: ${onScreen()}" }
+            check(device.hasObject(By.text("Resume"))) { "no \"Resume\"; on screen: ${onScreen()}" }
+            shot("v13-storage-full")
+            // Still no room: "Resume" ends the same way, and nothing is lost.
+            device.findObject(By.text("Resume")).click()
+            check((1..240).any { Thread.sleep(250); asked.get() == 2 && lib.download.value.let { it.problem && !it.running } }) { "the second run didn't stop: ${lib.download.value.copy(currentId = null)}" }
+            check(lib.readQueue() == listOf("${clip.id} HD") && clip.id !in lib.state.value.failures) { "after a second full run ${lib.readQueue().size} entries are queued" }
+            // Room again.
+            full.set(false)
+            check(device.wait(Until.hasObject(By.text("Resume")), 20_000)) { "no \"Resume\" after the second run; on screen: ${onScreen()}" }
+            device.findObject(By.text("Resume")).click()
+            check((1..480).any { Thread.sleep(250); clip.id in lib.state.value.saved && !lib.download.value.running }) { "the clip wasn't saved: ${lib.download.value.copy(currentId = null)}" }
+            check(file.length() == video.size.toLong()) { "the file has ${file.length()} of ${video.size} bytes" }
+            check(lib.readQueue().isEmpty() && !lib.download.value.problem) { "${lib.readQueue().size} entries left after saving: ${lib.download.value.message}" }
+            check(!lib.prefs.downloadFullSaid) { "a later full phone wouldn't be said" }
+            Log.i("RedGrabTest", "full phone: the run stopped twice with its 1 clip kept and not failed (asked for once each time); Resume saved it (${file.length()} B)")
+        } finally {
+            DownloadWorker.clientForTests = null
+            DownloadWorker.clear(app)
+            runCatching { lib.delete(listOf(clip.id), emptyList(), hide = false) }
+            file.delete()
+            lib.prefs.downloadFullSaid = false
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+        }
+    }
+
+    /**
+     * A clip that was asked for and waits in the queue says so online, on its tile and on its Save button, also after
+     * the app was left and come back to. "Resume" from there saves it, and only once, even where the queue has it twice.
+     */
+    @Test fun aQueuedClipSaysSoAfterTheAppWasLeft() = withApp { scenario, vm, _ ->
+        val lib = app.library
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        val ids = listOf("quone", "qutwo")
+        fun gif(id: String) = """{"id":"$id","urls":{"hd":"https://example.invalid/$id.mp4"},"width":1080,"height":1920,"duration":9,"userName":"queuer","tags":["sunset"],"createDate":1760000000}"""
+        redGifs = { req -> if ("/users/queuer/search" in req.url.encodedPath) 200 to """{"gifs":[${ids.joinToString(",") { gif(it) }}],"pages":1}""" else 200 to "{}" }
+        val video = InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { it.readBytes() }
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val file = File(PrivateDocs.dir(app), Quality.HD.fileName(ids[0]))
+        try {
+            lib.prefs.folderUri = PrivateDocs.TREE
+            DownloadWorker.clear(app)
+            lib.prefs.downloadSaved = 0
+            DownloadWorker.clientForTests = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+                asked.incrementAndGet()
+                okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+                    .header("Content-Length", video.size.toString()).body(okhttp3.ResponseBody.create(null, video)).build()
+            }.build()
+            scenario.onActivity { vm.pageCache.clear(); vm.openCreator(Creators.Creator(OnlineSource.RedGifs, "queuer")) }
+            tab("Online")
+            check((1..120).any { Thread.sleep(250); vm.discover.items.map { it.id } == ids }) { "the profile's list didn't load: ${vm.discover.items.size} clips, ${vm.discover.error}" }
+            val clip = vm.discover.items[0]
+            check(vm.queued.value.isEmpty()) { "${vm.queued.value.size} clips count as queued before any was asked for" }
+            // What a run that stopped leaves behind, as the app finds it when it is opened again: the clip in the stored queue
+            // (twice, as an older version could leave it), and no run working.
+            lib.addExtra(clip)
+            lib.setQueue(listOf("${clip.id} HD", clip.id))
+            lib.updateDownload { DownloadProgress(paused = true, left = 1, message = "1 clip(s) waiting from last time.") }
+            check(vm.queued.value == setOf(clip.id)) { "${vm.queued.value.size} clips count as queued" }
+            // The app is left and come back to.
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            Thread.sleep(1500)
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            fresh()
+            check(vm.queued.value == setOf(clip.id) && vm.discover.items.map { it.id } == ids) { "back in the app ${vm.queued.value.size} clips count as queued, ${vm.discover.items.size} are listed" }
+            // The clock on the first tile is for the eye (a tile is one thing to the screen reader, named after its first mark).
+            shot("v13-queued-tile")
+            scenario.onActivity { vm.openOnlinePlayer(vm.discover.items, 0) }
+            check(look(By.text("Queued")) != null) { "the clip's Save button doesn't say \"Queued\"; ${onScreen()}" }
+            check(asked.get() == 0 && clip.id !in lib.state.value.saved) { "something was fetched before it was asked for: ${asked.get()}" }
+            shot("v13-queued")
+            // A tap says what it waits for, with the way on.
+            device.findObject(By.text("Queued")).click()
+            (look(By.text("Resume")) ?: error("no \"Resume\" after a tap on \"Queued\"; ${onScreen()}")).click()
+            check((1..480).any { Thread.sleep(250); clip.id in lib.state.value.saved && !lib.download.value.running }) { "the clip wasn't saved: ${lib.download.value.copy(currentId = null)}" }
+            check(asked.get() == 1) { "the file was asked for ${asked.get()} times" }
+            check(file.length() == video.size.toLong()) { "the file has ${file.length()} of ${video.size} bytes" }
+            check(lib.download.value.message.startsWith("Saved 1 clips")) { "the run says: ${lib.download.value.message}" }
+            check(lib.readQueue().isEmpty() && vm.queued.value.isEmpty()) { "${lib.readQueue().size} entries left, ${vm.queued.value.size} count as queued" }
+            check(!vm.saveWaits(clip.id, lib.download.value, lib.state.value, vm.queued.value)) { "a saved clip still counts as waiting" }
+            // Asked for again: nothing is fetched a second time.
+            DownloadWorker.start(app, listOf(clip.id))
+            check((1..80).any { Thread.sleep(250); !lib.download.value.running && lib.readQueue().isEmpty() }) { "the second request didn't end: ${lib.download.value.copy(currentId = null)}" }
+            check(asked.get() == 1) { "a saved clip was fetched again: ${asked.get()} requests" }
+            Log.i("RedGrabTest", "queued: the clip said so on its tile and its button after the app was left; Resume saved it with ${asked.get()} request (${file.length()} B); asked for again, ${asked.get()} request")
+        } finally {
+            DownloadWorker.clientForTests = null
+            DownloadWorker.clear(app)
+            runCatching { scenario.onActivity { vm.closePlayer() } }
+            runCatching { lib.delete(ids, emptyList(), hide = false) }
+            file.delete()
+            lib.prefs.downloadSaved = 0
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+        }
+    }
+
+    /**
+     * What the library takes on the phone is said above the list and in Settings, measured from the files themselves; the
+     * list is filtered and ordered by it. Asking the sites marks the clips that only the phone still has, which have a
+     * filter of their own. (The sites are stand-ins here: whether the real ones answer this way is only seen on a phone.)
+     */
+    @Test fun theLibrarySaysWhatItTakesAndWhatOnlyThePhoneHas() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        val small = File(PrivateDocs.dir(app), Quality.HD.fileName(mine[0].id))
+        val large = File(PrivateDocs.dir(app), Quality.HD.fileName(mine[1].id))
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        fun shown() = visibleClips(vm.state.value, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection).map { it.id }
+        try {
+            lib.prefs.folderUri = PrivateDocs.TREE
+            small.writeBytes(ByteArray(4_000) { 3 })
+            large.outputStream().use { o -> val block = ByteArray(1_000_000) { 5 }; repeat(26) { o.write(block) } }
+            lib.measure()
+            val s = vm.state.value
+            check(s.sizes[mine[0].id] == 4_000L && s.sizes[mine[1].id] == 26_000_000L) { "the files weren't measured: ${s.sizes.size} sizes, ${s.sizes[mine[0].id]} and ${s.sizes[mine[1].id]}" }
+            check(s.bytes == 26_004_000L) { "the library takes ${s.bytes}" }
+            // Above the list, beside the count.
+            // (What the test remembers of the screen can be from before the size was there: a fresh look when it isn't found.)
+            check(device.wait(Until.hasObject(By.textContains(Format.size(s.bytes))), 20_000) ||
+                (1..80).any { Thread.sleep(500); fresh(); device.hasObject(By.textContains(Format.size(s.bytes))) }) { "the list's title doesn't say what the library takes (${Format.size(s.bytes)}); on screen: ${onScreen()}" }
+            scenario.onActivity { vm.adv = vm.adv.copy(minBytes = 25_000_000) }
+            await("Filters · 1")
+            check(shown() == listOf(mine[1].id)) { "25 MB and more shows ${shown().size} clips" }
+            scenario.onActivity { vm.adv = vm.adv.copy(minBytes = 0, sort = Sort.Largest) }
+            check(shown().take(2) == listOf(mine[1].id, mine[0].id)) { "largest first begins with ${shown().take(2)}" }
+            scenario.onActivity { vm.adv = vm.adv.copy(sort = Sort.Saved) }
+
+            // The sites are asked: RedGifs no longer has the first clip, and has the others.
+            redGifs = { req ->
+                val id = req.url.encodedPath.substringAfterLast('/')
+                asked += id
+                if (id == mine[0].id) 404 to """{"error":{"code":"GifNotFound"}}"""
+                else 200 to """{"gif":{"id":"$id","urls":{"hd":"https://example.invalid/$id.mp4"},"width":1080,"height":1920,"duration":9,"userName":"northlight","tags":["sunset"],"createDate":1760000000}}"""
+            }
+            StillOnline.clientForTests = okhttp3.OkHttpClient.Builder().addInterceptor { throw java.io.IOException("no other site is asked in these tests") }.build()
+            val saved = vm.state.value.let { st -> st.originals.count { it.id in st.saved } }
+            StillOnline.start(app)
+            check((1..240).any { Thread.sleep(250); StillOnline.progress.value.let { !it.running && it.total > 0 } }) { "asking the sites didn't finish: ${StillOnline.progress.value}" }
+            val p = StillOnline.progress.value
+            check(p.total == saved && p.done == saved && p.gone == 1 && p.message == null) { "asked about ${p.done} of ${p.total} ($saved saved), ${p.gone} gone, ${p.message}" }
+            check(asked.size == saved && asked.distinct().size == saved) { "RedGifs was asked ${asked.size} times for $saved clips" }
+            val after = vm.state.value
+            check(after.online[mine[0].id] == false && after.online.count { it.value } == saved - 1 && after.onlyHere == 1) { "${after.online.size} answers kept, ${after.onlyHere} only here" }
+            scenario.onActivity { vm.adv = vm.adv.copy(reach = Reach.Here) }
+            await("Filters · 1")
+            check(shown() == listOf(mine[0].id)) { "\"Only on this phone\" shows ${shown().size} clips" }
+            scenario.onActivity { vm.adv = vm.adv.copy(reach = Reach.Unknown) }
+            check(shown().isEmpty()) { "after asking, ${shown().size} clips still count as not checked" }
+            scenario.onActivity { vm.clearFilters() }
+            // Asked again straight away, nothing is due: what was there is asked about after a week, what is gone never again.
+            asked.clear()
+            StillOnline.start(app)
+            check((1..40).any { Thread.sleep(250); !StillOnline.progress.value.running }) { "the second run didn't end" }
+            check(asked.isEmpty() && StillOnline.progress.value.total == 0) { "a second run asked about ${asked.size} clips again" }
+            // The answers are in the database: they are there after the app has been closed.
+            check(lib.onlineChecks().size == saved) { "${lib.onlineChecks().size} answers in the database" }
+
+            // Settings says both, and has the row for comparing formats.
+            tab("Settings"); await("Accounts")
+            scenario.onActivity { vm.settingsQuery = "removed online" }
+            await("Removed online")
+            check(device.wait(Until.hasObject(By.textContains("1 only on this phone")), 20_000)) { "Settings doesn't count the clip that is only here; on screen: ${onScreen()}" }
+            check(device.hasObject(By.textContains(Format.size(after.bytes)))) { "Settings doesn't say what the library takes; on screen: ${onScreen()}" }
+            check(device.hasObject(By.text("Compare formats"))) { "no row for comparing formats; on screen: ${onScreen()}" }
+            shot("v13-settings-library")
+            Log.i("RedGrabTest", "library size: 2 files measured; sites asked about $saved clips, 1 gone, none asked twice")
+        } finally {
+            StillOnline.clientForTests = null
+            small.delete(); large.delete()
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+            lib.store.deleteOnlineChecks(lib.onlineChecks().keys.toList())
+            lib._state.value = lib._state.value.copy(online = emptyMap(), sizes = emptyMap())
+            scenario.onActivity { vm.settingsQuery = ""; vm.clearFilters() }
+        }
+    }
+
+    /**
+     * "Compare formats" makes a clip again with each encoder the device has and measures what comes out against the
+     * original: every try ends in a size and a likeness or in a reason, and H.264 (which every device has) is measured.
+     * What the numbers are on the owner's phone is only seen there; this shows that the trial runs and measures.
+     */
+    @Test fun formatsAreCompared() {
+        val src = File(app.cacheDir, "samples/detail.mp4").apply { parentFile!!.mkdirs() }
+        InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { input -> src.outputStream().use { input.copyTo(it) } }
+        try {
+            kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(12 * 60_000L) { FormatTrial.run(app, listOf(Uri.fromFile(src)), seconds = 2, shares = listOf(0.6f, 0.3f)) } }
+            val t = FormatTrial.state.value
+            check(!t.running && t.message == null) { "the trial ended with: ${t.message}" }
+            check(t.encoders.any { it.codec == FormatTrial.Codec.H264 }) { "no H.264 encoder found: ${t.encoders.map { it.label }}" }
+            check(t.samples.size == 1 && t.samples[0].bytes > 10_000 && t.samples[0].width == 320 && t.samples[0].height == 568) { "the original was read as ${t.samples}" }
+            check(t.lines.size == t.encoders.size * 2) { "${t.lines.size} tries for ${t.encoders.size} encoders" }
+            val measured = t.lines.filter { it.note == null }
+            check(measured.all { it.bytes > 1_000 && it.db in 15.0..99.0 && it.ms > 0 }) { "a try without a sensible result: ${measured.map { "${it.bytes} B ${it.db} dB" }}" }
+            val h264 = measured.filter { it.encoder.codec == FormatTrial.Codec.H264 }
+            check(h264.isNotEmpty()) { "H.264 wasn't measured: ${t.lines.filter { it.encoder.codec == FormatTrial.Codec.H264 }.map { it.note }}" }
+            // The picture that comes out is the original's (not a black or shifted one): well above what unrelated pictures give.
+            check(h264.maxOf { it.db } > 24.0) { "H.264 came out at ${h264.map { it.db }} dB" }
+            check(!File(app.cacheDir, "formats").exists()) { "the tries were left in the cache" }
+            val text = FormatTrial.report(t, "test")
+            check("Clip 1: 320×568" in text && "H.264" in text) { "the report doesn't hold the results" }
+            Log.i("RedGrabTest", "formats: " + t.encoders.joinToString(", ") { it.label } + "; " + measured.size + " of " + t.lines.size + " tries measured" +
+                t.lines.filter { it.note != null }.map { it.encoder.label + " " + it.note }.distinct().let { if (it.isEmpty()) "" else " (" + it.joinToString("; ") + ")" })
+            Log.i("RedGrabTest", "formats, original " + t.samples[0].bytes + " B: " + measured.joinToString(", ") {
+                it.encoder.label + " " + (it.share * 100).toInt() + "% → " + (it.bytes * 100 / t.samples[0].bytes) + "% of it, " + "%.1f".format(it.db) + " dB, " + it.ms + " ms" })
+        } finally { src.delete() }
     }
 }

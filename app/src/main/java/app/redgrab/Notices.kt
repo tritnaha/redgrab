@@ -12,10 +12,12 @@ import androidx.core.app.NotificationCompat
  */
 object Notices {
     const val SAVING = "Saving"
+    const val MOVING = "Moving files"
     const val CHECK_TITLE = "RedGrab paused"
     const val CHECK = "A quick check is needed. Tap to continue."
     const val SIGN_IN = "Sign in again to keep syncing."
     const val SYNC_CHECK = "A quick check is needed before syncing."
+    const val FULL = "Paused. Storage is full."
 
     /** "3 of 10 · 2.1 MB/s · 1 min left" */
     fun progress(done: Int, queued: Int, speed: String?, eta: String?): String =

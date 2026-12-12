@@ -19,7 +19,7 @@ import org.junit.Test
 class NichesTest {
 
     private class Fake(val answer: (Request) -> Pair<Int, String>) {
-        val seen = ArrayList<Request>()
+        val seen: MutableList<Request> = java.util.concurrent.CopyOnWriteArrayList()
         val bodies = ArrayList<String>()
         val http: OkHttpClient = OkHttpClient.Builder().addInterceptor { chain ->
             val req = chain.request()
@@ -50,6 +50,12 @@ class NichesTest {
         assertTrue(NicheMix.plan(1, emptyList()).isEmpty())
         // One from each in turn; a short list doesn't stop the others.
         assertEquals(listOf(1, 10, 100, 2, 20, 3), NicheMix.interleave(listOf(listOf(1, 2, 3), listOf(10, 20), listOf(100))))
+        // "Following" by "Newest": the page's clips by upload date, whichever niche they came from; a clip in two niches once.
+        fun c(id: String, at: Long) = Clip(id = id, hd = "https://x/$id.mp4", sd = null, thumb = null, duration = 5.0, width = 1, height = 1, hasAudio = false, user = "", created = at, sources = setOf("Online"))
+        val lists = listOf(listOf(c("a", 50), c("b", 20)), listOf(c("c", 90), c("a", 50), c("d", 10)))
+        assertEquals(listOf("c", "a", "b", "d"), NicheMix.mix(lists, OnlineOrder.New).map { it.id })
+        assertEquals(listOf("a", "c", "b", "d"), NicheMix.mix(lists, OnlineOrder.Trending).map { it.id })
+        assertTrue(OnlineOrder.New in Feed.MyNiches.orders)
         assertTrue(NicheMix.interleave(listOf(emptyList<Int>(), emptyList())).isEmpty())
     }
 
@@ -110,6 +116,34 @@ class NichesTest {
         assertEquals(1, fake.seen.size)
     }
 
+    @Test fun aClipIsUnlikedAsTheSiteDoes() = runBlocking {
+        val fake = Fake { 200 to "{}" }
+        fake.api().unlike("clipone")
+        val req = fake.seen.single()
+        assertEquals("DELETE /v2/gifs/clipone/like", req.method + " " + req.url.encodedPath)
+        assertEquals("Bearer token", req.header("Authorization"))
+        // The site's page sends an object that holds its "context"; with none to give, it is empty.
+        assertEquals("{}", fake.bodies.single())
+        // A session RedGifs no longer takes is reported as that, so it can be renewed and the unlike tried again.
+        val expired = Fake { 401 to "{}" }
+        assertTrue(runCatching { expired.api().unlike("clipone") }.exceptionOrNull() is AuthException)
+        // Anything else it refuses comes back with its code: such a refusal isn't tried again.
+        val refused = Fake { 404 to """{"error":{"code":"NotFound"}}""" }
+        assertEquals(404, (runCatching { refused.api().unlike("clipone") }.exceptionOrNull() as HttpException).code)
+    }
+
+    @Test fun aCollectionIsListedPageByPage() = runBlocking {
+        val fake = Fake { 200 to """{"gifs":[],"page":2,"pages":7,"total":260}""" }
+        val page = fake.api().collectionPage("abc 123", 2, FeedExtras())
+        val req = fake.seen.single()
+        assertEquals("GET /v2/me/collections/abc%20123/gifs", req.method + " " + req.url.encodedPath)
+        assertEquals("2", req.url.queryParameter("page"))
+        assertEquals("40", req.url.queryParameter("count"))
+        // The site says how many pages there are, so any of them can be opened.
+        assertEquals(7, page.pages)
+        assertTrue(page.clips.isEmpty())
+    }
+
     @Test fun collectionsAreCreatedAndFilledAsTheSiteDoes() = runBlocking {
         val fake = Fake { req ->
             when {
@@ -142,7 +176,7 @@ class NichesTest {
         // The filter is about where a clip was found; it says nothing about it not being on the phone.
         assertEquals("From Online", Origin.Online.label)
         assertEquals(Feed.MyNiches, Feed.home(OnlineSource.RedGifs))
-        assertEquals("My feed", Feed.MyNiches.title)
+        assertEquals("Following", Feed.MyNiches.title)
         assertEquals("5.0K", Format.count(5000)); assertEquals("961K", Format.count(961_776)); assertEquals("1.2M", Format.count(1_234_567)); assertEquals("12", Format.count(12))
     }
 
@@ -240,7 +274,7 @@ class NichesTest {
 
     @Test fun allSitesAsksEachSiteThatCanAnswer() {
         fun feeds(q: String, redGifs: Boolean, reddit: Boolean, personal: Boolean) = AllSites.feeds(q, redGifs, reddit, personal).map { it.feed }
-        // Nothing typed: what each site lists by itself, and only the sites that are set up. FikFap has nothing without a hashtag.
+        // Nothing typed: what each site lists by itself, and only the sites that are set up. FikFap has nothing without a search.
         val own = listOf(Feed.SexSearch(""), Feed.EromeExplore(false), Feed.ChanThreads(""))
         assertEquals(listOf(Feed.MyNiches, Feed.RedditHome) + own, feeds("", redGifs = true, reddit = true, personal = true))
         assertEquals(listOf<Feed>(Feed.Search("")) + own, feeds("", redGifs = true, reddit = false, personal = false))

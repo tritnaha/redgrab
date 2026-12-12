@@ -6,17 +6,7 @@ import kotlinx.coroutines.launch
 
 // Updates, problem reports and "What's new". Part of MainViewModel, kept in a file of its own.
 
-fun MainViewModel.checkRepoVisibility() { viewModelScope.launch { repoPublic = Updater.repoIsPublic(getApplication()) } }
-
 fun MainViewModel.changeAutoUpdate(v: Boolean) { prefs.autoUpdate = v; autoUpdate = v; UpdateWorker.schedule(getApplication()) }
-
-fun MainViewModel.changeGithubToken(v: String) {
-    val t = v.trim()
-    prefs.githubToken = t.ifEmpty { null }
-    githubToken = t
-    AppLog.i(if (t.isEmpty()) "GitHub token removed" else "GitHub token set")
-    if (t.isNotEmpty()) checkForUpdate()
-}
 
 fun MainViewModel.checkForUpdate() { viewModelScope.launch { Updater.check(getApplication()) } }
 
@@ -66,21 +56,6 @@ fun MainViewModel.copyReport(description: String) {
     say("Report copied")
 }
 
-/** Files the report as an issue on the app's GitHub repository. */
-fun MainViewModel.sendReport(description: String) {
-    if (sendingReport) return
-    sendingReport = true
-    viewModelScope.launch {
-        val app = getApplication<Application>()
-        val title = description.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
-            ?: "Report: RedGrab ${BuildConfig.VERSION_NAME} on ${android.os.Build.MODEL}"
-        runCatching { Updater.sendReport(app, title, BugReport.build(app, description)) }
-            .onSuccess { AppLog.i("Report sent: $it"); say("Report sent") }
-            .onFailure { AppLog.w("Report not sent: ${it.message}"); say(it.message ?: "The report couldn't be sent.") }
-        sendingReport = false
-    }
-}
-
 internal fun MainViewModel.keepSessionAlive() {
     if (renewing || !isOnline()) return
     renewing = true
@@ -89,6 +64,7 @@ internal fun MainViewModel.keepSessionAlive() {
         renewing = false
         sessionState = Session.state(prefs)
         sessionText = Session.describe(prefs)
-        if (ok) needsSignIn = false else if (sessionState == Session.State.Expired) needsSignIn = true
+        // Renewed: a list that had stopped for the sign-in loads on by itself.
+        if (ok) { needsSignIn = false; afterSignIn() } else if (sessionState == Session.State.Expired) needsSignIn = true
     }
 }

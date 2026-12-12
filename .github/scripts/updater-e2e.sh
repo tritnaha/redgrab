@@ -18,8 +18,17 @@ if [ "$code" = 404 ]; then
   exit 1
 fi
 echo "Latest release without a token: HTTP $code"
+# GitHub allows 60 requests an hour without a token, counted per address, and runners share theirs. Refused here,
+# the app on the emulator (same address, no token) is refused too: that says nothing about the app.
+limited() { case "$1" in 403|429) return 0;; *) return 1;; esac; }
+ask() { curl -s -o /dev/null -w '%{http_code}' -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/latest"; }
+if limited "$code"; then
+  echo "::warning::GitHub is refusing this runner's requests without a token (HTTP $code, its hourly limit). The app's update check would be refused too: not tested."
+  exit 0
+fi
 
-tags=$(gh release list --limit 2 --json tagName --jq '.[].tagName')
+# The app's own releases only: test builds are pre-releases, which the app never updates to.
+tags=$(gh release list --exclude-pre-releases --exclude-drafts --limit 2 --json tagName --jq '.[].tagName')
 new=$(echo "$tags" | sed -n 1p)
 old=$(echo "$tags" | sed -n 2p)
 if [ -z "$old" ]; then echo "Fewer than two releases; nothing to update from."; exit 0; fi
@@ -65,6 +74,9 @@ adb install -g "$(ls e2e/old/*.apk | head -1)" > /dev/null
 # Android asks once whether this app may install apps ("Install unknown apps"); on a phone you
 # answer that the first time. Here it is answered beforehand.
 adb shell appops set "$PKG" REQUEST_INSTALL_PACKAGES allow
+# "Appear on top" is what lets the app bring itself back to the front once it is updated; on a phone you
+# allow that in Settings (About > Reopen after updating).
+adb shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 echo "Installed build $(build); installer of record: $(adb shell pm list packages -i "$PKG" | tr -d '\r')"
 adb logcat -c
 adb shell am start -W -n "$PKG/.MainActivity" > /dev/null
@@ -74,6 +86,21 @@ adb shell am start -W -n "$PKG/.MainActivity" > /dev/null
 done_check() {
   if [ "$(build)" = "$want" ]; then
     echo "ok: the app updated itself to build $want"
+    # Does it come back by itself? (Only a version that noted "updated while in use" can ask the next one to: from 13.31 on.)
+    opened=no
+    for w in $(seq 1 15); do
+      sleep 2
+      front=$(adb shell dumpsys activity activities 2> /dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | tr -d '\r')
+      case "$front" in *"$PKG"*) opened="yes (after about $((w * 2)) s)"; break;; esac
+    done
+    echo "It opened itself again after the update: $opened"
+    if [ "$opened" = no ]; then
+      # Why not: what the app noted, and what Android said about the start it asked for.
+      echo "In front: $(echo "${front:-nothing}" | sed 's/^ *//')"
+      echo "Appear on top: $(adb shell appops get "$PKG" SYSTEM_ALERT_WINDOW | tr -d '\r' | tr '\n' ' ')"
+      echo "The app's log: $(adb logcat -d -s RedGrab:V | grep -iE "Updated to|reopen|Installing update" | tail -4 | cut -c1-260 | tr '\n' '|')"
+      echo "Android's log: $(adb logcat -d | grep -iE "Background activity (start|launch)|MY_PACKAGE_REPLACED|ReopenReceiver" | tail -6 | cut -c1-420 | tr '\n' '|')"
+    fi
     adb logcat -c
     adb shell am start -W -S -n "$PKG/.MainActivity" > /dev/null
     sleep 15
@@ -103,6 +130,11 @@ for round in 1 2 3; do
   run_jobs
   for i in $(seq 1 12); do sleep 5; done_check; done
 done
+code=$(ask)
+if limited "$code"; then
+  echo "::warning::GitHub began refusing this runner's requests without a token during the test (HTTP $code, its hourly limit), so the app could not ask for the release: not tested."
+  exit 0
+fi
 report
-echo "::error::The app (build $(build)) did not update itself to build $want"
+echo "::error::The app (build $(build)) did not update itself to build $want (GitHub answers this runner HTTP $code)"
 exit 1

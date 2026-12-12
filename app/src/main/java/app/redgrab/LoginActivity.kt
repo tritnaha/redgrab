@@ -48,7 +48,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import org.json.JSONTokener
 import kotlin.coroutines.resume
 
 /**
@@ -62,6 +61,10 @@ class LoginActivity : ComponentActivity() {
     companion object {
         /** Open in "renew" mode: close automatically once a fresh token shows up. */
         const val EXTRA_RENEW = "renew"
+        /** RedGifs' log-in form (2026-12: the site's own "Log in" leads here). */
+        const val SIGN_IN_PAGE = "https://www.redgifs.com/auth/signin"
+        /** Presses the site's own "Log in", where its address didn't bring the form up. */
+        const val PRESS_LOG_IN_JS = "(function(){ [].some.call(document.querySelectorAll('a,button,[role=button]'), function(b){ var t = (b.innerText||b.getAttribute('aria-label')||'').trim(); if (/^(log.?in|sign.?in)${'$'}/i.test(t)) { b.click(); return true; } return false; }); })()"
     }
 
     /** Last bearer token seen on a request to api.redgifs.com. */
@@ -94,13 +97,22 @@ class LoginActivity : ComponentActivity() {
 
                 BackHandler(enabled = canGoBack) { web?.goBack() }
 
-                // Renew mode: if RedGifs still has you signed in, a fresh token appears by itself.
-                if (renew) LaunchedEffect(Unit) {
-                    repeat(20) {
+                // The page is watched while it is open: once RedGifs has you signed in, the screen closes by itself.
+                // Renewing: if RedGifs still knows you, that happens without a touch; if it doesn't, its log-in form is opened.
+                LaunchedEffect(Unit) {
+                    var round = 0
+                    while (true) {
                         kotlinx.coroutines.delay(2500)
+                        round++
                         if (tryToken(quiet = true) == null) return@LaunchedEffect
+                        // Fifteen seconds for the site to renew itself; then, if all it has is a visitor's token, its form. A page that shows nothing after fifty: the form too.
+                        if (renew && !formOpened && (round >= 6 && siteSignedOut || round >= 20)) {
+                            openForm(freshBrowser = true)
+                            val say = if (siteSignedOut) "RedGifs asks you to log in again." else "Couldn't renew automatically. Log in on the page."
+                            launch { snack.showSnackbar(say) }
+                        }
+                        if (formOpened || !renew) tendForm()
                     }
-                    snack.showSnackbar("Couldn't renew automatically. Log in on the page, then tap Done.")
                 }
 
                 Scaffold(
@@ -134,8 +146,7 @@ class LoginActivity : ComponentActivity() {
                 ) { pad ->
                     Column(Modifier.padding(pad).fillMaxSize()) {
                         Text(
-                            "Log in below with your username and the code RedGifs emails you. " +
-                                "When you can see your account, tap Done.",
+                            "Log in with your username and the code RedGifs emails you. Closes by itself when you're in.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -174,9 +185,15 @@ class LoginActivity : ComponentActivity() {
         // A web page has no business reading files or other apps' content.
         w.settings.allowFileAccess = false
         w.settings.allowContentAccess = false
+        // RedGifs ties its login to the exact browser it was given to (seen in its tokens, 2026-12: "valid_agent"), and
+        // the phone's browser changes its name with every update. While renewing, the page is shown as the browser the
+        // login was given to, as every other request of the app is; a new log-in is made as the browser of today.
+        today = w.settings.userAgentString
+        if (renew) library.prefs.userAgent?.let { w.settings.userAgentString = it }
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
-                if (onRedgifs && req.url.host == "api.redgifs.com") {
+                // Only what the site's own page sends counts: a frame of another site could send a token of its own choosing.
+                if (onRedgifs && req.url.host == "api.redgifs.com" && Session.fromSiteItself(req.requestHeaders)) {
                     req.requestHeaders.entries
                         .firstOrNull { it.key.equals("Authorization", ignoreCase = true) }
                         ?.value?.removePrefix("Bearer ")?.trim()
@@ -186,8 +203,14 @@ class LoginActivity : ComponentActivity() {
                 return null
             }
 
+            // The page stays on RedGifs: a link or redirect to another site is not followed here.
+            override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean =
+                req.isForMainFrame && !isRedgifs(req.url.toString())
+
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 pageHost = runCatching { android.net.Uri.parse(url).host }.getOrNull().orEmpty()
+                // A form can lead elsewhere without being asked about above: such a page is stopped and the sign-in page comes back.
+                if (url != null && url.startsWith("http") && !isRedgifs(url)) { view.stopLoading(); if (view.canGoBack()) view.goBack() }
                 onRedgifs = isRedgifs(url)
                 if (!onRedgifs) seenToken = null // a token seen earlier doesn't carry over to another site
             }
@@ -212,9 +235,55 @@ class LoginActivity : ComponentActivity() {
                 return true
             }
         }
-        w.loadUrl("https://www.redgifs.com/")
+        // Renewing starts on the site's first page (where it renews itself); a new sign-in starts on its log-in form.
+        if (renew) w.loadUrl("https://www.redgifs.com/") else { formOpened = true; formAt = android.os.SystemClock.elapsedRealtime(); w.loadUrl(SIGN_IN_PAGE) }
         return w
     }
+
+    /** The browser view's own name of today (see where it is set). */
+    private var today: String? = null
+    /** RedGifs' log-in form has been opened by the app (and not only its first page). */
+    private var formOpened = false
+    private var formAt = 0L
+    private var pressed = false
+    private var filled = false
+    /** Every token the site has was looked at and none is a signed-in one: the site no longer knows the login. */
+    @Volatile private var siteSignedOut = false
+    private val refused = HashSet<String>()
+    /** What was typed into the form's name field on this visit; kept for next time once the sign-in went through. */
+    private var typedName: String? = null
+
+    /** Opens RedGifs' log-in form. [freshBrowser]: the old login is gone, so the new one is made as the browser of today. */
+    private fun openForm(freshBrowser: Boolean) {
+        val w = web ?: return
+        formOpened = true
+        formAt = android.os.SystemClock.elapsedRealtime()
+        if (freshBrowser) today?.let { if (w.settings.userAgentString != it) w.settings.userAgentString = it }
+        w.loadUrl(SIGN_IN_PAGE)
+    }
+
+    /**
+     * Looks after the log-in form: the name you logged in with last time is put into its name field (once, and only
+     * into an empty one), and what is typed there is noted for next time. The code RedGifs emails is yours to type; it
+     * is never read. Should the form's address not lead to the form, the site's own "Log in" is pressed once.
+     */
+    private suspend fun tendForm() {
+        val w = web ?: return
+        if (!isRedgifs(w.url)) return
+        val name = library.prefs.redGifsLogin
+        val state = SessionRenewer.parseList(suspendCancellableCoroutine { cont -> w.evaluateJavascript(SessionRenewer.nameFieldJs(name.takeIf { !filled })) { cont.resume(it) } })
+        // [has the field, was filled in now, what is in the field]
+        if (state.getOrNull(1) == "filled") { filled = true; AppLog.i("Sign-in: your name was filled in") }
+        // (Never a short run of digits: should the emailed code ever be asked for in a field of the same name, it isn't kept.)
+        state.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() && it.length <= 120 && !Regex("\\d{4,8}").matches(it) }?.let { typedName = it }
+        val waited = android.os.SystemClock.elapsedRealtime() - formAt
+        if (state.getOrNull(0) != "field" && !pressed && waited > 6000 && siteSignedOutOrNew()) {
+            pressed = true
+            w.evaluateJavascript(PRESS_LOG_IN_JS, null)
+        }
+    }
+
+    private fun siteSignedOutOrNew() = !renew || siteSignedOut
 
     private val renew by lazy { intent.getBooleanExtra(EXTRA_RENEW, false) }
 
@@ -223,33 +292,28 @@ class LoginActivity : ComponentActivity() {
         val w = web ?: return "Page not ready yet."
         // Another site's page could hold a token of its own choosing: only redgifs.com counts.
         if (!isRedgifs(w.url)) return "Finish signing in on redgifs.com, then tap Done."
-        // Where the site keeps its token. Seen on the site (2026-11): JSON {token} under
-        // "session_data" in localStorage. Older places are still looked at: sessionStorage.auth_token,
-        // and JSON {data:{access_token}} under "auth_data". Every one found is tried.
-        val js = """
-            (function(){
-              function at(s, key, path){ try { var j = JSON.parse(s.getItem(key)||'null');
-                for (var i = 0; i < path.length && j; i++) j = j[path[i]];
-                return typeof j === 'string' ? j : null; } catch(e){ return null; } }
-              var found = [at(localStorage,'session_data',['token']), at(sessionStorage,'session_data',['token']),
-                sessionStorage.getItem('auth_token'), at(localStorage,'auth_data',['data','access_token']), at(sessionStorage,'auth_data',['data','access_token'])];
-              return JSON.stringify(found.filter(function(t){ return !!t; }));
-            })()
-        """.trimIndent()
-        val raw = suspendCancellableCoroutine { cont -> w.evaluateJavascript(js) { cont.resume(it) } }
-        val stored = runCatching { org.json.JSONArray(JSONTokener(raw).nextValue() as String).strings() }.getOrDefault(emptyList())
+        // Where the site keeps its token: the same places the renewal out of sight looks in. Every one found is tried.
+        val raw = suspendCancellableCoroutine { cont -> w.evaluateJavascript(SessionRenewer.STORED_TOKENS_JS) { cont.resume(it) } }
+        val stored = SessionRenewer.parseList(raw)
         val candidates = (stored + listOfNotNull(seenToken)).distinct()
         val ua = w.settings.userAgentString
         val good = withContext(Dispatchers.IO) {
-            candidates.firstOrNull { t ->
+            // While watching, a token RedGifs already said no to isn't asked about again; "Done" asks about all.
+            candidates.filter { !quiet || it !in refused }.firstOrNull { t ->
                 runCatching { RedGifsApi(t, ua).checkSignedIn() }
-                    .onFailure { if (it !is AuthException) AppLog.w("Sign-in check failed: ${it.message}") }
+                    .onFailure { if (it is AuthException) refused += t else AppLog.w("Sign-in check failed: ${it.message}") }
                     .isSuccess
             }
         }
         if (good == null) {
+            siteSignedOut = candidates.isNotEmpty() && candidates.all { it in refused }
             if (!quiet) AppLog.w("Sign-in not complete (${candidates.size} token candidates, none accepted)")
             return "Not signed in yet. Finish logging in on the page, then tap Done."
+        }
+        // Renewing keeps the account you signed in with; another one is taken only when you log in with it yourself.
+        if (renew && !formOpened && !Session.sameAccount(library.prefs.token, good)) {
+            if (!quiet) AppLog.w("The page holds a session for another account; it is not kept")
+            return "Another account is signed in on the page. Sign out in Settings to change account."
         }
         val exp = Session.expiryOf(good)
         // While renewing automatically, wait for a token with real time left on it.
@@ -257,7 +321,13 @@ class LoginActivity : ComponentActivity() {
             return "Waiting for a fresh session…"
         }
         library.prefs.apply { token = good; userAgent = ua; tokenExp = exp }
-        AppLog.i(if (renew) "Session renewed" else "Signed in" + if (exp > 0) " (token valid until ${java.util.Date(exp * 1000)})" else "")
+        typedName?.let { library.prefs.redGifsLogin = it }
+        AppLog.i((if (renew && !formOpened) "Session renewed" else "Signed in") + if (exp > 0) " (token valid until ${java.util.Date(exp * 1000)})" else "")
+        // What the login is made of, in names only (never a value): what tells why a later renewal works or doesn't.
+        val keeps = SessionRenewer.parseList(suspendCancellableCoroutine { cont -> w.evaluateJavascript(SessionRenewer.STORAGE_KEYS_JS) { cont.resume(it) } })
+        val session = SessionRenewer.parseList(suspendCancellableCoroutine { cont -> w.evaluateJavascript(SessionRenewer.SESSION_SHAPE_JS) { cont.resume(it) } })
+        AppLog.i("RedGifs login, in names only: the token carries ${Session.fieldsOf(good)}; the site keeps $keeps; its session holds $session; " +
+            "${SessionRenewer.cookieNames().size} cookies; browser as at the last sign-in: ${ua == today}")
         setResult(RESULT_OK)
         finish()
         return null

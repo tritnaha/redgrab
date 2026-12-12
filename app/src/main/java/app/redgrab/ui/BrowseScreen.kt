@@ -69,17 +69,19 @@ fun BrowseScreen(vm: MainViewModel, onOpen: () -> Unit) {
     var filter by rememberSaveable { mutableStateOf("") }
 
     // Built from the app's own stored metadata; updates after every sync.
+    // Counted as the lists they open show them: a clip and its edited copies are one.
+    val entries = remember(s.clips) { app.redgrab.foldCopies(s.clips) }
     val tags = remember(s.clips, s.saved) {
         // key = lower-cased tag; value = (name as first seen, clips with that tag)
         val m = LinkedHashMap<String, Pair<String, MutableList<app.redgrab.Clip>>>()
-        s.clips.forEach { c ->
+        entries.forEach { c ->
             c.tags.forEach { t -> m.getOrPut(t.trim().lowercase()) { t.trim() to mutableListOf() }.second.add(c) }
         }
         m.values.map { (name, list) -> Group(name, list.size, list.count { it.id in s.saved }, thumbOf(list.first())) }
             .sortedByDescending { it.count }
     }
     val performers = remember(s.clips, s.saved, s.performers) {
-        s.clips.filter { it.user.isNotBlank() }.groupBy { it.user.lowercase() }
+        entries.filter { it.user.isNotBlank() }.groupBy { it.user.lowercase() }
             .map { (key, list) ->
                 val p = s.performers[key]
                 Group(list.first().user, list.size, list.count { it.id in s.saved }, if (vm.offline) thumbOf(list.first()) else p?.avatar ?: thumbOf(list.first()),
@@ -90,19 +92,23 @@ fun BrowseScreen(vm: MainViewModel, onOpen: () -> Unit) {
             .sortedByDescending { it.count }
     }
     val niches = remember(s.clips, s.saved) {
-        s.clips.flatMap { c -> c.niches.map { it to c } }.groupBy { it.first.lowercase() }
+        entries.flatMap { c -> c.niches.map { it to c } }.groupBy { it.first.lowercase() }
             .map { (_, pairs) ->
                 val list = pairs.map { it.second }
                 Group(pairs.first().first, list.size, list.count { it.id in s.saved }, thumbOf(list.first()))
             }
             .sortedByDescending { it.count }
     }
-    val categories = remember(s.clips, s.saved) {
-        s.clips.filter { it.category.isNotBlank() }.groupBy { it.category.lowercase() }
-            .map { (_, list) -> Group(list.first().category, list.size, list.count { it.id in s.saved }, thumbOf(list.first())) }
-            .sortedByDescending { it.count }
+    // "Mine": the collections made in the app.
+    val categories = remember(s.clips, s.saved, s.localCollections) {
+        s.localCollections.map { col ->
+            val list = entries.filter { col.id in it.cols }
+            Group(col.name, list.size, list.count { it.id in s.saved }, list.firstOrNull()?.let(::thumbOf))
+        }
     }
-    val kind = when (tab) { 0 -> Facet.Kind.Tag; 1 -> Facet.Kind.Performer; 2 -> Facet.Kind.Niche; else -> Facet.Kind.Category }
+    val l = look
+    val shelfOrder = remember(s.shelves) { s.shelves.map { it.id } }
+    val kind = when (tab) { 0 -> Facet.Kind.Tag; 1 -> Facet.Kind.Performer; 2 -> Facet.Kind.Niche; else -> Facet.Kind.Collection }
     val groups = (when (tab) { 0 -> tags; 1 -> performers; 2 -> niches; else -> categories }).filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = { TopAppBar(title = { Text("Browse") }, expandedHeight = TopBarHeight) }) { pad ->
@@ -121,7 +127,7 @@ fun BrowseScreen(vm: MainViewModel, onOpen: () -> Unit) {
             }
             OutlinedTextField(
                 value = filter, onValueChange = { filter = it }, singleLine = true,
-                placeholder = { Text(when (tab) { 0 -> "Find a tag (e.g. anal, pov)…"; 1 -> "Find a performer…"; 2 -> "Find a niche…"; else -> "Find one of your categories…" }) },
+                placeholder = { Text(when (tab) { 0 -> "Find a tag (e.g. anal, pov)…"; 1 -> "Find a performer…"; 2 -> "Find a niche…"; else -> "Find one of your collections…" }) },
                 leadingIcon = { Icon(Icons.Default.Search, null) },
                 trailingIcon = { if (filter.isNotEmpty()) IconButton(onClick = { filter = "" }) { Icon(Icons.Default.Close, "Clear") } },
                 shape = RoundedCornerShape(28.dp),
@@ -133,7 +139,7 @@ fun BrowseScreen(vm: MainViewModel, onOpen: () -> Unit) {
                         s.clips.isEmpty() -> "Sync your likes first. Tags and performers come from RedGifs and are stored in the app."
                         filter.isNotBlank() -> "Nothing matches “$filter”."
                         tab == 2 -> "No niches yet. RedGifs niches (its own communities, like categories) are read during sync."
-                        tab == 3 -> "No categories yet. Long-press clips on the Saved tab, then tap the edit-info icon to set one."
+                        tab == 3 -> "No collections of your own yet. Long-press clips on the Saved tab, then tap the folder icon."
                         else -> "No ${if (tab == 0) "tags" else "performers"} yet. Pull down on the Saved tab to sync."
                     },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -144,7 +150,7 @@ fun BrowseScreen(vm: MainViewModel, onOpen: () -> Unit) {
                 items(groups, key = { it.name }) { g ->
                     Row(
                         Modifier.fillMaxWidth().clickable {
-                            vm.browse(Facet(kind, g.name))
+                            vm.browse(Facet(kind, if (tab == 3) s.localCollections.firstOrNull { it.name == g.name }?.id ?: g.name else g.name))
                             onOpen()
                         }.padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -158,6 +164,9 @@ fun BrowseScreen(vm: MainViewModel, onOpen: () -> Unit) {
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                // Your own collections carry their sign, where the theme gives them one.
+                                if (tab == 3 && l.signsShelves) ShelfSign(g.name, l.band(setOfNotNull(s.localCollections.firstOrNull { it.name == g.name }?.id), shelfOrder, false),
+                                    Modifier.padding(end = 8.dp), height = 18.dp)
                                 Text(g.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (g.verified) Icon(Icons.Default.Verified, "Verified", tint = androidx.compose.ui.graphics.Color(0xFF5BB8FF),
                                     modifier = Modifier.padding(start = 4.dp).size(16.dp))
@@ -181,12 +190,15 @@ fun BrowseScreen(vm: MainViewModel, onOpen: () -> Unit) {
  */
 @Composable
 private fun CollectionsList(vm: MainViewModel, s: app.redgrab.LibraryState, onOpen: () -> Unit) {
-    data class Row_(val key: String, val name: String, val clips: List<app.redgrab.Clip>, val onlineCount: Int)
+    data class Row_(val key: String, val name: String, val clips: List<app.redgrab.Clip>)
     val rows = remember(s.clips, s.collections) {
         val originals = s.originals
-        listOf(Row_(app.redgrab.Library.WATCH_LIKES, "Likes", originals.filter { it.liked }, s.likedTotal)) +
-            s.collections.map { c -> Row_(c.id, c.name, originals.filter { c.id in it.colIds }, c.count) }
+        listOf(Row_(app.redgrab.Library.WATCH_LIKES, "Likes", originals.filter { it.liked })) +
+            s.collections.map { c -> Row_(c.id, c.name, originals.filter { c.id in it.colIds }) }
     }
+    val l = look
+    val shelfOrder = remember(s.shelves) { s.shelves.map { it.id } }
+    val download by vm.download.collectAsStateWithLifecycle()
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Text("Switch on a collection to keep it synced: its clips are saved to the phone, and new ones you add on RedGifs are saved automatically after each sync. A clip in several collections is stored once.",
@@ -210,21 +222,29 @@ private fun CollectionsList(vm: MainViewModel, s: app.redgrab.LibraryState, onOp
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (r.key == app.redgrab.Library.WATCH_LIKES) Icons.Default.Favorite else Icons.Default.Bookmark, null,
-                            Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(6.dp))
+                        val likes = r.key == app.redgrab.Library.WATCH_LIKES
+                        // The collection's own sign (its band, its figure) where the theme gives it one, as at the top of the lists.
+                        if (l.signsShelves) ShelfSign(if (likes) "Liked" else r.name,
+                            l.band(setOfNotNull(s.shelves.firstOrNull { it.id == r.key || it.rgId == r.key }?.id), shelfOrder, likes), height = 18.dp)
+                        else Icon(if (likes) Icons.Default.Favorite else Icons.Default.Bookmark, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(if (l.signsShelves) 8.dp else 6.dp))
                         Text(r.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Text(
                         "%,d clips · %,d saved".format(r.clips.size, saved) + when {
                             failed > 0 -> " · %,d failed".format(failed)
                             // Deleted clips can't be saved: the collection is in sync once the rest is.
-                            watched && saved + dead < r.clips.size -> " · syncing"
+                            // "Syncing" only while a download is at work; otherwise (paused, queue cleared, waiting for Wi-Fi) what is left to save.
+                            watched && saved + dead < r.clips.size -> if (download.running) " · syncing" else " · %,d to save".format(r.clips.size - saved - dead)
                             watched -> " · in sync"
                             else -> ""
                         } + if (dead > 0) " · %,d removed".format(dead) else "",
                         style = MaterialTheme.typography.bodySmall,
-                        color = when { failed > 0 -> RgAmber; watched -> RgGreen; else -> MaterialTheme.colorScheme.onSurfaceVariant },
+                        color = when {
+                            failed > 0 -> RgAmber
+                            watched && (download.running || saved + dead >= r.clips.size) -> RgGreen
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
                 Switch(watched, { vm.setWatched(r.key, it) })

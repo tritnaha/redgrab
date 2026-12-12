@@ -8,9 +8,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Updating itself from the releases on GitHub; on Android 12+ without asking each time. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Only so that the app may open itself again after it has updated itself (Android allows nothing else for that). Nothing is drawn over other apps. Off until you allow it. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <!-- Only WhatsApp is looked up, so shares can never go anywhere else. -->
@@ -23,6 +24,7 @@
         android:name=".RedGrabApp"
         android:allowBackup="false"
         android:hasFragileUserData="true"
+        android:manageSpaceActivity=".ManageSpaceActivity"
         android:usesCleartextTraffic="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -57,6 +59,20 @@
             android:theme="@style/Theme.RedGrab"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
 
+        <!-- sex.com's own sign-in page; not exported. Only that site's pages open in it. -->
+        <activity
+            android:name=".SexLoginActivity"
+            android:exported="false"
+            android:theme="@style/Theme.RedGrab"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
+
+        <!-- Opened by Android's settings instead of their one-tap "Clear storage" (it warns first). Shows no content. -->
+        <activity
+            android:name=".ManageSpaceActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.RedGrab" />
+
         <activity
             android:name=".VerifyActivity"
             android:exported="false"
@@ -64,6 +80,10 @@
 
         <!-- Android's installer reports back here about an update. -->
         <receiver android:name=".UpdateReceiver" android:exported="false" />
+        <!-- Told by Android that this version has replaced the previous one: opens the app again if you were using it. -->
+        <receiver android:name=".ReopenReceiver" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
+        </receiver>
 
         <!-- Clips kept inside the app (see PrivateDocs). Android wants this kind of provider exported under
              MANAGE_DOCUMENTS, which only the system's Files app holds; it offers no roots and doesn't announce itself, so nothing lists it. -->

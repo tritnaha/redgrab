@@ -40,7 +40,7 @@ data class Adjust(val look: Look = Look.None, val brightness: Float = 0f, val co
 
 /** What the editor asks for. Times in milliseconds, relative to the source clip. */
 data class EditParams(val startMs: Long, val endMs: Long, val fadeInMs: Long, val fadeOutMs: Long, val mute: Boolean,
-                      val adjust: Adjust = Adjust()) {
+                      val adjust: Adjust = Adjust(), val crop: CropRect = CropRect()) {
     val lengthMs get() = endMs - startMs
 
     /** Short human description, stored with copies (e.g. "Trim 0:03–0:12 · fade in/out · muted"). */
@@ -56,6 +56,7 @@ data class EditParams(val startMs: Long, val endMs: Long, val fadeInMs: Long, va
         if (adjust.brightness != 0f || adjust.contrast != 0f || adjust.saturation != 0f) add("adjusted")
         if (adjust.rotation != 0) add("rotated ${adjust.rotation}°")
         if (adjust.mirror) add("mirrored")
+        if (!crop.isFull) add("cropped")
     }.joinToString(" · ").ifEmpty { "Re-encoded copy" }
 }
 
@@ -75,7 +76,8 @@ object ClipExporter {
             .setClippingConfiguration(
                 MediaItem.ClippingConfiguration.Builder().setStartPositionMs(p.startMs).setEndPositionMs(p.endMs).build()
             ).build()
-        val video = pictureEffects(p.adjust) +
+        // Cut to the frame after turning and mirroring: the frame is drawn on the picture as it is shown.
+        val video = pictureEffects(p.adjust) + cropEffects(p.crop) +
             (if (p.fadeInMs > 0 || p.fadeOutMs > 0) listOf(FadeToBlack(lengthUs, p.fadeInMs * 1000, p.fadeOutMs * 1000)) else emptyList())
         val audio: List<AudioProcessor> =
             if (!p.mute && (p.fadeInMs > 0 || p.fadeOutMs > 0)) listOf(AudioFade(lengthUs, p.fadeInMs * 1000, p.fadeOutMs * 1000)) else emptyList()
@@ -84,10 +86,215 @@ object ClipExporter {
             .setEffects(Effects(audio, video))
             .build()
 
+        run(ctx, edited, out, onProgress)
+        out
+    }
+
+    /** How much of a clip's opening [hideOpening] covers: the first frame and a few past it. */
+    const val OPENING_MS = 200L
+    private const val PLACEHOLDER_PX = 640
+    private const val BLUR_SHORT_PX = 48
+
+    /**
+     * [frame] blurred until nothing in it can be made out, as the tiles are in SFW mode: what stands in for a clip's opening.
+     * Worked out on a small copy (the blur spreads over [Blur.SHARE] of its shorter side) and stretched back up.
+     */
+    fun blurred(frame: android.graphics.Bitmap): android.graphics.Bitmap {
+        val k = BLUR_SHORT_PX.toFloat() / minOf(frame.width, frame.height)
+        val w = Math.round(frame.width * k).coerceIn(1, 16 * BLUR_SHORT_PX)
+        val h = Math.round(frame.height * k).coerceIn(1, 16 * BLUR_SHORT_PX)
+        val small = android.graphics.Bitmap.createScaledBitmap(frame.copy(android.graphics.Bitmap.Config.ARGB_8888, false), w, h, true)
+        val px = IntArray(w * h)
+        small.getPixels(px, 0, w, 0, 0, w, h)
+        val soft = android.graphics.Bitmap.createBitmap(Blur.gaussian(px, w, h, BLUR_SHORT_PX * Blur.SHARE), w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val up = PLACEHOLDER_PX.toFloat() / maxOf(w, h)
+        return android.graphics.Bitmap.createScaledBitmap(soft, Math.round(w * up).coerceAtLeast(1), Math.round(h * up).coerceAtLeast(1), true)
+    }
+
+    /** The picture a video opens on, as it is shown (turned as its file says), small. */
+    private fun openingFrame(src: File, firstUs: Long): android.graphics.Bitmap {
+        val r = android.media.MediaMetadataRetriever()
+        try {
+            r.setDataSource(src.path)
+            return r.getScaledFrameAtTime(firstUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 256, 256)
+                ?: r.getScaledFrameAtTime(-1, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 256, 256)
+                ?: error("No picture in the file")
+        } finally { runCatching { r.release() } }
+    }
+
+    /**
+     * A copy of [src] in [out] whose opening shows the clip's own first picture [blurred] instead of the clip, and the
+     * rest untouched, so the picture a chat makes for the clip gives nothing away while the clip plays as it is. Sound is kept.
+     *
+     * What is known of how that picture is made: the sending WhatsApp makes it from the file. WhatsApp Web and the
+     * open-source clients take the frame at the very start. The one version of the Android app whose code could be
+     * read (2016) asked Android for the "representative" frame, which for an MP4 is the heaviest of its first 20 key
+     * frames. Today's Android app is not known. So the copy is made to give the blurred picture under both rules: a
+     * blur takes few bytes, less than any later key frame would, so the copy is written with one key frame only (the
+     * opening). [opensOnPlaceholder] checks that it came out so; if not this throws and nothing is sent.
+     * Trimming the start inside WhatsApp cuts the blurred opening away.
+     */
+    suspend fun hideOpening(ctx: Context, src: File, out: File, mute: Boolean = false, onProgress: (Int) -> Unit = {}) {
+        val (firstUs, longSide) = withContext(Dispatchers.IO) { videoStart(src) }
+        val picture = withContext(Dispatchers.IO) { blurred(openingFrame(src, firstUs)) }
+        // The picture is stretched over the whole frame, a little past its edges.
+        val scale = longSide * 1.05f / maxOf(picture.width, picture.height)
+        val cover = androidx.media3.effect.OverlayEffect(listOf<androidx.media3.effect.TextureOverlay>(
+            androidx.media3.effect.BitmapOverlay.createStaticBitmapOverlay(picture, androidx.media3.effect.StaticOverlaySettings.Builder().setScale(scale, scale).build())))
+        val opening = androidx.media3.effect.TimestampWrapper(cover, 0, firstUs + OPENING_MS * 1000)
+        val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(src))).setRemoveAudio(mute).setEffects(Effects(emptyList(), listOf(opening))).build()
+        out.delete()
+        coroutineScope { run(ctx, edited, out, onProgress, oneKeyFrame = true) }
+        if (!withContext(Dispatchers.IO) { opensOnPlaceholder(out) }) { out.delete(); error("the copy does not open on the blurred picture") }
+        if (mute && withContext(Dispatchers.IO) { hasSound(out) }) { out.delete(); error("the copy still has sound") }
+    }
+
+    /**
+     * Writes [src] to [out] without its sound, and checks that none is left; if some is, this throws and [out] is gone.
+     * The picture is copied as it is, sample for sample ([copyPicture]); only where the phone can't put it in an MP4
+     * that way is the clip written anew.
+     */
+    suspend fun removeSound(ctx: Context, src: File, out: File, onProgress: (Int) -> Unit = {}) {
+        out.delete()
+        val copied = withContext(Dispatchers.IO) {
+            runCatching { copyPicture(src, out) }.onFailure { out.delete(); AppLog.w("Picture of ${src.name} not copied as it is (${it.message}); written anew") }.isSuccess
+        }
+        if (!copied) {
+            val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(src))).setRemoveAudio(true).build()
+            coroutineScope { run(ctx, edited, out, onProgress) }
+        }
+        if (withContext(Dispatchers.IO) { hasSound(out) }) { out.delete(); error("the copy still has sound") }
+    }
+
+    /** The picture track(s) of [src] in a new MP4 [out], every sample as it is in the file: nothing is decoded or encoded. */
+    fun copyPicture(src: File, out: File) {
+        val ex = android.media.MediaExtractor()
+        var muxer: android.media.MediaMuxer? = null
+        try {
+            ex.setDataSource(src.path)
+            val tracks = (0 until ex.trackCount).filter { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+            require(tracks.isNotEmpty()) { "no picture in the file" }
+            muxer = android.media.MediaMuxer(out.path, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            // A clip filmed turned keeps its turn: the file says by how much, and the copy says the same.
+            val first = ex.getTrackFormat(tracks[0])
+            if (first.containsKey(android.media.MediaFormat.KEY_ROTATION)) muxer.setOrientationHint(first.getInteger(android.media.MediaFormat.KEY_ROTATION))
+            val into = tracks.associateWith { muxer.addTrack(ex.getTrackFormat(it)) }
+            tracks.forEach(ex::selectTrack)
+            muxer.start()
+            var buf = java.nio.ByteBuffer.allocate(1 shl 20)
+            val info = android.media.MediaCodec.BufferInfo()
+            var written = 0
+            while (true) {
+                val size = ex.sampleSize
+                if (size < 0) break
+                if (size > buf.capacity()) buf = java.nio.ByteBuffer.allocate(size.toInt())
+                val n = ex.readSampleData(buf, 0)
+                if (n < 0) break
+                info.set(0, n, ex.sampleTime, if (ex.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                muxer.writeSampleData(into.getValue(ex.sampleTrackIndex), buf, info)
+                written++
+                if (!ex.advance()) break
+            }
+            require(written > 0) { "no picture in the file" }
+            muxer.stop()
+        } finally {
+            runCatching { muxer?.release() }
+            ex.release()
+        }
+    }
+
+    /** The sizes in bytes of every picture sample of [file], in file order: two files with the same list hold the same picture data. */
+    fun pictureSamples(file: File): List<Long> {
+        val ex = android.media.MediaExtractor()
+        try {
+            ex.setDataSource(file.path)
+            val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true } ?: return emptyList()
+            ex.selectTrack(track)
+            val out = ArrayList<Long>()
+            while (ex.sampleSize >= 0) { out += ex.sampleSize; if (!ex.advance()) break }
+            return out
+        } finally { ex.release() }
+    }
+
+    /** Whether [file] has a sound track. A file that can't be read counts as having one: nothing is called silent unseen. */
+    fun hasSound(file: File): Boolean {
+        val ex = android.media.MediaExtractor()
+        return try {
+            ex.setDataSource(file.path)
+            (0 until ex.trackCount).any { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+        } catch (e: Exception) { true } finally { ex.release() }
+    }
+
+    /** Bytes of the first key frames of [file]'s video (up to [max]), in order. */
+    fun keyFrameSizes(file: File, max: Int = 20): List<Long> {
+        val ex = android.media.MediaExtractor()
+        try {
+            ex.setDataSource(file.path)
+            val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true } ?: return emptyList()
+            ex.selectTrack(track)
+            val out = ArrayList<Long>()
+            while (out.size < max && ex.sampleTime >= 0) {
+                if (ex.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) out += ex.sampleSize
+                if (!ex.advance()) break
+            }
+            return out
+        } finally { ex.release() }
+    }
+
+    /**
+     * Whether a picture made from [file] is its opening, by both ways of picking the frame: the opening is the
+     * heaviest of the first key frames (Android's own rule for the "representative" frame), and what this phone
+     * hands out as that frame looks the same as the frame at the very start.
+     */
+    fun opensOnPlaceholder(file: File): Boolean {
+        val sizes = keyFrameSizes(file)
+        if (sizes.isEmpty() || sizes.drop(1).any { it >= sizes[0] }) return false
+        val r = android.media.MediaMetadataRetriever()
+        return try {
+            r.setDataSource(file.path)
+            val picked = r.getScaledFrameAtTime(-1, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 96, 96) ?: return false
+            val first = r.getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 96, 96) ?: return false
+            pictureDistance(picked, first) < 14
+        } catch (e: Exception) { false } finally { runCatching { r.release() } }
+    }
+
+    /** How far apart two pictures are: the mean difference in brightness over a 12×12 grid, 0..255. */
+    fun pictureDistance(a: android.graphics.Bitmap, b: android.graphics.Bitmap): Int {
+        fun grid(src: android.graphics.Bitmap): IntArray {
+            val s = android.graphics.Bitmap.createScaledBitmap(src.copy(android.graphics.Bitmap.Config.ARGB_8888, false), 12, 12, true)
+            return IntArray(144) { i -> s.getPixel(i % 12, i / 12).let { p -> ((p shr 16 and 0xFF) * 3 + (p shr 8 and 0xFF) * 6 + (p and 0xFF)) / 10 } }
+        }
+        val x = grid(a); val y = grid(b)
+        return x.indices.sumOf { kotlin.math.abs(x[it] - y[it]) } / x.size
+    }
+
+    /** When the video's first frame is shown (microseconds; files cut from a stream don't always start at 0) and its longer side in pixels. */
+    private fun videoStart(src: File): Pair<Long, Int> {
+        val ex = android.media.MediaExtractor()
+        try {
+            ex.setDataSource(src.path)
+            for (i in 0 until ex.trackCount) {
+                val f = ex.getTrackFormat(i)
+                if (f.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") != true) continue
+                ex.selectTrack(i)
+                val w = if (f.containsKey(android.media.MediaFormat.KEY_WIDTH)) f.getInteger(android.media.MediaFormat.KEY_WIDTH) else 0
+                val h = if (f.containsKey(android.media.MediaFormat.KEY_HEIGHT)) f.getInteger(android.media.MediaFormat.KEY_HEIGHT) else 0
+                return ex.sampleTime.coerceIn(0, 60_000_000) to maxOf(w, h, 320)
+            }
+            error("No video in the file")
+        } finally { ex.release() }
+    }
+
+    /** [oneKeyFrame]: no key frame after the first is asked for, so the opening is the only frame a picture can be made from without decoding on. */
+    private suspend fun run(ctx: Context, edited: EditedMediaItem, out: File, onProgress: (Int) -> Unit, oneKeyFrame: Boolean = false) = coroutineScope {
         withContext(Dispatchers.Main) {
             val transformer = Transformer.Builder(ctx)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .apply {
+                    if (oneKeyFrame) setEncoderFactory(androidx.media3.transformer.DefaultEncoderFactory.Builder(ctx)
+                        .setRequestedVideoEncoderSettings(androidx.media3.transformer.VideoEncoderSettings.Builder().setiFrameIntervalSeconds(3600f).build()).build())
+                }
                 .build()
             val ticker = launch {
                 val holder = ProgressHolder()
@@ -104,7 +311,7 @@ object ClipExporter {
                             cont.resumeWithException(e)
                         }
                     })
-                    cont.invokeOnCancellation { transformer.cancel() }
+                    cont.invokeOnCancellation { onMain { runCatching { transformer.cancel() } } }
                     transformer.start(edited, out.path)
                 }
             } finally {
@@ -112,8 +319,30 @@ object ClipExporter {
             }
         }
         onProgress(100)
-        out
     }
+
+    /** Runs [block] on the main thread: now when already there, otherwise posted. Transformer only takes calls on the thread it was built on. */
+    fun onMain(block: () -> Unit) {
+        val main = android.os.Looper.getMainLooper()
+        if (android.os.Looper.myLooper() == main) block() else android.os.Handler(main).post(block)
+    }
+
+    /** The effect that keeps [c] of the picture and drops the rest. (The effect counts from the middle, upwards: -1..1.) */
+    fun cropEffects(c: CropRect): List<androidx.media3.common.Effect> =
+        if (c.isFull) emptyList() else listOf(androidx.media3.effect.Crop(2f * c.left - 1f, 2f * c.right - 1f, 1f - 2f * c.bottom, 1f - 2f * c.top))
+
+    /** A video's picture as it is shown (turned as its file says), in pixels; null when it can't be read. */
+    fun pictureSize(ctx: Context, uri: Uri): Pair<Int, Int>? = runCatching {
+        val r = android.media.MediaMetadataRetriever()
+        try {
+            r.setDataSource(ctx, uri)
+            fun n(key: Int) = r.extractMetadata(key)?.toIntOrNull() ?: 0
+            val w = n(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+            val h = n(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            val turned = n(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 != 0
+            if (w <= 0 || h <= 0) null else if (turned) h to w else w to h
+        } finally { r.release() }
+    }.getOrNull()
 
     /** Video effects for a look + adjustments; also used for the live preview in the editor. */
     fun pictureEffects(a: Adjust): List<androidx.media3.common.Effect> = buildList {

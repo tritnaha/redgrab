@@ -11,10 +11,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.input.pointer.pointerInput
@@ -52,6 +56,8 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.foundation.layout.statusBars
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -88,10 +94,16 @@ class MainActivity : ComponentActivity() {
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val signIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         vm.onResume()
-        if (it.resultCode == RESULT_OK) vm.refresh()
+        if (it.resultCode == RESULT_OK) { vm.refresh(); vm.afterSignIn() }
     }
 
     /** Android's unlock prompt (fingerprint, face, PIN, pattern or password, whatever the phone has). */
+    private companion object {
+        /** How long a message stays: plain, and with something to tap. */
+        const val MESSAGE_MS = 2_500L
+        const val MESSAGE_WITH_ACTION_MS = 4_500L
+    }
+
     private fun askIdentity(title: String, onResult: (Boolean) -> Unit = {}) =
         AppLock.ask(this, title, onResult = onResult)
 
@@ -124,14 +136,26 @@ class MainActivity : ComponentActivity() {
                 var tab by rememberSaveable { mutableIntStateOf(startViewOf(vm.startView).first) }
                 // The tabs visited on the way here, for Back.
                 var tabTrail by rememberSaveable { mutableStateOf(listOf<Int>()) }
-                val goTo: (Int) -> Unit = { next -> if (next != tab) { tabTrail = (tabTrail + tab).takeLast(8); tab = next } }
+                // (Statistics, 5, is part of the Saved tab: Back from another tab returns to that tab, not into it.)
+                val goTo: (Int) -> Unit = { next -> if (next != tab) { val from = if (tab == 5) 0 else tab; if (from != next) tabTrail = (tabTrail + from).takeLast(8); tab = next } }
                 val logVersion by AppLog.version.collectAsStateWithLifecycle()
                 val errorCount by AppLog.errors.collectAsStateWithLifecycle()
                 var seenErrors by rememberSaveable { mutableIntStateOf(0) }
                 val hasNewErrors = errorCount > seenErrors
+                // The dot on Settings goes once Settings is opened; the log row there stays marked until the log is read.
+                var dotSeen by rememberSaveable { mutableIntStateOf(0) }
 
-                LaunchedEffect(Unit) { vm.messages.collect { snack.showSnackbar(it) } }
-                LaunchedEffect(tab, errorCount) { if (tab == 2) seenErrors = errorCount }
+                // One message at a time: a newer one takes the place of the one on screen.
+                LaunchedEffect(Unit) {
+                    vm.messages.collectLatest { m ->
+                        // Timed here, not by the bar: a message with something to tap stays a little longer than a plain one, and no longer than that.
+                        val r = kotlinx.coroutines.withTimeoutOrNull(m.millis ?: if (m.action != null) MESSAGE_WITH_ACTION_MS else MESSAGE_MS) {
+                            snack.showSnackbar(m.text, actionLabel = m.action, duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+                        }
+                        if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) m.onAction?.invoke()
+                    }
+                }
+                LaunchedEffect(tab, errorCount) { if (tab == 2) seenErrors = errorCount; if (tab == 2 || tab == 3) dotSeen = errorCount }
 
                 val openSignIn = {
                     // When a session existed before, open in renew mode: it closes by itself if RedGifs still knows you.
@@ -155,11 +179,13 @@ class MainActivity : ComponentActivity() {
                     tab = prev
                 }
                 BackHandler(tab == 2) { tab = 3 }
+                // Statistics is opened from the Saved tab; Back returns there.
+                BackHandler(tab == 5) { tab = 0 }
                 val nav = listOf(
                     NavItem(0, "Saved", Icons.Default.Smartphone),
                     NavItem(1, "Browse", Icons.Default.Explore),
                     NavItem(4, "Online", Icons.Default.Public),
-                    NavItem(3, "Settings", Icons.Default.Settings, badge = hasNewErrors),
+                    NavItem(3, "Settings", Icons.Default.Settings, badge = errorCount > dotSeen),
                 )
                 LaunchedEffect(vm.appLock) { AppLock.settingChanged(this@MainActivity, vm.appLock) }
                 CompositionLocalProvider(LocalChrome provides chrome, LocalNavPad provides navPad,
@@ -167,24 +193,43 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                         Box(Modifier.fillMaxSize().padding(bottom = if (gridTab) 0.dp else navPad).consumeWindowInsets(WindowInsets.navigationBars)) {
                             when (tab) {
-                                0 -> LibraryScreen(vm, snack, onSignIn = openSignIn, onOpenSettings = { goTo(3) })
+                                0 -> LibraryScreen(vm, snack, onSignIn = openSignIn, onOpenSettings = { vm.settingsQuery = ""; vm.settingsPage = app.redgrab.ui.SettingsGroup.Library; goTo(3) }, onStats = { tab = 5 })
                                 1 -> BrowseScreen(vm, onOpen = { goTo(0) })
                                 2 -> LogScreen(snack, onBack = { tab = 3 })
-                                4 -> DiscoverScreen(vm, onSignIn = openSignIn, onOpenSettings = { goTo(3) })
-                                else -> SettingsScreen(vm, onSignIn = openSignIn, onOpenLog = { tab = 2 }, logHasErrors = hasNewErrors)
+                                5 -> app.redgrab.ui.StatsScreen(vm, onBack = { tab = 0 }, onSaved = { goTo(0) })
+                                4 -> DiscoverScreen(vm, onSignIn = openSignIn, onOpenSettings = { vm.settingsQuery = ""; vm.settingsPage = app.redgrab.ui.SettingsGroup.Accounts; goTo(3) })
+                                else -> SettingsScreen(vm, onSignIn = openSignIn, onOpenLog = { vm.whenItsYou("Activity log") { tab = 2 } }, logHasErrors = hasNewErrors)
                             }
                         }
-                        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = navPad))
-                        CompactNavBar(nav, selected = if (tab == 2) 3 else tab, systemInset = navInset, onSelect = { goTo(it) },
-                            modifier = Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, (chrome.hidden * navPx).roundToInt()) })
+                        // With the search in this bar (a theme has it there), the bar rises above the keyboard while something is typed.
+                        val lead = chrome.lead
+                        val keys = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+                        CompactNavBar(nav, selected = when (tab) { 2 -> 3; 5 -> 0; else -> tab }, systemInset = if (lead != null) maxOf(navInset, keys) else navInset, onSelect = { goTo(it) },
+                            modifier = Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, (chrome.hidden * navPx).roundToInt()) }, lead = lead)
                     }
+                }
+
+                // A tag, creator or niche was opened from the clip view: Back returns to that clip, on the list it was opened from.
+                // (The screens' own Back handlers stand down while there is a clip to return to; the clip view's Back comes before this one.)
+                LaunchedEffect(tab) { vm.tabShown = tab }
+                BackHandler(vm.returnStack.isNotEmpty() && !vm.sfw && vm.player == null && vm.onlinePicked.isEmpty() && vm.selection.isEmpty()) {
+                    vm.backToClip()?.let { tab = it }
                 }
 
                 // Full-screen player on top of everything. Tapping a tag/performer in it jumps to Library.
                 vm.deleteRequest?.let { DeleteScreen(vm, it) }
                 vm.player?.let { PlayerScreen(vm, it) }
+                // One place for messages, whatever is open, so a message moves with you instead of staying where it first appeared:
+                // above the navigation bar, and in the clip view under its top bar, clear of the clip's buttons.
+                val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                Box(Modifier.fillMaxSize()) {
+                    SnackbarHost(snack, if (vm.player != null) Modifier.align(Alignment.TopCenter).padding(top = statusInset + 56.dp)
+                        else Modifier.align(Alignment.BottomCenter).padding(bottom = navPad + chrome.dock))
+                }
                 vm.editing?.let { EditorScreen(vm, it) }
                 vm.editingInfo?.let { InfoEditor(vm, it) }
+                vm.collecting?.let { app.redgrab.ui.CollectionSheet(vm, it) }
+                if (vm.managingCollections) app.redgrab.ui.ManageCollections(vm)
                 // Locked: an opaque cover in this same window, there from the first frame. (The lock screen below is a
                 // window of its own, which also covers open dialogs but takes a moment to appear.)
                 if (AppLock.locked) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -194,19 +239,23 @@ class MainActivity : ComponentActivity() {
 
                 // Nothing below is shown while the app is locked: a dialog opened later would lie over the lock screen.
                 val unlocked = !AppLock.locked
-                vm.shareChoice?.takeIf { unlocked }?.let { (clips, apps) ->
+                // With SFW mode on, what leaves the app or shows what was done waits for the phone's unlock.
+                vm.identityAsk?.takeIf { unlocked }?.let { ask ->
+                    LaunchedEffect(ask) { vm.identityAsk = null; askIdentity(ask.title) { ok -> if (ok) ask.then() } }
+                }
+                // The log names what was opened: SFW mode coming on closes it.
+                LaunchedEffect(vm.sfw) { if (vm.sfw && tab == 2) tab = 3 }
+                vm.shareReady?.takeIf { unlocked }?.let { r ->
                     AlertDialog(
-                        onDismissRequest = vm::cancelShareChoice,
-                        title = { Text("Share to") },
-                        text = { Text("Only WhatsApp apps are offered.") },
-                        confirmButton = {
-                            Row {
-                                apps.forEach { (pkg, label) -> TextButton(onClick = { vm.shareTo(clips, pkg) }) { Text(label) } }
-                            }
-                        },
-                        dismissButton = { TextButton(onClick = vm::cancelShareChoice) { Text("Cancel") } },
+                        onDismissRequest = vm::dropReady,
+                        title = { Text(if (r.uris.size == 1) "Ready for WhatsApp" else "%,d ready for WhatsApp".format(r.uris.size)) },
+                        confirmButton = { TextButton(onClick = vm::sendReady) { Text("Send") } },
+                        dismissButton = { TextButton(onClick = vm::dropReady) { Text("Cancel") } },
                     )
                 }
+                // Asked before every send: sound, blur, each clip of it, and which WhatsApp when there are two. Out of the way while one of its clips is edited.
+                vm.shareChoice?.takeIf { unlocked && vm.editing == null }?.let { app.redgrab.ui.ShareDialog(vm, it) }
+                vm.shareProgress?.takeIf { unlocked }?.let { (done, all) -> app.redgrab.ui.ShareProgressDialog(vm, done, all) }
 
                 vm.whatsNew?.takeIf { unlocked }?.let { app.redgrab.ui.WhatsNewDialog(it, vm::closeWhatsNew) }
                 // Asked once (first use, or first start after the update that brought it); the answer is kept.
@@ -256,7 +305,12 @@ class MainActivity : ComponentActivity() {
         vm.onResume()
     }
 
-    override fun onStart() { super.onStart(); RedGrabApp.inFront = true }
+    override fun onStart() {
+        super.onStart(); RedGrabApp.inFront = true; ReopenReceiver.clearNotice(this)
+        // "Start in SFW mode" also applies when the app was only left, not closed.
+        val p = vm.library.prefs
+        if (p.sfwOnStart && !vm.sfw && awayLongEnough(p.lastLeftAt)) vm.changeSfw(true)
+    }
     override fun onStop() {
         RedGrabApp.inFront = false
         // When the app was left: "start in SFW mode" applies only after a real absence.
