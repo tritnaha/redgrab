@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.Compress
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.aspectRatio
@@ -399,6 +400,9 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                                 if (s.originals.any { it.id in vm.selection && s.canOffload(it) }) DropdownMenuItem(
                                     text = { Text("Remove from phone, keep online") }, leadingIcon = { Icon(Icons.Default.Cloud, null) },
                                     onClick = { selMenu = false; vm.offloadSelected() })
+                                if (s.clips.any { it.id in vm.selection && !it.isImage && it.id in s.saved }) DropdownMenuItem(
+                                    text = { Text("Make smaller…") }, leadingIcon = { Icon(Icons.Default.Compress, null) },
+                                    onClick = { selMenu = false; vm.makeSmaller(vm.selection.toList()) })
                                 DropdownMenuItem(text = { Text("Download in SD") }, leadingIcon = { Icon(Icons.Default.Sd, null) },
                                     onClick = { selMenu = false; vm.downloadSelectedAs(Quality.SD) })
                                 DropdownMenuItem(text = { Text("Download in HD") }, leadingIcon = { Icon(Icons.Default.Hd, null) },

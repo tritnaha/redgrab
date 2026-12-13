@@ -110,4 +110,37 @@ class DbUpgradeTest {
         assertEquals(listOf("b"), store.onlineOnly())
         db.close()
     }
+
+    @Test
+    fun theUpdateFrom13_95KeepsWhatWasThereAndRemembersWhatWasMadeSmaller() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val name = "upgrade-10.db"
+        AppDb.open(ctx, name).apply {
+            store().putHidden(listOf(HiddenRow("before")))
+            store().putSaved(listOf(SavedRow("before", Quality.HD.name, 7)))
+            store().putOnlineOnly(listOf(OnlineOnlyRow("before", 10)))
+            store().putFiles(listOf(FileRow("before-hd.mp4", 100, "abc")))
+            close()
+        }
+        // What 13.95 left on the phone: version 9, without the table that is new.
+        SQLiteDatabase.openDatabase(ctx.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("DROP TABLE smaller")
+            it.version = 9
+        }
+
+        val db = AppDb.open(ctx, name)
+        val store = db.store()
+        assertEquals(listOf("before"), store.hidden())
+        assertEquals(listOf(SavedRow("before", Quality.HD.name, 7)), store.saved())
+        assertEquals(listOf("before"), store.onlineOnly())
+        assertEquals(listOf(FileRow("before-hd.mp4", 100, "abc")), store.files())
+        assertTrue(store.smaller().isEmpty())
+        store.putSmaller(listOf(SmallerRow("a-hd.mp4", 1, 100, 40, 10), SmallerRow("b-hd.mp4", 2, 200, 60, 20)))
+        // Made smaller once more (after it was saved again): the newer record stands.
+        store.putSmaller(listOf(SmallerRow("a-hd.mp4", 2, 90, 30, 30)))
+        assertEquals(listOf(SmallerRow("a-hd.mp4", 2, 90, 30, 30), SmallerRow("b-hd.mp4", 2, 200, 60, 20)), store.smaller().sortedBy { it.name })
+        store.deleteSmaller(listOf("a-hd.mp4"))
+        assertEquals(listOf("b-hd.mp4"), store.smaller().map { it.name })
+        db.close()
+    }
 }

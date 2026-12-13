@@ -164,6 +164,13 @@ data class OnlineCheckRow(@PrimaryKey val id: String, val state: Int, val at: Lo
 @Entity(tableName = "online_only")
 data class OnlineOnlyRow(@PrimaryKey val id: String, val at: Long)
 
+/**
+ * A saved file that was made smaller: [name] in the save folder, at which [level] ([Smaller.Level]), from [before] to
+ * [after] bytes. It stands for the file only while the file still has [after] bytes: one that was saved again is another file.
+ */
+@Entity(tableName = "smaller")
+data class SmallerRow(@PrimaryKey val name: String, val level: Int, val before: Long, val after: Long, val at: Long)
+
 /** The download queue the worker picks up ("<id>" or "<id> HD"/"<id> SD"). */
 @Entity(tableName = "queue")
 data class QueueRow(@PrimaryKey val pos: Int, val entry: String)
@@ -266,6 +273,11 @@ interface Store {
     @Insert(onConflict = OnConflictStrategy.IGNORE) fun putOnlineOnly(rows: List<OnlineOnlyRow>)
     @Query("DELETE FROM online_only WHERE id IN (:ids)") fun deleteOnlineOnly(ids: List<String>)
 
+    // files that were made smaller
+    @Query("SELECT * FROM smaller") fun smaller(): List<SmallerRow>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun putSmaller(rows: List<SmallerRow>)
+    @Query("DELETE FROM smaller WHERE name IN (:names)") fun deleteSmaller(names: List<String>)
+
     // download queue
     @Query("SELECT entry FROM queue ORDER BY pos") fun queue(): List<String>
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putQueue(rows: List<QueueRow>)
@@ -273,11 +285,11 @@ interface Store {
 }
 
 @Database(
-    version = 9, exportSchema = false,
+    version = 10, exportSchema = false,
     entities = [ClipRow::class, OverrideRow::class, CopyRow::class, HiddenRow::class, SavedRow::class, FailureRow::class,
         FileRow::class, NicheRow::class, PerformerRow::class, CollectionRow::class, WatchedRow::class, SyncRow::class, QueueRow::class,
         UnseenRow::class, LocalColRow::class, LocalMemberRow::class, ShownRow::class, EventRow::class, OnlineCheckRow::class,
-        OnlineOnlyRow::class],
+        OnlineOnlyRow::class, SmallerRow::class],
 )
 abstract class AppDb : RoomDatabase() {
     abstract fun store(): Store
@@ -373,11 +385,18 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
+        /** 13.95 to 13.97: the files that were made smaller. */
+        private val V9_10 = object : androidx.room.migration.Migration(9, 10) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `smaller` (`name` TEXT NOT NULL, `level` INTEGER NOT NULL, `before` INTEGER NOT NULL, `after` INTEGER NOT NULL, `at` INTEGER NOT NULL, PRIMARY KEY(`name`))")
+            }
+        }
+
         fun open(ctx: Context, name: String = "redgrab.db"): AppDb =
             Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, name)
                 // The library is small and is read once at start, like the files were; writes are single rows.
                 .allowMainThreadQueries()
-                .addMigrations(V1_2, V2_3, V3_4, V4_5, V5_6, V6_7, V7_8, V8_9)
+                .addMigrations(V1_2, V2_3, V3_4, V4_5, V5_6, V6_7, V7_8, V8_9, V9_10)
                 .build()
     }
 }

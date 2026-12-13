@@ -89,6 +89,7 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
 
 ## Standing rules from the owner
 
+- Questions to the owner are always asked through the question prompt (the dialog with choices), not in running text.
 - Text in the app is short and functional: no background, no explanations.
 - Sharing goes to WhatsApp and Subtrackt only, each addressed by its package (`WhatsAppShare.kt`, `SubtracktShare.kt`); the
   general share sheet never opens. Subtrackt gets a RedGifs video as its link and anything else as the file.
