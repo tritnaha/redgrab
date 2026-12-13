@@ -17,6 +17,15 @@ import kotlinx.coroutines.launch
 /** A message at the foot of the screen. [millis]: how long it stays, when that isn't the usual time (an "Undo" is given longer). */
 class Message(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null, val millis: Long? = null)
 
+/** Where a RedGifs video that could stay online is saved: asked every time, or the answer that was remembered. */
+object SaveWhere {
+    const val ASK = "ask"; const val PHONE = "phone"; const val ONLINE = "online"
+    /** What is kept after an answer: the answer when it is to be remembered, otherwise asking. */
+    fun after(online: Boolean, remember: Boolean) = if (!remember) ASK else if (online) ONLINE else PHONE
+    /** Whether the question comes up. [ask]: Save was held, which asks whatever is remembered. */
+    fun asks(where: String, ask: Boolean) = ask || (where != PHONE && where != ONLINE)
+}
+
 /** What Save does with an online clip. */
 object SaveMode {
     const val JUST = "save"; const val LAST = "last"; const val ASK = "ask"
@@ -341,6 +350,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var onlinePicked by mutableStateOf<Set<String>>(emptySet())
         internal set
     var saveMode by mutableStateOf(prefs.saveMode ?: SaveMode.JUST)
+    var saveWhere by mutableStateOf(prefs.saveWhere ?: SaveWhere.ASK)
     var sexGif by mutableStateOf(prefs.sexGif)
         internal set
     /** Clips whose save was asked for in this run and hasn't finished: their Save button shows the progress. */

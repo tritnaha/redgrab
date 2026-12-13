@@ -536,6 +536,13 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         .forEach { (value, label) -> androidx.compose.material3.FilterChip(vm.saveMode == value, { vm.changeSaveMode(value) }, { Text(label) }) }
                 }
                 }
+                Find("save redgifs videos to ask every time phone online only remember this choice") {
+                Text("Save RedGifs videos to", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(app.redgrab.SaveWhere.ASK to "Ask every time", app.redgrab.SaveWhere.PHONE to "Phone", app.redgrab.SaveWhere.ONLINE to "Online only")
+                        .forEach { (value, label) -> androidx.compose.material3.FilterChip(vm.saveWhere == value, { vm.changeSaveWhere(value) }, { Text(label) }) }
+                }
+                }
                 SwitchRow(Icons.Default.Downloading, "Triple-tap to save",
                     "On unsaved previews. Single taps open slower.",
                     vm.tripleTapSave, onChange = vm::changeTripleTapSave)

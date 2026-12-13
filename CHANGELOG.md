@@ -6,10 +6,32 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.100 (build 113) · 2026-12-13
+
+### Added
+- "Remember this choice" for saves, with its setting, is in this build too (13.99, below).
+
+### Fixed
+- Following a creator reaches the RedGifs account again (13.99, below).
+
+## 13.99 (build 112) · 2026-12-13
+
+### Added
+- "Remember this choice" on the question that asks where a RedGifs video is saved: ticked, it is not asked again.
+- Settings → Library → Downloads → "Save RedGifs videos to": Ask every time, Phone or Online only. It shows and changes the same choice.
+- Holding Save still asks, with the tick showing what is remembered; answering without the tick asks every time again.
+
+### Fixed
+- Following a creator reaches the RedGifs account again: the site answered 400 "error parsing json" and only the app kept it.
+
+[Details](https://github.com/tritnaha/redgrab/commit/d4fae81)
+
 ## 13.98 (build 111) · 2026-12-13
 
 ### Added
 - "Make smaller…" with its three levels, and videos written without 400 KB of empty room, are in this build too (13.97, below).
+
+[Details](https://github.com/tritnaha/redgrab/commit/883daa4)
 
 ## 13.97 (build 110) · 2026-12-13
 

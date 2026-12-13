@@ -116,6 +116,7 @@ fun MainViewModel.openOnlinePlayer(list: List<Clip>, index: Int) {
 }
 
 fun MainViewModel.changeSaveMode(v: String) { prefs.saveMode = v; saveMode = v }
+fun MainViewModel.changeSaveWhere(v: String) { prefs.saveWhere = v; saveWhere = v }
 
 /** Opens "which collections" for a clip that is saved or being saved. */
 fun MainViewModel.organise(clip: Clip) = collect(listOf(clip))
@@ -161,8 +162,12 @@ fun MainViewModel.queuedTapped(id: String) {
  */
 fun MainViewModel.saveOnline(clip: Clip, q: Quality? = null, to: Set<String>? = null, ask: Boolean = false, asked: Boolean = false) {
     if (to != null) return startSave(clip, q, to)
-    // A RedGifs video can stay online only: asked every time. (A quality picked by hand is a save to the phone.)
-    if (!asked && q == null && staysOnline(clip)) { saveChoice = MainViewModel.SaveChoice(listOf(clip), ask); return }
+    // A RedGifs video can stay online only: asked, unless an answer was remembered. (A quality picked by hand is a save to the phone.)
+    if (!asked && q == null && staysOnline(clip)) {
+        val choice = MainViewModel.SaveChoice(listOf(clip), ask)
+        if (SaveWhere.asks(saveWhere, ask)) { saveChoice = choice; return }
+        if (saveWhere == SaveWhere.ONLINE) return sendSave(choice, online = true)
+    }
     if (ask || saveMode == SaveMode.ASK) { collecting = MainViewModel.Collecting(listOf(clip), save = true, quality = q); return }
     val last = if (saveMode == SaveMode.LAST) SaveMode.lastTarget(prefs.lastSaveTo, state.value.shelves, canCollect(clip)) else null
     if (last != null) say("Saving to ${last.name}", "Change") { organise(clip) }
@@ -177,7 +182,11 @@ fun MainViewModel.saveOnlineMany(clips: List<Clip>, asked: Boolean = false) {
     val todo = clips.filter { it.id !in state.value.saved && it.id !in saveRequested && it.id !in savingImages }
     onlinePicked = emptySet()
     if (todo.isEmpty()) return say("Already saved")
-    if (!asked && todo.any(::staysOnline)) { saveChoice = MainViewModel.SaveChoice(todo); return }
+    if (!asked && todo.any(::staysOnline)) {
+        val choice = MainViewModel.SaveChoice(todo)
+        if (SaveWhere.asks(saveWhere, ask = false)) { saveChoice = choice; return }
+        if (saveWhere == SaveWhere.ONLINE) return sendSave(choice, online = true)
+    }
     todo.forEach { startSave(it, null, emptySet(), batch = todo.size > 1) }
     // Several at once follow the mobile-data setting: without Wi-Fi they are queued, and that is said.
     val waits = todo.size > 1 && !mobileData && todo.any { !OnlineSource.keepsOwnFile(it) } && !DownloadWorker.networkOk(getApplication(), wifiOnly = true)
@@ -187,10 +196,16 @@ fun MainViewModel.saveOnlineMany(clips: List<Clip>, asked: Boolean = false) {
 /** Whether [clip] could be kept online only instead of saved: a RedGifs video, signed in (it goes into a RedGifs collection). */
 fun MainViewModel.staysOnline(clip: Clip) = canKeepOnline(clip) && canCollect(clip) && clip.id !in state.value.keptOnline
 
-/** The answer to "phone or online only". Online only: the RedGifs videos get a collection picked; anything else among them is saved. */
-fun MainViewModel.answerSave(online: Boolean) {
+/** The answer to "phone or online only". [remember]: it is not asked again; without it, it is asked every time (Settings shows the same). */
+fun MainViewModel.answerSave(online: Boolean, remember: Boolean) {
     val c = saveChoice ?: return
     saveChoice = null
+    changeSaveWhere(SaveWhere.after(online, remember))
+    sendSave(c, online)
+}
+
+/** Online only: the RedGifs videos get a collection picked; anything else among them is saved. */
+private fun MainViewModel.sendSave(c: MainViewModel.SaveChoice, online: Boolean) {
     if (!online) return if (c.clips.size == 1) saveOnline(c.clips.first(), ask = c.ask, asked = true) else saveOnlineMany(c.clips, asked = true)
     val (stay, rest) = c.clips.partition(::staysOnline)
     if (rest.isNotEmpty()) saveOnlineMany(rest, asked = true)

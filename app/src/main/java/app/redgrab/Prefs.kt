@@ -167,6 +167,8 @@ class Prefs(context: Context) : RedditStore {
     var sort: String? by text("sort")
     /** What Save does with an online clip: see SaveMode. Unset = just save. */
     var saveMode: String? by text("saveMode")
+    /** Where a RedGifs video that could stay online goes: see SaveWhere. Unset = asked every time. */
+    var saveWhere: String? by text("saveWhere")
     /** The category or collection chosen last when saving ("cat\nName" / "col\nID"). */
     var lastSaveTo: String? by text("lastSaveTo")
     /** How much of what is played from the sites is kept for replays, in MB ([StreamCache]). */
