@@ -2333,14 +2333,21 @@ class ScreenshotsTest {
             check(device.wait(Until.hasObject(By.text("◆ Sun Seekers")), 60_000)) { "the clip view doesn't name the niche of the list it was opened from; ${onScreen()}" }
             await("◆ Night Owls")
             check(device.findObject(By.text("◆ Sun Seekers")).visibleBounds.left < device.findObject(By.text("◆ Night Owls")).visibleBounds.left) { "the niche of the list isn't first" }
-            check(device.hasObject(By.text("Following")) && device.hasObject(By.text("Follow"))) { "the niches don't say whether they are followed; ${onScreen()}" }
+            /** What stands on a niche in the clip view, to the right of its name. (The list behind the clip has a "Following" of its own.) */
+            fun on(niche: String, word: String): androidx.test.uiautomator.UiObject2? {
+                val name = device.findObject(By.text("◆ $niche"))?.visibleBounds ?: return null
+                return device.findObjects(By.text(word)).filter { kotlin.math.abs(it.visibleBounds.centerY() - name.centerY()) < 12 && it.visibleBounds.left >= name.right - 4 }
+                    .minByOrNull { it.visibleBounds.left }?.takeIf { it.visibleBounds.left - name.right < 60 }
+            }
+            check(on("Sun Seekers", "Following") != null && on("Night Owls", "Follow") != null) { "the niches don't say whether they are followed; ${onScreen()}" }
             shot("v13-clip-niches")
-            device.findObject(By.text("Follow")).click()
+            on("Night Owls", "Follow")!!.click()
             check((1..80).any { Thread.sleep(250); vm.follows("night-owls") } && told("POST", "night-owls")) { "following from the clip view did nothing: $asked" }
-            check(device.wait(Until.gone(By.text("Follow")), 20_000)) { "the niche still reads \"Follow\" after following it; ${onScreen()}" }
-            // And off again from the clip: the first of the two is the list's niche.
-            (device.findObjects(By.text("Following")).minByOrNull { it.visibleBounds.left } ?: error("no \"Following\" on the niches; ${onScreen()}")).click()
+            check((1..40).any { Thread.sleep(250); on("Night Owls", "Following") != null }) { "the niche doesn't read \"Following\" after following it; ${onScreen()}" }
+            // And off again from the clip, for the list's niche.
+            (on("Sun Seekers", "Following") ?: error("no \"Following\" on the list's niche; ${onScreen()}")).click()
             check((1..80).any { Thread.sleep(250); !vm.follows(here.id) } && told("DELETE", "sun-seekers")) { "unfollowing from the clip view did nothing: $asked" }
+            check((1..40).any { Thread.sleep(250); on("Sun Seekers", "Follow") != null }) { "the niche doesn't read \"Follow\" after unfollowing it; ${onScreen()}" }
             check(vm.discover.niches.map { it.id } == listOf("night-owls")) { "the followed niches are ${vm.discover.niches.size}, not the one that is left" }
             android.util.Log.i("RedGrabTest", "niche follow: ${asked.size} requests to the stand-in, ${asked.count { it.startsWith("POST") }} to follow and ${asked.count { it.startsWith("DELETE") }} to unfollow")
         } finally {
