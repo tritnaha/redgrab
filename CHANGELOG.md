@@ -6,6 +6,20 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.97 (build 110) · 2026-12-13
+
+### Added
+- "Make smaller…" for the clips you select, and "Make clips smaller" in Settings → Library → Space for all saved videos.
+- Three levels, Light, Medium and Strong: each says what the clips take now, about what they would take and what that frees.
+- The video is made again in H.265 with its picture size and sound unchanged.
+- A clip that would not get at least 20% smaller is left alone, and so is one that was made smaller before.
+- Each result plays against its original and replaces it only after Yes; No keeps the original, Cancel ends the run.
+- "For all selected" answers for the rest; a clip that is only on this phone is still asked about by itself.
+- A result whose picture came out wrong, or in another size or format, never replaces its original.
+
+### Changed
+- Videos the app writes (edits, preview copies, files for WhatsApp) no longer begin with 400 KB of empty room.
+
 ## 13.95 (build 108) · 2026-12-13
 
 ### Added
@@ -16,6 +30,8 @@ and a link to the code that made it.
 ### Changed
 - The row at the head of a niche's list names the niche.
 - Following a niche from an open clip leaves "Following" where it was; its next pages take the niche in.
+
+[Details](https://github.com/tritnaha/redgrab/commit/2e6c72c)
 
 ## 13.93 (build 106) · 2026-12-13
 
