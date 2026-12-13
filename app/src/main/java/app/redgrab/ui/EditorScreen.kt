@@ -577,40 +577,9 @@ private fun saveResult(vm: MainViewModel, clip: Clip, out: File, p: EditParams, 
     val made = ClipExporter.pictureSize(ctx, Uri.fromFile(out))
     try {
         if (overwrite) {
-            // Write the new version next to the old one first, then swap: a failure midway
-            // never leaves you with a half-written original.
-            val found = lib.localFile(clip) ?: error("Original file not found")
-            val targetName = clip.copyFile ?: found.second?.fileName(clip.id) ?: error("Original file not found")
-            // The file may sit in a sub-folder ("imported/x.mp4"): the new version is made and renamed there, by its own name.
-            val leaf = targetName.substringAfterLast('/')
-            val dir = targetName.substringBeforeLast('/', "").let { sub -> if (sub.isEmpty()) folder else sub.split('/').fold(folder) { d, n -> d.findFile(n)?.takeIf { it.isDirectory } ?: error("Original file not found") } }
-            dir.findFile("$leaf.new")?.delete()
-            val tmp = dir.createFile("application/octet-stream", "$leaf.new") ?: error("Could not create a temporary file")
-            try {
-                ctx.contentResolver.openOutputStream(tmp.uri, "wt")!!.use { o -> out.inputStream().use { it.copyTo(o) } }
-            } catch (e: Exception) {
-                tmp.delete(); throw e
-            }
-            // Swap: set the original aside, move the new file in, and only then drop the original.
-            val resolver = ctx.contentResolver
-            synchronized(lib.swapLock) {
-                val aside = runCatching { android.provider.DocumentsContract.renameDocument(resolver, found.first, "$leaf.old") }.getOrNull()
-                if (aside == null) { tmp.delete(); error("Couldn't set the original aside, so nothing was changed") }
-                val placed = runCatching { android.provider.DocumentsContract.renameDocument(resolver, tmp.uri, leaf) }.getOrNull()
-                if (placed == null) {
-                    runCatching { android.provider.DocumentsContract.renameDocument(resolver, aside, leaf) }
-                    tmp.delete()
-                    error("Couldn't put the edited file in place; the original is unchanged")
-                }
-                runCatching { android.provider.DocumentsContract.deleteDocument(resolver, aside) }
-            }
-            // The file changed: new preview picture, new checksum, and (for copies) new length/sound info.
+            val targetName = lib.replaceFile(clip, out)
+            // The file changed: new preview picture, and (for copies) new length/sound info.
             lib.fileUri(targetName)?.let { lib.makeThumb(clip.id, it) }
-            runCatching {
-                val md = java.security.MessageDigest.getInstance("SHA-256")
-                out.inputStream().use { i -> val buf = ByteArray(64 * 1024); while (true) { val n = i.read(buf); if (n < 0) break; md.update(buf, 0, n) } }
-                lib.recordFile(targetName, out.length(), md.digest().joinToString("") { "%02x".format(it) })
-            }
             // The small preview copy still shows the old content: it is dropped, and made again from the new file when next on screen.
             lib.dropPreview(clip.id)
             if (clip.isCopy) lib.updateCopy(clip.id) {

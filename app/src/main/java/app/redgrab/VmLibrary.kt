@@ -104,6 +104,11 @@ private fun MainViewModel.askOffload(clips: List<Clip>) {
     if (clips.isEmpty()) return say("None of them is in your RedGifs likes or collections.")
     offloadAsk = clips
 }
+/** "Make smaller" for what is selected, or for every saved video. A run that is under way is shown again. */
+fun MainViewModel.makeSmaller(ids: kotlin.collections.Collection<String> = state.value.clips.map { it.id }) {
+    if (!Smaller.busy) { Smaller.clear(); Smaller.look(getApplication(), ids) }
+    smallerShown = true
+}
 fun MainViewModel.confirmOffload() {
     val clips = offloadAsk ?: return
     offloadAsk = null

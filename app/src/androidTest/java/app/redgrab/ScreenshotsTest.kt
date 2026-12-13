@@ -669,6 +669,8 @@ class ScreenshotsTest {
             "one second in, detail ${fmt(later.first)} -> ${fmt(later.second)}; key frames in bytes $keys; length ${lengthMs(src)} -> ${lengthMs(out)} ms; " +
             "${src.length() / 1024} -> ${out.length() / 1024} KB; tracks ${tracks(out)}; made in ${took / 1000} s")
         check(toBlur < 14 && toBlur <= toUpsideDown) { "the first frame isn't the clip's own picture blurred: $toBlur from it, $toUpsideDown from it upside down" }
+        val written = Smaller.probe(app, Uri.fromFile(out)) ?: error("the file made for WhatsApp can't be read")
+        check(written.bytes - written.videoBytes in 0..150_000) { "the file made for WhatsApp carries ${written.bytes - written.videoBytes} B that isn't its picture" }
         check(opening.second < opening.first * 0.6 && opening.second < opening.third * 1.5 + 0.5) { "the opening has more in it than the blur: detail ${fmt(opening.first)} -> ${fmt(opening.second)}, the blur by itself ${fmt(opening.third)}" }
         // Both ways a chat picture can be picked give the blurred opening: the frame at the start, and Android's "representative" frame (one key frame only).
         check(ClipExporter.opensOnPlaceholder(out) && keys.size == 1) { "the copy doesn't open on the blurred picture by both rules: key frames $keys" }
@@ -2602,6 +2604,171 @@ class ScreenshotsTest {
             lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
             lib._state.update { it.copy(collections = collectionsBefore, onlineOnly = emptySet(), online = emptyMap(), sizes = emptyMap()) }
             lib.markSaved(mine[1].id, Quality.HD)
+        }
+    }
+
+    /** [src] made again in H.264 at a steady [bps]: a file that carries far more data than its picture needs. [size]: its picture's width and height; null = as it is. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun oversized(src: File, out: File, bps: Int, size: Pair<Int, Int>? = null) {
+        val done = java.util.concurrent.CountDownLatch(1)
+        var failure: Exception? = null
+        onMain {
+            val settings = androidx.media3.transformer.VideoEncoderSettings.Builder().setBitrate(bps)
+                .setBitrateMode(android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR).build()
+            androidx.media3.transformer.Transformer.Builder(app)
+                .setVideoMimeType(androidx.media3.common.MimeTypes.VIDEO_H264)
+                .setEncoderFactory(androidx.media3.transformer.DefaultEncoderFactory.Builder(app).setRequestedVideoEncoderSettings(settings).build())
+                .build().apply {
+                    addListener(object : androidx.media3.transformer.Transformer.Listener {
+                        override fun onCompleted(composition: androidx.media3.transformer.Composition, result: androidx.media3.transformer.ExportResult) { done.countDown() }
+                        override fun onError(composition: androidx.media3.transformer.Composition, result: androidx.media3.transformer.ExportResult, e: androidx.media3.transformer.ExportException) { failure = e; done.countDown() }
+                    })
+                    val item = androidx.media3.transformer.EditedMediaItem.Builder(androidx.media3.common.MediaItem.fromUri(Uri.fromFile(src)))
+                    if (size != null) item.setEffects(androidx.media3.transformer.Effects(emptyList(), listOf(
+                        androidx.media3.effect.Presentation.createForWidthAndHeight(size.first, size.second, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT))))
+                    start(item.build(), out.path)
+                }
+        }
+        check(done.await(180, java.util.concurrent.TimeUnit.SECONDS)) { "the oversized sample wasn't made in time" }
+        failure?.let { throw it }
+    }
+
+    /**
+     * "Make smaller", from the selection's menu to the files: every level says what it would free and what it leaves
+     * alone; a clip that is small already is never converted; each result is shown against its original and replaces it
+     * only after a Yes; a clip its site no longer has is asked about even when "for all selected" was ticked; and what
+     * was made smaller is left alone the next time. The sizes and the picture's likeness are this emulator's
+     * (software H.265); on the owner's phone they are only seen there.
+     */
+    @Test fun clipsAreMadeSmallerOnlyWhereItPaysAndAfterALookAtEach() = withApp { scenario, vm, mine ->
+        fun within(what: () -> String, ms: Long = 180_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what() }
+        val lib = app.library
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        val low = File(app.cacheDir, "samples/low.mp4").apply { parentFile!!.mkdirs() }
+        val fat = File(app.cacheDir, "samples/fat.mp4")
+        // Three saved videos: two that carry far more data than their picture needs (the second no longer on its site), and one that is small already.
+        val first = mine[1]; val gone = mine[4]; val small = mine[7]
+        val all = listOf(first, gone, small)
+        fun file(c: Clip) = File(PrivateDocs.dir(app), Quality.HD.fileName(c.id))
+        fun state() = Smaller.state.value
+        try {
+            lib.prefs.folderUri = PrivateDocs.TREE
+            lib.prefs.folderLabel = "Inside the app"
+            InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { input -> low.outputStream().use { input.copyTo(it) } }
+            // The picture keeps its size, so the sample has to be one this device's H.265 encoders take (an emulator's stops at a small one).
+            val encoders = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.filter { it.isEncoder && it.supportedTypes.any { t -> t.equals(Smaller.MIME, true) } }
+            val known = encoders.mapNotNull { i -> i.getCapabilitiesForType(Smaller.MIME).videoCapabilities?.let { i to it } }
+            val takes = known.map { it.second }
+            val said = known.joinToString { (i, c) -> "${if (i.isHardwareAccelerated) "hardware" else "software"} ${c.supportedWidths.lower}..${c.supportedWidths.upper} × ${c.supportedHeights.lower}..${c.supportedHeights.upper}" }
+            val size = listOf(320 to 568, 288 to 512, 252 to 448, 216 to 384, 180 to 320).firstOrNull { (w, h) -> takes.any { it.isSizeSupported(h, w) } }
+                ?: error("no H.265 encoder here takes even 320×180: $said")
+            Log.i("RedGrabTest", "smaller: H.265 encoders here: $said; the sample's picture is ${size.first}×${size.second}")
+            val pixels = size.first.toLong() * size.second
+            oversized(low, fat, 6_000_000, size.takeIf { it != (320 to 568) })
+            val big = fat.length()
+            check(big > low.length() * 4) { "the oversized sample came out at $big B from ${low.length()} B" }
+            fat.copyTo(file(first), overwrite = true); fat.copyTo(file(gone), overwrite = true); low.copyTo(file(small), overwrite = true)
+            lib.setOnline(gone.id, false)
+            lib.measure()
+
+            // From the selection's menu.
+            scenario.onActivity { vm.selection = all.mapTo(HashSet()) { it.id } }
+            (look(By.desc("More")) ?: error("no menu for the selection; on screen: ${onScreen()}")).click()
+            await("Make smaller…")
+            device.findObject(By.text("Make smaller…")).click()
+            await("Start")
+            val ready = state()
+            check(ready.phase == Smaller.Phase.Ready && ready.items.map { it.clip.id }.toSet() == all.map { it.id }.toSet()) { "looked at ${ready.items.size} of 3, ${ready.phase}" }
+            val f = ready.items.first { it.clip.id == first.id }.facts ?: error("the file wasn't read")
+            check(f.bytes == big && f.width.toLong() * f.height == pixels && f.mime == "video/avc" && f.seconds in 1.5..2.6 && f.fps in 10.0..65.0 && f.videoBytes in 1..big) { "the file was read as $f" }
+            check(ready.items.first { it.clip.id == gone.id }.irreplaceable && ready.items.none { it.clip.id != gone.id && it.irreplaceable }) { "which clip can't be fetched again isn't known" }
+            Smaller.Level.entries.forEach { l ->
+                val x = Smaller.sum(ready.items, l)
+                check(x.convert == 2 && x.ask == 1 && x.now == big * 2 && x.after < x.now && x.left == mapOf(Smaller.Why.Small to 1)) { "${l.label} would convert ${x.convert}, ask about ${x.ask}, leave ${x.left}" }
+            }
+            check(device.hasObject(By.textContains("2 of 3 clips")) && device.hasObject(By.textContains("1 already small")) && device.hasObject(By.textContains("1 only on this phone"))) {
+                "the question doesn't say what is converted and what is left; on screen: ${onScreen()}" }
+            check(Smaller.Level.entries.all { device.hasObject(By.text(it.label)) } && device.findObjects(By.textContains("frees about")).size == 3) { "the levels don't say what they free; on screen: ${onScreen()}" }
+            device.findObject(By.text("Light")).click()
+            Thread.sleep(600)
+            shot("v13-smaller-levels")
+            device.findObject(By.text("Start")).click()
+
+            // The first result, against its original: nothing is replaced before the answer.
+            within({ "no result was shown: ${state().copy(items = emptyList())}; on screen: ${onScreen()}" }) { state().ask != null || state().phase == Smaller.Phase.Done }
+            val ask = state().ask ?: error("the run ended without asking: left ${state().left}, ${state().message}; the log: " +
+                AppLog.read().lines().filter { "smaller" in it || "came out as" in it || "Exception" in it }.takeLast(5).joinToString(" | ") { it.take(240) })
+            check(ask.clip.id == first.id && !ask.irreplaceable && ask.more == 1 && ask.before == big && ask.after == ask.made.length() && ask.after <= big * 0.8 && ask.db >= Smaller.FLOOR_DB) {
+                "asked about ${if (ask.clip.id == first.id) "the first" else "another"}: ${ask.before} -> ${ask.after} B, ${ask.db} dB, ${ask.more} more" }
+            check(file(first).length() == big && file(gone).length() == big) { "a file was replaced before the answer" }
+            await("Replace the original?")
+            check(device.hasObject(By.text("For all selected (1 more)")) && device.hasObject(By.text("Yes")) && device.hasObject(By.text("No")) && device.hasObject(By.text("Cancel"))) {
+                "the question lacks its answers; on screen: ${onScreen()}" }
+            Thread.sleep(2000)
+            shot("v13-smaller-review")
+            device.findObject(By.text("Original")).click(); Thread.sleep(1200)
+            device.findObject(By.text("Smaller")).click(); Thread.sleep(600)
+            check(state().ask?.made == ask.made && file(first).length() == big) { "looking at the original changed something" }
+            val made = ask.after
+            val db = ask.db
+            device.findObject(By.text("For all selected (1 more)")).click()
+            device.findObject(By.text("Yes")).click()
+
+            // The second can't be fetched again: asked about although "for all selected" was ticked, and here kept.
+            within({ "the clip that is only on this phone wasn't asked about: ${state().copy(items = emptyList())}" }) { state().ask?.clip?.id == gone.id || state().phase == Smaller.Phase.Done }
+            val second = state().ask ?: error("the run ended without asking about the clip that is only on this phone: left ${state().left}")
+            check(second.irreplaceable && second.more == 0) { "asked as if it could be fetched again" }
+            check(file(first).length() == made) { "the first wasn't replaced after Yes: ${file(first).length()} B" }
+            within({ "the question doesn't say the clip is only on this phone; on screen: ${onScreen()}" }, 20_000) { device.hasObject(By.text("Only on this phone")) && !device.hasObject(By.textStartsWith("For all selected")) }
+            device.findObject(By.text("No")).click()
+            within({ "the run didn't end: ${state().copy(items = emptyList())}" }) { state().phase == Smaller.Phase.Done }
+            val end = state()
+            check(end.replaced == 1 && end.freed == big - made && end.left == mapOf(Smaller.Why.Small to 1, Smaller.Why.Declined to 1) && end.message == null) {
+                "replaced ${end.replaced}, freed ${end.freed}, left ${end.left}, ${end.message}" }
+            within({ "the end doesn't say what was done; on screen: ${onScreen()}" }, 20_000) { device.hasObject(By.textStartsWith("Made 1 smaller · freed ${Format.size(big - made)}")) }
+            shot("v13-smaller-done")
+
+            // The files: one replaced by an H.265 file of the same picture size and length with its sound, the others as they were.
+            check(file(gone).length() == big && file(small).length() == low.length()) { "a file that should have stayed was changed" }
+            val now = Smaller.probe(app, lib.localFile(first)!!.first) ?: error("the new file can't be read")
+            check(now.bytes == made && now.mime == Smaller.MIME && now.width.toLong() * now.height == pixels && kotlin.math.abs(now.seconds - f.seconds) < 0.3) { "the new file was read as $now (the original: $f)" }
+            check(ClipExporter.hasSound(file(first)) == ClipExporter.hasSound(fat)) { "the sound didn't come along" }
+            // Nothing in the new file but the clip: the sample still carries the room its writer left empty.
+            val rest = now.bytes - now.videoBytes
+            check(rest in 0..150_000) { "the new file carries $rest B that isn't its picture" }
+            val name = Quality.HD.fileName(first.id)
+            val rows = lib.smallerRows()
+            check(rows.keys == setOf(name) && rows.getValue(name).let { it.level == Smaller.Level.Light.ordinal && it.before == big && it.after == made }) { "what was made smaller wasn't noted: ${rows.size} rows" }
+            check(vm.state.value.sizes[first.id] == made) { "the library still counts the old size" }
+            check(PrivateDocs.dir(app).list().orEmpty().none { it.endsWith(".new") || it.endsWith(".old") } && !File(app.cacheDir, "smaller").exists()) { "something of the run was left behind" }
+            device.findObject(By.text("OK")).click()
+
+            // Asked again: what was made smaller is left alone, at every level.
+            scenario.onActivity { vm.makeSmaller(all.map { it.id }) }
+            within({ "the second look didn't finish: ${state().phase}" }) { state().phase == Smaller.Phase.Ready }
+            Smaller.Level.entries.forEach { l ->
+                val x = Smaller.sum(state().items, l)
+                check(x.convert == 1 && x.left == mapOf(Smaller.Why.Small to 1, Smaller.Why.Before to 1)) { "asked again, ${l.label} would convert ${x.convert} and leave ${x.left}" }
+            }
+            within({ "the question doesn't say what was made smaller before; on screen: ${onScreen()}" }, 20_000) { device.hasObject(By.textContains("1 made smaller before")) }
+            device.findObject(By.text("Cancel")).click()
+            Log.i("RedGrabTest", "smaller: a ${big / 1024} KB clip (${"%.1f".format(f.videoBytes * 8 / f.seconds / 1_000_000)} Mbit/s, ${(f.bytes - f.videoBytes) / 1024} KB of it not picture) became ${made / 1024} KB " +
+                "(${rest / 1024} KB not picture; Light said about ${Smaller.estimate(Smaller.Level.Light, f) / 1024} KB) at ${"%.1f".format(db)} dB after a Yes; " +
+                "the one that is only on this phone was asked about by itself and kept; the small one (${low.length() / 1024} KB) was never converted; asked again, the one made smaller is left alone")
+        } finally {
+            Smaller.stop()
+            Thread.sleep(500)
+            Smaller.answer(Smaller.Reply.Cancel, false)
+            (1..40).any { !Smaller.busy || run { Thread.sleep(250); false } }
+            Smaller.clear()
+            scenario.onActivity { vm.smallerShown = false; vm.selection = emptySet() }
+            all.forEach { file(it).delete() }
+            low.delete(); fat.delete()
+            lib.forgetFiles(all.map { Quality.HD.fileName(it.id) })
+            lib.store.deleteSmaller(lib.store.smaller().map { it.name })
+            lib.store.deleteOnlineChecks(lib.onlineChecks().keys.toList())
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+            lib._state.update { it.copy(online = emptyMap(), sizes = emptyMap()) }
         }
     }
 

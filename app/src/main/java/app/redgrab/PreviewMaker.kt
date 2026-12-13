@@ -203,6 +203,7 @@ object PreviewMaker {
         withContext(Dispatchers.Main) {
             val transformer = Transformer.Builder(app)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
+                .setMuxerFactory(ClipExporter.compact())
                 .setEncoderFactory(DefaultEncoderFactory.Builder(app)
                     .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(450_000).build()).build())
                 .build()

@@ -408,6 +408,14 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     supportingContent = { Text("Size and picture per format, on this phone.") },
                     modifier = Modifier.clickable { formats = true },
                 )
+                // Every saved video: what each level would free, then one by one, each shown against its original.
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = { Icon(Icons.Default.Compress, null) },
+                    headlineContent = { Text("Make clips smaller") },
+                    supportingContent = { Text("All saved videos. Shows what it frees first.") },
+                    modifier = Modifier.clickable { vm.makeSmaller() },
+                )
             }
 
             Section("Appearance", SettingsGroup.Browsing, find = "theme appearance colours dark light") {

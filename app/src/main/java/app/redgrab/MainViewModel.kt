@@ -329,6 +329,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Saved clips waiting for "remove from phone?" ([KeepOnline]); and whether its progress is showing. */
     var offloadAsk by mutableStateOf<List<Clip>?>(null)
     var offloadShown by mutableStateOf(false)
+    /** "Make smaller" is on screen (see [Smaller]). */
+    var smallerShown by mutableStateOf(false)
     var streamCacheMb by mutableStateOf(prefs.streamCacheMb)
         internal set
     var managingCollections by mutableStateOf(false)

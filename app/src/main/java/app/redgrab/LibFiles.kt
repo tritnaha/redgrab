@@ -308,6 +308,53 @@ fun Library.addOnlineFile(c: Clip, http: okhttp3.OkHttpClient, urls: List<String
 }
 
 /**
+ * Puts [out] in the place of [clip]'s saved file. The new version is written next to the old one first and then swapped
+ * in, so a failure midway never leaves a half-written original. Returns the file's name in the save folder.
+ * Reads and writes storage: not for the main thread.
+ */
+fun Library.replaceFile(clip: Clip, out: File): String {
+    val folder = folder() ?: error("Save folder not available")
+    if (prefs.storageJob != null) error("Clips are being moved. Try again when that is done.")
+    val found = localFile(clip) ?: error("Original file not found")
+    val targetName = clip.copyFile ?: found.second?.fileName(clip.id) ?: error("Original file not found")
+    // The file may sit in a sub-folder ("imported/x.mp4"): the new version is made and renamed there, by its own name.
+    val leaf = targetName.substringAfterLast('/')
+    val dir = targetName.substringBeforeLast('/', "").let { sub -> if (sub.isEmpty()) folder else sub.split('/').fold(folder) { d, n -> d.findFile(n)?.takeIf { it.isDirectory } ?: error("Original file not found") } }
+    dir.findFile("$leaf.new")?.delete()
+    val tmp = dir.createFile("application/octet-stream", "$leaf.new") ?: error("Could not create a temporary file")
+    try {
+        ctx.contentResolver.openOutputStream(tmp.uri, "wt")!!.use { o -> out.inputStream().use { it.copyTo(o) } }
+    } catch (e: Exception) {
+        tmp.delete(); throw e
+    }
+    // Swap: set the original aside, move the new file in, and only then drop the original.
+    val resolver = ctx.contentResolver
+    synchronized(swapLock) {
+        val aside = runCatching { DocumentsContract.renameDocument(resolver, found.first, "$leaf.old") }.getOrNull()
+        if (aside == null) { tmp.delete(); error("Couldn't set the original aside, so nothing was changed") }
+        val placed = runCatching { DocumentsContract.renameDocument(resolver, tmp.uri, leaf) }.getOrNull()
+        if (placed == null) {
+            runCatching { DocumentsContract.renameDocument(resolver, aside, leaf) }
+            tmp.delete()
+            error("Couldn't put the new file in place; the original is unchanged")
+        }
+        runCatching { DocumentsContract.deleteDocument(resolver, aside) }
+    }
+    // The file changed: new checksum.
+    runCatching {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        out.inputStream().use { i -> val buf = ByteArray(64 * 1024); while (true) { val n = i.read(buf); if (n < 0) break; md.update(buf, 0, n) } }
+        recordFile(targetName, out.length(), md.digest().joinToString("") { "%02x".format(it) })
+    }
+    return targetName
+}
+
+/** The files that were made smaller, by their name in the save folder. */
+fun Library.smallerRows(): Map<String, SmallerRow> = store.smaller().associateBy { it.name }
+
+fun Library.noteSmaller(row: SmallerRow) = store.putSmaller(listOf(row))
+
+/**
  * Records a finished file. If another saved file has exactly the same content (same SHA-256),
  * it's noted as a duplicate; clips are normally told apart by their RedGifs ID, so this only
  * happens when the very same video exists under two IDs.

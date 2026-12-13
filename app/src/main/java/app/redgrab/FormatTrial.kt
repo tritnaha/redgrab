@@ -53,7 +53,8 @@ object FormatTrial {
 
     /**
      * Each encoder is asked for these parts of the original's size. What comes out can be larger: Android keeps H.264 and
-     * H.265 from going below a quality of its own, so the lines say what was made, not what was asked for.
+     * H.265 from going below a quality of its own, so the lines say what was made, not what was asked for. (Up to 13.95
+     * each try also carried 400 KB that the library left empty, see [ClipExporter.compact]: 3% of a 12 MB sample.)
      */
     val SHARES = listOf(0.7f, 0.5f, 0.3f)
     const val SECONDS = 12
@@ -226,14 +227,23 @@ object FormatTrial {
         } finally { ex.release() }
     }
 
-    private class Luma(val w: Int, val h: Int, val y: ByteArray)
+    internal class Luma(val w: Int, val h: Int, val y: ByteArray)
 
     /** The picture at [us] in a file ([uri] or [path]) as brightness values, no larger than [LONG_SIDE]; brought to [like]'s size when given. */
-    private fun luma(ctx: Context, uri: Uri?, path: String?, us: Long, like: Luma?): Luma? {
+    internal fun luma(ctx: Context, uri: Uri?, path: String?, us: Long, like: Luma?): Luma? {
         val r = MediaMetadataRetriever()
         try {
             if (uri != null) r.setDataSource(ctx, uri) else r.setDataSource(path)
-            var b = r.getFrameAtTime(us.coerceAtLeast(0), MediaMetadataRetriever.OPTION_CLOSEST) ?: return null
+            return luma(r, us, like)
+        } catch (e: Exception) {
+            return null
+        } finally { runCatching { r.release() } }
+    }
+
+    /** The same from a file that is already open in [r], for several pictures of one file. */
+    internal fun luma(r: MediaMetadataRetriever, us: Long, like: Luma?): Luma? = try {
+        r.getFrameAtTime(us.coerceAtLeast(0), MediaMetadataRetriever.OPTION_CLOSEST)?.let { first ->
+            var b = first
             val (w, h) = if (like != null) like.w to like.h else {
                 val long = maxOf(b.width, b.height)
                 if (long <= LONG_SIDE) b.width to b.height else (b.width * LONG_SIDE / long) to (b.height * LONG_SIDE / long)
@@ -244,10 +254,10 @@ object FormatTrial {
             b.recycle()
             val y = ByteArray(px.size)
             for (i in px.indices) { val p = px[i]; y[i] = ((77 * (p shr 16 and 0xFF) + 150 * (p shr 8 and 0xFF) + 29 * (p and 0xFF)) shr 8).toByte() }
-            return Luma(w, h, y)
-        } catch (e: Exception) {
-            return null
-        } finally { runCatching { r.release() } }
+            Luma(w, h, y)
+        }
+    } catch (e: Exception) {
+        null
     }
 
     /** Makes the first [lengthMs] of [uri] again with [enc] at [bps], without sound. Returns the format that came out. */
@@ -259,6 +269,7 @@ object FormatTrial {
         return withContext(Dispatchers.Main) {
             val transformer = Transformer.Builder(app)
                 .setVideoMimeType(enc.codec.mime)
+                .setMuxerFactory(ClipExporter.compact())
                 .setEncoderFactory(DefaultEncoderFactory.Builder(app)
                     // This encoder and no other, so that the line says what it measured.
                     .setVideoEncoderSelector { mime -> com.google.common.collect.ImmutableList.copyOf(EncoderUtil.getSupportedEncoders(mime).filter { i: MediaCodecInfo -> i.name == enc.name }) }
