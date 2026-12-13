@@ -91,13 +91,12 @@ object OpeningSplice {
                 muxer.writeSampleData(vOut, ByteBuffer.wrap(s.data), info)
             }
 
-            ex.selectTrack(video)
             // The first picture of the clip comes right after the blurred frames, and everything else moves with it.
-            // Worked out before anything is copied: a file may hold sound ahead of its first picture.
-            if (ex.sampleSize < 0) throw NotThisWay("no picture in the file")
-            val shift = LEAD_US - ex.sampleTime
+            // Worked out before anything is copied, and by a reader of its own: a file may hold sound ahead of its
+            // first picture, and going back to the start afterwards skips sound from before zero.
+            val shift = LEAD_US - firstTime(src, video)
+            ex.selectTrack(video)
             audio?.let(ex::selectTrack)
-            ex.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             var buf = ByteBuffer.allocate(1 shl 20)
             var pictures = 0
             while (true) {
@@ -131,6 +130,19 @@ object OpeningSplice {
             muxer.stop()
         } finally {
             runCatching { muxer?.release() }
+            ex.release()
+        }
+    }
+
+    /** When the first sample of [track] in [src] is shown. */
+    private fun firstTime(src: File, track: Int): Long {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(src.path)
+            ex.selectTrack(track)
+            if (ex.sampleSize < 0) throw NotThisWay("no picture in the file")
+            return ex.sampleTime
+        } finally {
             ex.release()
         }
     }
