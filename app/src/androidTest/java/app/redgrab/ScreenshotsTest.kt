@@ -984,8 +984,13 @@ class ScreenshotsTest {
         scenario.onActivity { vm.openFeed(Feed.Search("something else")) }
         check(vm.returnStack.isEmpty()) { "an old clip is still where Back leads" }
         // Holding Save asks where the clip goes; the "Saved" button and the message's button only file a clip that is saved.
+        // (A RedGifs video is asked about first, phone or online only: "Phone" goes on as a save always did.)
         scenario.onActivity { vm.saveOnline(feed[0], ask = true) }
+        await("Online only")
+        check(vm.collecting == null) { "the collections were asked for before the answer" }
+        device.findObject(By.text("Phone")).click()
         await("Save to")
+        check(vm.saveChoice == null) { "the question stayed up after its answer" }
         scenario.onActivity { check(vm.collecting?.save == true) { "asked as if the clip were saved" }; vm.closeCollecting(); vm.organise(feed[0]) }
         await("Add to collection")
         scenario.onActivity { check(vm.collecting?.save == false) { "the clip would be saved a second time" }; vm.closeCollecting() }
@@ -2339,6 +2344,12 @@ class ScreenshotsTest {
             check(vm.staysOnline(found)) { "a RedGifs video can't be kept online: signed in ${vm.signedIn}" }
             check(!vm.staysOnline(found.copy(id = "pic1", hd = "https://example.invalid/pic1.jpg", sd = null)) &&
                 !vm.staysOnline(found.copy(id = "${OnlineSource.FikFap.prefix}77"))) { "a picture or another site's clip would be asked about" }
+
+            // "Cancel" leaves everything as it was.
+            scenario.onActivity { vm.saveOnline(found) }
+            await("Online only")
+            tab("Cancel")
+            check(vm.saveChoice == null && vm.collecting == null && vm.saveRequested.isEmpty() && found.id !in state().clips.map { it.id }) { "Cancel saved, or left the question up" }
 
             // Asked first; "Online only" asks for a RedGifs collection and can't go on without one.
             scenario.onActivity { vm.saveOnline(found) }

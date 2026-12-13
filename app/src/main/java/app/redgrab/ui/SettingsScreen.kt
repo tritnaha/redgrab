@@ -365,8 +365,8 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     headlineContent = { Text("Online only") },
                     supportingContent = {
                         Text(if (offloading.running) "Removing from phone: %,d of %,d".format(offloading.done, offloading.total)
-                        else "%,d clips".format(s.keptOnline.size) + if (could.isEmpty()) "" else
-                            " · %,d saved ones are on RedGifs too".format(could.size) + could.sumOf { s.sizes[it.id] ?: 0L }.let { if (it > 0) " (${Format.size(it)})" else "" })
+                        else (if (s.keptOnline.size == 1) "1 clip" else "%,d clips".format(s.keptOnline.size)) + if (could.isEmpty()) "" else
+                            (if (could.size == 1) " · 1 saved one is on RedGifs too" else " · %,d saved ones are on RedGifs too".format(could.size)) + could.sumOf { s.sizes[it.id] ?: 0L }.let { if (it > 0) " (${Format.size(it)})" else "" })
                     },
                     trailingContent = {
                         if (offloading.running) TextButton(onClick = { app.redgrab.KeepOnline.stop() }) { Text("Stop") }
