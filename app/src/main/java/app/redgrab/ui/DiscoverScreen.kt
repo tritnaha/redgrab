@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -365,7 +366,12 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     // Nothing to search or pick while the feed is held back, or while the list of niches (with a search of its own) is open.
     val held = !ready || vm.sfw || vm.offline || inNiches
     val name = if (inNiches) "Niches" else if (home) source.label else d.feed.title
-    val sub = listOfNotNull(if (home) "Online" else source.label, d.order.label.takeIf { d.feed.orders.isNotEmpty() }).joinToString(" · ")
+    // A niche's own list: which one it is, and whether you follow it, stay in the top bar.
+    val nicheHere = (d.feed as? Feed.Niche)?.takeIf { !inNiches }?.let { f ->
+        d.niches.firstOrNull { it.id == f.id } ?: vm.nicheBrowse?.items?.firstOrNull { it.id == f.id } ?: NicheInfo(f.id, f.name, null, 0, 0)
+    }
+    val followingHere = nicheHere != null && vm.follows(nicheHere.id)
+    val sub = listOfNotNull(if (home) "Online" else source.label, d.order.label.takeIf { d.feed.orders.isNotEmpty() }, "Following".takeIf { followingHere }).joinToString(" · ")
     val sourceItems: @Composable (close: () -> Unit) -> Unit = { close ->
         OnlineSource.entries.forEach { o ->
             DropdownMenuItem(
@@ -376,6 +382,10 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
         }
     }
     val tools: @Composable RowScope.() -> Unit = {
+        // Follow the niche from the top bar: it is back on any scroll up, the row at the head of the list is not.
+        if (nicheHere != null && !held && d.nichesLoaded) IconButton(onClick = { vm.toggleFollow(nicheHere, tell = true) }, enabled = nicheHere.id !in vm.followBusy) {
+            Icon(if (followingHere) Icons.Default.CheckCircle else Icons.Default.AddCircleOutline, if (followingHere) "Unfollow ${nicheHere.name}" else "Follow ${nicheHere.name}")
+        }
         if (searchAt == ListLayout.ICON && !vm.sfw) IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) vm.suggest("") }) { Icon(Icons.Default.Search, "Search") }
         // SFW in the same place as on the Saved tab. Turning it off asks for the phone's unlock. (Floating search takes it along; while it is on it shows here.)
         if (searchAt != ListLayout.FLOATING || vm.sfw || vm.floating == ListLayout.CORNER) IconButton(onClick = { if (vm.sfw) confirmIdentity("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } else vm.changeSfw(true) }) {
@@ -461,7 +471,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                                 Text(if (inTitle && !inNiches) d.feed.title.ifBlank { source.label } else name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(if (!inTitle) sub else listOfNotNull(source.label, d.order.label.takeIf { d.feed.orders.isNotEmpty() },
+                                    Text(if (!inTitle) sub else listOfNotNull(source.label, d.order.label.takeIf { d.feed.orders.isNotEmpty() }, "Following".takeIf { followingHere },
                                         (if (set == 1) "1 filter" else "$set filters").takeIf { set > 0 }).joinToString(" · "),
                                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
                                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -625,12 +635,12 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 }
             }
             // A niche's own feed: follow it from here.
-            (d.feed as? Feed.Niche)?.let { f ->
+            nicheHere?.let { known ->
                 item(span = StaggeredGridItemSpan.FullLine) {
-                    val known = d.niches.firstOrNull { it.id == f.id } ?: vm.nicheBrowse?.items?.firstOrNull { it.id == f.id } ?: NicheInfo(f.id, f.name, null, 0, 0)
                     Row(head, verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (known.subscribers > 0) "${Format.count(known.clips)} clips · ${Format.count(known.subscribers)} following" else "",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        Text(listOfNotNull("◆ ${known.name}", "${Format.count(known.clips)} clips · ${Format.count(known.subscribers)} following".takeIf { known.subscribers > 0 }).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                         FollowButton(vm, known)
                     }
                 }

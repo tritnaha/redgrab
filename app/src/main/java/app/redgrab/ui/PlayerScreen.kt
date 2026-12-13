@@ -131,6 +131,7 @@ import androidx.media3.ui.PlayerView
 import app.redgrab.AppLog
 import app.redgrab.Clip
 import app.redgrab.Facet
+import app.redgrab.Feed
 import app.redgrab.Format
 import app.redgrab.MainViewModel
 import app.redgrab.OnlineSource
@@ -170,6 +171,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     // not it is saved. Only when the site can't be used (no connection, SFW mode, not signed in) is it your own clips.
     val clipSite = if (clip.imported) vm.discover.feed.source else OnlineSource.of(clip.copyOf ?: clip.id)
     val goOnline = vm.canBrowseOnline(clipSite)
+    /** Opened from the list that is open on the online side. */
+    val cameFromFeed = remember(listedId, vm.discover.feed) { vm.discover.items.any { it.id == listedId } }
     val currentClip by rememberUpdatedState(clip)
     // Save button: a ring while the clip is being saved, then the "saved" mark for a moment.
     val queued by vm.queued.collectAsStateWithLifecycle()
@@ -610,7 +613,11 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         SourceIcon(liked = clip.liked, inCollection = clip.colIds.isNotEmpty(), saved = saved, size = 24.dp, imported = "Imported" in clip.sources, unliked = Clip.UNLIKED in clip.sources)
                     }
                 }
-                if (clip.tags.isNotEmpty() || clip.niches.isNotEmpty() || clip.cols.isNotEmpty()) {
+                // RedGifs can be asked: the niches can be followed and open as lists there.
+                val rgOnline = vm.canBrowseOnline(OnlineSource.RedGifs)
+                val fromNiche = (vm.discover.feed as? Feed.Niche)?.takeIf { rgOnline && cameFromFeed }?.name
+                LaunchedEffect(rgOnline, clip.niches.isNotEmpty() || fromNiche != null) { if (rgOnline && (clip.niches.isNotEmpty() || fromNiche != null)) vm.loadFollowedNiches() }
+                if (clip.tags.isNotEmpty() || clip.niches.isNotEmpty() || clip.cols.isNotEmpty() || fromNiche != null) {
                     Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         // The collections it is in and its niches (RedGifs communities) first, then tags.
                         s.shelves.filter { it.id in clip.cols }.forEach { shelf ->
@@ -621,12 +628,22 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                                     .clickable { vm.fromPlayer { shelf.rgId?.takeIf { vm.canBrowseOnline(OnlineSource.RedGifs) }?.let { vm.openCollectionOnline(it, shelf.name) } ?: vm.browse(Facet(Facet.Kind.Collection, shelf.id)) } }
                                     .padding(horizontal = 10.dp, vertical = 4.dp))
                         }
-                        clip.niches.forEach { n ->
-                            Text("◆ $n", color = Color.White, fontSize = 12.sp,
-                                modifier = Modifier.clip(l.chip).background(RgPurple.copy(alpha = 0.45f))
+                        // The niche whose list this clip was opened from stands first, also when the clip doesn't name it.
+                        (listOfNotNull(fromNiche) + clip.niches.filter { !it.equals(fromNiche, true) }).forEach { n ->
+                            val nicheId = remember(n) { vm.library.nicheId(n) }
+                            // Follow it from here: on RedGifs, so "Following" changes with it. (Not before the list of followed niches is read.)
+                            val canFollow = nicheId != null && rgOnline && vm.discover.nichesLoaded
+                            val following = nicheId != null && vm.follows(nicheId)
+                            Row(Modifier.clip(l.chip).background(RgPurple.copy(alpha = if (following) 0.8f else 0.45f)), verticalAlignment = Alignment.CenterVertically) {
+                                Text("◆ $n", color = Color.White, fontSize = 12.sp, maxLines = 1,
                                     // (A niche of your own has no list on RedGifs: your clips of it.)
-                                    .clickable { vm.fromPlayer { if (vm.canBrowseOnline(OnlineSource.RedGifs) && vm.library.nicheId(n) != null) vm.openNicheOnline(n) else vm.browse(Facet(Facet.Kind.Niche, n)) } }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp))
+                                    modifier = Modifier.clickable { vm.fromPlayer { if (rgOnline && nicheId != null) vm.openNicheOnline(n) else vm.browse(Facet(Facet.Kind.Niche, n)) } }
+                                        .padding(start = 10.dp, end = if (canFollow) 8.dp else 10.dp, top = 4.dp, bottom = 4.dp))
+                                if (canFollow) Text(if (following) "Following" else "Follow", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                    modifier = Modifier.background(Color.White.copy(alpha = if (following) 0f else 0.22f))
+                                        .clickable(enabled = nicheId !in vm.followBusy, onClickLabel = if (following) "Unfollow $n" else "Follow $n") { vm.toggleFollowNamed(n) }
+                                        .padding(start = 8.dp, end = 10.dp, top = 4.dp, bottom = 4.dp))
+                            }
                         }
                         clip.tags.forEach { t ->
                             Text(t, color = Color.White, fontSize = 12.sp,

@@ -349,8 +349,14 @@ fun MainViewModel.toggleTag(tag: String) {
     if (discover.feed == Feed.MyNiches) openFeed(Feed.MyNiches)
 }
 
+/** The same for a niche as a clip names it; says what was done, since the clip view shows no list that changes. */
+fun MainViewModel.toggleFollowNamed(name: String) {
+    val id = library.nicheId(name) ?: return
+    toggleFollow(discover.niches.firstOrNull { it.id == id } ?: NicheInfo(id, name, null, 0, 0), tell = true)
+}
+
 /** Follows or stops following a niche on your RedGifs account. */
-fun MainViewModel.toggleFollow(n: NicheInfo) {
+fun MainViewModel.toggleFollow(n: NicheInfo, tell: Boolean = false) {
     if (n.id in followBusy) return
     val follow = !follows(n.id)
     followBusy = followBusy + n.id
@@ -361,8 +367,10 @@ fun MainViewModel.toggleFollow(n: NicheInfo) {
             discover = discover.copy(niches = if (follow) discover.niches + n else discover.niches.filter { it.id != n.id }, nichesLoaded = true)
             if (follow) noNiches = false
             AppLog.i((if (follow) "Following" else "Stopped following") + " the niche ${AppLog.name(n.name)}")
-            // The mix is made from what you follow: redo it when that changes.
-            if (discover.feed == Feed.MyNiches) openFeed(Feed.MyNiches)
+            if (tell) say(if (follow) "Following ${n.name}" else "Unfollowed ${n.name}")
+            // The mix is made from what you follow: redo it when that changes. (Not under a clip that is open: the list would
+            // lose its place. Its next pages are made from the new follows as it is.)
+            if (discover.feed == Feed.MyNiches && player == null) openFeed(Feed.MyNiches)
         }.onFailure { e ->
             AppLog.w("Could not ${if (follow) "follow" else "unfollow"} ${n.id}: ${e.message}")
             say("Couldn't ${if (follow) "follow" else "unfollow"} ${n.name}: ${friendly(e, OnlineSource.RedGifs).removePrefix("Sync failed: ")}")
