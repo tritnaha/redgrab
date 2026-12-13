@@ -7,8 +7,11 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -37,9 +40,45 @@ object SessionRenewer {
     private val lock = Mutex()
     @Volatile private var renewedAt = 0L
     @Volatile private var failedAt = 0L
+    /** The site itself was signed out at the last try: nothing to gain from loading it again soon. */
+    @Volatile private var siteSignedOut = false
+
+    /** After a failure the site isn't loaded again for this long, unless you ask for it yourself. */
+    private const val RETRY_AFTER_MS = 2 * 60_000L
+    private const val RETRY_SIGNED_OUT_MS = 15 * 60_000L
+    /** How long the page stays open once its new token is in hand: the site may still be writing its own copy of the login. */
+    private const val SETTLE_MS = 3_000L
+
+    private val closing = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    /** The last visit's page on its way out, and the site's cookies on their way to disk. */
+    @Volatile private var leaving: kotlinx.coroutines.Job? = null
 
     /** Forgets what was tried a moment ago (tests start each case from nothing). */
-    internal fun forget() { renewedAt = 0; failedAt = 0 }
+    internal fun forget() { renewedAt = 0; failedAt = 0; siteSignedOut = false }
+
+    /**
+     * Waits until the last visit's page is closed and the site's cookies are on disk. WebView writes cookies to disk a
+     * while after they change, and Android can freeze or end the app before that. In the app's log (2026-12) every time
+     * the site had forgotten the login, the app had been restarted since its last renewal (10 of 10), and never while it
+     * kept running: that fits a renewed login that didn't reach the disk, which is what this is for. Not proven.
+     */
+    suspend fun settled() { withTimeoutOrNull(15_000) { leaving?.join() } }
+
+    /** Writes the site's cookies to disk now. */
+    internal suspend fun store() { withContext(Dispatchers.IO) { runCatching { CookieManager.getInstance().flush() } } }
+
+    /** The same, for a caller that doesn't wait (the sign-in screen closing). */
+    internal fun storeSoon() = afterwards { store() }
+
+    /** One after the other, so that [settled] waits for all of it. */
+    private fun afterwards(block: suspend () -> Unit) {
+        val before = leaving
+        leaving = closing.launch { before?.join(); block() }
+    }
+
+    /** For the log: how long ago the session was last renewed, and whether the app has been started again since. */
+    internal fun lastRenewal(renewedAtMs: Long, nowMs: Long, startedAtMs: Long): String =
+        if (renewedAtMs <= 0) "" else "; last renewed ${(nowMs - renewedAtMs).coerceAtLeast(0) / 60_000} min ago, ${if (renewedAtMs >= startedAtMs) "since" else "before"} this start"
 
     private fun isRedgifs(host: String?) = host != null && (host == "redgifs.com" || host.endsWith(".redgifs.com"))
 
@@ -122,7 +161,7 @@ object SessionRenewer {
         // Several things can ask at once (a sync, the Online tab); one renewal serves them all.
         if (now - renewedAt < 20_000) return@withLock true
         // After a failure, don't load the site again for every request that follows.
-        if (!asked && now - failedAt < 120_000) return@withLock false
+        if (!asked && now - failedAt < (if (siteSignedOut) RETRY_SIGNED_OUT_MS else RETRY_AFTER_MS)) return@withLock false
         AppLog.i("Renewing the RedGifs session in the background")
         val had = prefs.token
         val seen = Seen()
@@ -138,14 +177,18 @@ object SessionRenewer {
         }
         if (fresh == null) {
             failedAt = System.currentTimeMillis()
+            siteSignedOut = seen.signedOut()
             // Counts only, to tell a page that never got going from a login the site no longer keeps.
-            AppLog.w("The RedGifs session couldn't be renewed out of sight (${seen.describe()}; the site keeps ${seen.keys})")
+            val startedAt = failedAt - (android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime())
+            AppLog.w("The RedGifs session couldn't be renewed out of sight (${seen.describe()}; the site keeps ${seen.keys}${lastRenewal(prefs.renewedAt, failedAt, startedAt)})")
             return@withLock false
         }
         val exp = Session.expiryOf(fresh)
         prefs.token = fresh
         prefs.tokenExp = exp
         renewedAt = System.currentTimeMillis()
+        prefs.renewedAt = renewedAt
+        siteSignedOut = false
         AppLog.i("RedGifs session renewed" + if (exp > 0) " (valid until ${java.util.Date(exp * 1000)})" else "")
         true
     }
@@ -167,6 +210,8 @@ object SessionRenewer {
         /** What the page says of itself: "visible" or "hidden". */
         @Volatile var page = "?"
         @Volatile var firstAfterMs = -1L
+        /** RedGifs called the site's tokens not signed in, none was an old one of yours, and the site keeps no user: its own login is gone. */
+        fun signedOut() = refused > 0 && stale == 0 && unanswered == 0 && "local:user_data" !in keys
         fun describe() = "tokens on requests $onRequests" + (if (notTheSites > 0) " (and $notTheSites requests not from the site's own page, left aside)" else "") + ", in storage $inStorage; old $stale, not signed in $refused, no answer $unanswered; page $page" +
             if (firstAfterMs >= 0) "; first after $firstAfterMs ms" else ""
     }
@@ -180,6 +225,7 @@ object SessionRenewer {
     internal suspend fun capture(app: Context, ua: String, seen: Seen = Seen(), check: Boolean = true): String? {
         val onRequests = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
         var web: WebView? = null
+        var found = false
         val started = android.os.SystemClock.elapsedRealtime()
         try {
             withContext(Dispatchers.Main) {
@@ -250,14 +296,19 @@ object SessionRenewer {
                     if (exp > 0 && exp - System.currentTimeMillis() / 1000 < Session.RENEW_MARGIN_S) { tried += token; seen.stale++; continue }
                     // Before its own login is restored the site uses a visitor token; that one fails this check.
                     val answer = withContext(Dispatchers.IO) { runCatching { RedGifsApi(token, ua, redGifsClientForTests).checkSignedIn() } }
-                    if (answer.isSuccess) return token
+                    if (answer.isSuccess) { found = true; return token }
                     // Refused: not a signed-in token. No answer (no connection for a moment): asked again on the next look.
                     if (answer.exceptionOrNull() is AuthException) { tried += token; seen.refused++ } else seen.unanswered++
                 }
             }
         } finally {
-            withContext(NonCancellable + Dispatchers.Main) {
-                web?.let { w -> runCatching { w.stopLoading(); w.destroy() } }
+            val w = web
+            val wait = found
+            // Not in this call's own scope: it goes on when the call is over, or was cut short.
+            afterwards {
+                if (wait) delay(SETTLE_MS)
+                w?.let { runCatching { it.stopLoading(); it.destroy() } }
+                store()
             }
         }
     }
@@ -310,7 +361,11 @@ class RenewWorker(ctx: Context, params: androidx.work.WorkerParameters) : androi
     override suspend fun doWork(): Result {
         val prefs = applicationContext.library.prefs
         // The next look is EVERY_H away, and can be late: a session with less left than that (and a bit) is renewed now.
-        if (Session.due(prefs, within = (EVERY_H + 2) * 3600)) SessionRenewer.renew(applicationContext)
+        if (Session.due(prefs, within = (EVERY_H + 2) * 3600)) {
+            SessionRenewer.renew(applicationContext)
+            // Nothing else keeps the app going once this returns: what the site wrote has to be on disk first.
+            SessionRenewer.settled()
+        }
         return Result.success()
     }
 }

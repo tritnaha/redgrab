@@ -202,6 +202,8 @@ object Updater {
     suspend fun install(ctx: Context, r: Release): Boolean = withContext(Dispatchers.IO) {
         val apk = file(ctx, r)
         if (!apk.exists()) { _state.value = State.Failed("The update file is gone; check again."); return@withContext false }
+        // Replacing the app ends it: a RedGifs session renewed a moment ago is on disk first.
+        SessionRenewer.settled()
         try {
             val installer = ctx.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {

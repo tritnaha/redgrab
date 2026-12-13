@@ -227,7 +227,7 @@ object Smaller {
                     _state.update { it.copy(part = 0) }
                     val limit = (f.seconds * 20_000).toLong().coerceAtLeast(120_000)
                     val made = withTimeoutOrNull(limit) {
-                        runCatching { encode(app, item.uri, targetBps(level, f.width, f.height, f.fps), out) { p -> _state.update { it.copy(part = p) } } }
+                        runCatching { Codecs.alone { encode(app, item.uri, targetBps(level, f.width, f.height, f.fps), out) { p -> _state.update { it.copy(part = p) } } } }
                     }
                     (made?.exceptionOrNull() as? CancellationException)?.let { throw it }
                     val result = made?.getOrNull()
@@ -357,6 +357,7 @@ object Smaller {
             val transformer = Transformer.Builder(app)
                 .setVideoMimeType(MIME)
                 .setMuxerFactory(ClipExporter.compact())
+                .setAssetLoaderFactory(Codecs.loader(app))
                 .setEncoderFactory(DefaultEncoderFactory.Builder(app)
                     .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bps).build())
                     .build())

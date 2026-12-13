@@ -52,6 +52,8 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         }
         AppLog.i("Background sync started")
         val result = lib.refresh()
+        // A renewal on the way: what the site wrote is on disk before this job, and maybe the app, ends.
+        SessionRenewer.settled()
         result.exceptionOrNull()?.let { e ->
             when (e) {
                 is AuthException -> notify(Notices.SIGN_IN)

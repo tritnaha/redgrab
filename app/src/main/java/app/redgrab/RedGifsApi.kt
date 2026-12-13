@@ -21,7 +21,42 @@ internal fun jsonArray(text: String): JSONArray = try { JSONArray(text) } catch 
 class AuthException : IOException("RedGifs rejected the sign-in (expired or signed out)")
 class HttpException(val code: Int, msg: String,
                     /** For HTTP 416: the file's real size, from the Content-Range header ("bytes star/total"), or -1. */
-                    val rangeTotal: Long = -1) : IOException(msg)
+                    val rangeTotal: Long = -1,
+                    /** For a niche RedGifs has renamed: the id it answers to now (see [nicheMovedTo]). */
+                    val movedTo: String? = null) : IOException(msg)
+
+/**
+ * RedGifs' answer for a niche it has renamed: HTTP 301 with {"error":{"code":"NicheMoved","target":"<the id it answers to now>"}}
+ * and nowhere to be sent on to (seen in the app's log, 2026-12). The new id, or null for any other answer.
+ */
+internal fun nicheMovedTo(code: Int, body: String): String? = if (code != 301) null else runCatching {
+    JSONObject(body).optJSONObject("error")?.takeIf { it.optString("code") == "NicheMoved" }?.optString("target")?.takeIf { it.isNotBlank() && it.length <= 80 }
+}.getOrNull()
+
+/** Niches RedGifs has renamed: the id asked for → the id it answers to now, as the site said itself. Kept, so each is met only once. */
+object NicheMoves {
+    private const val MAX = 300
+    @Volatile private var known: Map<String, String> = emptyMap()
+    @Volatile private var keep: ((Map<String, String>) -> Unit)? = null
+
+    /** What was kept from earlier runs, and where to keep what is learned from now on. */
+    fun load(saved: Map<String, String>, keep: ((Map<String, String>) -> Unit)?) { known = saved; this.keep = keep }
+
+    /** The id [id] answers to now (itself when it was never renamed). A rename of a rename is followed; a circle is not. */
+    fun now(id: String): String {
+        var at = id
+        repeat(4) { at = known[at] ?: return at }
+        return id
+    }
+
+    fun note(from: String, to: String) {
+        if (from == to || known[from] == to) return
+        val rest = (known - from).entries.toList().takeLast(MAX - 1).associate { it.key to it.value }
+        known = rest + (from to to)
+        keep?.invoke(known)
+        AppLog.i("RedGifs renamed the niche ${AppLog.name(from)} to ${AppLog.name(to)}; asked for under the new name from now on")
+    }
+}
 
 /**
  * A response body as text. Anything larger than [limit] is refused instead of read: no listing,
@@ -233,7 +268,7 @@ class RedGifsApi(private val token: String, private val userAgent: String,
                         if (attempt >= 3) throw HttpException(429, "Rate limited by RedGifs; try again in a few minutes")
                         AppLog.w("Rate limited on ${path.substringBefore('?')}, waiting before retry")
                     }
-                    !r.isSuccessful -> throw HttpException(r.code, "HTTP ${r.code} for ${AppLog.name(path.substringBefore('?'))}: ${body.take(200)}")
+                    !r.isSuccessful -> throw HttpException(r.code, "HTTP ${r.code} for ${AppLog.name(path.substringBefore('?'))}: ${body.take(200)}", movedTo = nicheMovedTo(r.code, body))
                     else -> return body
                 }
             }
@@ -370,7 +405,20 @@ class RedGifsApi(private val token: String, private val userAgent: String,
     }
 
     /** Follow or stop following a niche on your RedGifs account. */
-    suspend fun followNiche(id: String, follow: Boolean) { send(if (follow) "POST" else "DELETE", "v2/niches/${enc(id)}/subscription") }
+    suspend fun followNiche(id: String, follow: Boolean) { atNiche(id) { send(if (follow) "POST" else "DELETE", "v2/niches/${enc(it)}/subscription") } }
+
+    /**
+     * Asks about a niche under the id it has now. When the site answers that it was renamed (see [nicheMovedTo]), it is
+     * asked once more under the new id, and that one is kept ([NicheMoves]).
+     */
+    private suspend fun <T> atNiche(id: String, ask: suspend (String) -> T): T {
+        val at = NicheMoves.now(id)
+        return try { ask(at) } catch (e: HttpException) {
+            val to = e.movedTo?.takeIf { it != at } ?: throw e
+            NicheMoves.note(id, to)
+            ask(to)
+        }
+    }
 
     /** Every tag the site has, with how many clips carry it (one request, about 7,500 tags). */
     suspend fun allTags(): List<Known> {
@@ -476,7 +524,7 @@ class RedGifsApi(private val token: String, private val userAgent: String,
      */
     suspend fun nicheClips(nicheId: String, order: OnlineOrder, page: Int, extras: FeedExtras, count: Int = 40): OnlinePage {
         val o = when (order) { OnlineOrder.Trending -> "hot"; OnlineOrder.New -> "latest"; else -> "best" }
-        return onlinePage("v2/niches/${enc(nicheId)}/gifs?count=${count.coerceIn(10, 100)}&page=$page&order=$o&type=g", page, extras)
+        return atNiche(nicheId) { onlinePage("v2/niches/${enc(it)}/gifs?count=${count.coerceIn(10, 100)}&page=$page&order=$o&type=g", page, extras) }
     }
 
     /**
@@ -517,7 +565,7 @@ class RedGifsApi(private val token: String, private val userAgent: String,
 
     /** Name of a niche (RedGifs community) by ID, or null if unknown. */
     suspend fun nicheName(id: String): String? = runCatching {
-        get("v2/niches/$id").let { j -> (j.optJSONObject("niche") ?: j).optString("name").takeIf { it.isNotBlank() } }
+        atNiche(id) { get("v2/niches/$it") }.let { j -> (j.optJSONObject("niche") ?: j).optString("name").takeIf { it.isNotBlank() } }
     }.getOrNull()
 
     private suspend fun paged(base: String, source: String, extras: FeedExtras, perPage: Int, onPage: suspend (Int, Int, Int) -> Unit,

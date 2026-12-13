@@ -286,12 +286,13 @@ object ClipExporter {
     }
 
     /** [oneKeyFrame]: no key frame after the first is asked for, so the opening is the only frame a picture can be made from without decoding on. */
-    private suspend fun run(ctx: Context, edited: EditedMediaItem, out: File, onProgress: (Int) -> Unit, oneKeyFrame: Boolean = false) = coroutineScope {
+    private suspend fun run(ctx: Context, edited: EditedMediaItem, out: File, onProgress: (Int) -> Unit, oneKeyFrame: Boolean = false) = Codecs.alone { coroutineScope {
         withContext(Dispatchers.Main) {
             val transformer = Transformer.Builder(ctx)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
                 .setMuxerFactory(compact())
+                .setAssetLoaderFactory(Codecs.loader(ctx))
                 .apply {
                     if (oneKeyFrame) setEncoderFactory(androidx.media3.transformer.DefaultEncoderFactory.Builder(ctx)
                         .setRequestedVideoEncoderSettings(androidx.media3.transformer.VideoEncoderSettings.Builder().setiFrameIntervalSeconds(3600f).build()).build())
@@ -320,7 +321,7 @@ object ClipExporter {
             }
         }
         onProgress(100)
-    }
+    } }
 
     /**
      * How every video the app makes is written: without the 400 KB the library otherwise keeps free at the start of each

@@ -49,6 +49,7 @@ class Library(internal val ctx: Context) {
 
     init {
         importLegacyFiles()
+        NicheMoves.load(prefs.nicheMoves) { prefs.nicheMoves = it }
         try {
             raw = store.clips(ClipRow.LIBRARY).map { it.toClip() }
             extras = store.clips(ClipRow.EXTRA).map { it.toClip() }

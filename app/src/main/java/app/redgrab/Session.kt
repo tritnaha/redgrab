@@ -12,8 +12,12 @@ import org.json.JSONObject
 object Session {
     enum class State { SignedOut, Valid, ExpiringSoon, Expired, Unknown }
 
-    /** Seconds before expiry at which we start renewing. */
-    const val RENEW_MARGIN_S = 15 * 60L
+    /**
+     * Seconds before its end at which a token counts as run out and is renewed. Short on purpose: redgifs.com only
+     * fetches itself a new token near the end of the old one. In the app's log (2026-12) the site had a new one
+     * each time it was asked with under 110 seconds left (3 of 3), and never with 4 to 15 minutes left (0 of 22).
+     */
+    const val RENEW_MARGIN_S = 60L
 
     fun expiryOf(token: String): Long = runCatching {
         val payload = token.split(".").getOrNull(1) ?: return 0

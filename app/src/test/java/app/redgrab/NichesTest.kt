@@ -35,6 +35,58 @@ class NichesTest {
         {"id":"slow-dance","name":"Slow Dance","gifs":961776,"subscribers":637380,"tags":["Dancing","Music"],"preferences":["straight","lesbian"],"thumbnail":"https://userpic.redgifs.com/niches/thumbnails/a.jpg"},
         {"id":"other","name":"Other","gifs":5,"subscribers":2,"tags":[],"preferences":["gay"],"thumbnail":""}]}"""
 
+    /**
+     * A niche RedGifs has renamed answers HTTP 301 "NicheMoved" with the new id (the shape is from the app's own log):
+     * it is asked for once more under that id, which is kept, so the next request goes there straight away.
+     */
+    @Test fun aRenamedNicheIsAskedForUnderItsNewName() = runBlocking {
+        var kept: Map<String, String>? = null
+        NicheMoves.load(emptyMap()) { kept = it }
+        try {
+            val moved = """{"error":{"code":"NicheMoved","message":"The requested niche was renamed.","status":301,"target":"slow-dancing"}}"""
+            val fake = Fake { req ->
+                when {
+                    req.url.encodedPath.startsWith("/v2/niches/slow-dance/") || req.url.encodedPath == "/v2/niches/slow-dance" -> 301 to moved
+                    req.url.encodedPath == "/v2/niches/slow-dancing/gifs" -> 200 to """{"page":1,"pages":1,"total":1,"gifs":[{"id":"abc","urls":{"hd":"https://media.redgifs.com/Abc.mp4"},"duration":5,"width":1080,"height":1920,"userName":"u","createDate":1}]}"""
+                    req.url.encodedPath == "/v2/niches/slow-dancing" -> 200 to """{"niche":{"id":"slow-dancing","name":"Slow Dancing"}}"""
+                    req.url.encodedPath == "/v2/niches/slow-dancing/subscription" -> 200 to "{}"
+                    else -> 404 to "{}"
+                }
+            }
+            val page = fake.api().nicheClips("slow-dance", OnlineOrder.Trending, 1, FeedExtras())
+            assertEquals(listOf("abc"), page.clips.map { it.id })
+            assertEquals(listOf("/v2/niches/slow-dance/gifs", "/v2/niches/slow-dancing/gifs"), fake.seen.map { it.url.encodedPath })
+            assertEquals(mapOf("slow-dance" to "slow-dancing"), kept)
+            // From now on the old id is not asked about again: clips, the name and following all go to the new one.
+            fake.seen.clear()
+            fake.api().nicheClips("slow-dance", OnlineOrder.New, 2, FeedExtras())
+            assertEquals("Slow Dancing", fake.api().nicheName("slow-dance"))
+            fake.api().followNiche("slow-dance", true)
+            assertEquals(listOf("/v2/niches/slow-dancing/gifs", "/v2/niches/slow-dancing", "/v2/niches/slow-dancing/subscription"), fake.seen.map { it.url.encodedPath })
+            // What was kept is what the next start of the app goes by.
+            NicheMoves.load(kept!!, null)
+            assertEquals("slow-dancing", NicheMoves.now("slow-dance"))
+            assertEquals("other", NicheMoves.now("other"))
+        } finally { NicheMoves.load(emptyMap(), null) }
+    }
+
+    /** Only RedGifs' own "renamed" answer sends a request on; a rename of a rename is followed, a circle is left alone. */
+    @Test fun onlyARenameSendsARequestOn() {
+        assertEquals("b", nicheMovedTo(301, """{"error":{"code":"NicheMoved","target":"b"}}"""))
+        assertNull(nicheMovedTo(404, """{"error":{"code":"NicheMoved","target":"b"}}"""))
+        assertNull(nicheMovedTo(301, """{"error":{"code":"Other","target":"b"}}"""))
+        assertNull(nicheMovedTo(301, """{"error":{"code":"NicheMoved","target":""}}"""))
+        assertNull(nicheMovedTo(301, "<html>moved</html>"))
+        try {
+            NicheMoves.load(mapOf("a" to "b", "b" to "c", "x" to "y", "y" to "x"), null)
+            assertEquals("c", NicheMoves.now("a"))
+            assertEquals("x", NicheMoves.now("x"))
+            // An answer that names the id itself, or what is known already, changes nothing.
+            NicheMoves.note("q", "q")
+            assertEquals("q", NicheMoves.now("q"))
+        } finally { NicheMoves.load(emptyMap(), null) }
+    }
+
     @Test fun mixTakesTurnsThroughFollowedNiches() {
         // Few niches: every page takes the next page of each.
         assertEquals(listOf("a" to 1, "b" to 1, "c" to 1), NicheMix.plan(1, listOf("a", "b", "c")))
