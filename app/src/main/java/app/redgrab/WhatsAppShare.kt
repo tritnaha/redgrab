@@ -93,23 +93,34 @@ object WhatsAppShare {
             // Blurred: the chat's picture of a clip is made from its opening, so the copy sent opens on a blur of it (and is checked to).
             // Muted: the copy is written without its sound (and is checked to have none). Pictures go as they are.
             val video = ext !in Clip.IMAGE_EXT
+            val began = android.os.SystemClock.elapsedRealtime()
             val sent = when {
                 video && item.blur -> File(dir, out.nameWithoutExtension + "-b.mp4").also { b ->
-                    try { ClipExporter.hideOpening(ctx, out, b, mute = item.mute) }
+                    val quick = try { ClipExporter.hideOpening(ctx, out, b, mute = item.mute, quick = lib.prefs.quickBlur) }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { out.delete(); b.delete(); throw BlurFailed(e) }
+                    AppLog.i(took("Blurred copy" + (if (item.mute) " without sound" else "") + (if (quick) ", the quick way" else ", whole clip encoded"), ctx, out, b, began))
                     out.delete()
                 }
                 video && item.mute && ClipExporter.hasSound(out) -> File(dir, out.nameWithoutExtension + "-m.mp4").also { m ->
                     try { ClipExporter.removeSound(ctx, out, m) }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { out.delete(); m.delete(); throw MuteFailed(e) }
+                    AppLog.i(took("Copy without sound", ctx, out, m, began))
                     out.delete()
                 }
                 else -> out
             }
             FileProvider.getUriForFile(ctx, "${ctx.packageName}.share", sent)
         }
+    }
+
+    /** For the log: how long a copy for sharing took to make (waiting for the previews to stop included), from what and to what. No names. */
+    private fun took(what: String, ctx: Context, from: File, to: File, beganAt: Long): String {
+        val ms = android.os.SystemClock.elapsedRealtime() - beganAt
+        val f = runCatching { Smaller.probe(ctx, Uri.fromFile(from)) }.getOrNull()
+        val shape = f?.let { "${it.width}x${it.height}, %.1f s, ".format(java.util.Locale.US, it.seconds) }.orEmpty()
+        return "$what, made in %.1f s: $shape%.1f MB in, %.1f MB out".format(java.util.Locale.US, ms / 1000.0, from.length() / 1e6, to.length() / 1e6)
     }
 
     /** The type a send of files with these endings is given. */

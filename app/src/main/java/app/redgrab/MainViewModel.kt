@@ -141,6 +141,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** How many previews may really play at once: the chosen number, or as many as the phone can decode. */
     val previewLimit: Int get() = if (previewCount == 0) app.redgrab.ui.maxPreviews else previewCount
     var playerFill by mutableStateOf(prefs.playerFill)
+    var quickBlur by mutableStateOf(prefs.quickBlur)
+        internal set
     var playerInfo by mutableStateOf(prefs.playerInfo)
     // Full-size previews are on unless switched off: 4chan's own are too small to see anything in.
     var chanSharp by mutableStateOf(prefs.chanSharp ?: ChanFrames.ALWAYS)

@@ -133,10 +133,28 @@ object ClipExporter {
      * blur takes few bytes, less than any later key frame would, so the copy is written with one key frame only (the
      * opening). [opensOnPlaceholder] checks that it came out so; if not this throws and nothing is sent.
      * Trimming the start inside WhatsApp cuts the blurred opening away.
+     *
+     * [quick]: the copy is made without encoding the clip again where that can be done ([OpeningSplice]: the blurred
+     * picture goes in front of the clip instead of over its opening), and the way described above where it can't or
+     * the result doesn't pass its checks. Returns whether the quick way made the copy.
      */
-    suspend fun hideOpening(ctx: Context, src: File, out: File, mute: Boolean = false, onProgress: (Int) -> Unit = {}) {
+    suspend fun hideOpening(ctx: Context, src: File, out: File, mute: Boolean = false, quick: Boolean = false, onProgress: (Int) -> Unit = {}): Boolean {
         val (firstUs, longSide) = withContext(Dispatchers.IO) { videoStart(src) }
         val picture = withContext(Dispatchers.IO) { blurred(openingFrame(src, firstUs)) }
+        if (quick) {
+            // It needs the phone's encoder for a moment: the previews stop for it as for any conversion.
+            val why = Codecs.alone { withContext(Dispatchers.IO) { runCatching {
+                OpeningSplice.make(src, out, picture, mute)
+                if (!opensOnPlaceholder(out)) error("the copy does not open on the blurred picture")
+                if (!followsTheClip(src, out)) error("the copy doesn't show the clip after its opening")
+                if (mute && hasSound(out)) error("the copy still has sound")
+            }.exceptionOrNull() } }
+            if (why == null) { onProgress(100); return true }
+            if (why is kotlinx.coroutines.CancellationException) throw why
+            out.delete()
+            val said = "Blurred copy not made the quick way (${why.message ?: why.javaClass.simpleName}); the whole clip is encoded"
+            if (why is OpeningSplice.NotThisWay) AppLog.i(said) else AppLog.w(said)
+        }
         // The picture is stretched over the whole frame, a little past its edges.
         val scale = longSide * 1.05f / maxOf(picture.width, picture.height)
         val cover = androidx.media3.effect.OverlayEffect(listOf<androidx.media3.effect.TextureOverlay>(
@@ -147,6 +165,37 @@ object ClipExporter {
         coroutineScope { run(ctx, edited, out, onProgress, oneKeyFrame = true) }
         if (!withContext(Dispatchers.IO) { opensOnPlaceholder(out) }) { out.delete(); error("the copy does not open on the blurred picture") }
         if (mute && withContext(Dispatchers.IO) { hasSound(out) }) { out.delete(); error("the copy still has sound") }
+        return false
+    }
+
+    /**
+     * Whether [copy], made by [OpeningSplice] from [src], shows what [src] shows once its blurred opening is over: the
+     * same picture of the clip, a little way in, is taken from both and compared. Decoding the copy up to there goes
+     * through the place where the clip begins, so a decoder that doesn't take up the clip's own settings there gives
+     * another picture, or none. (Android makes these pictures with its own decoder, not the phone maker's.)
+     */
+    fun followsTheClip(src: File, copy: File): Boolean {
+        // A picture that is in the file, so that both are asked for exactly the same one.
+        val ex = android.media.MediaExtractor()
+        val (firstUs, atUs) = try {
+            ex.setDataSource(src.path)
+            val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true } ?: return false
+            ex.selectTrack(track)
+            val first = ex.sampleTime
+            var at = first
+            var seen = 0
+            while (ex.advance() && ex.sampleTime >= 0 && seen++ < 45) { at = ex.sampleTime; if (at - first >= 800_000) break }
+            first to at
+        } catch (e: Exception) { return false } finally { ex.release() }
+        if (atUs <= firstUs) return false
+        fun picture(f: File, us: Long): android.graphics.Bitmap? {
+            val r = android.media.MediaMetadataRetriever()
+            return try { r.setDataSource(f.path); r.getScaledFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST, 192, 192) }
+            catch (e: Exception) { null } finally { runCatching { r.release() } }
+        }
+        val a = picture(src, atUs) ?: return false
+        val b = picture(copy, atUs - firstUs + OpeningSplice.LEAD_US) ?: return false
+        return a.width == b.width && a.height == b.height && pictureDistance(a, b, cells = 48) < 6
     }
 
     /**
@@ -258,11 +307,11 @@ object ClipExporter {
         } catch (e: Exception) { false } finally { runCatching { r.release() } }
     }
 
-    /** How far apart two pictures are: the mean difference in brightness over a 12×12 grid, 0..255. */
-    fun pictureDistance(a: android.graphics.Bitmap, b: android.graphics.Bitmap): Int {
+    /** How far apart two pictures are: the mean difference in brightness over a grid of [cells]×[cells], 0..255. */
+    fun pictureDistance(a: android.graphics.Bitmap, b: android.graphics.Bitmap, cells: Int = 12): Int {
         fun grid(src: android.graphics.Bitmap): IntArray {
-            val s = android.graphics.Bitmap.createScaledBitmap(src.copy(android.graphics.Bitmap.Config.ARGB_8888, false), 12, 12, true)
-            return IntArray(144) { i -> s.getPixel(i % 12, i / 12).let { p -> ((p shr 16 and 0xFF) * 3 + (p shr 8 and 0xFF) * 6 + (p and 0xFF)) / 10 } }
+            val s = android.graphics.Bitmap.createScaledBitmap(src.copy(android.graphics.Bitmap.Config.ARGB_8888, false), cells, cells, true)
+            return IntArray(cells * cells) { i -> s.getPixel(i % cells, i / cells).let { p -> ((p shr 16 and 0xFF) * 3 + (p shr 8 and 0xFF) * 6 + (p and 0xFF)) / 10 } }
         }
         val x = grid(a); val y = grid(b)
         return x.indices.sumOf { kotlin.math.abs(x[it] - y[it]) } / x.size

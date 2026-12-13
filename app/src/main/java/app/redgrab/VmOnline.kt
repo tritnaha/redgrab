@@ -925,6 +925,7 @@ fun MainViewModel.changePlayMuted(v: Boolean) { prefs.playMuted = v; startMuted 
 fun MainViewModel.muteThisView(v: Boolean) { playMuted = v }
 
 fun MainViewModel.changePlayerFill(v: Boolean) { prefs.playerFill = v; playerFill = v }
+fun MainViewModel.changeQuickBlur(v: Boolean) { prefs.quickBlur = v; quickBlur = v }
 
 fun MainViewModel.changePlayerInfo(v: Boolean) { prefs.playerInfo = v; playerInfo = v }
 

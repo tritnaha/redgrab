@@ -476,6 +476,118 @@ class ScreenshotsTest {
     }
 
     /**
+     * The quick way to a blurred copy (Settings → Privacy → "Quick blurred copies"): a fifth of a second of the blurred
+     * picture in front of the clip's own picture data, which is not encoded again. Measured on three real videos (one
+     * with frames stored out of order and sound, one with a key frame every few frames, one upright in HD):
+     * the copy holds the clip's picture data as it was, lists only its opening as a key frame, shows the clip's own
+     * pictures a fifth of a second later than the clip does, keeps or drops the sound as asked, and plays to its end.
+     */
+    @Test fun blurredCopyTheQuickWay() {
+        val dir = File(app.cacheDir, "samples").apply { mkdirs() }
+        fun retriever(f: File) = android.media.MediaMetadataRetriever().apply { setDataSource(f.path) }
+        fun frame(f: File, atUs: Long): android.graphics.Bitmap = retriever(f).let { r ->
+            try { r.getScaledFrameAtTime(atUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST, 192, 192) ?: error("no picture at ${atUs / 1000} ms in ${f.name}") } finally { r.release() }
+        }
+        fun lengthMs(f: File): Long = retriever(f).let { r -> try { r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong() } finally { r.release() } }
+        // How much fine detail a picture has: the mean difference between neighbouring pixels.
+        fun detail(b0: android.graphics.Bitmap): Double {
+            val b = b0.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+            var sum = 0L
+            for (y in 0 until b.height) for (x in 0 until b.width - 1) sum += kotlin.math.abs(((b.getPixel(x, y) shr 8) and 0xff) - ((b.getPixel(x + 1, y) shr 8) and 0xff))
+            return sum.toDouble() / (b.height * (b.width - 1))
+        }
+        /** Every sample of one kind of track: when it is shown, its size, and whether the file lists it as a key frame. */
+        fun samples(f: File, kind: String): List<Triple<Long, Long, Boolean>> {
+            val ex = android.media.MediaExtractor()
+            try {
+                ex.setDataSource(f.path)
+                val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith(kind) == true } ?: return emptyList()
+                ex.selectTrack(track)
+                val out = ArrayList<Triple<Long, Long, Boolean>>()
+                while (ex.sampleSize >= 0) { out += Triple(ex.sampleTime, ex.sampleSize, ex.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0); if (!ex.advance()) break }
+                return out
+            } finally { ex.release() }
+        }
+        /** Plays [f] with the player the app uses, into a surface that takes every picture; returns the pictures shown and the player's error, if any. */
+        fun played(f: File, w: Int, h: Int): Pair<Int, String?> {
+            val shown = java.util.concurrent.atomic.AtomicInteger()
+            val thread = android.os.HandlerThread("pictures").apply { start() }
+            val reader = android.media.ImageReader.newInstance(w, h, android.graphics.ImageFormat.PRIVATE, 3)
+            reader.setOnImageAvailableListener({ r -> runCatching { r.acquireLatestImage()?.close() }; shown.incrementAndGet() }, android.os.Handler(thread.looper))
+            var failed: String? = null
+            var ended = false
+            lateinit var exo: androidx.media3.exoplayer.ExoPlayer
+            onMain {
+                exo = androidx.media3.exoplayer.ExoPlayer.Builder(app).build().apply {
+                    addListener(object : androidx.media3.common.Player.Listener {
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) { failed = error.errorCodeName + ": " + (error.cause?.message ?: error.message) }
+                        override fun onPlaybackStateChanged(state: Int) { if (state == androidx.media3.common.Player.STATE_ENDED) ended = true }
+                    })
+                    volume = 0f
+                    setVideoSurface(reader.surface)
+                    setMediaItem(androidx.media3.common.MediaItem.fromUri(Uri.fromFile(f)))
+                    prepare(); play()
+                }
+            }
+            try { (1..240).any { Thread.sleep(250); ended || failed != null } } finally { onMain { exo.release() }; Thread.sleep(200); reader.close(); thread.quitSafely() }
+            return shown.get() to (failed ?: if (ended) null else "it didn't reach its end in a minute")
+        }
+        val notes = ArrayList<String>()
+        for (name in listOf("detail.mp4", "ramp.mp4", "sample.mp4")) {
+            val src = File(dir, "quick-$name")
+            InstrumentationRegistry.getInstrumentation().context.assets.open(name).use { input -> src.outputStream().use { input.copyTo(it) } }
+            val out = File(dir, "quick-blurred-$name").apply { delete() }
+            val began = System.currentTimeMillis()
+            val quick = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(3 * 60_000L) { ClipExporter.hideOpening(app, src, out, quick = true) } }
+            val took = System.currentTimeMillis() - began
+            check(quick) { "$name: not made the quick way; the app's log: ${AppLog.read().lines().lastOrNull { "quick way" in it }}" }
+
+            val from = samples(src, "video/"); val to = samples(out, "video/")
+            val lead = to.size - from.size
+            check(lead == 6) { "$name: ${to.size} picture samples in the copy for ${from.size} in the clip" }
+            // The clip's samples are in the copy as they were; a key frame of the clip has the clip's settings in front of it, always the same few bytes.
+            val extra = to[lead].second - from[0].second
+            check(extra in 8..400) { "$name: the clip's first sample grew by $extra bytes" }
+            check(from.indices.all { to[lead + it].second == from[it].second + if (from[it].third) extra else 0 }) { "$name: the clip's picture samples aren't in the copy as they were" }
+            check(to.count { it.third } == 1 && to[0].third) { "$name: ${to.count { it.third }} samples are listed as key frames, the first ${if (to[0].third) "among them" else "not"}" }
+            check(ClipExporter.opensOnPlaceholder(out)) { "$name: the copy does not open on the blurred picture" }
+            // Each of the clip's pictures is shown a fifth of a second later than in the clip, the last ones too.
+            val shift = OpeningSplice.LEAD_US - from.minOf { it.first }
+            check(from.indices.all { kotlin.math.abs(to[lead + it].first - (from[it].first + shift)) <= 1_000 }) { "$name: the clip's pictures aren't all moved by the same fifth of a second" }
+            check(lengthMs(out) - lengthMs(src) in 150..260) { "$name: the copy is ${lengthMs(out)} ms long, the clip ${lengthMs(src)} ms" }
+            val times = from.map { it.first }.sorted()
+            val looked = listOf(times[0], times[times.size / 3], times[times.size * 2 / 3], times[times.size - 2])
+            val apart = looked.map { ClipExporter.pictureDistance(frame(src, it), frame(out, it + shift), cells = 48) }
+            check(apart.all { it < 6 }) { "$name: the copy's pictures differ from the clip's by $apart (0..255) at ${looked.map { it / 1000 }} ms" }
+            // The opening is the blur: far less detail than the clip's first picture, and the same from its first frame to its last.
+            val open0 = frame(out, 0); val open1 = frame(out, 150_000); val first = frame(src, times[0])
+            check(ClipExporter.pictureDistance(open0, open1, cells = 48) < 4) { "$name: the opening changes while it stands" }
+            if (name != "ramp.mp4") check(detail(open0) < detail(first) * 0.5) { "$name: the opening has detail ${"%.1f".format(detail(open0))}, the clip's first picture ${"%.1f".format(detail(first))}" }
+            // Sound: kept, and moved with the picture; or gone when the copy is asked for without it.
+            val heard = samples(src, "audio/"); val hears = samples(out, "audio/")
+            check(heard.size == hears.size && heard.map { it.second } == hears.map { it.second }) { "$name: ${hears.size} sound samples in the copy for ${heard.size} in the clip" }
+            if (heard.isNotEmpty()) {
+                check(hears[0].first - heard[0].first in 150_000..260_000) { "$name: the sound starts at ${hears[0].first / 1000} ms in the copy, ${heard[0].first / 1000} ms in the clip" }
+                val silent = File(dir, "quick-silent-$name").apply { delete() }
+                check(kotlinx.coroutines.runBlocking { ClipExporter.hideOpening(app, src, silent, mute = true, quick = true) } && !ClipExporter.hasSound(silent) &&
+                    samples(silent, "video/").map { it.second } == to.map { it.second }) { "$name: the copy without sound isn't the same picture without sound" }
+                silent.delete()
+            }
+            val f = Smaller.probe(app, Uri.fromFile(src)) ?: error("$name can't be read")
+            val (shown, wrong) = played(out, f.width, f.height)
+            check(wrong == null && shown >= to.size * 6 / 10) { "$name: played with $shown of ${to.size} pictures shown; ${wrong ?: "no error"}" }
+            // The slow way on the same clip, for the comparison of times.
+            val whole = File(dir, "quick-whole-$name").apply { delete() }
+            val began2 = System.currentTimeMillis()
+            kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(8 * 60_000L) { ClipExporter.hideOpening(app, src, whole) } }
+            notes += "${f.width}x${f.height}, ${"%.0f".format(f.seconds)} s, ${from.size} pictures (${from.count { it.third }} key): quick $took ms and ${out.length() / 1024} KB, whole clip ${System.currentTimeMillis() - began2} ms and ${whole.length() / 1024} KB; " +
+                "pictures apart $apart; played $shown of ${to.size}"
+            listOf(src, out, whole).forEach { it.delete() }
+        }
+        android.util.Log.i("RedGrabTest", "blurred copy the quick way: " + notes.joinToString(" | "))
+    }
+
+    /**
      * WhatsApp with a blurred preview: the copy that is sent opens on a blur of the clip's own first picture (the chat's
      * picture of a clip is made from its opening) and is the clip itself after that, with its sound. Measured on a real export.
      */
