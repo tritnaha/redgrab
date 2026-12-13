@@ -2037,6 +2037,8 @@ class ScreenshotsTest {
             val video = InstrumentationRegistry.getInstrumentation().context.assets.open("sample.mp4").use { it.readBytes() }
             files.forEach { it.writeBytes(video) }
             fun playing() = Codecs.previews.get()
+            // Earlier tests left these sample clips given up on (their "saved" files were no videos); here they are.
+            PreviewMaker.forget()
             val mark = "the test of previews and conversions begins"
             AppLog.i(mark)
             /** What the app's log says about copies and decoders since this test began (sample clips only). */

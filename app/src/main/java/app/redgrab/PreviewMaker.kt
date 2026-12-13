@@ -85,6 +85,9 @@ object PreviewMaker {
 
     private fun paused() = android.os.SystemClock.elapsedRealtime() < pausedUntil
 
+    /** Every clip gets its tries again, as after a restart of the app (the tests share one start, and their sample clips share names). */
+    internal fun forget() { failed.clear(); tries.clear(); failuresInARow = 0; pausedUntil = 0 }
+
     /** Where the making of copies stands, in numbers (for the tests' reports). */
     internal fun standing(): String = "${pending.size} waiting, ${failed.size} given up, $failuresInARow failed in a row, ${if (paused()) "paused" else "not paused"}"
 

@@ -36,6 +36,7 @@ object Codecs {
         _alone.update { it + 1 }
         try {
             if (withTimeoutOrNull(WAIT_MS) { while (previews.get() > 0) delay(30) } != null) delay(SETTLE_MS)
+            else AppLog.i("${previews.get()} previews still held a decoder ${WAIT_MS / 1000} s after a conversion asked for them")
         } catch (e: kotlinx.coroutines.CancellationException) {
             // Given up while waiting: the caller never gets to its leave().
             leave()
@@ -63,7 +64,8 @@ object Codecs {
         return DefaultAssetLoaderFactory(ctx.applicationContext, decoders, Clock.DEFAULT, null)
     }
 
-    private const val WAIT_MS = 2_000L
+    /** The longest wait. Players are closed one after the other on the main thread; ten of them took just over 2 s on the test emulator. */
+    private const val WAIT_MS = 5_000L
     /** A player's decoder is given back a moment after the player is. */
     private const val SETTLE_MS = 150L
 }
