@@ -2505,9 +2505,9 @@ class ScreenshotsTest {
         }
     }
 
-    /** [src] made again in H.264 at a steady [bps]: a file that carries far more data than its picture needs. */
+    /** [src] made again in H.264 at a steady [bps]: a file that carries far more data than its picture needs. [size]: its picture's width and height; null = as it is. */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun oversized(src: File, out: File, bps: Int) {
+    private fun oversized(src: File, out: File, bps: Int, size: Pair<Int, Int>? = null) {
         val done = java.util.concurrent.CountDownLatch(1)
         var failure: Exception? = null
         onMain {
@@ -2521,7 +2521,10 @@ class ScreenshotsTest {
                         override fun onCompleted(composition: androidx.media3.transformer.Composition, result: androidx.media3.transformer.ExportResult) { done.countDown() }
                         override fun onError(composition: androidx.media3.transformer.Composition, result: androidx.media3.transformer.ExportResult, e: androidx.media3.transformer.ExportException) { failure = e; done.countDown() }
                     })
-                    start(androidx.media3.transformer.EditedMediaItem.Builder(androidx.media3.common.MediaItem.fromUri(Uri.fromFile(src))).build(), out.path)
+                    val item = androidx.media3.transformer.EditedMediaItem.Builder(androidx.media3.common.MediaItem.fromUri(Uri.fromFile(src)))
+                    if (size != null) item.setEffects(androidx.media3.transformer.Effects(emptyList(), listOf(
+                        androidx.media3.effect.Presentation.createForWidthAndHeight(size.first, size.second, androidx.media3.effect.Presentation.LAYOUT_SCALE_TO_FIT))))
+                    start(item.build(), out.path)
                 }
         }
         check(done.await(180, java.util.concurrent.TimeUnit.SECONDS)) { "the oversized sample wasn't made in time" }
@@ -2550,7 +2553,16 @@ class ScreenshotsTest {
             lib.prefs.folderUri = PrivateDocs.TREE
             lib.prefs.folderLabel = "Inside the app"
             InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { input -> low.outputStream().use { input.copyTo(it) } }
-            oversized(low, fat, 6_000_000)
+            // The picture keeps its size, so the sample has to be one this device's H.265 encoders take (an emulator's stops at a small one).
+            val encoders = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.filter { it.isEncoder && it.supportedTypes.any { t -> t.equals(Smaller.MIME, true) } }
+            val known = encoders.mapNotNull { i -> i.getCapabilitiesForType(Smaller.MIME).videoCapabilities?.let { i to it } }
+            val takes = known.map { it.second }
+            val said = known.joinToString { (i, c) -> "${if (i.isHardwareAccelerated) "hardware" else "software"} ${c.supportedWidths.lower}..${c.supportedWidths.upper} × ${c.supportedHeights.lower}..${c.supportedHeights.upper}" }
+            val size = listOf(320 to 568, 288 to 512, 252 to 448, 216 to 384, 180 to 320).firstOrNull { (w, h) -> takes.any { it.isSizeSupported(h, w) } }
+                ?: error("no H.265 encoder here takes even 320×180: $said")
+            Log.i("RedGrabTest", "smaller: H.265 encoders here: $said; the sample's picture is ${size.first}×${size.second}")
+            val pixels = size.first.toLong() * size.second
+            oversized(low, fat, 6_000_000, size.takeIf { it != (320 to 568) })
             val big = fat.length()
             check(big > low.length() * 4) { "the oversized sample came out at $big B from ${low.length()} B" }
             fat.copyTo(file(first), overwrite = true); fat.copyTo(file(gone), overwrite = true); low.copyTo(file(small), overwrite = true)
@@ -2566,7 +2578,7 @@ class ScreenshotsTest {
             val ready = state()
             check(ready.phase == Smaller.Phase.Ready && ready.items.map { it.clip.id }.toSet() == all.map { it.id }.toSet()) { "looked at ${ready.items.size} of 3, ${ready.phase}" }
             val f = ready.items.first { it.clip.id == first.id }.facts ?: error("the file wasn't read")
-            check(f.bytes == big && f.width.toLong() * f.height == 320L * 568 && f.mime == "video/avc" && f.seconds in 1.5..2.6 && f.fps in 10.0..65.0 && f.videoBytes in 1..big) { "the file was read as $f" }
+            check(f.bytes == big && f.width.toLong() * f.height == pixels && f.mime == "video/avc" && f.seconds in 1.5..2.6 && f.fps in 10.0..65.0 && f.videoBytes in 1..big) { "the file was read as $f" }
             check(ready.items.first { it.clip.id == gone.id }.irreplaceable && ready.items.none { it.clip.id != gone.id && it.irreplaceable }) { "which clip can't be fetched again isn't known" }
             Smaller.Level.entries.forEach { l ->
                 val x = Smaller.sum(ready.items, l)
@@ -2582,7 +2594,8 @@ class ScreenshotsTest {
 
             // The first result, against its original: nothing is replaced before the answer.
             within({ "no result was shown: ${state().copy(items = emptyList())}; on screen: ${onScreen()}" }) { state().ask != null || state().phase == Smaller.Phase.Done }
-            val ask = state().ask ?: error("the run ended without asking: left ${state().left}, ${state().message}")
+            val ask = state().ask ?: error("the run ended without asking: left ${state().left}, ${state().message}; the log: " +
+                AppLog.read().lines().filter { "smaller" in it || "came out as" in it || "Exception" in it }.takeLast(5).joinToString(" | ") { it.take(240) })
             check(ask.clip.id == first.id && !ask.irreplaceable && ask.more == 1 && ask.before == big && ask.after == ask.made.length() && ask.after <= big * 0.8 && ask.db >= Smaller.FLOOR_DB) {
                 "asked about ${if (ask.clip.id == first.id) "the first" else "another"}: ${ask.before} -> ${ask.after} B, ${ask.db} dB, ${ask.more} more" }
             check(file(first).length() == big && file(gone).length() == big) { "a file was replaced before the answer" }
@@ -2616,7 +2629,7 @@ class ScreenshotsTest {
             // The files: one replaced by an H.265 file of the same picture size and length with its sound, the others as they were.
             check(file(gone).length() == big && file(small).length() == low.length()) { "a file that should have stayed was changed" }
             val now = Smaller.probe(app, lib.localFile(first)!!.first) ?: error("the new file can't be read")
-            check(now.bytes == made && now.mime == Smaller.MIME && now.width.toLong() * now.height == 320L * 568 && kotlin.math.abs(now.seconds - f.seconds) < 0.3) { "the new file was read as $now (the original: $f)" }
+            check(now.bytes == made && now.mime == Smaller.MIME && now.width.toLong() * now.height == pixels && kotlin.math.abs(now.seconds - f.seconds) < 0.3) { "the new file was read as $now (the original: $f)" }
             check(ClipExporter.hasSound(file(first)) == ClipExporter.hasSound(fat)) { "the sound didn't come along" }
             // Nothing in the new file but the clip: the sample still carries the room its writer left empty.
             val rest = now.bytes - now.videoBytes

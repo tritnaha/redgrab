@@ -239,7 +239,11 @@ object Smaller {
                         refuse(f.bytes, out.length(), 99.0) != null -> Why.NotSmaller
                         else -> { db = withContext(Dispatchers.IO) { picture(app, item.uri, out, f) }; refuse(f.bytes, out.length(), db) }
                     }
-                    if (made?.exceptionOrNull() != null) AppLog.w("A clip couldn't be made smaller", made.exceptionOrNull())
+                    when {
+                        made == null -> AppLog.w("A clip took too long to make smaller")
+                        made.exceptionOrNull() != null -> AppLog.w("A clip couldn't be made smaller", made.exceptionOrNull())
+                        why == Why.Failed -> AppLog.w("A clip came out as ${result?.videoMimeType} ${result?.width}×${result?.height}, not $MIME ${f.width}×${f.height}")
+                    }
                     encoder = result?.videoEncoderName ?: encoder
                     var last = false
                     if (why == null && asks(forAll, item.irreplaceable)) {
