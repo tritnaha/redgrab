@@ -6,6 +6,17 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.95 (build 108) · 2026-12-13
+
+### Added
+- A niche's list has a button in its top bar to follow or unfollow the niche, and the bar says "Following" when you do.
+- In the clip view every RedGifs niche has "Follow" or "Following" on it: a tap follows or unfollows the niche on RedGifs.
+- The clip view names the niche of the list the clip was opened from, first among its niches.
+
+### Changed
+- The row at the head of a niche's list names the niche.
+- Following a niche from an open clip leaves "Following" where it was; its next pages take the niche in.
+
 ## 13.93 (build 106) · 2026-12-13
 
 ### Added
@@ -20,6 +31,8 @@ and a link to the code that made it.
 - With clips kept online only, the "On phone" chip reads "Kept", and Filters has "On phone" and "Online only".
 - A RedGifs clip that was played is found in the cache by the clip, not by its address, so it plays again without loading.
 - The cache for played video starts at 1 GB (was 300 MB).
+
+[Details](https://github.com/tritnaha/redgrab/commit/f489a14)
 
 ## 13.91 (build 104) · 2026-12-12
 
