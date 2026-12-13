@@ -2332,10 +2332,12 @@ class ScreenshotsTest {
             scenario.onActivity { vm.openOnlinePlayer(clips, 0) }
             check(device.wait(Until.hasObject(By.text("◆ Sun Seekers")), 60_000)) { "the clip view doesn't name the niche of the list it was opened from; ${onScreen()}" }
             await("◆ Night Owls")
-            check(device.findObject(By.text("◆ Sun Seekers")).visibleBounds.left < device.findObject(By.text("◆ Night Owls")).visibleBounds.left) { "the niche of the list isn't first" }
-            /** What stands on a niche in the clip view, to the right of its name. (The list behind the clip has a "Following" of its own.) */
+            /** A niche's name in the clip view: the lowest on screen. (The list behind the clip names its niche too, and has a "Following" of its own.) */
+            fun chip(niche: String) = device.findObjects(By.text("◆ $niche")).maxByOrNull { it.visibleBounds.top }?.visibleBounds
+            check(chip("Sun Seekers")!!.left < chip("Night Owls")!!.left && kotlin.math.abs(chip("Sun Seekers")!!.centerY() - chip("Night Owls")!!.centerY()) < 12) { "the niche of the list isn't first among the clip's niches" }
+            /** What stands on a niche in the clip view, to the right of its name. */
             fun on(niche: String, word: String): androidx.test.uiautomator.UiObject2? {
-                val name = device.findObject(By.text("◆ $niche"))?.visibleBounds ?: return null
+                val name = chip(niche) ?: return null
                 return device.findObjects(By.text(word)).filter { kotlin.math.abs(it.visibleBounds.centerY() - name.centerY()) < 12 && it.visibleBounds.left >= name.right - 4 }
                     .minByOrNull { it.visibleBounds.left }?.takeIf { it.visibleBounds.left - name.right < 60 }
             }
