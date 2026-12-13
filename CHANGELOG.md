@@ -6,6 +6,22 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.101 (build 114) · 2026-12-13
+
+### Fixed
+- Sharing with "Blur preview" failed with "Couldn't blur the clip" while moving previews played: they now stop for the conversion.
+- A conversion takes the phone's other decoder when the first can't be started, as happened beside a screenful of previews.
+- A preview copy the phone refuses beside playing previews is made once more with them stopped, if its clip is on screen.
+- After 6 failed preview copies in a row none are made for 5 minutes, instead of none until the app restarts.
+- RedGifs sign-in is renewed one minute before it runs out instead of fifteen: the site had no new one earlier than that.
+- A renewed RedGifs sign-in is written to the phone before the hidden page is closed or the app is replaced by an update.
+- A niche RedGifs has renamed opens, and can be followed, under its new name.
+
+### Changed
+- Cutting, making clips smaller and the format trial also stop the moving previews while they run.
+- The activity log says what the phone answered when a conversion fails, and how many previews were playing.
+- After a failed sign-in renewal the site is not loaded again for 2 minutes, 15 when the site itself was signed out.
+
 ## 13.99 (build 112) · 2026-12-13
 
 ### Added
@@ -15,6 +31,8 @@ and a link to the code that made it.
 
 ### Fixed
 - Following a creator reaches the RedGifs account again: the site answered 400 "error parsing json" and only the app kept it.
+
+[Details](https://github.com/tritnaha/redgrab/commit/d4fae81)
 
 ## 13.97 (build 110) · 2026-12-13
 
