@@ -92,9 +92,13 @@ object OpeningSplice {
             }
 
             ex.selectTrack(video)
+            // The first picture of the clip comes right after the blurred frames, and everything else moves with it.
+            // Worked out before anything is copied: a file may hold sound ahead of its first picture.
+            if (ex.sampleSize < 0) throw NotThisWay("no picture in the file")
+            val shift = LEAD_US - ex.sampleTime
             audio?.let(ex::selectTrack)
+            ex.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             var buf = ByteBuffer.allocate(1 shl 20)
-            var shift = Long.MIN_VALUE
             var pictures = 0
             while (true) {
                 val size = ex.sampleSize
@@ -110,15 +114,14 @@ object OpeningSplice {
                     if (pictures == 0) {
                         if (!key) throw NotThisWay("the clip doesn't begin with a key frame")
                         if (!startsWithStartCode(ByteArray(4) { if (it < n) buf.get(ahead + it) else 0x7f })) throw NotThisWay("picture samples in a form not known here")
-                        // The first picture of the clip comes right after the blurred frames, and everything else moves with it.
-                        shift = LEAD_US - ex.sampleTime
+                        if (ex.sampleTime + shift != LEAD_US) throw NotThisWay("the clip's first picture isn't where the file was first read")
                     }
                     if (ahead > 0) for (i in settings.indices) buf.put(i, settings[i])
                     // No key frame of the clip is listed as one (see the top of this file).
                     info.set(0, n + ahead, ex.sampleTime + shift, 0)
                     muxer.writeSampleData(vOut, buf, info)
                     pictures++
-                } else if (aOut != null && shift != Long.MIN_VALUE && ex.sampleTime + shift >= 0) {
+                } else if (aOut != null && ex.sampleTime + shift >= 0) {
                     info.set(0, n, ex.sampleTime + shift, MediaCodec.BUFFER_FLAG_KEY_FRAME)
                     muxer.writeSampleData(aOut, buf, info)
                 }

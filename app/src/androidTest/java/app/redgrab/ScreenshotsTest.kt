@@ -533,7 +533,9 @@ class ScreenshotsTest {
             return shown.get() to (failed ?: if (ended) null else "it didn't reach its end in a minute")
         }
         val notes = ArrayList<String>()
-        for (name in listOf("detail.mp4", "ramp.mp4", "sample.mp4")) {
+        // Each video is tried whatever the one before it did, so one run says all there is to say.
+        val wrong = ArrayList<String>()
+        for (name in listOf("detail.mp4", "ramp.mp4", "sample.mp4")) runCatching {
             val src = File(dir, "quick-$name")
             InstrumentationRegistry.getInstrumentation().context.assets.open(name).use { input -> src.outputStream().use { input.copyTo(it) } }
             val out = File(dir, "quick-blurred-$name").apply { delete() }
@@ -565,7 +567,10 @@ class ScreenshotsTest {
             if (name != "ramp.mp4") check(detail(open0) < detail(first) * 0.5) { "$name: the opening has detail ${"%.1f".format(detail(open0))}, the clip's first picture ${"%.1f".format(detail(first))}" }
             // Sound: kept, and moved with the picture; or gone when the copy is asked for without it.
             val heard = samples(src, "audio/"); val hears = samples(out, "audio/")
-            check(heard.size == hears.size && heard.map { it.second } == hears.map { it.second }) { "$name: ${hears.size} sound samples in the copy for ${heard.size} in the clip" }
+            check(heard.size == hears.size && heard.map { it.second } == hears.map { it.second }) {
+                "$name: ${hears.size} sound samples in the copy for ${heard.size} in the clip; the clip's run ${heard.firstOrNull()?.first}..${heard.lastOrNull()?.first} µs, the copy's ${hears.firstOrNull()?.first}..${hears.lastOrNull()?.first} µs; " +
+                    "first sizes ${heard.take(3).map { it.second }} against ${hears.take(3).map { it.second }}, last ${heard.takeLast(2).map { it.second }} against ${hears.takeLast(2).map { it.second }}"
+            }
             if (heard.isNotEmpty()) {
                 check(hears[0].first - heard[0].first in 150_000..260_000) { "$name: the sound starts at ${hears[0].first / 1000} ms in the copy, ${heard[0].first / 1000} ms in the clip" }
                 val silent = File(dir, "quick-silent-$name").apply { delete() }
@@ -574,8 +579,8 @@ class ScreenshotsTest {
                 silent.delete()
             }
             val f = Smaller.probe(app, Uri.fromFile(src)) ?: error("$name can't be read")
-            val (shown, wrong) = played(out, f.width, f.height)
-            check(wrong == null && shown >= to.size * 6 / 10) { "$name: played with $shown of ${to.size} pictures shown; ${wrong ?: "no error"}" }
+            val (shown, stopped) = played(out, f.width, f.height)
+            check(stopped == null && shown >= to.size * 6 / 10) { "$name: played with $shown of ${to.size} pictures shown; ${stopped ?: "no error"}" }
             // The slow way on the same clip, for the comparison of times.
             val whole = File(dir, "quick-whole-$name").apply { delete() }
             val began2 = System.currentTimeMillis()
@@ -583,8 +588,9 @@ class ScreenshotsTest {
             notes += "${f.width}x${f.height}, ${"%.0f".format(f.seconds)} s, ${from.size} pictures (${from.count { it.third }} key): quick $took ms and ${out.length() / 1024} KB, whole clip ${System.currentTimeMillis() - began2} ms and ${whole.length() / 1024} KB; " +
                 "pictures apart $apart; played $shown of ${to.size}"
             listOf(src, out, whole).forEach { it.delete() }
-        }
+        }.onFailure { wrong += it.message ?: it.toString() }
         android.util.Log.i("RedGrabTest", "blurred copy the quick way: " + notes.joinToString(" | "))
+        check(wrong.isEmpty()) { wrong.joinToString(" || ") }
     }
 
     /**
