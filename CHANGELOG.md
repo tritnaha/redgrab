@@ -6,10 +6,30 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.96 (build 109) · 2026-12-13
+
+### Added
+- Following a niche from its list's top bar and from the niches in the clip view is in this build too (13.95, below).
+
+## 13.95 (build 108) · 2026-12-13
+
+### Added
+- A niche's list has a button in its top bar to follow or unfollow the niche, and the bar says "Following" when you do.
+- In the clip view every RedGifs niche has "Follow" or "Following" on it: a tap follows or unfollows the niche on RedGifs.
+- The clip view names the niche of the list the clip was opened from, first among its niches.
+
+### Changed
+- The row at the head of a niche's list names the niche.
+- Following a niche from an open clip leaves "Following" where it was; its next pages take the niche in.
+
+[Details](https://github.com/tritnaha/redgrab/commit/2e6c72c)
+
 ## 13.94 (build 107) · 2026-12-13
 
 ### Added
 - Saving a RedGifs video to the phone or online only, "Remove from phone, keep online" and the online cache are in this build too (13.93, below).
+
+[Details](https://github.com/tritnaha/redgrab/commit/b57cb59)
 
 ## 13.93 (build 106) · 2026-12-13
 

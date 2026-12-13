@@ -2404,6 +2404,62 @@ class ScreenshotsTest {
     }
 
     /**
+     * A niche's list says which niche it is and whether you follow it in its top bar, and is followed from there.
+     * In the clip view the niche of the list and the clip's own niches each have "Follow" or "Following" on them.
+     * RedGifs is told each time, and what "Following" is made from (the list of followed niches) changes with it.
+     */
+    @Test fun aNicheIsFollowedFromItsListAndFromAClip() = withApp { scenario, vm, mine ->
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        redGifs = { req -> asked += "${req.method} ${req.url.encodedPath}"; 200 to "{}" }
+        fun told(method: String, niche: String) = asked.any { it.startsWith("$method ") && it.endsWith("/niches/$niche/subscription") }
+        val here = NicheInfo("sun-seekers", "Sun Seekers", null, 20, 6)
+        app.library.learnNiches(mapOf(here.id to here.name, "night-owls" to "Night Owls"))
+        val before = vm.discover
+        try {
+            val clips = feed(mine).mapIndexed { i, c -> if (i == 0) playable(c).copy(nicheIds = listOf("night-owls"), niches = listOf("Night Owls")) else c }
+            scenario.onActivity {
+                vm.discover = vm.discover.copy(feed = Feed.Niche(here.id, here.name), niches = emptyList(), nichesLoaded = true)
+                vm.showOnline(clips)
+            }
+            tab("Online")
+            check(device.wait(Until.hasObject(By.desc("Follow Sun Seekers")), 60_000)) { "no button to follow the niche in the top bar of its list; ${onScreen()}" }
+            check(device.hasObject(By.textStartsWith("◆ Sun Seekers")) && !device.hasObject(By.textContains("· Following"))) { "the list doesn't name its niche, or says it is followed; ${onScreen()}" }
+            device.findObject(By.desc("Follow Sun Seekers")).click()
+            check(device.wait(Until.hasObject(By.desc("Unfollow Sun Seekers")), 30_000)) { "the button didn't change after following; asked: $asked; ${onScreen()}" }
+            check(told("POST", "sun-seekers") && vm.follows(here.id)) { "RedGifs wasn't told, or the niche isn't among the followed ones: $asked" }
+            check(device.wait(Until.hasObject(By.textContains("· Following")), 20_000)) { "the top bar doesn't say the niche is followed; ${onScreen()}" }
+            shot("v13-niche-list")
+
+            // The clip view: the list's niche first (followed), then the clip's own (not followed).
+            scenario.onActivity { vm.openOnlinePlayer(clips, 0) }
+            check(device.wait(Until.hasObject(By.text("◆ Sun Seekers")), 60_000)) { "the clip view doesn't name the niche of the list it was opened from; ${onScreen()}" }
+            await("◆ Night Owls")
+            /** A niche's name in the clip view: the lowest on screen. (The list behind the clip names its niche too, and has a "Following" of its own.) */
+            fun chip(niche: String) = device.findObjects(By.text("◆ $niche")).maxByOrNull { it.visibleBounds.top }?.visibleBounds
+            check(chip("Sun Seekers")!!.left < chip("Night Owls")!!.left && kotlin.math.abs(chip("Sun Seekers")!!.centerY() - chip("Night Owls")!!.centerY()) < 12) { "the niche of the list isn't first among the clip's niches" }
+            /** What stands on a niche in the clip view, to the right of its name. */
+            fun on(niche: String, word: String): androidx.test.uiautomator.UiObject2? {
+                val name = chip(niche) ?: return null
+                return device.findObjects(By.text(word)).filter { kotlin.math.abs(it.visibleBounds.centerY() - name.centerY()) < 12 && it.visibleBounds.left >= name.right - 4 }
+                    .minByOrNull { it.visibleBounds.left }?.takeIf { it.visibleBounds.left - name.right < 60 }
+            }
+            check(on("Sun Seekers", "Following") != null && on("Night Owls", "Follow") != null) { "the niches don't say whether they are followed; ${onScreen()}" }
+            shot("v13-clip-niches")
+            on("Night Owls", "Follow")!!.click()
+            check((1..80).any { Thread.sleep(250); vm.follows("night-owls") } && told("POST", "night-owls")) { "following from the clip view did nothing: $asked" }
+            check((1..40).any { Thread.sleep(250); on("Night Owls", "Following") != null }) { "the niche doesn't read \"Following\" after following it; ${onScreen()}" }
+            // And off again from the clip, for the list's niche.
+            (on("Sun Seekers", "Following") ?: error("no \"Following\" on the list's niche; ${onScreen()}")).click()
+            check((1..80).any { Thread.sleep(250); !vm.follows(here.id) } && told("DELETE", "sun-seekers")) { "unfollowing from the clip view did nothing: $asked" }
+            check((1..40).any { Thread.sleep(250); on("Sun Seekers", "Follow") != null }) { "the niche doesn't read \"Follow\" after unfollowing it; ${onScreen()}" }
+            check(vm.discover.niches.map { it.id } == listOf("night-owls")) { "the followed niches are ${vm.discover.niches.size}, not the one that is left" }
+            android.util.Log.i("RedGrabTest", "niche follow: ${asked.size} requests to the stand-in, ${asked.count { it.startsWith("POST") }} to follow and ${asked.count { it.startsWith("DELETE") }} to unfollow")
+        } finally {
+            scenario.onActivity { vm.closePlayer(); vm.discover = before }
+        }
+    }
+
+    /**
      * A RedGifs video saved from Online is asked about first: to the phone, or online only. Online only puts it into a
      * RedGifs collection and the library, with no file and nothing queued. A saved clip's file leaves the phone only
      * after RedGifs has said it still has the clip. A clip that is kept online only and is then removed there keeps
