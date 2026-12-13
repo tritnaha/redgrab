@@ -51,6 +51,8 @@ class Prefs(context: Context) : RedditStore {
     var userAgent: String? by text("ua")
     /** Expiry (epoch seconds) read from the token itself; 0 = unknown. */
     var tokenExp: Long by long("tokenExp")
+    /** When the RedGifs session was last renewed or signed in to (epoch milliseconds); 0 = not noted. Only for the log. */
+    var renewedAt: Long by long("renewedAt")
     /** Subject of a human check RedGifs asked for and the user hasn't answered yet. */
     var pendingVerification: String? by text("verifySubject")
     /** What you typed as your name when you last logged in to RedGifs: filled in for you when it asks again. Forgotten on signing out. */
@@ -111,6 +113,10 @@ class Prefs(context: Context) : RedditStore {
     var collectionCounts: Map<String, Int>
         get() = runCatching { org.json.JSONObject(sp.getString("collectionCounts", "{}") ?: "{}").let { j -> j.keys().asSequence().associateWith { j.optInt(it) } } }.getOrDefault(emptyMap())
         set(v) = sp.edit { putString("collectionCounts", org.json.JSONObject(v as Map<*, *>).toString()) }
+    /** Niches RedGifs has renamed: the old id → the id it answers to now (see [NicheMoves]). */
+    var nicheMoves: Map<String, String>
+        get() = runCatching { org.json.JSONObject(sp.getString("nicheMoves", "{}") ?: "{}").let { j -> j.keys().asSequence().associateWith { j.optString(it) } } }.getOrDefault(emptyMap())
+        set(v) = sp.edit { putString("nicheMoves", org.json.JSONObject(v as Map<*, *>).toString()) }
     /** When the save folder was last listed. */
     var lastFolderScan: Long by long("lastFolderScan")
     /** True once the JSON/text files of version 10 and earlier have been moved into the database. */

@@ -19,7 +19,8 @@ import java.io.File
  * access to exactly those files. Copies are removed after a few hours.
  */
 /** The blurred copy couldn't be made; nothing is sent then. */
-class BlurFailed(cause: Throwable) : Exception("Couldn't blur the clip: ${cause.message}", cause)
+/** The message says what the phone's decoder or encoder answered, when it was one of them. */
+class BlurFailed(cause: Throwable) : Exception("Couldn't blur the clip: ${PreviewMaker.why(cause)}", cause)
 /** The copy without sound couldn't be made; nothing is sent then. */
 class MuteFailed(cause: Throwable) : Exception("Couldn't mute the clip: ${cause.message}", cause)
 

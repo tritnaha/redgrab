@@ -8,11 +8,12 @@ import org.junit.Test
 class SessionTest {
     private val now = 1_800_000_000L
 
-    /** Renewed when run out or about to; in the background early enough that it lasts until the next look. */
+    /** Renewed when run out or in its last minute (the site has no new one earlier); in the background early enough that it lasts until the next look. */
     @Test fun aSessionIsRenewedBeforeItRunsOut() {
         fun due(left: Long, within: Long = Session.RENEW_MARGIN_S) = Session.due(signedIn = true, exp = now + left, within = within, nowS = now)
         assertFalse(due(left = 20 * 3600L))
-        assertTrue(due(left = 10 * 60L))
+        assertFalse(due(left = 10 * 60L))
+        assertTrue(due(left = 30L))
         assertTrue(due(left = -5L))
         // The background job looks every RenewWorker.EVERY_H hours: what wouldn't last until the next look is renewed now.
         val ahead = (RenewWorker.EVERY_H + 2) * 3600
@@ -68,5 +69,27 @@ class SessionTest {
         assertEquals("tokens on requests 2, in storage 1; old 1, not signed in 2, no answer 0; page hidden", seen.describe())
         seen.notTheSites = 3
         assertEquals("tokens on requests 2 (and 3 requests not from the site's own page, left aside), in storage 1; old 1, not signed in 2, no answer 0; page hidden", seen.describe())
+    }
+
+    /** The site's own login is called gone only when it showed no user, no old token of yours, and RedGifs refused what it had. */
+    @Test fun aSiteThatIsSignedOutIsToldFromOneThatIsNotReadyYet() {
+        fun seen(refused: Int, stale: Int, unanswered: Int = 0, user: Boolean) = SessionRenewer.Seen().apply {
+            this.refused = refused; this.stale = stale; this.unanswered = unanswered
+            keys = listOf("local:session_data") + if (user) listOf("local:user_data") else emptyList()
+        }
+        assertTrue(seen(refused = 1, stale = 0, user = false).signedOut())
+        // Still holding your old token, still knowing a user, not answered, or nothing met at all: asked again soon.
+        assertFalse(seen(refused = 1, stale = 1, user = false).signedOut())
+        assertFalse(seen(refused = 1, stale = 0, user = true).signedOut())
+        assertFalse(seen(refused = 1, stale = 0, unanswered = 1, user = false).signedOut())
+        assertFalse(seen(refused = 0, stale = 0, user = false).signedOut())
+    }
+
+    /** The failure line says how long ago the last renewal was and whether the app was started again since: what tells a login lost with a restart. */
+    @Test fun theLogTellsWhetherTheAppRestartedSinceTheLastRenewal() {
+        val start = 1_000_000_000_000L
+        assertEquals("; last renewed 46 min ago, before this start", SessionRenewer.lastRenewal(start - 40 * 60_000, start + 6 * 60_000, start))
+        assertEquals("; last renewed 5 min ago, since this start", SessionRenewer.lastRenewal(start + 60_000, start + 6 * 60_000, start))
+        assertEquals("", SessionRenewer.lastRenewal(0, start, start))
     }
 }

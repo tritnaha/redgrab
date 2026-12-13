@@ -320,7 +320,7 @@ class LoginActivity : ComponentActivity() {
         if (quiet && exp > 0 && exp - System.currentTimeMillis() / 1000 < Session.RENEW_MARGIN_S) {
             return "Waiting for a fresh session…"
         }
-        library.prefs.apply { token = good; userAgent = ua; tokenExp = exp }
+        library.prefs.apply { token = good; userAgent = ua; tokenExp = exp; renewedAt = System.currentTimeMillis() }
         typedName?.let { library.prefs.redGifsLogin = it }
         AppLog.i((if (renew && !formOpened) "Session renewed" else "Signed in") + if (exp > 0) " (token valid until ${java.util.Date(exp * 1000)})" else "")
         // What the login is made of, in names only (never a value): what tells why a later renewal works or doesn't.
@@ -336,6 +336,8 @@ class LoginActivity : ComponentActivity() {
     override fun onDestroy() {
         web?.destroy()
         web = null
+        // The login the site just wrote is put on disk now, not whenever WebView gets round to it.
+        SessionRenewer.storeSoon()
         super.onDestroy()
     }
 }

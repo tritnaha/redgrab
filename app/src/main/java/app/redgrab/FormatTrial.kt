@@ -165,7 +165,7 @@ object FormatTrial {
                         val bps = (probe.bytes * 8 * 1_000_000 / probe.windowUs * share).toInt().coerceAtLeast(100_000)
                         val began = System.nanoTime()
                         val limit = (probe.windowUs / 1000 * SLOW).coerceAtLeast(20_000)
-                        val made = withTimeoutOrNull(limit) { runCatching { encode(app, uri, enc, bps, probe.windowUs / 1000, out) } }
+                        val made = withTimeoutOrNull(limit) { runCatching { Codecs.alone { encode(app, uri, enc, bps, probe.windowUs / 1000, out) } } }
                         val ms = (System.nanoTime() - began) / 1_000_000
                         val e = made?.exceptionOrNull()
                         if (e is kotlinx.coroutines.CancellationException) throw e
@@ -270,6 +270,7 @@ object FormatTrial {
             val transformer = Transformer.Builder(app)
                 .setVideoMimeType(enc.codec.mime)
                 .setMuxerFactory(ClipExporter.compact())
+                .setAssetLoaderFactory(Codecs.loader(app))
                 .setEncoderFactory(DefaultEncoderFactory.Builder(app)
                     // This encoder and no other, so that the line says what it measured.
                     .setVideoEncoderSelector { mime -> com.google.common.collect.ImmutableList.copyOf(EncoderUtil.getSupportedEncoders(mime).filter { i: MediaCodecInfo -> i.name == enc.name }) }

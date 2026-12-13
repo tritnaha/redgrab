@@ -178,7 +178,15 @@ class ScreenshotsTest {
     }
 
     /** Waits until [text] is on screen: the sign that a screen has been drawn (a slow emulator can take a while). */
-    private fun await(text: String) = check(device.wait(Until.hasObject(By.text(text)), 120_000)) { "\"$text\" didn't appear; on screen: ${onScreen()}" }
+    /**
+     * Waits for [text] to be on screen. With a fresh look every few seconds: what the test remembers of the screen can
+     * stay behind what is drawn when the app changed it without a touch (a failure once listed the awaited text, letter
+     * for letter, among what was on screen).
+     */
+    private fun await(text: String) {
+        val there = device.wait(Until.hasObject(By.text(text)), 15_000) || (1..21).any { fresh(); device.wait(Until.hasObject(By.text(text)), 5_000) }
+        check(there) { "\"$text\" didn't appear; on screen: ${onScreen()}" }
+    }
 
     private fun shot(name: String) {
         device.waitForIdle()
@@ -2117,6 +2125,62 @@ class ScreenshotsTest {
     }
 
     /**
+     * Moving previews and conversions share the phone's video decoders. While a conversion needs them to itself no
+     * preview plays, and they play again afterwards; and a clip that plays from its own file gets its small preview
+     * copy made next to the playing previews, as on a phone. With a real video behind the saved clips.
+     */
+    @Test fun previewsMakeRoomForAConversion() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        lib.prefs.folderUri = PrivateDocs.TREE
+        lib.prefs.folderLabel = "Inside the app"
+        val files = mine.flatMap { c -> listOf(Quality.HD, Quality.SD).map { File(PrivateDocs.dir(app), it.fileName(c.id)) } }
+        var entered = false
+        try {
+            val video = InstrumentationRegistry.getInstrumentation().context.assets.open("sample.mp4").use { it.readBytes() }
+            files.forEach { it.writeBytes(video) }
+            fun playing() = Codecs.previews.get()
+            // Earlier tests left these sample clips given up on (their "saved" files were no videos); here they are.
+            PreviewMaker.forget()
+            val mark = "the test of previews and conversions begins"
+            AppLog.i(mark)
+            /** What the app's log says about copies and decoders since this test began (sample clips only). */
+            fun said() = AppLog.read().substringAfterLast(mark, "").lineSequence().filter { "review cop" in it || "Decoder " in it || "couldn't start" in it }.toList()
+                .let { l -> "${l.size} line(s) in the app's log" + l.takeLast(8).joinToString("") { "\n  " + it.take(420) } }
+            val standingBefore = PreviewMaker.standing()
+            check(playing() == 0) { "${playing()} previews are counted before any was switched on" }
+            scenario.onActivity { vm.changePreviews(true) }
+            check((1..160).any { Thread.sleep(250); playing() > 0 }) { "no preview started; previews allowed: ${vm.previewsActive}; on screen: ${onScreen()}" }
+            Thread.sleep(1500)
+            val before = playing()
+            // A conversion asks for the decoders: by the time it may start, every preview has given its own back.
+            val began = System.currentTimeMillis()
+            entered = true
+            kotlinx.coroutines.runBlocking { Codecs.enter() }
+            val waited = System.currentTimeMillis() - began
+            val during = (0 until 6).map { Thread.sleep(250); playing() }
+            check(playing() == 0 && during.all { it == 0 }) { "previews played on while a conversion had the decoders: $during ($before before)" }
+            Codecs.leave(); entered = false
+            check((1..160).any { Thread.sleep(250); playing() > 0 }) { "the previews didn't start again after the conversion" }
+            android.util.Log.i("RedGrabTest", "previews and conversions: $before previews played, none within $waited ms of a conversion asking, ${playing()} again afterwards")
+            // A clip playing from its own file has its small copy ordered; it is made while the others play.
+            val ids = mine.map { it.id }.toSet()
+            check((1..720).any { Thread.sleep(250); lib.state.value.localPreviews.any { it in ids } }) { "no preview copy was made in three minutes; ${playing()} previews playing; copies: ${PreviewMaker.standing()} (before the test: $standingBefore); ${said()}" }
+            val made = lib.state.value.localPreviews.filter { it in ids }
+            val copy = lib.previewFile(made.first())
+            val size = Smaller.probe(app, Uri.fromFile(copy)) ?: error("the preview copy can't be read")
+            check(minOf(size.width, size.height) <= PreviewMaker.SHORT_SIDE + 2 && copy.length() in 1_000..2_000_000) { "the preview copy is ${size.width}x${size.height}, ${copy.length()} bytes" }
+            android.util.Log.i("RedGrabTest", "previews and conversions: ${made.size} preview cop${if (made.size == 1) "y" else "ies"} made, the first ${size.width}x${size.height} in ${copy.length() / 1024} KB; ${said()}")
+        } finally {
+            if (entered) Codecs.leave()
+            scenario.onActivity { vm.changePreviews(false) }
+            PreviewMaker.cancel()
+            Thread.sleep(500)
+            mine.forEach { runCatching { lib.dropPreview(it.id) } }
+            files.forEach { it.delete() }
+        }
+    }
+
+    /**
      * The editor's trim strip. The picture follows the end that is dragged and the play position between the ends, a
      * handle that is held moves finely, and the arrows move an end by one picture of the video. Run on a video whose
      * brightness tells the time (assets/ramp.mp4: six seconds from black to white, thirty pictures a second, made with
@@ -2149,8 +2213,22 @@ class ScreenshotsTest {
                 for (y in cy - 4..cy + 4) for (x in cx - 4..cx + 4) sum += (bmp.getPixel(x, y) shr 8) and 0xff
                 return sum / 81
             }
-            /** The same, once the picture has had time to follow what was done. */
-            fun brightness(): Int { device.waitForIdle(); Thread.sleep(2500); return level() }
+            /**
+             * The same, once the picture has had time to follow what was done. With [want] it is read on for a while when
+             * it isn't there yet, and the log says whether it came late or not at all: this test has failed on a picture
+             * that stayed as it was, and that tells a slow emulator from a player that has stopped showing what it is put on.
+             */
+            fun brightness(what: String = "", want: IntRange? = null): Int {
+                device.waitForIdle(); Thread.sleep(2500)
+                var v = level()
+                if (want != null && v !in want) {
+                    val began = System.currentTimeMillis()
+                    while (v !in want && System.currentTimeMillis() - began < 12_000) { Thread.sleep(500); v = level() }
+                    android.util.Log.i("RedGrabTest", "trim strip: the picture for $what " +
+                        (if (v in want) "came late, ${(2500 + System.currentTimeMillis() - began) / 100 / 10.0} s after the touch" else "didn't come in 14 s") + ": brightness $v, wanted $want")
+                }
+                return v
+            }
             // A tap on the picture pauses it: it then stays as bright as it is. (Read off the screen: while it plays, this
             // video gets brighter all the time, and starts again from black.)
             frame.click()
@@ -2166,17 +2244,31 @@ class ScreenshotsTest {
             device.swipe(b.right - pad / 2, y, x(0.75f) + pad / 2, y, 30)
             val (_, end) = ends()
             check(end in 4_200..4_800) { "the end was dragged to 4.5 s and is at $end ms" }
-            val atEnd = brightness()
+            val atEnd = brightness("the end at 4.5 s", 140..235)
             shot("v13-editor-trim-end")
             // The start, dragged to a quarter: the picture is the one from there, a dark one.
             device.swipe(b.left + pad / 2, y, x(0.25f) - pad / 2, y, 30)
             val (start, endAfter) = ends()
             check(start in 1_200..1_800 && endAfter == end) { "the start was dragged to 1.5 s: now $start to $endAfter ms" }
-            val atStart = brightness()
+            val atStart = brightness("the start at 1.5 s", 20..120)
             // A touch between the ends puts the play position, and the picture, there.
             device.click(x(0.5f), y)
-            val between = brightness()
+            val between = brightness("the touch at 3 s", 100..160)
             check(ends() == start to end) { "a touch between the ends moved one of them: ${ends()}" }
+            if (!(atStart + 40 < between && between + 40 < atEnd)) {
+                // For the log, before this fails: what the player still does. An arrow puts the picture somewhere without a
+                // drag; a tap plays, and this video then gets brighter all the time.
+                val arrow = runCatching { device.findObject(By.desc("End one frame back"))?.click(); brightness() }.getOrNull()
+                val played = runCatching { frame.click(); (0 until 5).map { Thread.sleep(700); level() } }.getOrNull()
+                runCatching { frame.click() }
+                val said = runCatching {
+                    device.executeShellCommand("logcat -d -t 4000").lineSequence()
+                        .filter { l -> listOf("ExoPlayer", "MediaCodec", "CCodec", "Codec2", "VideoFrame", "goldfish").any { it in l } && (" W " in l || " E " in l) }
+                        .toList().takeLast(25).map { it.take(220) }
+                }.getOrDefault(emptyList())
+                android.util.Log.i("RedGrabTest", "trim strip, picture not following: after an arrow $arrow; then playing $played; ${said.size} warning(s) from the player and the decoders follow")
+                said.forEach { android.util.Log.i("RedGrabTest", "trim strip: $it") }
+            }
             check(atStart + 40 < between && between + 40 < atEnd) { "the picture doesn't follow what is dragged: $atStart at the start, $between between, $atEnd at the end" }
             check(atStart in 20..120 && atEnd in 140..235) { "the pictures aren't the ones at 1.5 s and 4.5 s: brightness $atStart and $atEnd" }
 

@@ -55,10 +55,19 @@ object PreviewMaker {
     const val RESERVE = 1.5f
     private const val URGENT_MAX = 40
     private const val GIVE_UP_AFTER = 6
+    /** After that many failures in a row nothing is made for this long; then it goes on. */
+    private const val PAUSE_MS = 5 * 60_000L
+    /** A clip whose copy failed in the phone's decoder or encoder gets this many tries until the app restarts. */
+    private const val TRIES = 2
+    /** The decoder or encoder couldn't be started at all: what happens when the previews hold what the phone has (see [Codecs]). */
+    private val REFUSED = setOf(ExportException.ERROR_CODE_DECODER_INIT_FAILED, ExportException.ERROR_CODE_ENCODER_INIT_FAILED)
+    /** The decoder or encoder couldn't be had, or gave up on the way: seen in bursts while clips play and save (the app's log, 2026-12), so not taken as the clip's fault at once. */
+    private val CODEC_FAILURES = setOf(ExportException.ERROR_CODE_DECODER_INIT_FAILED, ExportException.ERROR_CODE_DECODING_FAILED,
+        ExportException.ERROR_CODE_ENCODER_INIT_FAILED, ExportException.ERROR_CODE_ENCODING_FAILED)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default +
         kotlinx.coroutines.CoroutineExceptionHandler { _, e -> AppLog.e("Preview copies stopped", e) })
-    private class Job(val clip: Clip, val source: Uri)
+    private class Job(val clip: Clip, val source: Uri, val onScreen: Boolean)
     private val lock = Any()
     /** Clips that came up on screen: the newest is made first, since that is what you are looking at. */
     private val urgent = ArrayDeque<Job>()
@@ -67,9 +76,44 @@ object PreviewMaker {
     private val wake = Channel<Unit>(Channel.CONFLATED)
     /** Waiting or being made, so a clip isn't queued twice. */
     private val pending = HashSet<String>()
-    /** Couldn't be made (odd format, unreadable): not tried again until the app restarts. */
+    /** Couldn't be made (odd format, unreadable, or out of tries): not tried again until the app restarts. */
     private val failed = ConcurrentHashMap.newKeySet<String>()
+    private val tries = ConcurrentHashMap<String, Int>()
     @Volatile private var failuresInARow = 0
+    /** Several failed in a row: nothing is made before this moment (on the clock that counts since the phone started). */
+    @Volatile private var pausedUntil = 0L
+
+    private fun paused() = android.os.SystemClock.elapsedRealtime() < pausedUntil
+
+    /** Every clip gets its tries again, as after a restart of the app (the tests share one start, and their sample clips share names). */
+    internal fun forget() { failed.clear(); tries.clear(); failuresInARow = 0; pausedUntil = 0 }
+
+    /** Where the making of copies stands, in numbers (for the tests' reports). */
+    internal fun standing(): String = "${pending.size} waiting, ${failed.size} given up, $failuresInARow failed in a row, ${if (paused()) "paused" else "not paused"}"
+
+    /** Whether a clip that failed with Transformer's [errorCode] is tried again later, given how many tries it has had ([triesSoFar], this one included). */
+    internal fun triedAgain(errorCode: Int?, triesSoFar: Int): Boolean = errorCode in CODEC_FAILURES && triesSoFar < TRIES
+
+    /** Whether a copy that failed with Transformer's [errorCode] is made once more at once, with the previews stopped. */
+    internal fun refused(errorCode: Int?): Boolean = errorCode in REFUSED
+
+    /** What stopped a copy, for the log: Transformer's name for it, what the phone's decoder or encoder said itself, then which one it was and how it was set up. */
+    internal fun why(e: Throwable?, full: Boolean = true): String {
+        if (e == null) return "took too long"
+        val parts = ArrayList<String>()
+        if (e is ExportException) parts += e.errorCodeName
+        var c: Throwable? = if (e is ExportException) e.cause else e
+        var depth = 0
+        while (c != null && depth++ < 3) {
+            val codec = (c as? android.media.MediaCodec.CodecException)?.let {
+                " (code 0x${Integer.toHexString(it.errorCode)}, ${if (it.isTransient) "transient" else "not transient"}, ${if (it.isRecoverable) "recoverable" else "not recoverable"}, ${it.diagnosticInfo})"
+            }.orEmpty()
+            parts += c.javaClass.simpleName + (c.message?.let { ": " + it.take(200) } ?: "") + codec
+            c = c.cause
+        }
+        if (full && e is ExportException) e.message?.let { parts += it.take(900) }
+        return parts.joinToString("; ")
+    }
     private var started = false
 
     private val _waiting = MutableStateFlow(0)
@@ -93,15 +137,15 @@ object PreviewMaker {
      */
     fun request(ctx: Context, clip: Clip, source: Uri, onScreen: Boolean = true): Boolean {
         val lib = ctx.library
-        if (!lib.prefs.previewCopies || clip.isImage || failuresInARow >= GIVE_UP_AFTER) return false
+        if (!lib.prefs.previewCopies || clip.isImage || paused()) return false
         if (clip.id in lib.state.value.localPreviews || clip.id in failed) return false
         synchronized(lock) {
             if (!pending.add(clip.id)) return false
             if (onScreen) {
-                urgent.addFirst(Job(clip, source))
+                urgent.addFirst(Job(clip, source, true))
                 // Clips scrolled past long ago aren't worth the battery; they are asked for again when they next show.
                 while (urgent.size > URGENT_MAX) pending -= urgent.removeLast().clip.id
-            } else bulk.addLast(Job(clip, source))
+            } else bulk.addLast(Job(clip, source, false))
             _waiting.value = pending.size
             if (!started) { started = true; scope.launch { work(ctx.applicationContext) } }
         }
@@ -136,24 +180,43 @@ object PreviewMaker {
         val lib = app.library
         // Half-made copies left by a run that was cut short.
         runCatching { lib.previewFile("x").parentFile?.listFiles()?.filter { it.name.endsWith(".tmp") }?.forEach { it.delete() } }
+        // Previews are stopped for the copies: from the first one the phone refused until nothing is waiting.
+        var alone = false
         while (true) {
-            val job = next() ?: run { wake.receive(); null } ?: continue
+            val job = next() ?: run { if (alone) { alone = false; Codecs.leave() }; wake.receive(); null } ?: continue
             val clip = job.clip
             try {
                 val saving = app.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true
-                if (!lib.prefs.previewCopies || saving || clip.id in lib.state.value.localPreviews || failuresInARow >= GIVE_UP_AFTER) continue
+                if (!lib.prefs.previewCopies || saving || clip.id in lib.state.value.localPreviews || paused()) continue
                 // Two minutes is far more than a few seconds of small video needs; a stuck conversion is abandoned.
-                val result = withTimeoutOrNull(120_000) { runCatching { make(app, clip, job.source) } }
+                var result = withTimeoutOrNull(120_000) { runCatching { make(app, clip, job.source) } }
+                val first = result?.exceptionOrNull()
+                val playing = Codecs.previews.get()
+                if (!alone && playing > 0 && refused((first as? ExportException)?.errorCode)) {
+                    File(lib.previewFile(clip.id).path + ".tmp").delete()
+                    // Not on screen (just saved, or one of "make all"): the previews you are looking at aren't stopped for it.
+                    // It is made when it next shows.
+                    if (!job.onScreen) { AppLog.i("Preview copy for ${clip.id} put off, $playing previews were playing: ${why(first, full = false)}"); continue }
+                    alone = true
+                    Codecs.enter()
+                    result = withTimeoutOrNull(120_000) { runCatching { make(app, clip, job.source) } }
+                    if (result?.isSuccess == true) AppLog.i("Preview copy for ${clip.id} made with the previews stopped ($playing were playing): ${why(first, full = false)}")
+                }
                 if (result?.isSuccess == true) { failuresInARow = 0; lib.notePreview(clip.id); continue }
                 File(lib.previewFile(clip.id).path + ".tmp").delete()
                 val e = result?.exceptionOrNull()
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                // No free decoder or encoder (previews and the player use them too): not this clip's fault, so it may be tried again later.
-                val busy = e is ExportException && (e.errorCode == ExportException.ERROR_CODE_DECODER_INIT_FAILED || e.errorCode == ExportException.ERROR_CODE_ENCODER_INIT_FAILED)
-                if (!busy) failed += clip.id
-                AppLog.w("No preview copy for ${clip.id}: ${e?.message ?: "took too long"}")
-                if (++failuresInARow == GIVE_UP_AFTER) { AppLog.e("$GIVE_UP_AFTER preview copies in a row failed; no more are made until the app restarts"); cancel() }
-                else if (busy) delay(3_000)
+                // The phone's decoder or encoder (previews and the player use them too): the clip gets another try when it next shows.
+                val code = (e as? ExportException)?.errorCode
+                if (!triedAgain(code, tries.merge(clip.id, 1, Int::plus) ?: 1)) failed += clip.id
+                AppLog.w("No preview copy for ${clip.id} (previews ${if (alone) "stopped, $playing were playing before" else "playing: $playing"}): ${why(e)}")
+                if (++failuresInARow >= GIVE_UP_AFTER) {
+                    // A burst, not the end of it: in the app's log most copies before and after such a run were made.
+                    failuresInARow = 0
+                    pausedUntil = android.os.SystemClock.elapsedRealtime() + PAUSE_MS
+                    AppLog.w("$GIVE_UP_AFTER preview copies in a row failed; none are made for ${PAUSE_MS / 60_000} minutes")
+                    cancel()
+                } else if (code in CODEC_FAILURES) delay(3_000)
             } finally {
                 synchronized(lock) { pending -= clip.id; _waiting.value = pending.size }
             }
@@ -204,6 +267,7 @@ object PreviewMaker {
             val transformer = Transformer.Builder(app)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setMuxerFactory(ClipExporter.compact())
+                .setAssetLoaderFactory(Codecs.loader(app))
                 .setEncoderFactory(DefaultEncoderFactory.Builder(app)
                     .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(450_000).build()).build())
                 .build()

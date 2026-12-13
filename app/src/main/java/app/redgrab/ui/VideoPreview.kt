@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -139,9 +140,12 @@ fun rememberActivePreviews(grid: LazyStaggeredGridState, enabled: Boolean, max: 
     val active = remember { mutableStateOf<Set<String>>(emptySet()) }
     val isEligible by rememberUpdatedState(eligible)
     val costOf by rememberUpdatedState(cost)
+    // A conversion that needs the phone's decoders to itself (see Codecs): nothing plays until it is done.
+    val alone by app.redgrab.Codecs.alone.collectAsState()
+    val on = enabled && alone == 0
     // [changeKey]: anything that changes which clips are eligible (e.g. a download finishing).
-    LaunchedEffect(grid, enabled, max, changeKey) {
-        if (!enabled) { active.value = emptySet(); return@LaunchedEffect }
+    LaunchedEffect(grid, on, max, changeKey) {
+        if (!on) { active.value = emptySet(); return@LaunchedEffect }
         snapshotFlow {
             val info = grid.layoutInfo
             // What you can see: the grid's area without the strip under the navigation bar.
@@ -255,6 +259,8 @@ fun VideoPreview(vm: MainViewModel, clip: Clip, allowStream: Boolean, modifier: 
     // Stop playing when the app isn't in front; release the decoder when the tile leaves.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(exo, lifecycle) {
+        // Counted from here to the release below: a conversion waits until no preview holds a decoder (see Codecs).
+        app.redgrab.Codecs.previews.incrementAndGet()
         val obs = LifecycleEventObserver { _, ev ->
             when (ev) {
                 Lifecycle.Event.ON_STOP -> exo.pause()
@@ -263,7 +269,7 @@ fun VideoPreview(vm: MainViewModel, clip: Clip, allowStream: Boolean, modifier: 
             }
         }
         lifecycle.addObserver(obs)
-        onDispose { lifecycle.removeObserver(obs); exo.release() }
+        onDispose { lifecycle.removeObserver(obs); exo.release(); app.redgrab.Codecs.previews.decrementAndGet() }
     }
 
     AndroidView(
