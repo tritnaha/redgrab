@@ -6,6 +6,16 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.99 (build 112) · 2026-12-13
+
+### Added
+- "Remember this choice" on the question that asks where a RedGifs video is saved: ticked, it is not asked again.
+- Settings → Library → Downloads → "Save RedGifs videos to": Ask every time, Phone or Online only. It shows and changes the same choice.
+- Holding Save still asks, with the tick showing what is remembered; answering without the tick asks every time again.
+
+### Fixed
+- Following a creator reaches the RedGifs account again: the site answered 400 "error parsing json" and only the app kept it.
+
 ## 13.97 (build 110) · 2026-12-13
 
 ### Added
@@ -19,6 +29,8 @@ and a link to the code that made it.
 
 ### Changed
 - Videos the app writes (edits, preview copies, files for WhatsApp) no longer begin with 400 KB of empty room.
+
+[Details](https://github.com/tritnaha/redgrab/commit/99e1835)
 
 ## 13.95 (build 108) · 2026-12-13
 
