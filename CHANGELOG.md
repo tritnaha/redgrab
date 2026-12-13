@@ -6,11 +6,28 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.93 (build 106) · 2026-12-13
+
+### Added
+- Saving a RedGifs video asks "Phone" or "Online only". Online only puts it in a RedGifs collection you pick, with no file on the phone.
+- Clips kept online only are among your saved clips with a cloud on them and play from RedGifs; their Save button puts them on the phone.
+- "Remove from phone, keep online" for the clips you select, and "Free up" in Settings for all that are on RedGifs too.
+- A file leaves the phone only after RedGifs has said it still has the clip; a clip it no longer has keeps its file.
+- A clip kept online only that RedGifs removes keeps the copy that was played, as its saved file, if all of it was played.
+- Settings → Library → Space has "Online cache": how much played video is kept for the next time, 300 MB to 5 GB, and "Clear".
+
+### Changed
+- With clips kept online only, the "On phone" chip reads "Kept", and Filters has "On phone" and "Online only".
+- A RedGifs clip that was played is found in the cache by the clip, not by its address, so it plays again without loading.
+- The cache for played video starts at 1 GB (was 300 MB).
+
 ## 13.91 (build 104) · 2026-12-12
 
 ### Added
 - Clips can be sent to Subtrackt: a RedGifs video goes as its link, anything else as the file as it is.
 - The send question offers "Subtrackt" beside WhatsApp once the Subtrackt on the phone takes what would go.
+
+[Details](https://github.com/tritnaha/redgrab/commit/5ddac79)
 
 ## 13.89 (build 102) · 2026-12-12
 
