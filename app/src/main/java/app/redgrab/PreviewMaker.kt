@@ -85,6 +85,9 @@ object PreviewMaker {
 
     private fun paused() = android.os.SystemClock.elapsedRealtime() < pausedUntil
 
+    /** Where the making of copies stands, in numbers (for the tests' reports). */
+    internal fun standing(): String = "${pending.size} waiting, ${failed.size} given up, $failuresInARow failed in a row, ${if (paused()) "paused" else "not paused"}"
+
     /** Whether a clip that failed with Transformer's [errorCode] is tried again later, given how many tries it has had ([triesSoFar], this one included). */
     internal fun triedAgain(errorCode: Int?, triesSoFar: Int): Boolean = errorCode in CODEC_FAILURES && triesSoFar < TRIES
 

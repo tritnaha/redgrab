@@ -2037,6 +2037,12 @@ class ScreenshotsTest {
             val video = InstrumentationRegistry.getInstrumentation().context.assets.open("sample.mp4").use { it.readBytes() }
             files.forEach { it.writeBytes(video) }
             fun playing() = Codecs.previews.get()
+            val mark = "the test of previews and conversions begins"
+            AppLog.i(mark)
+            /** What the app's log says about copies and decoders since this test began (sample clips only). */
+            fun said() = AppLog.read().substringAfterLast(mark, "").lineSequence().filter { "review cop" in it || "Decoder " in it || "couldn't start" in it }.toList()
+                .let { l -> "${l.size} line(s) in the app's log" + l.takeLast(8).joinToString("") { "\n  " + it.take(420) } }
+            val standingBefore = PreviewMaker.standing()
             check(playing() == 0) { "${playing()} previews are counted before any was switched on" }
             scenario.onActivity { vm.changePreviews(true) }
             check((1..160).any { Thread.sleep(250); playing() > 0 }) { "no preview started; previews allowed: ${vm.previewsActive}; on screen: ${onScreen()}" }
@@ -2051,15 +2057,15 @@ class ScreenshotsTest {
             check(playing() == 0 && during.all { it == 0 }) { "previews played on while a conversion had the decoders: $during ($before before)" }
             Codecs.leave(); entered = false
             check((1..160).any { Thread.sleep(250); playing() > 0 }) { "the previews didn't start again after the conversion" }
+            android.util.Log.i("RedGrabTest", "previews and conversions: $before previews played, none within $waited ms of a conversion asking, ${playing()} again afterwards")
             // A clip playing from its own file has its small copy ordered; it is made while the others play.
             val ids = mine.map { it.id }.toSet()
-            check((1..720).any { Thread.sleep(250); lib.state.value.localPreviews.any { it in ids } }) { "no preview copy was made in three minutes; ${playing()} previews playing, ${PreviewMaker.waiting.value} waiting" }
+            check((1..720).any { Thread.sleep(250); lib.state.value.localPreviews.any { it in ids } }) { "no preview copy was made in three minutes; ${playing()} previews playing; copies: ${PreviewMaker.standing()} (before the test: $standingBefore); ${said()}" }
             val made = lib.state.value.localPreviews.filter { it in ids }
             val copy = lib.previewFile(made.first())
             val size = Smaller.probe(app, Uri.fromFile(copy)) ?: error("the preview copy can't be read")
             check(minOf(size.width, size.height) <= PreviewMaker.SHORT_SIDE + 2 && copy.length() in 1_000..2_000_000) { "the preview copy is ${size.width}x${size.height}, ${copy.length()} bytes" }
-            android.util.Log.i("RedGrabTest", "previews and conversions: $before previews played, none within $waited ms of a conversion asking, ${playing()} again afterwards; " +
-                "${made.size} preview cop${if (made.size == 1) "y" else "ies"} made beside them, the first ${size.width}x${size.height} in ${copy.length() / 1024} KB")
+            android.util.Log.i("RedGrabTest", "previews and conversions: ${made.size} preview cop${if (made.size == 1) "y" else "ies"} made, the first ${size.width}x${size.height} in ${copy.length() / 1024} KB; ${said()}")
         } finally {
             if (entered) Codecs.leave()
             scenario.onActivity { vm.changePreviews(false) }
