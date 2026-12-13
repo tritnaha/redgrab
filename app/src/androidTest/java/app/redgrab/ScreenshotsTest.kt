@@ -2409,6 +2409,43 @@ class ScreenshotsTest {
             tab("Cancel")
             check(vm.saveChoice == null && vm.collecting == null && vm.saveRequested.isEmpty() && found.id !in state().clips.map { it.id }) { "Cancel saved, or left the question up" }
 
+            // "Remember this choice": the answer is kept and the question stays away. Without the tick nothing is kept.
+            fun box(label: String) = device.findObject(By.text(label).checkable(true)) ?: device.findObject(By.text(label)) ?: error("no \"$label\"; on screen: ${onScreen()}")
+            fun on(label: String) = box(label).let { it.isChecked || it.isSelected }
+            check(vm.saveWhere == SaveWhere.ASK) { "an answer is remembered before one was given: ${vm.saveWhere}" }
+            scenario.onActivity { vm.saveOnline(found) }
+            await("Remember this choice")
+            check(!on("Remember this choice")) { "the tick is set although nothing is remembered" }
+            box("Remember this choice").click()
+            check((1..20).any { Thread.sleep(250); on("Remember this choice") }) { "the tick didn't take; on screen: ${onScreen()}" }
+            shot("v13-save-remember")
+            device.findObject(By.text("Online only")).click()
+            await("Keep online in")
+            check(vm.saveWhere == SaveWhere.ONLINE && lib.prefs.saveWhere == SaveWhere.ONLINE && vm.saveChoice == null) { "the answer wasn't remembered: ${vm.saveWhere}" }
+            scenario.onActivity { vm.closeCollecting() }
+            // Not asked again, one clip or several: straight to the RedGifs collections.
+            scenario.onActivity { vm.saveOnline(found) }
+            check((1..40).any { Thread.sleep(250); vm.collecting?.online == true } && vm.saveChoice == null) { "asked again although the answer was remembered" }
+            scenario.onActivity { vm.closeCollecting(); vm.saveOnlineMany(listOf(found)) }
+            check((1..40).any { Thread.sleep(250); vm.collecting?.online == true } && vm.saveChoice == null) { "several at once were asked about although the answer was remembered" }
+            scenario.onActivity { vm.closeCollecting() }
+            // "Phone" remembered: a save goes on as it always did (here to its collections, which this asks for), without the question.
+            val modeBefore = vm.saveMode
+            scenario.onActivity { vm.changeSaveWhere(SaveWhere.PHONE); vm.changeSaveMode(SaveMode.ASK); vm.saveOnline(found) }
+            check((1..40).any { Thread.sleep(250); vm.collecting?.save == true } && vm.saveChoice == null && vm.collecting?.online == false) { "\"Phone\" was remembered and the question came all the same" }
+            scenario.onActivity { vm.closeCollecting(); vm.changeSaveMode(modeBefore) }
+            // Holding Save asks whatever is remembered: the tick is set, and taking it away asks every time again.
+            scenario.onActivity { vm.saveOnline(found, ask = true) }
+            await("Remember this choice")
+            check(on("Remember this choice")) { "the tick doesn't show that an answer is remembered" }
+            box("Remember this choice").click()
+            check((1..20).any { Thread.sleep(250); !on("Remember this choice") }) { "the tick couldn't be taken away" }
+            device.findObject(By.text("Online only")).click()
+            await("Keep online in")
+            check(vm.saveWhere == SaveWhere.ASK && lib.prefs.saveWhere == SaveWhere.ASK) { "without the tick the answer stayed remembered: ${vm.saveWhere}" }
+            scenario.onActivity { vm.closeCollecting() }
+            check(found.id !in state().clips.map { it.id } && vm.saveRequested.isEmpty() && asked.none { it.startsWith("POST") }) { "one of the questions saved something: asked $asked" }
+
             // Asked first; "Online only" asks for a RedGifs collection and can't go on without one.
             scenario.onActivity { vm.saveOnline(found) }
             await("Online only")
@@ -2485,13 +2522,26 @@ class ScreenshotsTest {
             shot("v13-settings-online-cache")
             scenario.onActivity { vm.changeStreamCache(300) }
             check((1..40).any { Thread.sleep(250); lib.prefs.streamCacheMb == 300 && vm.streamCacheMb == 300 }) { "the cache's size wasn't kept" }
-            Log.i("RedGrabTest", "online only: asked before the save; kept online in a RedGifs collection with nothing queued; of 2 files 1 left the phone and the one " +
+            // Settings has the same choice as the tick: it shows what is remembered and changes it.
+            scenario.onActivity { vm.settingsQuery = "save redgifs videos to" }
+            await("Save RedGifs videos to"); await("Ask every time")
+            check(on("Ask every time") && !on("Phone") && !on("Online only")) { "Settings doesn't show that it is asked every time; on screen: ${onScreen()}" }
+            box("Phone").click()
+            check((1..20).any { Thread.sleep(250); vm.saveWhere == SaveWhere.PHONE && lib.prefs.saveWhere == SaveWhere.PHONE && on("Phone") && !on("Ask every time") }) { "\"Phone\" in Settings wasn't kept: ${vm.saveWhere}" }
+            shot("v13-settings-save-where")
+            scenario.onActivity { vm.saveOnline(found) }
+            Thread.sleep(1_000)
+            check(vm.saveChoice == null) { "the question came although Settings says \"Phone\"" }
+            scenario.onActivity { vm.closeCollecting() }
+            box("Ask every time").click()
+            check((1..20).any { Thread.sleep(250); vm.saveWhere == SaveWhere.ASK && on("Ask every time") }) { "\"Ask every time\" in Settings wasn't kept: ${vm.saveWhere}" }
+            Log.i("RedGrabTest", "online only: asked before the save, not again once the answer was remembered, and Settings shows and changes the same; kept online in a RedGifs collection with nothing queued; of 2 files 1 left the phone and the one " +
                 "RedGifs no longer has stayed; a removed clip kept its cached copy (${video.length() / 1024} KB) as its file, a half-watched one didn't")
         } finally {
             redGifs = null
             StillOnline.clientForTests = null
             KeepOnline.stop(); KeepOnline.clear()
-            scenario.onActivity { vm.saveChoice = null; vm.offloadAsk = null; vm.offloadShown = false; vm.collecting = null; vm.selection = emptySet(); vm.settingsQuery = ""; vm.changeStreamCache(StreamCache.DEFAULT_MB) }
+            scenario.onActivity { vm.saveChoice = null; vm.offloadAsk = null; vm.offloadShown = false; vm.collecting = null; vm.selection = emptySet(); vm.settingsQuery = ""; vm.changeStreamCache(StreamCache.DEFAULT_MB); vm.changeSaveWhere(SaveWhere.ASK) }
             runCatching { cache.clear() }
             lib.delete(listOf(found.id), emptyList(), hide = false)
             stays.delete(); leaves.delete()
