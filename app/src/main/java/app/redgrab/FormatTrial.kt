@@ -53,7 +53,8 @@ object FormatTrial {
 
     /**
      * Each encoder is asked for these parts of the original's size. What comes out can be larger: Android keeps H.264 and
-     * H.265 from going below a quality of its own, so the lines say what was made, not what was asked for.
+     * H.265 from going below a quality of its own, so the lines say what was made, not what was asked for. (Up to 13.95
+     * each try also carried 400 KB that the library left empty, see [ClipExporter.compact]: 3% of a 12 MB sample.)
      */
     val SHARES = listOf(0.7f, 0.5f, 0.3f)
     const val SECONDS = 12
@@ -268,6 +269,7 @@ object FormatTrial {
         return withContext(Dispatchers.Main) {
             val transformer = Transformer.Builder(app)
                 .setVideoMimeType(enc.codec.mime)
+                .setMuxerFactory(ClipExporter.compact())
                 .setEncoderFactory(DefaultEncoderFactory.Builder(app)
                     // This encoder and no other, so that the line says what it measured.
                     .setVideoEncoderSelector { mime -> com.google.common.collect.ImmutableList.copyOf(EncoderUtil.getSupportedEncoders(mime).filter { i: MediaCodecInfo -> i.name == enc.name }) }

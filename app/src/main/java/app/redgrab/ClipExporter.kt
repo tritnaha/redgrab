@@ -291,6 +291,7 @@ object ClipExporter {
             val transformer = Transformer.Builder(ctx)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .setMuxerFactory(compact())
                 .apply {
                     if (oneKeyFrame) setEncoderFactory(androidx.media3.transformer.DefaultEncoderFactory.Builder(ctx)
                         .setRequestedVideoEncoderSettings(androidx.media3.transformer.VideoEncoderSettings.Builder().setiFrameIntervalSeconds(3600f).build()).build())
@@ -320,6 +321,13 @@ object ClipExporter {
         }
         onProgress(100)
     }
+
+    /**
+     * How every video the app makes is written: without the 400 KB the library otherwise keeps free at the start of each
+     * file (room for the file's index, so that it could play while still arriving over the web). These files are played
+     * from the phone, and a short clip would carry more of nothing than of picture.
+     */
+    fun compact(): androidx.media3.muxer.Muxer.Factory = androidx.media3.transformer.InAppMp4Muxer.Factory().setAttemptStreamableOutputEnabled(false)
 
     /** Runs [block] on the main thread: now when already there, otherwise posted. Transformer only takes calls on the thread it was built on. */
     fun onMain(block: () -> Unit) {

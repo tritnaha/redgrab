@@ -52,11 +52,13 @@ import kotlin.math.sqrt
 object Smaller {
     /**
      * [mbit]: what a full-HD picture at 30 frames a second is asked to take. [over]: how much larger than asked the
-     * files came out on the phone this was measured on ("Compare formats", 13.89, S24 Ultra's hardware H.265: asked for
-     * 70, 50 and 30% of 8 Mbit/s, made 73 to 80, 54 to 64 and 35 to 41%).
+     * picture came out on the phone this was measured on ("Compare formats", 13.89, S24 Ultra's hardware H.265: asked
+     * for 70, 50 and 30% of 8 Mbit/s in 12 MB clips, the files were 73 to 80, 54 to 64 and 35 to 41% of them. About 3 of
+     * those points were the 400 KB that version still left empty in each file, see [ClipExporter.compact]: a calm clip
+     * came out as asked, a busy one a tenth to a quarter over.)
      */
     enum class Level(val label: String, val mbit: Double, val over: Double) {
-        Light("Light", 5.6, 1.09), Medium("Medium", 4.0, 1.18), Strong("Strong", 2.4, 1.27)
+        Light("Light", 5.6, 1.05), Medium("Medium", 4.0, 1.11), Strong("Strong", 2.4, 1.16)
     }
 
     /** A clip is left alone unless it gets at least this much smaller. */
@@ -350,6 +352,7 @@ object Smaller {
         withContext(Dispatchers.Main) {
             val transformer = Transformer.Builder(app)
                 .setVideoMimeType(MIME)
+                .setMuxerFactory(ClipExporter.compact())
                 .setEncoderFactory(DefaultEncoderFactory.Builder(app)
                     .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bps).build())
                     .build())

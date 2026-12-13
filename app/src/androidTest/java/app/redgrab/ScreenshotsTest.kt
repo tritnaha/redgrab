@@ -523,6 +523,8 @@ class ScreenshotsTest {
             "one second in, detail ${fmt(later.first)} -> ${fmt(later.second)}; key frames in bytes $keys; length ${lengthMs(src)} -> ${lengthMs(out)} ms; " +
             "${src.length() / 1024} -> ${out.length() / 1024} KB; tracks ${tracks(out)}; made in ${took / 1000} s")
         check(toBlur < 14 && toBlur <= toUpsideDown) { "the first frame isn't the clip's own picture blurred: $toBlur from it, $toUpsideDown from it upside down" }
+        val written = Smaller.probe(app, Uri.fromFile(out)) ?: error("the file made for WhatsApp can't be read")
+        check(written.bytes - written.videoBytes in 0..150_000) { "the file made for WhatsApp carries ${written.bytes - written.videoBytes} B that isn't its picture" }
         check(opening.second < opening.first * 0.6 && opening.second < opening.third * 1.5 + 0.5) { "the opening has more in it than the blur: detail ${fmt(opening.first)} -> ${fmt(opening.second)}, the blur by itself ${fmt(opening.third)}" }
         // Both ways a chat picture can be picked give the blurred opening: the frame at the start, and Android's "representative" frame (one key frame only).
         check(ClipExporter.opensOnPlaceholder(out) && keys.size == 1) { "the copy doesn't open on the blurred picture by both rules: key frames $keys" }
@@ -2564,7 +2566,7 @@ class ScreenshotsTest {
             val ready = state()
             check(ready.phase == Smaller.Phase.Ready && ready.items.map { it.clip.id }.toSet() == all.map { it.id }.toSet()) { "looked at ${ready.items.size} of 3, ${ready.phase}" }
             val f = ready.items.first { it.clip.id == first.id }.facts ?: error("the file wasn't read")
-            check(f.bytes == big && f.width == 320 && f.height == 568 && f.mime == "video/avc" && f.seconds in 1.5..2.6 && f.fps in 10.0..65.0 && f.videoBytes in 1..big) { "the file was read as $f" }
+            check(f.bytes == big && f.width.toLong() * f.height == 320L * 568 && f.mime == "video/avc" && f.seconds in 1.5..2.6 && f.fps in 10.0..65.0 && f.videoBytes in 1..big) { "the file was read as $f" }
             check(ready.items.first { it.clip.id == gone.id }.irreplaceable && ready.items.none { it.clip.id != gone.id && it.irreplaceable }) { "which clip can't be fetched again isn't known" }
             Smaller.Level.entries.forEach { l ->
                 val x = Smaller.sum(ready.items, l)
@@ -2573,7 +2575,7 @@ class ScreenshotsTest {
             check(device.hasObject(By.textContains("2 of 3 clips")) && device.hasObject(By.textContains("1 already small")) && device.hasObject(By.textContains("1 only on this phone"))) {
                 "the question doesn't say what is converted and what is left; on screen: ${onScreen()}" }
             check(Smaller.Level.entries.all { device.hasObject(By.text(it.label)) } && device.findObjects(By.textContains("frees about")).size == 3) { "the levels don't say what they free; on screen: ${onScreen()}" }
-            device.findObject(By.text("Strong")).click()
+            device.findObject(By.text("Light")).click()
             Thread.sleep(600)
             shot("v13-smaller-levels")
             device.findObject(By.text("Start")).click()
@@ -2616,9 +2618,12 @@ class ScreenshotsTest {
             val now = Smaller.probe(app, lib.localFile(first)!!.first) ?: error("the new file can't be read")
             check(now.bytes == made && now.mime == Smaller.MIME && now.width.toLong() * now.height == 320L * 568 && kotlin.math.abs(now.seconds - f.seconds) < 0.3) { "the new file was read as $now (the original: $f)" }
             check(ClipExporter.hasSound(file(first)) == ClipExporter.hasSound(fat)) { "the sound didn't come along" }
+            // Nothing in the new file but the clip: the sample still carries the room its writer left empty.
+            val rest = now.bytes - now.videoBytes
+            check(rest in 0..150_000) { "the new file carries $rest B that isn't its picture" }
             val name = Quality.HD.fileName(first.id)
             val rows = lib.smallerRows()
-            check(rows.keys == setOf(name) && rows.getValue(name).let { it.level == Smaller.Level.Strong.ordinal && it.before == big && it.after == made }) { "what was made smaller wasn't noted: ${rows.size} rows" }
+            check(rows.keys == setOf(name) && rows.getValue(name).let { it.level == Smaller.Level.Light.ordinal && it.before == big && it.after == made }) { "what was made smaller wasn't noted: ${rows.size} rows" }
             check(vm.state.value.sizes[first.id] == made) { "the library still counts the old size" }
             check(PrivateDocs.dir(app).list().orEmpty().none { it.endsWith(".new") || it.endsWith(".old") } && !File(app.cacheDir, "smaller").exists()) { "something of the run was left behind" }
             device.findObject(By.text("OK")).click()
@@ -2632,7 +2637,8 @@ class ScreenshotsTest {
             }
             within({ "the question doesn't say what was made smaller before; on screen: ${onScreen()}" }, 20_000) { device.hasObject(By.textContains("1 made smaller before")) }
             device.findObject(By.text("Cancel")).click()
-            Log.i("RedGrabTest", "smaller: a ${big / 1024} KB clip (${"%.1f".format(f.videoBytes * 8 / f.seconds / 1_000_000)} Mbit/s) became ${made / 1024} KB at ${"%.1f".format(db)} dB after a Yes; " +
+            Log.i("RedGrabTest", "smaller: a ${big / 1024} KB clip (${"%.1f".format(f.videoBytes * 8 / f.seconds / 1_000_000)} Mbit/s, ${(f.bytes - f.videoBytes) / 1024} KB of it not picture) became ${made / 1024} KB " +
+                "(${rest / 1024} KB not picture; Light said about ${Smaller.estimate(Smaller.Level.Light, f) / 1024} KB) at ${"%.1f".format(db)} dB after a Yes; " +
                 "the one that is only on this phone was asked about by itself and kept; the small one (${low.length() / 1024} KB) was never converted; asked again, the one made smaller is left alone")
         } finally {
             Smaller.stop()

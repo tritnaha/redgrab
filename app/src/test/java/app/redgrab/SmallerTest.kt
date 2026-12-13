@@ -53,11 +53,12 @@ class SmallerTest {
     @Test fun theEstimateIsThePictureAtTheLevelsRateWithTheSoundAsItIs() {
         val f = facts(8.0)
         val sound = f.bytes - f.videoBytes
-        // What the owner's phone made of 8 Mbit/s clips in "Compare formats": 73 to 80, 54 to 64 and 35 to 41% of the picture's size.
+        // What the owner's phone made of 8 Mbit/s clips in "Compare formats", less the 400 KB each file then carried empty:
+        // 70 to 77, 51 to 61 and 32 to 38% of the picture's size.
         fun share(l: Smaller.Level) = (Smaller.estimate(l, f) - sound).toDouble() / f.videoBytes
-        assertTrue(share(light) in 0.73..0.80)
-        assertTrue(share(medium) in 0.54..0.64)
-        assertTrue(share(strong) in 0.35..0.41)
+        assertTrue(share(light) in 0.70..0.77)
+        assertTrue(share(medium) in 0.51..0.61)
+        assertTrue(share(strong) in 0.32..0.38)
         // Twice as long: twice the estimate.
         assertEquals(Smaller.estimate(medium, f) * 2.0, Smaller.estimate(medium, facts(8.0, seconds = 24.0)).toDouble(), 2.0)
     }
