@@ -1079,8 +1079,13 @@ class ScreenshotsTest {
         scenario.onActivity { vm.openFeed(Feed.Search("something else")) }
         check(vm.returnStack.isEmpty()) { "an old clip is still where Back leads" }
         // Holding Save asks where the clip goes; the "Saved" button and the message's button only file a clip that is saved.
+        // (A RedGifs video is asked about first, phone or online only: "Phone" goes on as a save always did.)
         scenario.onActivity { vm.saveOnline(feed[0], ask = true) }
+        await("Online only")
+        check(vm.collecting == null) { "the collections were asked for before the answer" }
+        device.findObject(By.text("Phone")).click()
         await("Save to")
+        check(vm.saveChoice == null) { "the question stayed up after its answer" }
         scenario.onActivity { check(vm.collecting?.save == true) { "asked as if the clip were saved" }; vm.closeCollecting(); vm.organise(feed[0]) }
         await("Add to collection")
         scenario.onActivity { check(vm.collecting?.save == false) { "the clip would be saved a second time" }; vm.closeCollecting() }
@@ -2395,6 +2400,152 @@ class ScreenshotsTest {
             lib.store.deleteOnlineChecks(lib.onlineChecks().keys.toList())
             lib._state.value = lib._state.value.copy(online = emptyMap(), sizes = emptyMap())
             scenario.onActivity { vm.settingsQuery = ""; vm.clearFilters() }
+        }
+    }
+
+    /**
+     * A RedGifs video saved from Online is asked about first: to the phone, or online only. Online only puts it into a
+     * RedGifs collection and the library, with no file and nothing queued. A saved clip's file leaves the phone only
+     * after RedGifs has said it still has the clip. A clip that is kept online only and is then removed there keeps
+     * what the play cache has of it as its saved file, if that is all of it.
+     */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun clipsAreKeptOnlineOnlyAndAFileLeavesThePhoneOnlyWhileTheSiteHasTheClip() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val removed = java.util.concurrent.CopyOnWriteArraySet<String>()
+        fun gif(id: String) = """{"gif":{"id":"$id","urls":{"hd":"https://example.invalid/$id.mp4"},"width":1080,"height":1920,"duration":9,"userName":"northlight","tags":["sunset"],"createDate":1760000000}}"""
+        redGifs = { req ->
+            asked += "${req.method} ${req.url.encodedPath}"
+            val id = req.url.encodedPath.substringAfterLast('/')
+            if (req.method != "GET") 200 to "{}" else if (id in removed) 404 to """{"error":{"code":"GifNotFound"}}""" else 200 to gif(id)
+        }
+        StillOnline.clientForTests = okhttp3.OkHttpClient.Builder().addInterceptor { throw java.io.IOException("no other site is asked in these tests") }.build()
+        val col = RgCollection("rgcol9", "Evenings")
+        val collectionsBefore = vm.state.value.collections
+        lib.addCollection(col)
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        lib.prefs.folderUri = PrivateDocs.TREE
+        val stays = File(PrivateDocs.dir(app), Quality.HD.fileName(mine[0].id)).apply { writeBytes(ByteArray(4_000) { 3 }) }
+        val leaves = File(PrivateDocs.dir(app), Quality.HD.fileName(mine[1].id)).apply { writeBytes(ByteArray(9_000) { 5 }) }
+        val found = sample(41, "found", emptySet())
+        val cache = app.streamCache
+        fun state() = vm.state.value
+        fun kept(filter: Filter) = visibleClips(state(), filter, "", null).map { it.id }
+        fun watch(id: String, file: File, bytes: Long = Long.MAX_VALUE) {
+            val source = androidx.media3.datasource.cache.CacheDataSource(cache.cache, androidx.media3.datasource.FileDataSource())
+            source.open(androidx.media3.datasource.DataSpec.Builder().setUri(Uri.fromFile(file)).setKey(StreamCache.key(id, Quality.HD)).build())
+            val buf = ByteArray(16 * 1024)
+            var left = bytes
+            while (left > 0) { val n = source.read(buf, 0, minOf(buf.size.toLong(), left).toInt()); if (n < 0) break; left -= n }
+            source.close()
+        }
+        try {
+            lib.measure()
+            // Only a RedGifs video is asked about: a picture, and a clip of another site, are saved to the phone as before.
+            check(vm.staysOnline(found)) { "a RedGifs video can't be kept online: signed in ${vm.signedIn}" }
+            check(!vm.staysOnline(found.copy(id = "pic1", hd = "https://example.invalid/pic1.jpg", sd = null)) &&
+                !vm.staysOnline(found.copy(id = "${OnlineSource.FikFap.prefix}77"))) { "a picture or another site's clip would be asked about" }
+
+            // "Cancel" leaves everything as it was.
+            scenario.onActivity { vm.saveOnline(found) }
+            await("Online only")
+            tab("Cancel")
+            check(vm.saveChoice == null && vm.collecting == null && vm.saveRequested.isEmpty() && found.id !in state().clips.map { it.id }) { "Cancel saved, or left the question up" }
+
+            // Asked first; "Online only" asks for a RedGifs collection and can't go on without one.
+            scenario.onActivity { vm.saveOnline(found) }
+            await("Online only")
+            check(device.hasObject(By.text("Phone")) && vm.saveRequested.isEmpty() && found.id !in state().clips.map { it.id }) { "the save started before the answer; on screen: ${onScreen()}" }
+            shot("v13-save-choice")
+            device.findObject(By.text("Online only")).click()
+            await("Keep online in"); await("Evenings")
+            check(!device.hasObject(By.text("On this phone"))) { "collections that are only on the phone are offered; on screen: ${onScreen()}" }
+            device.findObject(By.text("Keep online")).click()
+            Thread.sleep(1_000)
+            check(vm.collecting != null && asked.none { it.startsWith("POST") }) { "it went on with no collection picked: asked $asked" }
+            shot("v13-keep-online-in")
+            device.findObject(By.text("Evenings")).click()
+            device.findObject(By.text("Keep online")).click()
+            check((1..80).any { Thread.sleep(250); "POST /v2/me/collections/rgcol9/gifs" in asked && found.id in state().keptOnline }) {
+                "not kept online: asked $asked, listed ${found.id in state().clips.map { it.id }}, marked ${found.id in state().onlineOnly}"
+            }
+            Thread.sleep(1_500)
+            val listed = state().clips.first { it.id == found.id }
+            check(found.id !in state().saved && col.id in listed.colIds && lib.readQueue().isEmpty() && vm.saveRequested.isEmpty()) {
+                "kept online: saved ${found.id in state().saved}, in the collection ${col.id in listed.colIds}, queued ${lib.readQueue().size}"
+            }
+            check(state().pending.none { it.id == found.id } && found.id !in lib.pendingWatched() && found.id in kept(Filter.Saved) && found.id !in kept(Filter.New) && kept(Filter.Online) == listOf(found.id)) {
+                "kept online: waiting to be saved ${state().pending.any { it.id == found.id }}, under Kept ${found.id in kept(Filter.Saved)}, under Not saved ${found.id in kept(Filter.New)}, online only ${kept(Filter.Online).size}"
+            }
+
+            // Two liked clips with files, and one that is in no list of the account: RedGifs no longer has the first.
+            removed += mine[0].id
+            asked.clear()
+            scenario.onActivity { vm.selection = setOf(mine[0].id, mine[1].id, mine[3].id); vm.offloadSelected() }
+            await("Remove 2 from this phone?")
+            check(device.hasObject(By.textContains("Frees ${Format.size(13_000)}"))) { "the question doesn't say what is freed; on screen: ${onScreen()}" }
+            shot("v13-remove-from-phone")
+            device.findObject(By.text("Remove")).click()
+            check((1..240).any { Thread.sleep(250); KeepOnline.progress.value.let { !it.running && it.total == 2 && it.done == 2 } }) { "taking the files off didn't finish: ${KeepOnline.progress.value}" }
+            val p = KeepOnline.progress.value
+            check(p.removed == 1 && p.kept == 1 && p.freed == 9_000L && p.message == null) { "removed ${p.removed}, left ${p.kept}, freed ${p.freed}, ${p.message}" }
+            check(!leaves.exists() && stays.exists()) { "the file RedGifs still has a clip for is there ${leaves.exists()}, the one it no longer has ${stays.exists()}" }
+            val after = state()
+            check(mine[1].id in after.keptOnline && mine[1].id !in after.saved && mine[0].id in after.saved && mine[0].id !in after.onlineOnly && after.online[mine[0].id] == false) {
+                "after: second kept online ${mine[1].id in after.keptOnline}, still counted as saved ${mine[1].id in after.saved}, first saved ${mine[0].id in after.saved}, first known gone ${after.online[mine[0].id] == false}"
+            }
+            check(after.clips.first { it.id == mine[1].id }.liked && asked.all { it.startsWith("GET") } && asked.size == 2) { "the account was changed, or asked more than once a clip: $asked" }
+            check(mine[1].id !in lib.pendingWatched() && after.pending.none { it.id == mine[1].id }) { "the clip whose file left is waiting to be saved again" }
+            check(device.wait(Until.hasObject(By.textContains("Removed 1")), 20_000) && device.hasObject(By.textContains("1 left on this phone"))) { "the result isn't said; on screen: ${onScreen()}" }
+            device.findObject(By.text("OK")).click()
+            // The list keeps them, with a chip for the two that are online only.
+            check(device.wait(Until.hasObject(By.textContains("Online only · 2")), 20_000) ||
+                (1..40).any { Thread.sleep(500); fresh(); device.hasObject(By.textContains("Online only · 2")) }) { "no chip for the clips kept online only; on screen: ${onScreen()}" }
+            shot("v13-online-only")
+
+            // Watched to the end from the site, then removed there: the cached copy becomes the saved file.
+            val video = File(app.cacheDir, "samples/sample.mp4").apply { parentFile!!.mkdirs() }
+            InstrumentationRegistry.getInstrumentation().context.assets.open("sample.mp4").use { input -> video.outputStream().use { input.copyTo(it) } }
+            watch(mine[1].id, video)
+            check(cache.whole(StreamCache.key(mine[1].id, Quality.HD)) == video.length()) { "the play cache has ${cache.bytes} of ${video.length()} bytes" }
+            // One that was only watched in part has nothing to keep.
+            watch(found.id, video, bytes = video.length() / 3)
+            removed += listOf(mine[1].id, found.id)
+            val again = kotlinx.coroutines.runBlocking { vm.refreshClip(state().clips.first { it.id == mine[1].id }) }
+            check(again == null && (1..40).any { Thread.sleep(250); mine[1].id in state().saved }) { "the removed clip wasn't kept from the cache: fresh copy ${again != null}, saved ${mine[1].id in state().saved}" }
+            check(leaves.exists() && leaves.readBytes().contentEquals(video.readBytes()) && Quality.HD in state().qualities[mine[1].id].orEmpty() &&
+                mine[1].id !in state().onlineOnly && state().online[mine[1].id] == false) {
+                "kept from the cache: file ${leaves.exists()} of ${leaves.length()} bytes (the video has ${video.length()}), online only ${mine[1].id in state().onlineOnly}, known gone ${state().online[mine[1].id] == false}"
+            }
+            check(lib.goneOnline(found.id) == null && found.id !in state().saved && state().online[found.id] == false &&
+                !File(PrivateDocs.dir(app), Quality.HD.fileName(found.id)).exists()) { "a clip watched in part was kept as a file" }
+
+            // Settings: the cache's size and what is online only.
+            tab("Settings"); await("Accounts")
+            scenario.onActivity { vm.settingsQuery = "online cache" }
+            await("Online cache"); await("1 GB")
+            check(device.wait(Until.hasObject(By.textContains("used")), 20_000)) { "Settings doesn't say what the cache holds; on screen: ${onScreen()}" }
+            shot("v13-settings-online-cache")
+            scenario.onActivity { vm.changeStreamCache(300) }
+            check((1..40).any { Thread.sleep(250); lib.prefs.streamCacheMb == 300 && vm.streamCacheMb == 300 }) { "the cache's size wasn't kept" }
+            Log.i("RedGrabTest", "online only: asked before the save; kept online in a RedGifs collection with nothing queued; of 2 files 1 left the phone and the one " +
+                "RedGifs no longer has stayed; a removed clip kept its cached copy (${video.length() / 1024} KB) as its file, a half-watched one didn't")
+        } finally {
+            redGifs = null
+            StillOnline.clientForTests = null
+            KeepOnline.stop(); KeepOnline.clear()
+            scenario.onActivity { vm.saveChoice = null; vm.offloadAsk = null; vm.offloadShown = false; vm.collecting = null; vm.selection = emptySet(); vm.settingsQuery = ""; vm.changeStreamCache(StreamCache.DEFAULT_MB) }
+            runCatching { cache.clear() }
+            lib.delete(listOf(found.id), emptyList(), hide = false)
+            stays.delete(); leaves.delete()
+            lib.forgetFiles(Quality.entries.flatMap { q -> listOf(q.fileName(mine[0].id), q.fileName(mine[1].id)) })
+            lib.store.deleteOnlineOnly(lib.store.onlineOnly())
+            lib.store.deleteOnlineChecks(lib.onlineChecks().keys.toList())
+            lib.saveCollections(collectionsBefore)
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+            lib._state.update { it.copy(collections = collectionsBefore, onlineOnly = emptySet(), online = emptyMap(), sizes = emptyMap()) }
+            lib.markSaved(mine[1].id, Quality.HD)
         }
     }
 

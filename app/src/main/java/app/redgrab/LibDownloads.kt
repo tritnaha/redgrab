@@ -9,9 +9,11 @@ fun Library.markSaved(id: String, q: Quality) = synchronized(lock) {
     tx {
         store.putSaved(listOf(SavedRow(id, q.name, System.currentTimeMillis())))
         store.deleteFailures(listOf(id))
+        // On the phone now: no longer online only.
+        store.deleteOnlineOnly(listOf(id))
     }
     _state.update { s ->
-        s.copy(qualities = s.qualities + (id to ((s.qualities[id] ?: emptySet()) + q)), failures = s.failures - id,
+        s.copy(qualities = s.qualities + (id to ((s.qualities[id] ?: emptySet()) + q)), failures = s.failures - id, onlineOnly = s.onlineOnly - id,
             savedAt = s.savedAt + (id to System.currentTimeMillis()))
     }
 }
@@ -175,7 +177,7 @@ fun Library.pendingWatched(): List<String> {
     val s = _state.value
     if (s.watched.isEmpty()) return emptyList()
     return s.originals.filter { c ->
-        c.id !in s.saved && s.failures[c.id]?.gaveUp != true &&
+        c.id !in s.saved && c.id !in s.onlineOnly && s.failures[c.id]?.gaveUp != true &&
             ((Library.WATCH_LIKES in s.watched && c.liked) || c.colIds.any { it in s.watched })
     }.map { it.id }
 }

@@ -24,7 +24,7 @@ object StillOnline {
     /** A clip that was there is asked about again after this long. One that is gone isn't asked about again. */
     const val FRESH_MS = 7 * 86_400_000L
     /** Between two questions to a site. */
-    private const val PAUSE_MS = 350L
+    internal const val PAUSE_MS = 350L
 
     enum class Answer { There, Gone, Unknown }
 
@@ -42,9 +42,12 @@ object StillOnline {
         else -> Answer.Unknown
     }
 
-    /** The saved clips to ask about now, in the library's order: those never asked about, and those last seen longer ago than [FRESH_MS]. */
+    /**
+     * The clips to ask about now, in the library's order: saved ones and those kept online only, never asked about or last
+     * seen longer ago than [FRESH_MS].
+     */
     fun due(s: LibraryState, checks: Map<String, OnlineCheckRow>, now: Long): List<Clip> = s.originals.filter { c ->
-        c.id in s.saved && !ownFile(c) && c.id !in s.dead &&
+        (c.id in s.saved || c.id in s.onlineOnly) && !ownFile(c) && c.id !in s.dead &&
             checks[c.id].let { it == null || (it.state == THERE && now - it.at > FRESH_MS) }
     }
 
@@ -98,7 +101,8 @@ object StillOnline {
                     if (site !in left) try {
                         when (ask(app, http, c)) {
                             Answer.There -> lib.setOnline(c.id, true)
-                            Answer.Gone -> { lib.setOnline(c.id, false); gone = true }
+                            // (A clip kept online only: what the play cache has of it is kept as its file.)
+                            Answer.Gone -> { if (lib.goneOnline(c.id) == null) lib.setOnline(c.id, false); gone = true }
                             Answer.Unknown -> Unit
                         }
                         delay(PAUSE_MS)

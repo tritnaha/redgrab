@@ -159,8 +159,10 @@ fun MainViewModel.queuedTapped(id: String) {
  * asks whatever the setting. Then the clip is added to the library and saved (HD first). Pictures
  * and 4chan's files go straight into the save folder.
  */
-fun MainViewModel.saveOnline(clip: Clip, q: Quality? = null, to: Set<String>? = null, ask: Boolean = false) {
+fun MainViewModel.saveOnline(clip: Clip, q: Quality? = null, to: Set<String>? = null, ask: Boolean = false, asked: Boolean = false) {
     if (to != null) return startSave(clip, q, to)
+    // A RedGifs video can stay online only: asked every time. (A quality picked by hand is a save to the phone.)
+    if (!asked && q == null && staysOnline(clip)) { saveChoice = MainViewModel.SaveChoice(listOf(clip), ask); return }
     if (ask || saveMode == SaveMode.ASK) { collecting = MainViewModel.Collecting(listOf(clip), save = true, quality = q); return }
     val last = if (saveMode == SaveMode.LAST) SaveMode.lastTarget(prefs.lastSaveTo, state.value.shelves, canCollect(clip)) else null
     if (last != null) say("Saving to ${last.name}", "Change") { organise(clip) }
@@ -171,14 +173,45 @@ fun MainViewModel.saveOnline(clip: Clip, q: Quality? = null, to: Set<String>? = 
 fun MainViewModel.toggleOnlinePick(id: String) { onlinePicked = if (id in onlinePicked) onlinePicked - id else onlinePicked + id }
 
 /** Saves several online clips at once, without a question for each; one message offers to sort them afterwards. */
-fun MainViewModel.saveOnlineMany(clips: List<Clip>) {
+fun MainViewModel.saveOnlineMany(clips: List<Clip>, asked: Boolean = false) {
     val todo = clips.filter { it.id !in state.value.saved && it.id !in saveRequested && it.id !in savingImages }
     onlinePicked = emptySet()
     if (todo.isEmpty()) return say("Already saved")
+    if (!asked && todo.any(::staysOnline)) { saveChoice = MainViewModel.SaveChoice(todo); return }
     todo.forEach { startSave(it, null, emptySet(), batch = todo.size > 1) }
     // Several at once follow the mobile-data setting: without Wi-Fi they are queued, and that is said.
     val waits = todo.size > 1 && !mobileData && todo.any { !OnlineSource.keepsOwnFile(it) } && !DownloadWorker.networkOk(getApplication(), wifiOnly = true)
     say((if (waits) "Queued %,d. Waiting for Wi-Fi." else "Saving %,d").format(todo.size), "Add to collection") { collect(todo) }
+}
+
+/** Whether [clip] could be kept online only instead of saved: a RedGifs video, signed in (it goes into a RedGifs collection). */
+fun MainViewModel.staysOnline(clip: Clip) = canKeepOnline(clip) && canCollect(clip) && clip.id !in state.value.keptOnline
+
+/** The answer to "phone or online only". Online only: the RedGifs videos get a collection picked; anything else among them is saved. */
+fun MainViewModel.answerSave(online: Boolean) {
+    val c = saveChoice ?: return
+    saveChoice = null
+    if (!online) return if (c.clips.size == 1) saveOnline(c.clips.first(), ask = c.ask, asked = true) else saveOnlineMany(c.clips, asked = true)
+    val (stay, rest) = c.clips.partition(::staysOnline)
+    if (rest.isNotEmpty()) saveOnlineMany(rest, asked = true)
+    collecting = MainViewModel.Collecting(stay, online = true)
+}
+
+/**
+ * Keeps online clips online only: they join the library and the RedGifs collections [to], and no file is saved. They
+ * play from the site, through the play cache.
+ */
+fun MainViewModel.keepOnline(clips: List<Clip>, to: Set<String>) {
+    collecting = null
+    if (clips.isEmpty() || to.isEmpty()) return
+    saves.launch {
+        // A RedGifs clip found on Reddit has no video addresses until RedGifs is asked for them.
+        val ready = clips.mapNotNull { c -> if (c.hd == null && c.sd == null) resolveOnline(c) else c }
+        if (ready.isEmpty()) return@launch say("Couldn't get this clip from RedGifs.")
+        ready.forEach { library.addExtra(it) }
+        library.keepOnline(ready.map { it.id })
+        withContext(Dispatchers.Main) { applyCollections(ready, to, emptySet(), remember = false) }
+    }
 }
 
 /** Where a save from Online is got under way: it outlives the screen it was asked on. */
@@ -272,6 +305,9 @@ suspend fun MainViewModel.refreshClip(c: Clip): Clip? = withContext(Dispatchers.
             OnlineSource.FikFap -> FikFapApi(RedGifsApi.clientFor(getApplication<Application>().userAgent)).post(c.id.removePrefix(OnlineSource.FikFap.prefix))
             else -> null
         }
+    }.onFailure { e ->
+        // Kept online only and gone from the site: what the play cache has of it is kept as its file.
+        if (StillOnline.read(e) == StillOnline.Answer.Gone && library.goneOnline(c.id) != null) say("Removed online. Kept the cached copy.")
     }.getOrNull()?.let { it.copy(sources = c.sources) }?.also { fresh ->
         library.replaceClip(fresh)
         withContext(Dispatchers.Main) { putOnline(fresh) }

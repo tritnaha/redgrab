@@ -137,6 +137,8 @@ data class LibraryState(
     val sizes: Map<String, Long> = emptyMap(),
     /** What each clip's site said when it was last asked for the clip ([StillOnline]): true = still there, false = gone. Not in it: never asked. */
     val online: Map<String, Boolean> = emptyMap(),
+    /** Clips kept online only: listed and played from their site, and left out of everything that downloads by itself. */
+    val onlineOnly: Set<String> = emptySet(),
 ) {    /** Every collection, the app's own first. */
     val shelves: List<Shelf> by lazy { Shelf.all(localCollections, collections) }
 
@@ -154,8 +156,10 @@ data class LibraryState(
     val copiesOf: Map<String, List<Clip>> by lazy { clips.filter { it.isCopy }.groupBy { it.copyOf!! }.mapValues { (_, v) -> v.sortedBy { it.created } } }
     /** Clips that can still be saved: not on the phone, and not deleted on their site. */
     /** Clips waiting to be saved: not on the phone, and not deleted on their site or set aside. */
-    val pending: List<Clip> get() = originals.filter { it.id !in saved && it.id !in dead }
-    val newCount get() = originals.count { it.id !in saved && it.id !in dead }
+    val pending: List<Clip> get() = originals.filter { it.id !in saved && it.id !in dead && it.id !in onlineOnly }
+    val newCount get() = originals.count { it.id !in saved && it.id !in dead && it.id !in onlineOnly }
+    /** Clips that are kept online only (and have no file on the phone). */
+    val keptOnline: Set<String> by lazy { originals.mapNotNullTo(HashSet()) { c -> c.id.takeIf { it in onlineOnly && it !in saved } } }
     val savedCount get() = originals.count { it.id in saved }
     /**
      * Whether the clip (for an edited copy: the clip it was made from) could be had again: true = its site still has it,

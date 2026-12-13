@@ -176,7 +176,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     // With "Saved clips first" on: what is saved of the feed's tag, creator, niche or search comes first; the site's clips
     // follow, without those. Off (as it comes), a list is the site's own; "Saved · N" above it leads to what you have of it.
     val scope = remember(d.feed) { Unified.scope(d.feed) }
-    val savedOfScope = remember(scope, s.clips, s.qualities, s.savedAt) { scope?.let { Unified.saved(s, it) } ?: emptyList() }
+    val savedOfScope = remember(scope, s.clips, s.qualities, s.savedAt, s.onlineOnly) { scope?.let { Unified.saved(s, it) } ?: emptyList() }
     // "Videos only" is for the whole list: the saved clips on top leave out GIFs and still pictures too.
     // (A list opened from the clip view is the site's only: nothing of yours is put first. "Saved · N" still leads to it.)
     val savedAll = remember(savedOfScope, vm.videosOnly, d.onlineOnly, vm.savedFirst) {

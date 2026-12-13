@@ -147,6 +147,8 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
                 _state.value.performers + extras.performers
             }
 
+            // Online-only clips that are no longer listed: one the site removed keeps what the play cache has of it.
+            runCatching { rescueLeaving(merged.keys.toSet(), api.http) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
             // The folder is listed in a full pass; in between, the record of what the app saved is used.
             val looked = if (full) { status("Checking folder…"); scanFolderChecked().also { prefs.lastFolderScan = System.currentTimeMillis() } } else null
             val scan = looked?.let { it.qualities to it.partial } ?: _state.value.let { it.qualities to it.partial }

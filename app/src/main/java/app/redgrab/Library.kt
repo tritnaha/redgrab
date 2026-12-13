@@ -83,6 +83,7 @@ class Library(internal val ctx: Context) {
                 duplicates = findDuplicates(),
                 unseen = store.unseen().toSet(),
                 online = store.onlineChecks().associate { it.id to (it.state == StillOnline.THERE) },
+                onlineOnly = store.onlineOnly().toSet(),
             )
             // A queue left over from a stopped or interrupted run: offer to resume it.
             // (With what was asked for during a run that never got to finish.)

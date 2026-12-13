@@ -56,6 +56,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.outlined.Hd
@@ -209,7 +210,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     val streamFactory = remember {
         val upstream = DefaultDataSource.Factory(ctx, OkHttpDataSource.Factory(RedGifsApi.clientFor(ua)))
         DefaultMediaSourceFactory(
-            CacheDataSource.Factory().setCache((ctx.applicationContext as RedGrabApp).mediaCache).setUpstreamDataSourceFactory(upstream)
+            CacheDataSource.Factory().setCache((ctx.applicationContext as RedGrabApp).streamCache.cache).setUpstreamDataSourceFactory(upstream)
         )
     }
     val exo = remember {
@@ -229,7 +230,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         currentSource = source
         firstFrame = false
         error = null
-        val item = MediaItem.fromUri(url)
+        // A RedGifs video played from the site is kept under the clip's own key, whatever its address is today.
+        val item = if (source == Source.Stream) app.redgrab.StreamCache.item(c, url) else MediaItem.fromUri(url)
         exo.setMediaSource((if (source == Source.Saved) localFactory else streamFactory).createMediaSource(item))
         exo.prepare()
         // Never started out of sight: a clip that is loaded while the app is locked or not in front waits.
@@ -300,7 +302,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     val fresh = vm.refreshClip(clip)
                     if (currentClip.id != clip.id) return@launch // you've moved on to another clip
                     val url = if (clip.isCopy) null else (fresh ?: clip).stream
-                    if (url != null) load(clip, Source.Stream, Uri.parse(url))
+                    if (url != null) load(fresh ?: clip, Source.Stream, Uri.parse(url))
                     else error = "Can't play this clip. See Log."
                 }
             }
@@ -702,7 +704,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     // Save → ring with the progress → "Saved". A saved video then offers Edit; pictures can't be trimmed.
                     // "Saved" stays and opens where the clip belongs; holding Save asks first, whatever the setting.
-                    SaveButton(saveProgress, saved, waits = saveWaits, onWaits = { vm.queuedTapped(clip.id) }, onDone = { vm.organise(clip) }, onLong = if (online) ({ vm.saveOnline(clip, ask = true) }) else null) {
+                    SaveButton(saveProgress, saved, waits = saveWaits, kept = clip.id in s.keptOnline, onWaits = { vm.queuedTapped(clip.id) }, onDone = { vm.organise(clip) }, onLong = if (online) ({ vm.saveOnline(clip, ask = true) }) else null) {
                         if (online) vm.saveOnline(clip) else vm.downloadShown(clip.id)
                     }
                     PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else if (vm.subtracktThere) "Send" else "WhatsApp", Color.White.copy(alpha = 0.15f)) {
@@ -765,19 +767,21 @@ private fun QualityChip(q: Quality, saved: Boolean, available: Boolean, download
  */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun SaveButton(progress: Float?, done: Boolean, waits: Boolean = false, onWaits: () -> Unit = {}, onDone: () -> Unit, onLong: (() -> Unit)?, onClick: () -> Unit) {
+private fun SaveButton(progress: Float?, done: Boolean, waits: Boolean = false, kept: Boolean = false, onWaits: () -> Unit = {}, onDone: () -> Unit, onLong: (() -> Unit)?, onClick: () -> Unit) {
     val busy = progress != null && !done
     val queued = waits && !done && !busy
+    // Kept online only: said quietly; a tap saves it to the phone after all.
+    val online = kept && !done && !busy && !queued
     val shown by androidx.compose.animation.core.animateFloatAsState((progress ?: 0f).coerceIn(0f, 1f), label = "save")
     // A theme with a pale accent of its own sets the button in its dark ink; on the app's red it stays white.
-    val ink = if (done || busy || queued || look.mark == ClipMark.Classic) Color.White else MaterialTheme.colorScheme.onPrimary
+    val ink = if (done || busy || queued || online || look.mark == ClipMark.Classic) Color.White else MaterialTheme.colorScheme.onPrimary
     Row(
         // The main button of the clip view: in the app's red until the clip is saved.
-        Modifier.clip(look.chip).background(if (done || busy || queued) Color.White.copy(alpha = 0.15f) else RgRed)
+        Modifier.clip(look.chip).background(if (done || busy || queued || online) Color.White.copy(alpha = 0.15f) else RgRed)
             .combinedClickable(enabled = !busy, onLongClick = onLong.takeIf { !done && !queued }, onClick = if (done) onDone else if (queued) onWaits else onClick).padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        androidx.compose.animation.Crossfade(if (done) 2 else if (busy) 1 else if (queued) 3 else 0, label = "save icon") { state ->
+        androidx.compose.animation.Crossfade(if (done) 2 else if (busy) 1 else if (queued) 3 else if (online) 4 else 0, label = "save icon") { state ->
             Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
                 when (state) {
                     2 -> Icon(Icons.Default.CheckCircle, null, tint = RgGreen, modifier = Modifier.size(18.dp))
@@ -786,12 +790,13 @@ private fun SaveButton(progress: Float?, done: Boolean, waits: Boolean = false, 
                             strokeWidth = 2.dp, trackColor = Color.White.copy(alpha = 0.25f))
                     else CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                     3 -> Icon(Icons.Default.Schedule, null, tint = ink, modifier = Modifier.size(18.dp))
+                    4 -> Icon(Icons.Default.Cloud, null, tint = ink, modifier = Modifier.size(18.dp))
                     else -> Icon(Icons.Default.Download, null, tint = ink, modifier = Modifier.size(18.dp))
                 }
             }
         }
         Spacer(Modifier.width(5.dp))
-        Text(when { done -> "Saved"; busy && progress != null && progress >= 0f -> "%d%%".format((shown * 100).toInt()); busy -> "Saving"; queued -> "Queued"; else -> "Save" },
+        Text(when { done -> "Saved"; busy && progress != null && progress >= 0f -> "%d%%".format((shown * 100).toInt()); busy -> "Saving"; queued -> "Queued"; online -> "Online only"; else -> "Save" },
             color = ink, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1)
     }
 }

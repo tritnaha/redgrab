@@ -259,6 +259,9 @@ class MainActivity : ComponentActivity() {
                 // Asked before every send: sound, blur, each clip of it, and where it goes (which WhatsApp, or Subtrackt). Out of the way while one of its clips is edited.
                 vm.shareChoice?.takeIf { unlocked && vm.editing == null }?.let { app.redgrab.ui.ShareDialog(vm, it) }
                 vm.shareProgress?.takeIf { unlocked }?.let { (done, all) -> app.redgrab.ui.ShareProgressDialog(vm, done, all) }
+                // Before a RedGifs video is saved: to the phone, or kept online only. And taking saved files off the phone.
+                vm.saveChoice?.takeIf { unlocked }?.let { app.redgrab.ui.SaveChoiceDialog(vm, it) }
+                if (unlocked) app.redgrab.ui.OffloadDialogs(vm)
 
                 vm.whatsNew?.takeIf { unlocked }?.let { app.redgrab.ui.WhatsNewDialog(it, vm::closeWhatsNew) }
                 // Asked once (first use, or first start after the update that brought it); the answer is kept.

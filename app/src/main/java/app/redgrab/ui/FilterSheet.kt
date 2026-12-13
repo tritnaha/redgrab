@@ -42,7 +42,7 @@ fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
     fun set(f: AdvFilters) { vm.adv = f }
     val unlabelled = remember(s.clips) { s.clips.any { it.sexuality.isEmpty() } }
     val audiences = remember(s.clips) { s.clips.flatMap { it.sexuality }.map { it.lowercase() }.distinct().sorted() }
-    val matching = remember(s.clips, s.saved, s.failures, s.sizes, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection) { visibleClips(s, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection).size }
+    val matching = remember(s.clips, s.saved, s.onlineOnly, s.failures, s.sizes, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection) { visibleClips(s, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection).size }
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp).navigationBarsPadding()) {
@@ -50,7 +50,11 @@ fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
 
             Label("Show")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(vm.filter == app.redgrab.Filter.Saved, { vm.filter = app.redgrab.Filter.Saved }, { Text("On phone") })
+                // With clips kept online only, "Kept" is both kinds and each has a chip of its own.
+                val online = s.keptOnline.isNotEmpty()
+                FilterChip(vm.filter == app.redgrab.Filter.Saved, { vm.filter = app.redgrab.Filter.Saved }, { Text(if (online) "Kept" else "On phone") })
+                if (online) FilterChip(vm.filter == app.redgrab.Filter.Phone, { vm.filter = app.redgrab.Filter.Phone }, { Text("On phone") })
+                if (online) FilterChip(vm.filter == app.redgrab.Filter.Online, { vm.filter = app.redgrab.Filter.Online }, { Text("Online only") })
                 FilterChip(vm.filter == app.redgrab.Filter.New, { vm.filter = app.redgrab.Filter.New }, { Text("Not saved") })
                 FilterChip(vm.filter == app.redgrab.Filter.All, { vm.filter = app.redgrab.Filter.All }, { Text("Everything") })
                 FilterChip(vm.filter == app.redgrab.Filter.HD, { vm.filter = app.redgrab.Filter.HD }, { Text("Saved in HD") })
