@@ -359,11 +359,15 @@ class RedGifsApi(private val token: String, private val userAgent: String,
     }
 
     /**
-     * Follow or stop following a creator on your RedGifs account. The request is the one other apps for the site are
-     * written to make; it could not be tried against the site from where this was written, so the app keeps what you
-     * follow itself whatever the site answers.
+     * Follow or stop following a creator on your RedGifs account. Following needs a JSON body: sent with none, the site
+     * answers 400 "error parsing json" (seen from the app on a phone). What goes in it is what another app for the
+     * site sends from a profile; it could not be tried against the site from where this was written, so the app keeps
+     * what you follow itself whatever the site answers.
      */
-    suspend fun followCreator(username: String, follow: Boolean) { send(if (follow) "PUT" else "DELETE", "v1/me/follows/${enc(username)}") }
+    suspend fun followCreator(username: String, follow: Boolean) {
+        val path = "v1/me/follows/${enc(username)}"
+        if (follow) send("PUT", path, JSONObject().put("source", "profile").put("source_id", JSONObject.NULL).put("position", 0)) else send("DELETE", path)
+    }
 
     /** Follow or stop following a niche on your RedGifs account. */
     suspend fun followNiche(id: String, follow: Boolean) { send(if (follow) "POST" else "DELETE", "v2/niches/${enc(id)}/subscription") }

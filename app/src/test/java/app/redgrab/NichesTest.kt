@@ -97,6 +97,24 @@ class NichesTest {
         assertTrue(fake.seen.all { it.header("Authorization") == "Bearer token" })
     }
 
+    /** Following a creator goes out with a JSON body (the site answers 400 "error parsing json" to none); unfollowing with none. */
+    @Test fun aCreatorIsFollowedWithABodyTheSiteCanRead() = runBlocking {
+        val fake = Fake { req ->
+            val sent = req.body?.let { b -> Buffer().also { b.writeTo(it) }.readUtf8() }
+            if (req.method == "PUT" && runCatching { JSONObject(sent.orEmpty()) }.isFailure) 400 to """{"error":{"code":"BadRequest","message":"error parsing json","status":400}}""" else 200 to "{}"
+        }
+        fake.api().followCreator("north light", true)
+        fake.api().followCreator("north light", false)
+        assertEquals(listOf("PUT", "DELETE"), fake.seen.map { it.method })
+        assertTrue(fake.seen.all { it.url.toString() == "https://api.redgifs.com/v1/me/follows/north%20light" })
+        val body = JSONObject(fake.bodies[0])
+        assertEquals("profile", body.getString("source"))
+        assertTrue(body.has("source_id") && body.isNull("source_id"))
+        assertEquals(0, body.getInt("position"))
+        assertEquals("application/json; charset=utf-8", fake.seen[0].body!!.contentType().toString())
+        assertNull(fake.seen[1].body)
+    }
+
     @Test fun tagSuggestionsAreSortedByUse() = runBlocking {
         val fake = Fake { 200 to """[{"type":"tag","text":"Dancer","gifs":90},{"type":"tag","text":"Dancing","gifs":140725},{"type":"user","text":"dan"},{"type":"tag","text":"","gifs":1}]""" }
         assertEquals(listOf(TagSuggestion("Dancing", 140725), TagSuggestion("Dancer", 90)), fake.api().suggestTags("dan"))

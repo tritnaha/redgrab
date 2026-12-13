@@ -1193,11 +1193,15 @@ class ScreenshotsTest {
         val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
         val c = Creators.Creator(OnlineSource.RedGifs, "northlight")
         var ids = listOf("crthree", "crtwo", "crone")
+        val followBody = java.util.concurrent.atomic.AtomicReference<String?>(null)
         fun gif(id: String) = """{"id":"$id","urls":{"hd":"https://example.invalid/$id.mp4"},"width":1080,"height":1920,"duration":9,"userName":"northlight","tags":["sunset"],"createDate":1760000000}"""
         redGifs = { req ->
             val path = req.url.encodedPath
             asked += "${req.method} $path"
-            if ("/users/northlight/search" in path) 200 to """{"gifs":[${ids.joinToString(",") { gif(it) }}],"pages":1}""" else 200 to "{}"
+            // As the site does: following with a body that isn't JSON is refused.
+            val sent = if (req.method == "PUT" && "/me/follows/" in path) okio.Buffer().also { req.body?.writeTo(it) }.readUtf8().also { followBody.set(it) } else null
+            if (sent != null && runCatching { org.json.JSONObject(sent) }.isFailure) 400 to """{"error":{"code":"BadRequest","message":"error parsing json","status":400}}"""
+            else if ("/users/northlight/search" in path) 200 to """{"gifs":[${ids.joinToString(",") { gif(it) }}],"pages":1}""" else 200 to "{}"
         }
         val followsBefore = prefs.follows(OnlineSource.RedGifs.name); val historyBefore = prefs.history; val daysBefore = prefs.historyDays
         val seenBefore = prefs.creatorSeen(OnlineSource.RedGifs.name)
@@ -1211,6 +1215,9 @@ class ScreenshotsTest {
             (look(By.text("Follow")) ?: error("no \"Follow\" on the profile's list; ${onScreen()}")).click()
             check((1..40).any { Thread.sleep(250); vm.followsCreator(c) }) { "the profile isn't followed" }
             check((1..40).any { Thread.sleep(250); "PUT /v1/me/follows/northlight" in asked }) { "the RedGifs account wasn't asked to follow: $asked" }
+            // With a body the site can read (it answers 400 to none), and taken: the app says so and shows no refusal.
+            check(runCatching { org.json.JSONObject(followBody.get() ?: "").getString("source") }.getOrNull() == "profile") { "the follow went out with ${followBody.get()?.length ?: -1} characters that aren't what the site reads" }
+            check(!device.wait(Until.hasObject(By.textContains("didn't take it")), 3_000)) { "the app says RedGifs refused the follow; ${onScreen()}" }
             check(prefs.follows(OnlineSource.RedGifs.name).contains("@northlight")) { "the follow isn't kept: ${prefs.follows(OnlineSource.RedGifs.name).size} entries" }
             check(prefs.creatorSeen(OnlineSource.RedGifs.name)["northlight"] == ids) { "what was on its list isn't kept as looked at: ${prefs.creatorSeen(OnlineSource.RedGifs.name)["northlight"]}" }
             await("Following")
@@ -2410,8 +2417,9 @@ class ScreenshotsTest {
             check(vm.saveChoice == null && vm.collecting == null && vm.saveRequested.isEmpty() && found.id !in state().clips.map { it.id }) { "Cancel saved, or left the question up" }
 
             // "Remember this choice": the answer is kept and the question stays away. Without the tick nothing is kept.
-            fun box(label: String) = device.findObject(By.text(label).checkable(true)) ?: device.findObject(By.text(label)) ?: error("no \"$label\"; on screen: ${onScreen()}")
-            fun on(label: String) = box(label).let { it.isChecked || it.isSelected }
+            // The words and the row or chip that carries the tick are two things on screen: the state is read from the one around the words.
+            fun box(label: String) = device.findObject(By.text(label)) ?: error("no \"$label\"; on screen: ${onScreen()}")
+            fun on(label: String) = box(label).let { w -> listOfNotNull(w, w.parent).any { it.isChecked || it.isSelected } }
             check(vm.saveWhere == SaveWhere.ASK) { "an answer is remembered before one was given: ${vm.saveWhere}" }
             scenario.onActivity { vm.saveOnline(found) }
             await("Remember this choice")
