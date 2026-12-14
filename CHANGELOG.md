@@ -6,10 +6,26 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.108 (build 121) · 2026-12-14
+
+### Changed
+- RedGifs renewal in the background: its page is drawn where nobody sees it, and the log says what it asked for (13.107, below).
+
+## 13.107 (build 120) · 2026-12-14
+
+### Changed
+- RedGifs sign-in, renewed in the background: its page is now drawn where nobody sees it, as the sign-in screen's page is drawn.
+- Not known yet: whether that ends the cases where only the sign-in screen could renew. The next expiry will show.
+- Activity log: after a renewal, what the hidden page and the sign-in screen asked of RedGifs, in shapes and counts only.
+
+[Details](https://github.com/tritnaha/redgrab/commit/3ad3686)
+
 ## 13.106 (build 119) · 2026-12-14
 
 ### Fixed
 - RedGifs sign-in: your name from the session, the form sent for you, 30 seconds before the form (13.105, below).
+
+[Details](https://github.com/tritnaha/redgrab/commit/bef29e5)
 
 ## 13.105 (build 118) · 2026-12-14
 

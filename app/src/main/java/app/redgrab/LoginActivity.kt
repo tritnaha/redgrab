@@ -198,6 +198,7 @@ class LoginActivity : ComponentActivity() {
         if (renew) library.prefs.userAgent?.let { w.settings.userAgentString = it }
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
+                if (onRedgifs) asked.note(req)
                 // Only what the site's own page sends counts: a frame of another site could send a token of its own choosing.
                 if (onRedgifs && req.url.host == "api.redgifs.com" && Session.fromSiteItself(req.requestHeaders)) {
                     req.requestHeaders.entries
@@ -245,6 +246,11 @@ class LoginActivity : ComponentActivity() {
         if (renew) w.loadUrl("https://www.redgifs.com/") else { formOpened = true; formShown = true; formAt = android.os.SystemClock.elapsedRealtime(); w.loadUrl(SIGN_IN_PAGE) }
         return w
     }
+
+    /** What this screen's page asked for, in shapes and counts: for the log, beside the same of the page out of sight. */
+    private val asked = SessionRenewer.Asked()
+    private var askedLogged = false
+    private fun logAsked() { if (!askedLogged) { askedLogged = true; AppLog.i("The sign-in screen's page asked ${asked.describe()}") } }
 
     /** The browser view's own name of today (see where it is set). */
     private var today: String? = null
@@ -356,12 +362,14 @@ class LoginActivity : ComponentActivity() {
         val session = SessionRenewer.parseList(suspendCancellableCoroutine { cont -> w.evaluateJavascript(SessionRenewer.SESSION_SHAPE_JS) { cont.resume(it) } })
         AppLog.i("RedGifs login, in names only: the token carries ${Session.fieldsOf(good)}; the site keeps $keeps; its session holds $session; " +
             "${SessionRenewer.cookieNames().size} cookies; browser as at the last sign-in: ${ua == today}")
+        logAsked()
         setResult(RESULT_OK)
         finish()
         return null
     }
 
     override fun onDestroy() {
+        logAsked()
         web?.destroy()
         web = null
         // The login the site just wrote is put on disk now, not whenever WebView gets round to it.
