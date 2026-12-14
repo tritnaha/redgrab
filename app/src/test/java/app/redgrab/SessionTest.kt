@@ -63,6 +63,27 @@ class SessionTest {
         assertEquals(null, Session.accountOf("not a token"))
     }
 
+    /** The name for the log-in form comes from the session itself; what was typed is kept only where the session agrees. */
+    @Test fun theNameForTheLogInFormComesFromTheSession() {
+        fun token(body: String) = "h." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(body.toByteArray()) + ".s"
+        val mine = token("""{"sub":"user/one","preferred_username":"northlight","email":"north@example.invalid","exp":1900000000}""")
+        assertEquals(listOf("northlight", "north@example.invalid"), Session.loginsOf(mine))
+        // Never typed (the session was only ever renewed): the session's own name.
+        assertEquals("northlight", Session.loginName(null, mine))
+        assertEquals("northlight", Session.loginName(" ", mine))
+        // Typed as the session has it, in other letters or as the email address: what was typed.
+        assertEquals("NorthLight", Session.loginName("NorthLight", mine))
+        assertEquals("north@example.invalid", Session.loginName("north@example.invalid", mine))
+        // Something else that was typed into the form (a code, another name) is not taken for the name.
+        assertEquals("northlight", Session.loginName("K7Q2MX", mine))
+        // A session that names nobody: what was typed is all there is. Nothing at all: no name.
+        assertEquals("tidepool", Session.loginName("tidepool", token("""{"exp":1}""")))
+        assertEquals("tidepool", Session.loginName("tidepool", null))
+        assertEquals(null, Session.loginName(null, token("""{"exp":1}""")))
+        assertEquals(null, Session.loginName(null, "not a token"))
+        assertEquals(emptyList<String>(), Session.loginsOf("not a token"))
+    }
+
     /** The log line about a renewal that failed carries numbers and nothing of a token. */
     @Test fun whatAVisitMetIsToldInNumbers() {
         val seen = SessionRenewer.Seen().apply { onRequests = 2; inStorage = 1; refused = 2; stale = 1; page = "hidden" }

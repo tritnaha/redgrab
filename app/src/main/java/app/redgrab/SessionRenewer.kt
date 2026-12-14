@@ -138,6 +138,28 @@ object SessionRenewer {
         })()
     """.trimIndent()
 
+    /**
+     * Presses the log-in form's own button, as a tap on it would, when the form is the one the app filled in: its name
+     * field still holds [name], it has no password field, and it has exactly one button that sends it. Answers what it
+     * did: "sent", "wait" (the button can't be pressed yet), or why it is left alone ("none", "changed", "password",
+     * "buttons N"). With [press] off nothing is pressed and "sent" reads "would send". Nothing else on the page is touched.
+     */
+    internal fun sendFormJs(name: String, press: Boolean = true) = """
+        (function(){
+          var f = document.querySelector('input[name="login"]');
+          if (!f || f.type === 'password' || !f.form) return JSON.stringify(['none']);
+          if (f.value !== ${org.json.JSONObject.quote(name)}) return JSON.stringify(['changed']);
+          if (f.form.querySelector('input[type="password"]')) return JSON.stringify(['password']);
+          var b = [].filter.call(f.form.querySelectorAll('button, input[type="submit"]'), function(x){
+            return (x.getAttribute('type') || 'submit').toLowerCase() === 'submit' && x.offsetParent !== null; });
+          if (b.length !== 1) return JSON.stringify(['buttons ' + b.length]);
+          if (b[0].disabled || b[0].getAttribute('aria-disabled') === 'true') return JSON.stringify(['wait']);
+          if (!${press}) return JSON.stringify(['would send']);
+          b[0].click();
+          return JSON.stringify(['sent']);
+        })()
+    """.trimIndent()
+
     /** The names of the cookies the site's page can see (never their values), digits masked. */
     internal fun cookieNames(): List<String> = runCatching {
         (CookieManager.getInstance().getCookie("https://www.redgifs.com") ?: "").split(';').map { it.substringBefore('=').trim().replace(Regex("[0-9]"), "#") }.filter { it.isNotEmpty() }
