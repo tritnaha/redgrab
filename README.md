@@ -1,21 +1,29 @@
 # RedGrab
 
-Android app that saves your RedGifs likes and collections for offline viewing, and browses and saves clips from a few other sites.
+Android app for adult clips: it saves your RedGifs likes and collections to the phone for offline viewing, and browses and saves short porn videos and GIFs from Reddit, FikFap, sex.com, EroMe and 4chan.
 
-Personal project. Adult content. Not affiliated with any of the sites.
+Personal project. Adult content (18+). Not affiliated with any of the sites.
 
 ## Screenshots
 
-Taken on an emulator with made-up clips. The thumbnails are drawn by the screenshot test; nothing in them comes from any site.
+Taken on an emulator by the screenshot test, with made-up clips. Nothing in them comes from any site.
 
 <p>
   <img src="screenshots/v13-saved.png" alt="Saved tab" width="230">
   <img src="screenshots/v13-online.png" alt="Online tab" width="230">
-  <img src="screenshots/v13-clip.png" alt="A clip opened over the grid" width="230">
+  <img src="screenshots/v13-clip.png" alt="A clip opened over the list" width="230">
 </p>
 <p>
-  <img src="screenshots/v13-whats-new.png" alt="What's new after an update" width="230">
-  <img src="screenshots/v13-settings.png" alt="Settings" width="230">
+  <img src="screenshots/v13-theme-spines.png" alt="Spines theme" width="170">
+  <img src="screenshots/v13-theme-contact.png" alt="Contact sheet theme" width="170">
+  <img src="screenshots/v13-theme-house.png" alt="House lights theme" width="170">
+  <img src="screenshots/v13-theme-atlas.png" alt="Night atlas theme" width="170">
+</p>
+<p>
+  <img src="screenshots/v13-editor-trim.png" alt="Editing a clip" width="170">
+  <img src="screenshots/v13-statistics-viewed.png" alt="Statistics" width="170">
+  <img src="screenshots/v13-settings.png" alt="Settings" width="170">
+  <img src="screenshots/v13-whats-new.png" alt="What's new after an update" width="170">
 </p>
 <p>
   <img src="screenshots/v13-sideways.png" alt="Saved tab with the phone turned sideways" width="700">
@@ -23,54 +31,71 @@ Taken on an emulator with made-up clips. The thumbnails are drawn by the screens
 
 ## Features
 
+Four tabs: **Saved** (your clips), **Browse** (your collections, tags, performers, niches and categories), **Online** (the sites) and **Settings**.
+
 **Library**
-- Syncs your RedGifs likes and collections; downloads in HD, falls back to SD
+- Syncs your RedGifs likes and collections; downloads in HD, SD only where a clip has no HD
 - Resumes interrupted downloads; retries failures; skips clips the site has deleted and takes them out of your RedGifs collections
-- Download queue: save all, clear all, or take single clips out
+- Download queue: save all, clear all, or take single clips out; a full phone pauses the run and keeps the queue
 - Quick sync (only what is new), full sync weekly or on demand
 - Background sync every 12 hours by default; downloads new clips of chosen collections; mobile data only if you allow it
-- Filter by tag, creator, niche, your own categories, length, orientation, sound
-- Import a folder of existing clips
-- Finds byte-identical duplicates
+- Collections of your own for clips from any site, optionally kept on RedGifs too; pick one from the Saved title
+- Saving asks where: on the phone, or online only (in a RedGifs collection); "Remember this choice" stops the question
+- "Remove from phone, keep online" for clips you only want on RedGifs
+- Filter by tag, creator, niche, your own categories, length, orientation, sound, kind (videos, or GIFs and pictures), file size
+- Sort by last saved, liked order, upload date, most viewed, most liked, length, file size
+- Statistics: most viewed, most shared, and a history
+- Library size, and a check of which saved clips are still on their site
+- Import a folder of existing clips; finds byte-identical duplicates
 
 **Online tab**
 
 | Source | Browse by | Needs |
 | --- | --- | --- |
 | All sites | your feed across every site (what you follow on each), one search | whatever each site needs |
-| RedGifs | My feed (followed niches and tags), For you, search with suggestions, exact tags, niche browser, creator, related | RedGifs sign-in |
+| RedGifs | Following (niches and tags you follow), Discover (picked by what you save and open), For you, search with suggestions, exact tags, niche browser, creator, related | RedGifs sign-in |
 | Reddit | front page, subreddit (with suggestions), user, your saved/upvoted | a client ID |
 | FikFap | hashtag, user; followed hashtags | nothing |
 | sex.com | Most liked GIFs; GIF search; its categories; followed searches | nothing |
 | EroMe | Hot, New, search, user; followed searches | nothing |
 | 4chan | boards, threads, thread search; followed searches | nothing |
 
-Search suggests only tags, niches, creators and subreddits that exist. RedGifs' tag and niche lists are cached on the phone.
-
-A content filter (straight, lesbian, gay, trans, bisexual, animated) applies to every site and search. Gay and trans are off until switched on.
+- Search suggests only tags, niches, creators and subreddits that exist. RedGifs' tag and niche lists are cached on the phone. Last searches are shown under the search box.
+- Follow creators and niches; a RedGifs creator or niche is followed on your RedGifs account too. A "Creators" list shows how many new clips each has.
+- "Unseen" leaves out clips you have already seen or saved.
+- A content filter (straight, lesbian, gay, trans, bisexual, animated) applies to every site and search. Gay and trans are off until switched on.
 
 **Viewing**
-- Grid or wall layout, 2–6 per row, more when the phone is sideways
+- Grid or wall, 2–6 per row, more when the phone is sideways
 - Previews play for what is on screen, from small copies made on the phone
-- Clips open over the grid; tap beside the clip to go back
+- Clips open over the list; tap beside the clip to go back
 - Page indicator with back-to-top and go-to-page
+- 16 themes; four of them (Spines, Contact sheet, House lights, Night atlas) bring a layout of their own
+- Three layouts for the lists (Classic, Compact, Open), or each part set on its own
 
-**Other**
-- Trim, mute and save edited copies
-- Share to WhatsApp
+**Editing and sharing**
+- Trim, crop, mute, change the look; save as a copy or over the original
+- Make smaller: shows what each level would free, then each original against its smaller copy before it is replaced
+- Share to WhatsApp, blurred and muted if you like, one clip or many
+- Share to Subtrackt: a RedGifs clip as its link, anything else as the file
+- Nothing else is shared to; the system share sheet never opens
+
+**Privacy**
 - SFW mode (blurs previews, blocks playback; double-tap and unlock to turn off)
-- Sort saved clips: last saved, liked order, upload date and more
-- Collections of your own for clips from any site, optionally kept on RedGifs too; pick one from the Saved title
 - App lock using the phone's fingerprint, face, PIN, pattern or password; while on, the app can't be screenshotted or recorded
+- Speaker volume guard: keeps a clip from suddenly playing loud through the phone's speaker
+
+**Updates**
 - Updates itself from this repository's releases (Android asks once to allow it)
 - Changelog shown after each update
+- The RedGifs sign-in renews itself in the background
 
 ## Install
 
 1. Download the latest `RedGrab-<version>-<build>.apk` from [Releases](https://github.com/tritnaha/redgrab/releases).
 2. Open it and allow installing from that source.
 3. Clips are kept inside the app. "Export all" in Settings writes plain copies to a folder you pick, in folders by site and collection.
-4. Sign in to RedGifs under Settings → Account. You sign in on the site's own page inside the app.
+4. Sign in to RedGifs under Settings → Accounts. You sign in on the site's own page inside the app.
 
 Requires Android 16 or later.
 
@@ -84,7 +109,7 @@ Reddit needs a client ID, unless the build carries one (`-PredditClientId=…`, 
 
 1. Go to <https://www.reddit.com/prefs/apps> and create an app of type **installed app**.
 2. Set the redirect URI to `redgrab://reddit`.
-3. Paste the client ID into Settings → Reddit and sign in.
+3. Paste the client ID into Settings → Accounts → Reddit and sign in.
 
 ## Privacy and security
 
@@ -93,7 +118,7 @@ Reddit needs a client ID, unless the build carries one (`-PredditClientId=…`, 
 - No analytics, no ads, no servers of its own. The app talks only to the sites you browse and to GitHub for updates.
 - Notifications never name a site or a clip and stay off the lock screen.
 - The activity log stays inside the app; copies and reports have sign-ins removed.
-- Clips can be kept inside the app's own storage, which no gallery, file browser or USB connection can list (the default for new installs; Settings → Save folder → "Keep inside the app" moves an existing folder in). "Export all" writes plain copies out; "Use a visible folder" moves everything back out. Android offers to keep the app's data on uninstall, and its "Clear storage" opens a warning first.
+- Clips can be kept inside the app's own storage, which no gallery, file browser or USB connection can list (the default for new installs; Settings → Library → Save folder → "Keep inside the app" moves an existing folder in). "Export all" writes plain copies out; "Use a visible folder" moves everything back out. Android offers to keep the app's data on uninstall, and its "Clear storage" opens a warning first.
 - With a save folder instead, clips are ordinary files there, and the app lock covers the app, not that folder.
 - The built-in browser's cookies are stored like any browser's and are removed when you sign out.
 
@@ -115,7 +140,7 @@ Needs JDK 17 or later and the Android SDK (platform 37).
   It is the dev build: it updates itself only from pre-releases tagged `dev-…`, whose file is encrypted and can be
   opened by the dev build alone (the "Dev build" workflow publishes them from the dev branch). The normal app only
   ever takes the latest full release. See `CLAUDE.md` for how the two are kept apart.
-- Release builds leave out unused code and resources (about 6.5 MB instead of 18 MB); names are not obfuscated. `-PnoShrink` builds it whole.
+- Release builds leave out unused code and resources (about 7 MB); names are not obfuscated. `-PnoShrink` builds it whole.
 
 ### Tests
 
@@ -170,6 +195,7 @@ Pushing a new `versionName` in `app/build.gradle.kts` runs `.github/workflows/re
 - Before publishing, the last release is installed on an emulator and updated to the new build; the app has to start. The on-device tests run beside it.
 - After publishing, the release before is installed on an emulator and has to update itself through the app's own updater. "Run workflow" with `updater` ticked runs only that.
 - The on-device tests' screenshots are pushed to the branch `ci-screenshots`; the pictures above are copied from there.
+- Touch flows (`.maestro/`, run by `.github/scripts/flows.sh`) go through the app on an emulator. They report and hold nothing up.
 
 ## Project layout
 
@@ -185,7 +211,13 @@ Pushing a new `versionName` in `app/build.gradle.kts` runs `.github/workflows/re
 | `.../SearchIndex.kt` | Cached tag and niche lists, suggestion matching |
 | `.../SecretStore.kt`, `AppLock.kt` | Token storage and app lock |
 | `.../PrivateDocs.kt` | Clips kept inside the app |
+| `.../Session.kt`, `SessionRenewer.kt`, `LoginActivity.kt` | RedGifs sign-in and its renewal |
+| `.../Trim.kt`, `Crop.kt`, `Smaller.kt` | Editing and making clips smaller |
+| `.../WhatsAppShare.kt`, `SubtracktShare.kt`, `Blur.kt` | Sharing |
+| `.../ui/Themes.kt` | Themes and their looks |
 | `app/src/test/` | Unit tests |
+| `app/src/androidTest/` | Tests on an emulator, and the screenshots |
+| `.maestro/` | Touch flows |
 
 Built with Kotlin, Jetpack Compose, Media3, Room, WorkManager, OkHttp and Coil.
 
