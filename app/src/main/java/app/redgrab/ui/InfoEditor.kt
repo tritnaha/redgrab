@@ -44,7 +44,7 @@ import androidx.compose.ui.unit.dp
 import app.redgrab.MainViewModel
 
 /**
- * Edit performer, category and tags for one or more clips. Fields start with the clips' current
+ * Edit performer and tags for one or more clips. Fields start with the clips' current
  * info (RedGifs' unless edited before). With several clips, a field left as "(mixed)" is unchanged.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -55,11 +55,8 @@ fun InfoEditor(vm: MainViewModel, ids: List<String>) {
     val one = clips.size == 1
 
     val commonUser = clips.map { it.user }.distinct().singleOrNull()
-    val commonCategory = clips.map { it.category }.distinct().singleOrNull()
     var performer by remember { mutableStateOf(commonUser ?: "") }
-    var category by remember { mutableStateOf(commonCategory ?: "") }
     var performerTouched by remember { mutableStateOf(false) }
-    var categoryTouched by remember { mutableStateOf(false) }
 
     // Tag → how many of the selected clips have it.
     val tagCounts = remember(clips) { countLabels(clips.map { it.tags }) }
@@ -73,8 +70,6 @@ fun InfoEditor(vm: MainViewModel, ids: List<String>) {
     val added = remember { mutableStateListOf<String>() }
     var newTag by remember { mutableStateOf("") }
 
-    // Suggestions: tags and categories already used in the library.
-    val allCategories = remember { vm.state.value.clips.map { it.category }.filter { it.isNotBlank() }.distinct().sorted() }
 
     fun addTag() {
         newTag.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach { t ->
@@ -94,18 +89,6 @@ fun InfoEditor(vm: MainViewModel, ids: List<String>) {
             OutlinedTextField(performer, { performer = it; performerTouched = true }, Modifier.fillMaxWidth(),
                 label = { Text("Performer") }, singleLine = true,
                 placeholder = { if (commonUser == null) Text("(mixed — leave empty to keep)") })
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(category, { category = it; categoryTouched = true }, Modifier.fillMaxWidth(),
-                label = { Text("Category / kink") }, singleLine = true,
-                placeholder = { Text(if (commonCategory == null) "(mixed — leave empty to keep)" else "e.g. Favourites, Outdoor…") })
-            if (allCategories.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    allCategories.take(12).forEach { c ->
-                        FilterChip(category.equals(c, true), { category = c; categoryTouched = true }, { Text(c) })
-                    }
-                }
-            }
-
             Spacer(Modifier.height(16.dp))
             Text("Niches", fontWeight = FontWeight.SemiBold)
             Text("What kind of clip this is. Tap a niche below to add it${if (one) "" else " to all selected clips"}; tap one it already has to remove it. " +
@@ -186,7 +169,6 @@ fun InfoEditor(vm: MainViewModel, ids: List<String>) {
                     vm.saveInfo(
                         ids,
                         performer = if (performerTouched || (commonUser != null && performer != commonUser)) performer.takeIf { it.isNotBlank() || one } else null,
-                        category = if (categoryTouched) category else null,
                         addTags = added.toList(),
                         removeTags = removed.toSet(),
                         addNiches = addedNiches.toList(),

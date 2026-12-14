@@ -35,8 +35,10 @@ class LiveRedGifsTest {
 
     private fun say(line: String) = println("LIVE  $line")
 
-    private fun check(what: String, page: OnlinePage) {
-        val c = page.clips
+    /** [pictures]: the list may hold still pictures (the app leaves them out unless "Pictures" is on); they are counted, not checked as videos. */
+    private fun check(what: String, page: OnlinePage, pictures: Boolean = false) {
+        if (pictures) say("$what: ${page.clips.count { it.isImage }} of ${page.clips.size} are pictures; shown only with \"Pictures\" on (${page.clips.count { SizeFilter.kind(it, false) }} left without)")
+        val c = if (pictures) page.clips.filterNot { it.isImage } else page.clips
         say("$what: ${c.size} clips, hasMore=${page.hasMore}, pages=${page.pages}; with HD ${c.count { it.hd != null }}, SD ${c.count { it.sd != null }}, " +
             "thumbnail ${c.count { it.thumb != null }}, length ${c.count { it.duration > 0 }}, size ${c.count { it.width > 0 && it.height > 0 }}, " +
             "creator ${c.count { it.user.isNotEmpty() }}, tags ${c.count { it.tags.isNotEmpty() }}")
@@ -75,12 +77,26 @@ class LiveRedGifsTest {
         check("Home feed, page 30 opened directly", far)
         assertEquals(30, far.page)
         for (order in OnlineOrder.entries) check("Search \"dance\", ${order.label}", api.searchClips("dance", order, 1, extras))
+        // "Newest" is what was uploaded last: in date order, the first of it recent. (Counts and ages only.)
+        val now = System.currentTimeMillis() / 1000
+        fun newest(what: String, clips: List<Clip>) {
+            val inOrder = clips.zipWithNext().count { (a, b) -> a.created >= b.created }
+            say("$what, Newest: ${clips.size} clips, $inOrder of ${clips.size - 1} neighbours in date order; the first uploaded ${(now - clips.first().created) / 60} min ago, the last ${(now - clips.last().created) / 60} min ago")
+            assertTrue("$what: Newest isn't in date order", inOrder >= clips.size - 3)
+        }
+        newest("All of RedGifs", api.searchClips("", OnlineOrder.New, 1, extras).clips)
+        newest("Search \"dance\"", api.searchClips("dance", OnlineOrder.New, 1, extras).clips)
+        newest("Tag", api.tagClips(listOf("Dancing"), OnlineOrder.New, 1, extras).clips)
+        say("Trending for comparison: the first of the home feed was uploaded ${(now - home.clips.first().created) / 3600} h ago")
 
         // A creator's clips and the "related" list, starting from a clip of the home feed.
-        val first = home.clips.first { it.user.isNotEmpty() }
+        // A creator of the home feed whose page exists (an account can be gone while its clips are still listed).
+        val first = home.clips.filter { it.user.isNotEmpty() }.first { c ->
+            try { api.performerClips(c.user, OnlineOrder.New, 1, extras); true } catch (e: HttpException) { if (e.code == 404) false else throw e }
+        }
         check("Creator feed (newest)", api.performerClips(first.user, OnlineOrder.New, 1, extras))
         check("Creator feed (top)", api.performerClips(first.user, OnlineOrder.TopAll, 1, extras))
-        check("Related", api.relatedClips(first.id, 1, extras))
+        check("Related", api.relatedClips(first.id, 1, extras), pictures = true)
         say("learned ${extras.performers.size} creator profile(s) and ${extras.niches.size} niche name(s) on the way")
 
         // A niche feed, for a niche one of the clips is in.
@@ -90,6 +106,7 @@ class LiveRedGifsTest {
             // Every order, including the two a niche doesn't offer (they fall back to "top").
             for (order in OnlineOrder.entries) check("Niche feed \"$niche\", ${order.label}", api.nicheClips(niche, order, 1, extras))
             check("Niche feed, page 2", api.nicheClips(niche, OnlineOrder.Trending, 2, extras))
+            newest("Niche feed", api.nicheClips(niche, OnlineOrder.New, 1, extras).clips)
             say("niche name lookup: ${if (api.nicheName(niche) != null) "ok" else "none"}")
         }
 

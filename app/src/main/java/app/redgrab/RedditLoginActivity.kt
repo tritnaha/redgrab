@@ -116,12 +116,20 @@ class RedditLoginActivity : ComponentActivity() {
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                 if (isRedirect(req.url)) { onRedirect(req.url); return true }
-                // Only web pages load here; other link types (app links, intents) are ignored.
-                return req.url.scheme != "https"
+                // Only Reddit's own pages load here; other sites and other link types (app links, intents) are not followed.
+                val host = req.url.host?.lowercase().orEmpty()
+                val reddit = req.url.scheme == "https" && (host == "reddit.com" || host.endsWith(".reddit.com"))
+                if (req.isForMainFrame && !reddit) message = "Only Reddit's pages open here."
+                return req.isForMainFrame && !reddit
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 pageHost = runCatching { android.net.Uri.parse(url).host }.getOrNull().orEmpty()
+                // A form can lead elsewhere without being asked about above: such a page is stopped.
+                val h = pageHost.lowercase()
+                if (url != null && url.startsWith("http") && !(url.startsWith("https://") && (h == "reddit.com" || h.endsWith(".reddit.com")))) {
+                    view.stopLoading(); if (view.canGoBack()) view.goBack(); message = "Only Reddit's pages open here."
+                }
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = onNav(view.canGoBack())
@@ -162,9 +170,9 @@ class RedditLoginActivity : ComponentActivity() {
             }
             busy = false
             r.onSuccess { name ->
-                AppLog.i("Signed in to Reddit" + if (name.isNotEmpty()) " as $name" else "")
+                AppLog.i("Signed in to Reddit")
                 // The token is all the app needs from here on; Reddit's web sign-in isn't kept.
-                forgetCookies("reddit.com", listOf("https://www.reddit.com/", "https://reddit.com/", "https://old.reddit.com/", "https://accounts.reddit.com/"))
+                SiteData.forgetCookies("reddit.com", SiteData.REDDIT)
                 setResult(RESULT_OK)
                 finish()
             }.onFailure { e ->
@@ -179,22 +187,5 @@ class RedditLoginActivity : ComponentActivity() {
         web?.destroy()
         web = null
         super.onDestroy()
-    }
-
-    /**
-     * Removes one site's cookies from the app's built-in browser, leaving other sites' alone
-     * (RedGifs' are needed to renew its session).
-     */
-    private fun forgetCookies(domain: String, urls: List<String>) = runCatching {
-        val cm = CookieManager.getInstance()
-        for (url in urls) {
-            val names = cm.getCookie(url)?.split(';')?.mapNotNull { it.substringBefore('=').trim().takeIf(String::isNotEmpty) } ?: continue
-            for (n in names) {
-                // A cookie is replaced only by one with the same scope, so both common scopes are cleared.
-                cm.setCookie(url, "$n=; Max-Age=0; Path=/; Secure")
-                cm.setCookie(url, "$n=; Max-Age=0; Path=/; Domain=.$domain; Secure")
-            }
-        }
-        cm.flush()
     }
 }

@@ -39,14 +39,15 @@ class ChangelogTest {
     }
 
     @Test fun whatsNewShowsTheVersionsSinceTheOneYouHad() {
-        val current = entries.first().build
+        // The builds as they are listed. (Numbers can be skipped: the app and the dev build take theirs from one line.)
+        val (current, before, twoBack, threeBack) = entries.take(4).map { it.build }
         // From the build before: just the new one. From three back: three. Unknown earlier build: the current one only.
-        assertEquals(listOf(current), Changelog.since(entries, current - 1, current).map { it.build })
-        assertEquals(listOf(current, current - 1, current - 2), Changelog.since(entries, current - 3, current).map { it.build })
+        assertEquals(listOf(current), Changelog.since(entries, before, current).map { it.build })
+        assertEquals(listOf(current, before, twoBack), Changelog.since(entries, threeBack, current).map { it.build })
         assertEquals(listOf(current), Changelog.since(entries, 0, current).map { it.build })
         assertTrue(Changelog.since(entries, current, current).isEmpty())
         // An older build doesn't show versions it isn't.
-        assertTrue(Changelog.since(entries, 0, current - 1).none { it.build == current })
+        assertTrue(Changelog.since(entries, 0, before).none { it.build == current })
     }
 
     @Test fun linksLeadToGitHub() {
@@ -79,7 +80,7 @@ class ChangelogTest {
     }
 
     @Test fun notificationsNameNoSiteAndNoClip() {
-        val all = listOf(Notices.SAVING, Notices.CHECK_TITLE, Notices.CHECK, Notices.SIGN_IN, Notices.SYNC_CHECK,
+        val all = listOf(Notices.SAVING, Notices.CHECK_TITLE, Notices.CHECK, Notices.SIGN_IN, Notices.SYNC_CHECK, Notices.FULL,
             Notices.progress(3, 10, "2.1 MB/s", "1 min"), Notices.progress(0, 1, null, null),
             Notices.done(5, 0, false, false), Notices.done(5, 2, false, false), Notices.done(0, 0, true, false), Notices.done(1, 0, false, true))
         val telling = OnlineSource.entries.map { it.label.lowercase() } + listOf("gif", "clip", "video", "porn", "nsfw", "tag", "creator")

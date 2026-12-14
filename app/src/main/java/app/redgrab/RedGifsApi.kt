@@ -11,10 +11,52 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+/** A site's answer that couldn't be read. Its size is all that is said: the text itself would end up in the log. */
+class BadAnswerException(chars: Int) : Exception("The site's answer couldn't be read ($chars characters)")
+
+/** A site's answer as JSON; one that isn't is reported by its size (see [BadAnswerException]). */
+internal fun jsonObject(text: String): JSONObject = try { JSONObject(text) } catch (e: org.json.JSONException) { throw BadAnswerException(text.length) }
+internal fun jsonArray(text: String): JSONArray = try { JSONArray(text) } catch (e: org.json.JSONException) { throw BadAnswerException(text.length) }
+
 class AuthException : IOException("RedGifs rejected the sign-in (expired or signed out)")
 class HttpException(val code: Int, msg: String,
                     /** For HTTP 416: the file's real size, from the Content-Range header ("bytes star/total"), or -1. */
-                    val rangeTotal: Long = -1) : IOException(msg)
+                    val rangeTotal: Long = -1,
+                    /** For a niche RedGifs has renamed: the id it answers to now (see [nicheMovedTo]). */
+                    val movedTo: String? = null) : IOException(msg)
+
+/**
+ * RedGifs' answer for a niche it has renamed: HTTP 301 with {"error":{"code":"NicheMoved","target":"<the id it answers to now>"}}
+ * and nowhere to be sent on to (seen in the app's log, 2026-12). The new id, or null for any other answer.
+ */
+internal fun nicheMovedTo(code: Int, body: String): String? = if (code != 301) null else runCatching {
+    JSONObject(body).optJSONObject("error")?.takeIf { it.optString("code") == "NicheMoved" }?.optString("target")?.takeIf { it.isNotBlank() && it.length <= 80 }
+}.getOrNull()
+
+/** Niches RedGifs has renamed: the id asked for → the id it answers to now, as the site said itself. Kept, so each is met only once. */
+object NicheMoves {
+    private const val MAX = 300
+    @Volatile private var known: Map<String, String> = emptyMap()
+    @Volatile private var keep: ((Map<String, String>) -> Unit)? = null
+
+    /** What was kept from earlier runs, and where to keep what is learned from now on. */
+    fun load(saved: Map<String, String>, keep: ((Map<String, String>) -> Unit)?) { known = saved; this.keep = keep }
+
+    /** The id [id] answers to now (itself when it was never renamed). A rename of a rename is followed; a circle is not. */
+    fun now(id: String): String {
+        var at = id
+        repeat(4) { at = known[at] ?: return at }
+        return id
+    }
+
+    fun note(from: String, to: String) {
+        if (from == to || known[from] == to) return
+        val rest = (known - from).entries.toList().takeLast(MAX - 1).associate { it.key to it.value }
+        known = rest + (from to to)
+        keep?.invoke(known)
+        AppLog.i("RedGifs renamed the niche ${AppLog.name(from)} to ${AppLog.name(to)}; asked for under the new name from now on")
+    }
+}
 
 /**
  * A response body as text. Anything larger than [limit] is refused instead of read: no listing,
@@ -55,7 +97,7 @@ data class NicheInfo(val id: String, val name: String, val thumb: String?, val c
                      val preferences: List<String> = emptyList())
 
 /** One page of the niche list. */
-data class NichePage(val niches: List<NicheInfo>, val page: Int, val pages: Int, val total: Int)
+data class NichePage(val niches: List<NicheInfo>, val pages: Int, val total: Int)
 
 /** How the niche list can be ordered (the names RedGifs accepts). */
 enum class NicheOrder(val api: String, val label: String) {
@@ -200,7 +242,7 @@ class RedGifsApi(private val token: String, private val userAgent: String,
 
     val http: OkHttpClient = client ?: clientFor(userAgent)
 
-    private suspend fun get(path: String): JSONObject = JSONObject(getText(path))
+    private suspend fun get(path: String): JSONObject = jsonObject(getText(path))
 
     /** A request that changes something on your RedGifs account (follow a niche, add to a collection...). Returns the answer's text. */
     private suspend fun send(method: String, path: String, body: JSONObject? = null): String =
@@ -226,7 +268,7 @@ class RedGifsApi(private val token: String, private val userAgent: String,
                         if (attempt >= 3) throw HttpException(429, "Rate limited by RedGifs; try again in a few minutes")
                         AppLog.w("Rate limited on ${path.substringBefore('?')}, waiting before retry")
                     }
-                    !r.isSuccessful -> throw HttpException(r.code, "HTTP ${r.code} for ${path.substringBefore('?')}: ${body.take(200)}")
+                    !r.isSuccessful -> throw HttpException(r.code, "HTTP ${r.code} for ${AppLog.name(path.substringBefore('?'))}: ${body.take(200)}", movedTo = nicheMovedTo(r.code, body))
                     else -> return body
                 }
             }
@@ -271,8 +313,8 @@ class RedGifsApi(private val token: String, private val userAgent: String,
         if (fromFeed.isNotEmpty() || known != null) return fromFeed
         val ids = runCatching {
             val t = getText("v2/likes").trim()
-            val arr = if (t.startsWith("[")) JSONArray(t)
-            else JSONObject(t).let { it.optJSONArray("likes") ?: it.optJSONArray("gifs") ?: it.optJSONArray("items") ?: JSONArray() }
+            val arr = if (t.startsWith("[")) jsonArray(t)
+            else jsonObject(t).let { it.optJSONArray("likes") ?: it.optJSONArray("gifs") ?: it.optJSONArray("items") ?: JSONArray() }
             (0 until arr.length()).mapNotNull { i ->
                 when (val v = arr.opt(i)) { is String -> v; is JSONObject -> v.optString("id").ifEmpty { v.optString("gifId") }; else -> null }
             }.map { it.lowercase() }.filter { Clip.validId(it) }.distinct()
@@ -312,6 +354,10 @@ class RedGifsApi(private val token: String, private val userAgent: String,
     suspend fun collectionClips(c: RgCollection, extras: FeedExtras): List<Clip> =
         paged("v2/me/collections/${c.id}/gifs?count=100", c.name, extras, 100, onPage = { _, _, _ -> }).map { it.copy(colIds = setOf(c.id)) }
 
+    /** One page of one of your collections, for looking through it online. */
+    suspend fun collectionPage(collectionId: String, page: Int, extras: FeedExtras, count: Int = 40): OnlinePage =
+        onlinePage("v2/me/collections/${enc(collectionId)}/gifs?count=$count&page=$page", page, extras)
+
     /** Fresh copy of one clip (new media URLs if the old ones stopped working). */
     suspend fun clip(id: String): Clip? =
         get("v2/gifs/$id").optJSONObject("gif")?.let { parseClip(it, "") }
@@ -344,11 +390,35 @@ class RedGifsApi(private val token: String, private val userAgent: String,
         // "Best match" only means something with words to match.
         val o = if (order == NicheOrder.Match && query.isBlank()) NicheOrder.Subscribers else order
         val j = get("v2/niches/search?order=${o.api}&page=$page&count=$count$q")
-        return NichePage(niches(j), j.optInt("page", page), j.optInt("pages", 0), j.optInt("total", 0))
+        return NichePage(niches(j), j.optInt("pages", 0), j.optInt("total", 0))
+    }
+
+    /**
+     * Follow or stop following a creator on your RedGifs account. Following needs a JSON body: sent with none, the site
+     * answers 400 "error parsing json" (seen from the app on a phone). What goes in it is what another app for the
+     * site sends from a profile; it could not be tried against the site from where this was written, so the app keeps
+     * what you follow itself whatever the site answers.
+     */
+    suspend fun followCreator(username: String, follow: Boolean) {
+        val path = "v1/me/follows/${enc(username)}"
+        if (follow) send("PUT", path, JSONObject().put("source", "profile").put("source_id", JSONObject.NULL).put("position", 0)) else send("DELETE", path)
     }
 
     /** Follow or stop following a niche on your RedGifs account. */
-    suspend fun followNiche(id: String, follow: Boolean) { send(if (follow) "POST" else "DELETE", "v2/niches/${enc(id)}/subscription") }
+    suspend fun followNiche(id: String, follow: Boolean) { atNiche(id) { send(if (follow) "POST" else "DELETE", "v2/niches/${enc(it)}/subscription") } }
+
+    /**
+     * Asks about a niche under the id it has now. When the site answers that it was renamed (see [nicheMovedTo]), it is
+     * asked once more under the new id, and that one is kept ([NicheMoves]).
+     */
+    private suspend fun <T> atNiche(id: String, ask: suspend (String) -> T): T {
+        val at = NicheMoves.now(id)
+        return try { ask(at) } catch (e: HttpException) {
+            val to = e.movedTo?.takeIf { it != at } ?: throw e
+            NicheMoves.note(id, to)
+            ask(to)
+        }
+    }
 
     /** Every tag the site has, with how many clips carry it (one request, about 7,500 tags). */
     suspend fun allTags(): List<Known> {
@@ -376,7 +446,7 @@ class RedGifsApi(private val token: String, private val userAgent: String,
     /** Creators whose name matches what has been typed. */
     suspend fun suggestCreators(query: String): List<String> {
         if (query.isBlank()) return emptyList()
-        val arr = JSONArray(getText("v1/tags/suggest?query=${enc(query.trim())}"))
+        val arr = jsonArray(getText("v1/tags/suggest?query=${enc(query.trim())}"))
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             if (o.optString("type") != "creator") return@mapNotNull null
@@ -387,7 +457,7 @@ class RedGifsApi(private val token: String, private val userAgent: String,
     /** Tags matching what has been typed so far, most used first. */
     suspend fun suggestTags(query: String): List<TagSuggestion> {
         if (query.isBlank()) return emptyList()
-        val arr = JSONArray(getText("v2/search/suggest?query=${enc(query.trim())}"))
+        val arr = jsonArray(getText("v2/search/suggest?query=${enc(query.trim())}"))
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             if (o.optString("type", "tag") != "tag") return@mapNotNull null
@@ -410,6 +480,15 @@ class RedGifsApi(private val token: String, private val userAgent: String,
     suspend fun removeFromCollection(collectionId: String, clipIds: List<String>) {
         if (clipIds.isEmpty()) return
         getText("v2/me/collections/${enc(collectionId)}/gifs", "DELETE", JSONArray(clipIds).toString().toRequestBody("application/json".toMediaType()))
+    }
+
+    /**
+     * Takes a clip out of your likes, as the heart on the site's own pages does: a DELETE to the clip's "like", with
+     * the JSON object the page sends (it carries nothing when the page gives no context). Written from the site's
+     * script; not run against an account from the build machine.
+     */
+    suspend fun unlike(clipId: String) {
+        getText("v2/gifs/${enc(clipId)}/like", "DELETE", "{}".toRequestBody("application/json".toMediaType()))
     }
 
     /** Creates a private collection and returns it (its ID is read from the answer, else looked up by name). */
@@ -445,7 +524,7 @@ class RedGifsApi(private val token: String, private val userAgent: String,
      */
     suspend fun nicheClips(nicheId: String, order: OnlineOrder, page: Int, extras: FeedExtras, count: Int = 40): OnlinePage {
         val o = when (order) { OnlineOrder.Trending -> "hot"; OnlineOrder.New -> "latest"; else -> "best" }
-        return onlinePage("v2/niches/${enc(nicheId)}/gifs?count=${count.coerceIn(10, 100)}&page=$page&order=$o&type=g", page, extras)
+        return atNiche(nicheId) { onlinePage("v2/niches/${enc(it)}/gifs?count=${count.coerceIn(10, 100)}&page=$page&order=$o&type=g", page, extras) }
     }
 
     /**
@@ -486,7 +565,7 @@ class RedGifsApi(private val token: String, private val userAgent: String,
 
     /** Name of a niche (RedGifs community) by ID, or null if unknown. */
     suspend fun nicheName(id: String): String? = runCatching {
-        get("v2/niches/$id").let { j -> (j.optJSONObject("niche") ?: j).optString("name").takeIf { it.isNotBlank() } }
+        atNiche(id) { get("v2/niches/$it") }.let { j -> (j.optJSONObject("niche") ?: j).optString("name").takeIf { it.isNotBlank() } }
     }.getOrNull()
 
     private suspend fun paged(base: String, source: String, extras: FeedExtras, perPage: Int, onPage: suspend (Int, Int, Int) -> Unit,
@@ -503,8 +582,8 @@ class RedGifsApi(private val token: String, private val userAgent: String,
             val pages = j.optInt("pages", 0)
             if (page == 1) {
                 // What RedGifs answered, so an empty list can be told from a list the app couldn't read.
-                AppLog.i("$source: first page has ${arr.length()} item(s), ${out.size - before} usable; RedGifs reports ${j.optInt("total", 0)} in $pages page(s)")
-                if (arr.length() == 0) AppLog.i("$source: the empty answer holds " + j.keys().asSequence().sorted().joinToString(", ") { k ->
+                AppLog.i("${AppLog.name(source)}: first page has ${arr.length()} item(s), ${out.size - before} usable; RedGifs reports ${j.optInt("total", 0)} in $pages page(s)")
+                if (arr.length() == 0) AppLog.i("${AppLog.name(source)}: the empty answer holds " + j.keys().asSequence().sorted().joinToString(", ") { k ->
                     val v: Any? = j.opt(k)
                     "$k=" + when (v) { is JSONArray -> "[${v.length()}]"; is JSONObject -> "{${v.length()}}"; null -> "null"; else -> v.toString().take(20) }
                 })

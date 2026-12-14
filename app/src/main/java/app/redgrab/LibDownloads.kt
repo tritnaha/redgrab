@@ -9,9 +9,12 @@ fun Library.markSaved(id: String, q: Quality) = synchronized(lock) {
     tx {
         store.putSaved(listOf(SavedRow(id, q.name, System.currentTimeMillis())))
         store.deleteFailures(listOf(id))
+        // On the phone now: no longer online only.
+        store.deleteOnlineOnly(listOf(id))
     }
     _state.update { s ->
-        s.copy(qualities = s.qualities + (id to ((s.qualities[id] ?: emptySet()) + q)), failures = s.failures - id)
+        s.copy(qualities = s.qualities + (id to ((s.qualities[id] ?: emptySet()) + q)), failures = s.failures - id, onlineOnly = s.onlineOnly - id,
+            savedAt = s.savedAt + (id to System.currentTimeMillis()))
     }
 }
 
@@ -31,10 +34,35 @@ fun Library.clearFailures(ids: kotlin.collections.Collection<String>) = synchron
     _state.update { it.copy(failures = it.failures - ids.toSet()) }
 }
 
-fun Library.forgetHistory() {
-    val scan = scanFolder()
-    synchronized(lock) { store.clearSaved(); _state.update { it.copy(qualities = scan) } }
-    AppLog.i("Download history cleared")
+/**
+ * The rows of the download history whose file a look at the save folder didn't find in [found] (deleted or moved away
+ * with another app). Rows from [since] on (when the look began) are left alone: their file may have been finished after it.
+ */
+internal fun Library.Companion.goneRows(rows: List<SavedRow>, found: Map<String, Set<Quality>>, since: Long): List<SavedRow> =
+    rows.filter { r -> r.at < since && runCatching { Quality.valueOf(r.quality) }.getOrDefault(Quality.LEGACY) !in found[r.id.lowercase()].orEmpty() }
+
+/**
+ * What is saved, after a look at the folder. "Saved" follows the files: a clip whose file is gone counts as not saved and
+ * can be fetched again. Only when the folder was really read, and never while clips are being moved between folders
+ * (they are in neither place for a moment). Call with the lock held.
+ */
+internal fun Library.savedNow(scan: FolderScan): Map<String, Set<Quality>> {
+    val since = scan.listedAt
+    if (since != null && prefs.storageJob == null) {
+        val gone = Library.goneRows(store.saved(), scan.qualities, since)
+        if (gone.isNotEmpty()) {
+            tx { gone.forEach { store.deleteSavedFile(it.id, it.quality) } }
+            AppLog.i("%,d saved file(s) are no longer in the save folder: not counted as saved".format(gone.size))
+        }
+    }
+    return mergeQ(readHistory(), scan.qualities)
+}
+
+/** When each clip was last saved, from the download history. */
+internal fun Library.readSavedAt(): Map<String, Long> {
+    val out = HashMap<String, Long>()
+    store.saved().forEach { r -> if (r.at > (out[r.id] ?: 0L)) out[r.id] = r.at }
+    return out
 }
 
 internal fun Library.readHistory(): Map<String, Set<Quality>> {
@@ -52,14 +80,36 @@ internal fun Library.mergeQ(a: Map<String, Set<Quality>>, b: Map<String, Set<Qua
 }
 
 /** Queue entries: "<id>" (preferred quality) or "<id> HD"/"<id> SD". */
-fun Library.setQueue(items: List<String>) = tx {
-    store.clearQueue()
-    store.putQueue(items.filter { it.isNotBlank() }.mapIndexed { i, e -> QueueRow(i, e) })
+fun Library.setQueue(items: List<String>) {
+    tx {
+        store.clearQueue()
+        store.putQueue(items.filter { it.isNotBlank() }.mapIndexed { i, e -> QueueRow(i, e) })
+    }
+    noteQueued()
 }
 
 fun Library.readQueue(): List<String> = store.queue()
 
-fun Library.clearQueue() { store.clearQueue() }
+fun Library.clearQueue() { store.clearQueue(); noteQueued() }
+
+/** Brings [Library.queued] up to date: called wherever the queue, or what follows the run that is working, changes. */
+fun Library.noteQueued() {
+    _queued.value = (store.queue() + prefs.downloadNext + prefs.downloadNextWifi).mapTo(HashSet(), QueueLines::id)
+}
+
+/** The download queue's lines: a clip's id (HD, else SD), or "<id> HD" / "<id> SD" for one quality. */
+object QueueLines {
+    fun id(line: String) = line.substringBefore(' ')
+
+    /**
+     * [lines] in their order, each clip once: a plain id is left out where the same clip is there with a quality too.
+     * (A run that stops writes what is left with its quality; the same clip asked for again comes as a plain id.)
+     */
+    fun merge(lines: List<String>): List<String> {
+        val withQuality = lines.filter { ' ' in it }.mapTo(HashSet(), ::id)
+        return lines.filter { it.isNotBlank() && (' ' in it || it !in withQuality) }.distinct()
+    }
+}
 
 fun Library.updateDownload(f: (DownloadProgress) -> DownloadProgress) = _download.update(f)
 
@@ -127,7 +177,7 @@ fun Library.pendingWatched(): List<String> {
     val s = _state.value
     if (s.watched.isEmpty()) return emptyList()
     return s.originals.filter { c ->
-        c.id !in s.saved && s.failures[c.id]?.gaveUp != true &&
+        c.id !in s.saved && c.id !in s.onlineOnly && s.failures[c.id]?.gaveUp != true &&
             ((Library.WATCH_LIKES in s.watched && c.liked) || c.colIds.any { it in s.watched })
     }.map { it.id }
 }

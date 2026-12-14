@@ -3,7 +3,11 @@ package app.redgrab
 import app.redgrab.ui.pickPreviews
 import app.redgrab.ui.previewCost
 import app.redgrab.ui.visibleShare
+import androidx.media3.transformer.ExportException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import kotlinx.coroutines.launch
 import org.junit.Test
 
 /** The rules for which grid previews play: how much of a tile is on screen, and how many fit. */
@@ -113,6 +117,23 @@ class PreviewsTest {
         assertEquals(0.1f, previewCost(clip(320, 240), setOf(Quality.SD)), 0.001f)   // never counted as free
     }
 
+    /** The log names what stopped a copy, down to what the phone's decoder or encoder said; such a clip gets one more try, an odd format none. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun aFailedCopySaysWhatStoppedItAndIsTriedOnceMore() {
+        val cause = IllegalStateException("start failed", java.io.IOException("no memory"))
+        val e = ExportException.createForCodec(cause, ExportException.ERROR_CODE_DECODING_FAILED, ExportException.CodecInfo("format", true, true, "c2.sample.decoder"))
+        val why = PreviewMaker.why(e)
+        assertTrue(why, why.startsWith("ERROR_CODE_DECODING_FAILED; IllegalStateException: start failed; IOException: no memory; "))
+        assertTrue(why, "c2.sample.decoder" in why)
+        assertEquals("took too long", PreviewMaker.why(null))
+        assertEquals("IOException: the copy came out empty", PreviewMaker.why(java.io.IOException("the copy came out empty")))
+        assertTrue(PreviewMaker.triedAgain(ExportException.ERROR_CODE_DECODING_FAILED, 1))
+        assertFalse(PreviewMaker.triedAgain(ExportException.ERROR_CODE_DECODING_FAILED, 2))
+        assertTrue(PreviewMaker.triedAgain(ExportException.ERROR_CODE_ENCODER_INIT_FAILED, 1))
+        assertFalse(PreviewMaker.triedAgain(ExportException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, 1))
+        assertFalse(PreviewMaker.triedAgain(null, 1))
+    }
+
     @Test fun previewCopiesAreSmallShortAndCheap() {
         // The short side becomes 360, whichever way the clip is turned; sizes stay even; nothing is scaled up.
         assertEquals(360, PreviewMaker.targetHeight(1920, 1080))
@@ -132,5 +153,36 @@ class PreviewsTest {
         val ids = (1..20).map { "c$it" }
         assertEquals(20, app.redgrab.ui.pickPreviews(ids, emptySet(), 20, 4f) { PreviewMaker.COST }.size)
         assertEquals(4, app.redgrab.ui.pickPreviews(ids, emptySet(), 20, 4f) { 1f }.size)
+    }
+
+    /** A decoder or encoder that couldn't be started is what a full screen of previews leaves: that copy is made once more with them stopped. A clip that broke on the way is not. */
+    @Test fun aRefusedDecoderIsToldFromABrokenClip() {
+        assertTrue(PreviewMaker.refused(ExportException.ERROR_CODE_DECODER_INIT_FAILED))
+        assertTrue(PreviewMaker.refused(ExportException.ERROR_CODE_ENCODER_INIT_FAILED))
+        assertFalse(PreviewMaker.refused(ExportException.ERROR_CODE_DECODING_FAILED))
+        assertFalse(PreviewMaker.refused(ExportException.ERROR_CODE_IO_FILE_NOT_FOUND))
+        assertFalse(PreviewMaker.refused(null))
+    }
+
+    /** Previews stay stopped for as long as any conversion needs the decoders, also when one of them fails, and the count never goes below none. */
+    @Test fun previewsStayStoppedUntilTheLastConversionIsDone() = kotlinx.coroutines.runBlocking {
+        assertEquals(0, Codecs.alone.value)
+        Codecs.alone {
+            assertEquals(1, Codecs.alone.value)
+            runCatching { Codecs.alone<Unit> { assertEquals(2, Codecs.alone.value); error("the conversion failed") } }
+            assertEquals(1, Codecs.alone.value)
+        }
+        assertEquals(0, Codecs.alone.value)
+        Codecs.leave()
+        assertEquals(0, Codecs.alone.value)
+        // A conversion called off while it waits for the previews doesn't leave them stopped.
+        Codecs.previews.incrementAndGet()
+        try {
+            val waiting = launch { Codecs.alone { } }
+            kotlinx.coroutines.delay(100)
+            assertEquals(1, Codecs.alone.value)
+            waiting.cancel(); waiting.join()
+            assertEquals(0, Codecs.alone.value)
+        } finally { Codecs.previews.decrementAndGet() }
     }
 }

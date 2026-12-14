@@ -1,0 +1,146 @@
+package app.redgrab
+
+import android.database.sqlite.SQLiteDatabase
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** The database itself, on the computer: what an update does to one that is already on a phone. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = android.app.Application::class)
+class DbUpgradeTest {
+    @Test
+    fun theUpdateFrom13_77KeepsWhatWasThereAndCountsOpensAndSharesFromThenOn() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val name = "upgrade.db"
+        // A database as this version makes it, with something in it...
+        AppDb.open(ctx, name).apply {
+            store().addShown(listOf(ShownRow("before", 1_000, 2_000, 3, 4, 0, "maker", "", "")))
+            close()
+        }
+        // ...taken back to what 13.77 left on the phone: version 6, without the table that is new.
+        SQLiteDatabase.openDatabase(ctx.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("DROP TABLE clip_event")
+            it.version = 6
+        }
+
+        // Opening it runs the update. Room compares the result with what it expects and refuses to open when they differ.
+        val db = AppDb.open(ctx, name)
+        var now = 10_000L
+        val log = SeenLog(RoomSeenStore(db.store())) { now }
+        assertEquals(1, log.size)
+        assertEquals(listOf(Tally("before", 4, 2_000)), log.most(SeenLog.OPENED, null))
+        assertTrue(log.history().isEmpty())
+
+        // And the record works in the real database as it does in the tests' stand-in.
+        val clip = Clip(id = "now", hd = null, sd = null, thumb = null, duration = 5.0, width = 1, height = 1, hasAudio = false, user = "maker", created = 0, sources = emptySet())
+        log.opened(clip)
+        now = 20_000
+        log.opened(clip); log.shared(listOf("now", "before"))
+        assertEquals(listOf("before" to 4, "now" to 2), log.most(SeenLog.OPENED, null).map { it.id to it.n })
+        assertEquals(listOf(Tally("now", 2, 20_000)), log.most(SeenLog.OPENED, 1))
+        assertEquals(listOf("before", "now"), log.most(SeenLog.SHARED, null).map { it.id })
+        assertEquals(listOf("before", "now", "now", "now"), log.history().map { it.clip })
+        assertEquals(listOf(SeenLog.SHARED, SeenLog.SHARED, SeenLog.OPENED, SeenLog.OPENED), log.history().map { it.kind })
+        log.clear()
+        assertTrue(log.history().isEmpty())
+        db.close()
+    }
+
+    @Test
+    fun theUpdateFrom13_81KeepsWhatWasThereAndRemembersWhatTheSitesSay() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val name = "upgrade-8.db"
+        AppDb.open(ctx, name).apply {
+            store().putHidden(listOf(HiddenRow("before")))
+            store().addEvents(listOf(EventRow(clip = "before", kind = SeenLog.OPENED, at = 5)))
+            close()
+        }
+        // What 13.81 left on the phone: version 7, without the table that is new.
+        SQLiteDatabase.openDatabase(ctx.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("DROP TABLE online_check")
+            it.version = 7
+        }
+
+        val db = AppDb.open(ctx, name)
+        val store = db.store()
+        assertEquals(listOf("before"), store.hidden())
+        assertEquals(listOf("before"), store.events(0, 10).map { it.clip })
+        assertTrue(store.onlineChecks().isEmpty())
+        store.putOnlineChecks(listOf(OnlineCheckRow("a", StillOnline.THERE, 10), OnlineCheckRow("b", StillOnline.GONE, 20)))
+        // Asked again: the newer answer takes the older one's place.
+        store.putOnlineChecks(listOf(OnlineCheckRow("a", StillOnline.GONE, 30)))
+        assertEquals(listOf(OnlineCheckRow("a", StillOnline.GONE, 30), OnlineCheckRow("b", StillOnline.GONE, 20)), store.onlineChecks().sortedBy { it.id })
+        store.deleteOnlineChecks(listOf("a"))
+        assertEquals(listOf("b"), store.onlineChecks().map { it.id })
+        db.close()
+    }
+
+    @Test
+    fun theUpdateFrom13_91KeepsWhatWasThereAndRemembersWhatIsKeptOnlineOnly() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val name = "upgrade-9.db"
+        AppDb.open(ctx, name).apply {
+            store().putHidden(listOf(HiddenRow("before")))
+            store().putSaved(listOf(SavedRow("before", Quality.HD.name, 7)))
+            store().putOnlineChecks(listOf(OnlineCheckRow("before", StillOnline.THERE, 10)))
+            close()
+        }
+        // What 13.91 left on the phone: version 8, without the table that is new.
+        SQLiteDatabase.openDatabase(ctx.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("DROP TABLE online_only")
+            it.version = 8
+        }
+
+        val db = AppDb.open(ctx, name)
+        val store = db.store()
+        assertEquals(listOf("before"), store.hidden())
+        assertEquals(listOf(SavedRow("before", Quality.HD.name, 7)), store.saved())
+        assertEquals(listOf(OnlineCheckRow("before", StillOnline.THERE, 10)), store.onlineChecks())
+        assertTrue(store.onlineOnly().isEmpty())
+        store.putOnlineOnly(listOf(OnlineOnlyRow("a", 10), OnlineOnlyRow("b", 20)))
+        // Marked again: it stays marked, once.
+        store.putOnlineOnly(listOf(OnlineOnlyRow("a", 30)))
+        assertEquals(listOf("a", "b"), store.onlineOnly().sorted())
+        store.deleteOnlineOnly(listOf("a"))
+        assertEquals(listOf("b"), store.onlineOnly())
+        db.close()
+    }
+
+    @Test
+    fun theUpdateFrom13_95KeepsWhatWasThereAndRemembersWhatWasMadeSmaller() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val name = "upgrade-10.db"
+        AppDb.open(ctx, name).apply {
+            store().putHidden(listOf(HiddenRow("before")))
+            store().putSaved(listOf(SavedRow("before", Quality.HD.name, 7)))
+            store().putOnlineOnly(listOf(OnlineOnlyRow("before", 10)))
+            store().putFiles(listOf(FileRow("before-hd.mp4", 100, "abc")))
+            close()
+        }
+        // What 13.95 left on the phone: version 9, without the table that is new.
+        SQLiteDatabase.openDatabase(ctx.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("DROP TABLE smaller")
+            it.version = 9
+        }
+
+        val db = AppDb.open(ctx, name)
+        val store = db.store()
+        assertEquals(listOf("before"), store.hidden())
+        assertEquals(listOf(SavedRow("before", Quality.HD.name, 7)), store.saved())
+        assertEquals(listOf("before"), store.onlineOnly())
+        assertEquals(listOf(FileRow("before-hd.mp4", 100, "abc")), store.files())
+        assertTrue(store.smaller().isEmpty())
+        store.putSmaller(listOf(SmallerRow("a-hd.mp4", 1, 100, 40, 10), SmallerRow("b-hd.mp4", 2, 200, 60, 20)))
+        // Made smaller once more (after it was saved again): the newer record stands.
+        store.putSmaller(listOf(SmallerRow("a-hd.mp4", 2, 90, 30, 30)))
+        assertEquals(listOf(SmallerRow("a-hd.mp4", 2, 90, 30, 30), SmallerRow("b-hd.mp4", 2, 200, 60, 20)), store.smaller().sortedBy { it.name })
+        store.deleteSmaller(listOf("a-hd.mp4"))
+        assertEquals(listOf("b-hd.mp4"), store.smaller().map { it.name })
+        db.close()
+    }
+}

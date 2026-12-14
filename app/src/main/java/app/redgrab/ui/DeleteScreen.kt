@@ -61,7 +61,6 @@ import coil3.compose.AsyncImage
  */
 @Composable
 fun DeleteScreen(vm: MainViewModel, r: DeleteRequest) {
-    var hide by remember { mutableStateOf(true) }
     BackHandler { vm.cancelDelete() }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -85,18 +84,9 @@ fun DeleteScreen(vm: MainViewModel, r: DeleteRequest) {
                         Text("These saved files are deleted from the save folder:", style = MaterialTheme.typography.bodyMedium)
                     }
                     items(r.originals, key = { "o-" + it.id }) { c -> ClipRow(vm, c, checked = null, onToggle = null) }
-                    // Hiding is about not downloading a RedGifs clip again; imported files have nothing to hide.
-                    if (r.originals.any { !it.imported }) item {
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { hide = !hide }
-                            .background(MaterialTheme.colorScheme.surfaceContainer).padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(hide, { hide = it })
-                            Column {
-                                Text("Hide from library", fontWeight = FontWeight.Medium)
-                                Text("\"Save all\" won't download them again. Unhide in Settings.",
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
+                    if (r.originals.any { it.liked || it.colIds.isNotEmpty() }) item {
+                        Text("Also unliked on RedGifs, and taken out of your collections there.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 if (r.copies.isNotEmpty()) {
@@ -119,7 +109,7 @@ fun DeleteScreen(vm: MainViewModel, r: DeleteRequest) {
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = vm::cancelDelete, modifier = Modifier.weight(1f)) { Text("Cancel") }
                 Button(
-                    onClick = { vm.confirmDelete(hide) },
+                    onClick = { vm.confirmDelete() },
                     enabled = r.originals.isNotEmpty() || r.selectedCopies.isNotEmpty(),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.weight(1f),

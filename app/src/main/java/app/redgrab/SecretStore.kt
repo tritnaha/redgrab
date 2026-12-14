@@ -60,7 +60,7 @@ class KeystoreBox(private val alias: String = "redgrab.secrets.v1") : SecretBox 
 }
 
 /**
- * Where sign-in secrets are kept: the RedGifs session token, Reddit's tokens and the GitHub token.
+ * Where sign-in secrets are kept: the RedGifs session token and Reddit's tokens.
  * Each is stored encrypted (see [KeystoreBox]) in its own preferences file; this class writes
  * nothing readable to the phone. Decrypted values are held in memory while the app runs.
  *

@@ -28,6 +28,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -40,6 +42,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+
+/** How long the page pill stays after the grid comes to rest. */
+const val PILL_LINGER_MS = 1_800L
 
 /** Clips per "page" in the Saved grid, which has no pages of its own. */
 const val LIBRARY_PAGE = 50
@@ -76,21 +81,33 @@ fun clampOffset(offset: Offset, base: Offset, size: IntSize, room: IntSize): Off
  * Tapping the numbers opens "Go to page". [pages] is the last page known ([more] = there are
  * further ones not counted yet); [reach] is the last page that can be jumped to.
  *
- * It is small and see-through so it covers little, and it can be dragged anywhere on the grid;
- * [offset] is where it was left (pixels from its usual place) and [onMoved] stores a new one.
+ * It is there while the grid is being scrolled ([scrolling]) and for a moment after, then fades
+ * away, the way a scroll bar does; touching the screen brings it back with the next scroll. It can
+ * be dragged anywhere on the grid; [offset] is where it was left (pixels from its usual place) and
+ * [onMoved] stores a new one.
  */
 @Composable
-fun PositionPill(page: Int, pages: Int, more: Boolean, reach: Int, atTop: Boolean, modifier: Modifier = Modifier,
+fun PositionPill(page: Int, pages: Int, more: Boolean, reach: Int, atTop: Boolean, modifier: Modifier = Modifier, scrolling: Boolean = true,
                  offset: Offset = Offset.Zero, onMoved: (Offset) -> Unit = {}, onTop: () -> Unit, onJump: (Int) -> Unit) {
     var asking by remember { mutableStateOf(false) }
-    var moved by remember(offset) { mutableStateOf(offset) }
+    var dragging by remember { mutableStateOf(false) }
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(scrolling, dragging) { if (scrolling || dragging) shown = true else { kotlinx.coroutines.delay(PILL_LINGER_MS); shown = false } }
+    val alpha by androidx.compose.animation.core.animateFloatAsState(if (shown || asking) 1f else 0f, label = "pill")
+
+    // One state for as long as the pill lives (the drag handler holds on to it); a newly stored place is taken over into it.
+    var moved by remember { mutableStateOf(offset) }
+    LaunchedEffect(offset) { moved = offset }
+    val stored by androidx.compose.runtime.rememberUpdatedState(onMoved)
     // Where it sits when not moved, its size and the grid's size: what a drag is kept within.
     var base by remember { mutableStateOf(Offset.Zero) }
     var own by remember { mutableStateOf(IntSize.Zero) }
     var room by remember { mutableStateOf(IntSize.Zero) }
-    Surface(
+    // Gone means gone: nothing is left to catch a tap meant for a clip.
+    if (alpha > 0.01f) Surface(
         modifier = modifier
             .offset { IntOffset(moved.x.roundToInt(), moved.y.roundToInt()) }
+            .alpha(alpha)
             .onGloballyPositioned { c ->
                 own = c.size
                 room = c.parentLayoutCoordinates?.size ?: IntSize.Zero
@@ -100,22 +117,23 @@ fun PositionPill(page: Int, pages: Int, more: Boolean, reach: Int, atTop: Boolea
                 if (room != IntSize.Zero && inside != moved) moved = inside
             }
             .pointerInput(Unit) {
-                detectDragGestures(onDragEnd = { onMoved(moved) }, onDragCancel = { onMoved(moved) }) { change, drag ->
+                detectDragGestures(onDragStart = { dragging = true }, onDragEnd = { dragging = false; stored(moved) }, onDragCancel = { dragging = false; stored(moved) }) { change, drag ->
                     change.consume()
                     moved = clampOffset(moved + drag, base, own, room)
                 }
             },
         shape = RoundedCornerShape(50), shadowElevation = 2.dp,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onTop, enabled = !atTop, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Default.KeyboardArrowUp, "Back to the top", modifier = Modifier.size(18.dp))
+            // Big enough to hit without aiming: 44dp high, the arrow and the numbers each a target of their own.
+            IconButton(onClick = onTop, enabled = !atTop, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Default.KeyboardArrowUp, "Back to the top", modifier = Modifier.size(24.dp))
             }
             Text("%,d/%,d".format(page, pages) + if (more) "+" else "",
-                style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium,
-                modifier = Modifier.clip(RoundedCornerShape(50)).clickable(enabled = reach > 1) { asking = true }
-                    .padding(start = 1.dp, end = 10.dp, top = 8.dp, bottom = 8.dp))
+                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium,
+                modifier = Modifier.clip(RoundedCornerShape(50)).clickable(enabled = reach > 1, onClickLabel = "Go to page") { asking = true }
+                    .padding(start = 2.dp, end = 14.dp, top = 12.dp, bottom = 12.dp))
         }
     }
     if (asking) {

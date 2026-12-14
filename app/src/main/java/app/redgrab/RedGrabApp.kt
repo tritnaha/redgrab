@@ -17,14 +17,8 @@ import coil3.request.crossfade
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class RedGrabApp : Application(), SingletonImageLoader.Factory {
 
-    /** Cache for clips streamed before they're saved (so replays don't re-download). 300 MB, oldest evicted. */
-    val mediaCache by lazy {
-        androidx.media3.datasource.cache.SimpleCache(
-            cacheDir.resolve("stream"),
-            androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor(300L * 1024 * 1024),
-            androidx.media3.database.StandaloneDatabaseProvider(this),
-        )
-    }
+    /** What was played from a site, so a replay doesn't download again; its size is set in Settings ([StreamCache]). */
+    val streamCache by lazy { StreamCache(this, library.prefs.streamCacheMb * 1024L * 1024L) }
 
     lateinit var library: Library
         private set
@@ -41,7 +35,10 @@ class RedGrabApp : Application(), SingletonImageLoader.Factory {
         library = Library(this)
         AppLock.install(this, library.prefs)
         runCatching { SyncWorker.schedule(this) }
+        runCatching { RenewWorker.schedule(this) }
         runCatching { UpdateWorker.schedule(this) }
+        // A move or export that was cut short carries on.
+        runCatching { StorageJob.resume(this) }
         // Remove leftover WhatsApp share copies from earlier sessions.
         Thread { runCatching { WhatsAppShare.cleanUp(this) } }.start()
         getSystemService(NotificationManager::class.java).apply {
@@ -77,3 +74,4 @@ class RedGrabApp : Application(), SingletonImageLoader.Factory {
 
 val Context.library: Library get() = (applicationContext as RedGrabApp).library
 val Context.userAgent: String get() = (applicationContext as RedGrabApp).userAgent
+val Context.streamCache: StreamCache get() = (applicationContext as RedGrabApp).streamCache

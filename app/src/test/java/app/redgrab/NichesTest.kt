@@ -19,7 +19,7 @@ import org.junit.Test
 class NichesTest {
 
     private class Fake(val answer: (Request) -> Pair<Int, String>) {
-        val seen = ArrayList<Request>()
+        val seen: MutableList<Request> = java.util.concurrent.CopyOnWriteArrayList()
         val bodies = ArrayList<String>()
         val http: OkHttpClient = OkHttpClient.Builder().addInterceptor { chain ->
             val req = chain.request()
@@ -34,6 +34,58 @@ class NichesTest {
     private val nicheJson = """{"page":1,"pages":4,"total":17,"niches":[
         {"id":"slow-dance","name":"Slow Dance","gifs":961776,"subscribers":637380,"tags":["Dancing","Music"],"preferences":["straight","lesbian"],"thumbnail":"https://userpic.redgifs.com/niches/thumbnails/a.jpg"},
         {"id":"other","name":"Other","gifs":5,"subscribers":2,"tags":[],"preferences":["gay"],"thumbnail":""}]}"""
+
+    /**
+     * A niche RedGifs has renamed answers HTTP 301 "NicheMoved" with the new id (the shape is from the app's own log):
+     * it is asked for once more under that id, which is kept, so the next request goes there straight away.
+     */
+    @Test fun aRenamedNicheIsAskedForUnderItsNewName() = runBlocking {
+        var kept: Map<String, String>? = null
+        NicheMoves.load(emptyMap()) { kept = it }
+        try {
+            val moved = """{"error":{"code":"NicheMoved","message":"The requested niche was renamed.","status":301,"target":"slow-dancing"}}"""
+            val fake = Fake { req ->
+                when {
+                    req.url.encodedPath.startsWith("/v2/niches/slow-dance/") || req.url.encodedPath == "/v2/niches/slow-dance" -> 301 to moved
+                    req.url.encodedPath == "/v2/niches/slow-dancing/gifs" -> 200 to """{"page":1,"pages":1,"total":1,"gifs":[{"id":"abc","urls":{"hd":"https://media.redgifs.com/Abc.mp4"},"duration":5,"width":1080,"height":1920,"userName":"u","createDate":1}]}"""
+                    req.url.encodedPath == "/v2/niches/slow-dancing" -> 200 to """{"niche":{"id":"slow-dancing","name":"Slow Dancing"}}"""
+                    req.url.encodedPath == "/v2/niches/slow-dancing/subscription" -> 200 to "{}"
+                    else -> 404 to "{}"
+                }
+            }
+            val page = fake.api().nicheClips("slow-dance", OnlineOrder.Trending, 1, FeedExtras())
+            assertEquals(listOf("abc"), page.clips.map { it.id })
+            assertEquals(listOf("/v2/niches/slow-dance/gifs", "/v2/niches/slow-dancing/gifs"), fake.seen.map { it.url.encodedPath })
+            assertEquals(mapOf("slow-dance" to "slow-dancing"), kept)
+            // From now on the old id is not asked about again: clips, the name and following all go to the new one.
+            fake.seen.clear()
+            fake.api().nicheClips("slow-dance", OnlineOrder.New, 2, FeedExtras())
+            assertEquals("Slow Dancing", fake.api().nicheName("slow-dance"))
+            fake.api().followNiche("slow-dance", true)
+            assertEquals(listOf("/v2/niches/slow-dancing/gifs", "/v2/niches/slow-dancing", "/v2/niches/slow-dancing/subscription"), fake.seen.map { it.url.encodedPath })
+            // What was kept is what the next start of the app goes by.
+            NicheMoves.load(kept!!, null)
+            assertEquals("slow-dancing", NicheMoves.now("slow-dance"))
+            assertEquals("other", NicheMoves.now("other"))
+        } finally { NicheMoves.load(emptyMap(), null) }
+    }
+
+    /** Only RedGifs' own "renamed" answer sends a request on; a rename of a rename is followed, a circle is left alone. */
+    @Test fun onlyARenameSendsARequestOn() {
+        assertEquals("b", nicheMovedTo(301, """{"error":{"code":"NicheMoved","target":"b"}}"""))
+        assertNull(nicheMovedTo(404, """{"error":{"code":"NicheMoved","target":"b"}}"""))
+        assertNull(nicheMovedTo(301, """{"error":{"code":"Other","target":"b"}}"""))
+        assertNull(nicheMovedTo(301, """{"error":{"code":"NicheMoved","target":""}}"""))
+        assertNull(nicheMovedTo(301, "<html>moved</html>"))
+        try {
+            NicheMoves.load(mapOf("a" to "b", "b" to "c", "x" to "y", "y" to "x"), null)
+            assertEquals("c", NicheMoves.now("a"))
+            assertEquals("x", NicheMoves.now("x"))
+            // An answer that names the id itself, or what is known already, changes nothing.
+            NicheMoves.note("q", "q")
+            assertEquals("q", NicheMoves.now("q"))
+        } finally { NicheMoves.load(emptyMap(), null) }
+    }
 
     @Test fun mixTakesTurnsThroughFollowedNiches() {
         // Few niches: every page takes the next page of each.
@@ -50,6 +102,12 @@ class NichesTest {
         assertTrue(NicheMix.plan(1, emptyList()).isEmpty())
         // One from each in turn; a short list doesn't stop the others.
         assertEquals(listOf(1, 10, 100, 2, 20, 3), NicheMix.interleave(listOf(listOf(1, 2, 3), listOf(10, 20), listOf(100))))
+        // "Following" by "Newest": the page's clips by upload date, whichever niche they came from; a clip in two niches once.
+        fun c(id: String, at: Long) = Clip(id = id, hd = "https://x/$id.mp4", sd = null, thumb = null, duration = 5.0, width = 1, height = 1, hasAudio = false, user = "", created = at, sources = setOf("Online"))
+        val lists = listOf(listOf(c("a", 50), c("b", 20)), listOf(c("c", 90), c("a", 50), c("d", 10)))
+        assertEquals(listOf("c", "a", "b", "d"), NicheMix.mix(lists, OnlineOrder.New).map { it.id })
+        assertEquals(listOf("a", "c", "b", "d"), NicheMix.mix(lists, OnlineOrder.Trending).map { it.id })
+        assertTrue(OnlineOrder.New in Feed.MyNiches.orders)
         assertTrue(NicheMix.interleave(listOf(emptyList<Int>(), emptyList())).isEmpty())
     }
 
@@ -91,6 +149,24 @@ class NichesTest {
         assertTrue(fake.seen.all { it.header("Authorization") == "Bearer token" })
     }
 
+    /** Following a creator goes out with a JSON body (the site answers 400 "error parsing json" to none); unfollowing with none. */
+    @Test fun aCreatorIsFollowedWithABodyTheSiteCanRead() = runBlocking {
+        val fake = Fake { req ->
+            val sent = req.body?.let { b -> Buffer().also { b.writeTo(it) }.readUtf8() }
+            if (req.method == "PUT" && runCatching { JSONObject(sent.orEmpty()) }.isFailure) 400 to """{"error":{"code":"BadRequest","message":"error parsing json","status":400}}""" else 200 to "{}"
+        }
+        fake.api().followCreator("north light", true)
+        fake.api().followCreator("north light", false)
+        assertEquals(listOf("PUT", "DELETE"), fake.seen.map { it.method })
+        assertTrue(fake.seen.all { it.url.toString() == "https://api.redgifs.com/v1/me/follows/north%20light" })
+        val body = JSONObject(fake.bodies[0])
+        assertEquals("profile", body.getString("source"))
+        assertTrue(body.has("source_id") && body.isNull("source_id"))
+        assertEquals(0, body.getInt("position"))
+        assertEquals("application/json; charset=utf-8", fake.seen[0].body!!.contentType().toString())
+        assertNull(fake.seen[1].body)
+    }
+
     @Test fun tagSuggestionsAreSortedByUse() = runBlocking {
         val fake = Fake { 200 to """[{"type":"tag","text":"Dancer","gifs":90},{"type":"tag","text":"Dancing","gifs":140725},{"type":"user","text":"dan"},{"type":"tag","text":"","gifs":1}]""" }
         assertEquals(listOf(TagSuggestion("Dancing", 140725), TagSuggestion("Dancer", 90)), fake.api().suggestTags("dan"))
@@ -108,6 +184,34 @@ class NichesTest {
         // Nothing to remove: nothing is asked.
         fake.api().removeFromCollection("abc123", emptyList())
         assertEquals(1, fake.seen.size)
+    }
+
+    @Test fun aClipIsUnlikedAsTheSiteDoes() = runBlocking {
+        val fake = Fake { 200 to "{}" }
+        fake.api().unlike("clipone")
+        val req = fake.seen.single()
+        assertEquals("DELETE /v2/gifs/clipone/like", req.method + " " + req.url.encodedPath)
+        assertEquals("Bearer token", req.header("Authorization"))
+        // The site's page sends an object that holds its "context"; with none to give, it is empty.
+        assertEquals("{}", fake.bodies.single())
+        // A session RedGifs no longer takes is reported as that, so it can be renewed and the unlike tried again.
+        val expired = Fake { 401 to "{}" }
+        assertTrue(runCatching { expired.api().unlike("clipone") }.exceptionOrNull() is AuthException)
+        // Anything else it refuses comes back with its code: such a refusal isn't tried again.
+        val refused = Fake { 404 to """{"error":{"code":"NotFound"}}""" }
+        assertEquals(404, (runCatching { refused.api().unlike("clipone") }.exceptionOrNull() as HttpException).code)
+    }
+
+    @Test fun aCollectionIsListedPageByPage() = runBlocking {
+        val fake = Fake { 200 to """{"gifs":[],"page":2,"pages":7,"total":260}""" }
+        val page = fake.api().collectionPage("abc 123", 2, FeedExtras())
+        val req = fake.seen.single()
+        assertEquals("GET /v2/me/collections/abc%20123/gifs", req.method + " " + req.url.encodedPath)
+        assertEquals("2", req.url.queryParameter("page"))
+        assertEquals("40", req.url.queryParameter("count"))
+        // The site says how many pages there are, so any of them can be opened.
+        assertEquals(7, page.pages)
+        assertTrue(page.clips.isEmpty())
     }
 
     @Test fun collectionsAreCreatedAndFilledAsTheSiteDoes() = runBlocking {
@@ -142,7 +246,7 @@ class NichesTest {
         // The filter is about where a clip was found; it says nothing about it not being on the phone.
         assertEquals("From Online", Origin.Online.label)
         assertEquals(Feed.MyNiches, Feed.home(OnlineSource.RedGifs))
-        assertEquals("My feed", Feed.MyNiches.title)
+        assertEquals("Following", Feed.MyNiches.title)
         assertEquals("5.0K", Format.count(5000)); assertEquals("961K", Format.count(961_776)); assertEquals("1.2M", Format.count(1_234_567)); assertEquals("12", Format.count(12))
     }
 
@@ -240,7 +344,7 @@ class NichesTest {
 
     @Test fun allSitesAsksEachSiteThatCanAnswer() {
         fun feeds(q: String, redGifs: Boolean, reddit: Boolean, personal: Boolean) = AllSites.feeds(q, redGifs, reddit, personal).map { it.feed }
-        // Nothing typed: what each site lists by itself, and only the sites that are set up. FikFap has nothing without a hashtag.
+        // Nothing typed: what each site lists by itself, and only the sites that are set up. FikFap has nothing without a search.
         val own = listOf(Feed.SexSearch(""), Feed.EromeExplore(false), Feed.ChanThreads(""))
         assertEquals(listOf(Feed.MyNiches, Feed.RedditHome) + own, feeds("", redGifs = true, reddit = true, personal = true))
         assertEquals(listOf<Feed>(Feed.Search("")) + own, feeds("", redGifs = true, reddit = false, personal = false))

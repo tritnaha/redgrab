@@ -75,12 +75,17 @@ object HlsSaver {
         var audio: Pair<HttpUrl, String>? = null
         if ("#EXT-X-STREAM-INF" in master) {
             // Versions of the same video: take the largest picture (then the highest bit rate).
-            val lines = master.lines().map { it.trim() }
-            val variants = lines.mapIndexedNotNull { i, l ->
-                if (!l.startsWith("#EXT-X-STREAM-INF")) return@mapIndexedNotNull null
-                val uri = lines.drop(i + 1).firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return@mapIndexedNotNull null
-                val a = attrs(l)
-                Triple(a, a["RESOLUTION"]?.substringAfter('x', "")?.toIntOrNull() ?: 0, uri)
+            // One pass, each version's address being the first line after it that isn't a comment; a list far longer than any real one is refused.
+            if (master.length > 1_000_000) throw IOException("The stream playlist is too large")
+            val variants = ArrayList<Triple<Map<String, String>, Int, String>>()
+            var pending: Map<String, String>? = null
+            for (raw in master.lineSequence()) {
+                val l = raw.trim()
+                if (l.startsWith("#EXT-X-STREAM-INF")) pending = attrs(l)
+                else if (l.isNotEmpty() && !l.startsWith("#")) {
+                    pending?.let { a -> variants += Triple(a, a["RESOLUTION"]?.substringAfter('x', "")?.toIntOrNull() ?: 0, l) }
+                    pending = null
+                }
             }
             val best = variants.maxWithOrNull(compareBy({ it.second }, { it.first["BANDWIDTH"]?.toLongOrNull() ?: 0L }))
                 ?: throw IOException("The stream playlist lists no video")
@@ -88,7 +93,7 @@ object HlsSaver {
             videoList = text(http, videoUrl)
             // Sound kept in a playlist of its own (when it isn't inside the video pieces).
             best.first["AUDIO"]?.let { group ->
-                lines.filter { it.startsWith("#EXT-X-MEDIA") }.map(::attrs)
+                master.lineSequence().map { it.trim() }.filter { it.startsWith("#EXT-X-MEDIA") }.map(::attrs).toList()
                     .filter { it["TYPE"] == "AUDIO" && it["GROUP-ID"] == group && it["URI"] != null }
                     .let { list -> list.firstOrNull { it["DEFAULT"] == "YES" } ?: list.firstOrNull() }
                     ?.let { a -> masterUrl.child(a["URI"]!!).let { u -> audio = u to text(http, u) } }
@@ -150,7 +155,8 @@ object HlsSaver {
         if (done <= 0 || total <= 0) -1 else if (done >= total) bytes else bytes / done * total + bytes % done * total / done
 
     private const val MAX_PIECES = 20_000
-    private const val MAX_BYTES = 4L shl 30
+    /** No clip is larger than this; a download that goes past it is stopped rather than left to fill the phone. */
+    const val MAX_BYTES = 4L shl 30
 
     /** A stream in more pieces than this isn't asked piece by piece; its size is estimated instead. */
     private const val PROBE_MAX = 400

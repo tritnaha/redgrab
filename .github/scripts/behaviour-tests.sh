@@ -27,9 +27,14 @@ sleep 10
 echo "In front before the tests: $(adb shell dumpsys activity activities 2> /dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | tr -d '\r')"
 
 run() {
+  # Room for everything the run writes: with the standard size the first tests' notes were gone by the end (2026-12).
+  adb logcat -G 16M > /dev/null 2>&1 || true
   adb logcat -c
   adb logcat -b crash -c > /dev/null 2>&1 || true
-  adb shell am instrument -w "$PKG.test/androidx.test.runner.AndroidJUnitRunner" | tee instrument.log
+  # LIVE_RENEWAL=1: the one look at the real site (RenewalLookTest) runs too; it notes counts and nothing else.
+  adb shell am instrument -w ${LIVE_RENEWAL:+-e liveRenewal 1} "$PKG.test/androidx.test.runner.AndroidJUnitRunner" | tee instrument.log
+  # What the tests noted on the way (sizes and counts, such as the previews made from real 4chan files).
+  adb logcat -d -s RedGrabTest:I 2> /dev/null | grep "RedGrabTest" | sed 's/^.*RedGrabTest: /Noted: /' | tail -80 || true
   grep -q "^OK (" instrument.log
 }
 why() {
