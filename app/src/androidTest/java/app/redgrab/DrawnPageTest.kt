@@ -1,13 +1,6 @@
 package app.redgrab
 
-import android.app.Presentation
 import android.content.Context
-import android.graphics.PixelFormat
-import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
-import android.media.ImageReader
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.webkit.CookieManager
@@ -29,31 +22,19 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Not a test of the app: a measurement of what a page can't do when it is never drawn.
+ * The display of the app's own that nobody sees ([OutOfSight]), and what a page on it gets to do that a page in no
+ * window doesn't.
  *
- * The page that renews the RedGifs sign-in out of sight belongs to no window, so nothing of it is ever drawn. In the
- * app's log (2026-12) that page found the site signed out 14 times where the sign-in screen, a drawn page with the same
- * storage, was signed in seconds later. This puts the two side by side: a page as the renewal builds it, and the same
- * page drawn onto a display of the app's own that nobody sees (its pictures go to a reader that drops them).
+ * The page that renews the RedGifs sign-in out of sight used to belong to no window, so nothing of it was ever drawn.
+ * In the app's log (2026-12) that page found the site signed out 14 times where the sign-in screen, a drawn page with
+ * the same storage, was signed in seconds later. This puts the two side by side: a page in no window, and the same
+ * page drawn on that display, which is how the renewal builds its page now.
  */
 @RunWith(AndroidJUnit4::class)
 class DrawnPageTest {
     private val inst = InstrumentationRegistry.getInstrumentation()
     private val app: Context get() = ApplicationProvider.getApplicationContext<RedGrabApp>()
     private fun note(what: String) = Log.i("RedGrabTest", "drawn page: $what")
-
-    /** A display of the app's own that is shown nowhere; what is drawn on it is taken and dropped. */
-    private class OutOfSight(app: Context, w: Int, h: Int) {
-        private val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
-        private val display: VirtualDisplay
-        private var shown: Presentation? = null
-        init {
-            reader.setOnImageAvailableListener({ r -> runCatching { r.acquireLatestImage()?.close() } }, Handler(Looper.getMainLooper()))
-            display = app.getSystemService(DisplayManager::class.java).createVirtualDisplay("redgrab-page", w, h, 420, reader.surface, 0)
-        }
-        fun show(app: Context, view: View) { shown = Presentation(app, display.display).also { it.setContentView(view); it.show() } }
-        fun close() { runCatching { shown?.dismiss() }; runCatching { display.release() }; runCatching { reader.close() } }
-    }
 
     /** As [SessionRenewer.capture] builds its page. */
     private fun page(client: WebViewClient): WebView = WebView(app).apply {
@@ -100,12 +81,14 @@ class DrawnPageTest {
         fun measure(drawn: Boolean): List<String> {
             lateinit var web: WebView
             var out: OutOfSight? = null
+            var refused = ""
             inst.runOnMainSync {
                 web = page(WebViewClient())
-                if (drawn) out = OutOfSight(app, 1080, 1920).also { it.show(app, web) } else neverDrawn(web)
+                if (drawn) out = OutOfSight.showing(app, web) { refused = it.javaClass.simpleName } else neverDrawn(web)
                 web.loadDataWithBaseURL("https://page.invalid/", "<html><body><p>two words</p></body></html>", "text/html", "utf-8", null)
             }
             try {
+                if (drawn) assertTrue("this phone wouldn't have the display nobody sees: $refused", out != null)
                 Thread.sleep(1500)
                 js(web, "$counting; JSON.stringify([])")
                 Thread.sleep(3000)
@@ -121,6 +104,9 @@ class DrawnPageTest {
         // Both pages ran: their timers ticked. What differs between them is what this is here to note.
         assertTrue("the page that is never drawn didn't run: $never", never.any { Regex("timer ticks [1-9]").containsMatchIn(it) })
         assertTrue("the page drawn out of sight didn't run: $drawn", drawn.any { Regex("timer ticks [1-9]").containsMatchIn(it) })
+        // What the display is for: the page on it is asked to draw, at a screen's pace (measured here 2026-12: 162 frames in three seconds against 23).
+        fun frames(of: List<String>) = of.firstNotNullOfOrNull { Regex("frames (\\d+)").find(it)?.groupValues?.get(1)?.toInt() } ?: -1
+        assertTrue("drawn out of sight the page got ${frames(drawn)} frames, in no window ${frames(never)}", frames(drawn) > frames(never) && frames(drawn) >= 30)
     }
 
     /**
@@ -149,6 +135,7 @@ class DrawnPageTest {
             val clips = java.util.concurrent.atomic.AtomicInteger()
             lateinit var web: WebView
             var out: OutOfSight? = null
+            var refused = ""
             inst.runOnMainSync {
                 // From nothing, so both visits start the same.
                 CookieManager.getInstance().removeAllCookies(null); WebStorage.getInstance().deleteAllData()
@@ -164,10 +151,10 @@ class DrawnPageTest {
                     override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean = req.isForMainFrame && !(req.url.scheme == "https" && own(req.url.host ?: ""))
                 })
                 web.settings.userAgentString = WebSettings.getDefaultUserAgent(app)
-                if (drawn) out = OutOfSight(app, 1080, 1920).also { it.show(app, web) } else neverDrawn(web)
+                if (drawn) out = OutOfSight.showing(app, web) { refused = it.javaClass.simpleName } else neverDrawn(web)
                 web.loadUrl("https://www.redgifs.com/")
             }
-            val what = if (drawn) "drawn out of sight" else "never drawn"
+            val what = if (!drawn) "never drawn" else if (out != null) "drawn out of sight" else "meant to be drawn, refused ($refused)"
             try {
                 Thread.sleep(4000)
                 js(web, "$counting; JSON.stringify([])")

@@ -160,6 +160,30 @@ object SessionRenewer {
         })()
     """.trimIndent()
 
+    /** What the page says of itself: [visible or hidden, frames it was asked to draw since the first look, whether it has the focus]. */
+    internal val PAGE_STATE_JS = """
+        (function(){ if (!window.__redgrabFrames) { window.__redgrabFrames = 1; (function loop(){ requestAnimationFrame(function(){ window.__redgrabFrames++; loop(); }); })(); }
+          return JSON.stringify([document.visibilityState, String(window.__redgrabFrames - 1), String(document.hasFocus())]); })()
+    """.trimIndent()
+
+    /** What a page asked for, in shapes and counts ([Session.shapeOf]); never an address in full. */
+    internal class Asked {
+        private val counts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+        fun note(method: String?, host: String?, segments: List<String>) {
+            val shape = Session.shapeOf(method, host, segments)
+            if (counts.size < 120 || counts.containsKey(shape)) counts.merge(shape, 1, Int::plus)
+        }
+        fun note(req: WebResourceRequest) = note(req.method, req.url.host, req.url.pathSegments ?: emptyList())
+        /** The site's own first (its API without the host), then the others by host. */
+        fun describe(): String {
+            fun own(k: String) = k.substringAfter(' ').substringBefore('/').let { it == "redgifs.com" || it.endsWith(".redgifs.com") }
+            val all = counts.entries.sortedBy { it.key.substringAfter(' ') }
+            val site = all.filter { own(it.key) }.map { "${it.key.replace("api.redgifs.com/", "")} ×${it.value}" }
+            val others = all.filter { !own(it.key) }.map { "${it.key} ×${it.value}" }
+            return "of RedGifs ${site.take(48)}${if (site.size > 48) " and ${site.size - 48} more" else ""}; of others ${others.take(16)}${if (others.size > 16) " and ${others.size - 16} more" else ""}"
+        }
+    }
+
     /** The names of the cookies the site's page can see (never their values), digits masked. */
     internal fun cookieNames(): List<String> = runCatching {
         (CookieManager.getInstance().getCookie("https://www.redgifs.com") ?: "").split(';').map { it.substringBefore('=').trim().replace(Regex("[0-9]"), "#") }.filter { it.isNotEmpty() }
@@ -189,6 +213,8 @@ object SessionRenewer {
         val seen = Seen()
         val visit = visitForTests
         val fresh = withTimeoutOrNull(40_000) { if (visit != null) visit() else capture(app, ua, seen) }
+        // In shapes and counts: what tells this page from the sign-in screen's, which renews where this one doesn't (2026-12).
+        if (visit == null) AppLog.i("The page out of sight: ${seen.further()}")
         // Signed out (or signed in afresh) while this ran: what it found is not put in place of that.
         if (prefs.token != had) { AppLog.i("The sign-in changed meanwhile; the renewed session is not kept"); return@withLock false }
         // A session for another account can only have come from somewhere other than your own login: it is not put in place of yours.
@@ -232,6 +258,16 @@ object SessionRenewer {
         /** What the page says of itself: "visible" or "hidden". */
         @Volatile var page = "?"
         @Volatile var firstAfterMs = -1L
+        /** Drawn on a display of the app's own ([OutOfSight]), or in no window at all; and why not, where the phone wouldn't have it. */
+        @Volatile var drawn = false
+        @Volatile var notDrawnFor = ""
+        @Volatile var frames = "?"
+        @Volatile var focus = "?"
+        /** Names only: what the site's stored session holds; and how many cookies its page can see. */
+        @Volatile var session: List<String> = emptyList()
+        @Volatile var cookies = 0
+        val asked = Asked()
+        fun further() = (if (drawn) "drawn" else "not drawn" + if (notDrawnFor.isNotEmpty()) " ($notDrawnFor)" else "") + ", $frames frames, focus $focus; its session holds $session; $cookies cookies; asked ${asked.describe()}"
         /** RedGifs called the site's tokens not signed in, none was an old one of yours, and the site keeps no user: its own login is gone. */
         fun signedOut() = refused > 0 && stale == 0 && unanswered == 0 && "local:user_data" !in keys
         fun describe() = "tokens on requests $onRequests" + (if (notTheSites > 0) " (and $notTheSites requests not from the site's own page, left aside)" else "") + ", in storage $inStorage; old $stale, not signed in $refused, no answer $unanswered; page $page" +
@@ -247,6 +283,7 @@ object SessionRenewer {
     internal suspend fun capture(app: Context, ua: String, seen: Seen = Seen(), check: Boolean = true): String? {
         val onRequests = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
         var web: WebView? = null
+        var out: OutOfSight? = null
         var found = false
         val started = android.os.SystemClock.elapsedRealtime()
         try {
@@ -266,6 +303,7 @@ object SessionRenewer {
                 w.webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
                         val host = req.url.host
+                        seen.asked.note(req)
                         if (host == "api.redgifs.com") {
                             // Only what the site's own page sends counts: a frame of another site could send a token of its own choosing.
                             req.requestHeaders.entries.firstOrNull { it.key.equals("Authorization", ignoreCase = true) }
@@ -283,11 +321,18 @@ object SessionRenewer {
                     override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean =
                         req.isForMainFrame && !(req.url.scheme == "https" && isRedgifs(req.url.host))
                 }
-                // Never attached to a window, so nothing of it is on screen. Given a size so the page lays out as on a phone.
-                // (Looked at on the real site as a visitor, 2026-12: the page counts itself visible like this, and has its token within seconds.)
-                w.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
-                    android.view.View.MeasureSpec.makeMeasureSpec(1920, android.view.View.MeasureSpec.EXACTLY))
-                w.layout(0, 0, 1080, 1920)
+                // Drawn where nobody sees it: on a display of the app's own, so the page gets its frames as on a screen. The
+                // sign-in screen's page, which is drawn, renews where a page in no window found the site signed out (the app's
+                // log, 2026-12: 14 times). Whether the drawing is what does it is not known; the log says which way this went.
+                out = OutOfSight.showing(app, w) { seen.notDrawnFor = it.javaClass.simpleName }
+                seen.drawn = out != null
+                if (out == null) {
+                    // In no window, so nothing of it is on screen. Given a size so the page lays out as on a phone.
+                    // (Looked at on the real site as a visitor, 2026-12: the page counts itself visible like this, and has its token within seconds.)
+                    w.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+                        android.view.View.MeasureSpec.makeMeasureSpec(1920, android.view.View.MeasureSpec.EXACTLY))
+                    w.layout(0, 0, 1080, 1920)
+                }
                 w.onResume()
                 w.resumeTimers()
                 w.loadUrl("https://www.redgifs.com/")
@@ -298,12 +343,18 @@ object SessionRenewer {
                 kotlinx.coroutines.delay(1000)
                 val w = web ?: return null
                 // The storage is only read on the site's own page.
-                val (stored, page) = withContext(Dispatchers.Main) {
-                    if (!isRedgifs(runCatching { android.net.Uri.parse(w.url ?: "").host }.getOrNull())) emptyList<String>() to "?"
-                    else parseList(evaluate(w, STORED_TOKENS_JS)) to (parseList(evaluate(w, "JSON.stringify([document.visibilityState])")).firstOrNull() ?: "?")
+                val (stored, state) = withContext(Dispatchers.Main) {
+                    if (!isRedgifs(runCatching { android.net.Uri.parse(w.url ?: "").host }.getOrNull())) emptyList<String>() to emptyList()
+                    else {
+                        seen.session = parseList(evaluate(w, SESSION_SHAPE_JS))
+                        parseList(evaluate(w, STORED_TOKENS_JS)) to parseList(evaluate(w, PAGE_STATE_JS))
+                    }
                 }
                 val requested = synchronized(onRequests) { onRequests.toList() }
-                seen.page = page
+                seen.page = state.getOrNull(0) ?: "?"
+                state.getOrNull(1)?.let { seen.frames = it }
+                state.getOrNull(2)?.let { seen.focus = it }
+                seen.cookies = cookieNames().size
                 (requested + stored).firstOrNull()?.let { seen.fields = Session.fieldsOf(it) }
                 seen.keys = withContext(Dispatchers.Main) { if (isRedgifs(runCatching { android.net.Uri.parse(w.url ?: "").host }.getOrNull())) parseList(evaluate(w, STORAGE_KEYS_JS)) else emptyList() }
                 seen.onRequests = requested.size
@@ -325,11 +376,14 @@ object SessionRenewer {
             }
         } finally {
             val w = web
+            val o = out
             val wait = found
             // Not in this call's own scope: it goes on when the call is over, or was cut short.
             afterwards {
                 if (wait) delay(SETTLE_MS)
-                w?.let { runCatching { it.stopLoading(); it.destroy() } }
+                w?.let { runCatching { it.stopLoading() } }
+                o?.close()
+                w?.let { runCatching { it.destroy() } }
                 store()
             }
         }

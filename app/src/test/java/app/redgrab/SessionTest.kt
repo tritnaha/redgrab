@@ -1,5 +1,6 @@
 package app.redgrab
 
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -82,6 +83,36 @@ class SessionTest {
         assertEquals(null, Session.loginName(null, token("""{"exp":1}""")))
         assertEquals(null, Session.loginName(null, "not a token"))
         assertEquals(emptyList<String>(), Session.loginsOf("not a token"))
+    }
+
+    /** What goes into the log of a page's requests: hosts and the first plain words of an address, never a name, an ID or what was asked with. */
+    @Test fun whatAPageAskedForIsToldInShapesThatNameNoOne() {
+        fun shape(method: String, url: String) = url.toHttpUrl().let { Session.shapeOf(method, it.host, it.pathSegments.filter { s -> s.isNotEmpty() }) }
+        // The site's API: two words, a third only after a word about signing in.
+        assertEquals("api.redgifs.com/v2/auth/temporary", shape("GET", "https://api.redgifs.com/v2/auth/temporary"))
+        assertEquals("POST api.redgifs.com/v2/oauth/token", shape("POST", "https://api.redgifs.com/v2/oauth/token?x=1"))
+        assertEquals("api.redgifs.com/v2/users/…", shape("GET", "https://api.redgifs.com/v2/users/somebody/search?page=2"))
+        assertEquals("api.redgifs.com/v2/gifs/…", shape("GET", "https://api.redgifs.com/v2/gifs/longlowercaseclipname"))
+        assertEquals("api.redgifs.com/v2/me", shape("get", "https://api.redgifs.com/v2/me"))
+        // Elsewhere on the site: one word; a name, an ID or a file is never one.
+        assertEquals("www.redgifs.com/users/…", shape("GET", "https://www.redgifs.com/users/somebody"))
+        assertEquals("media.redgifs.com/~", shape("GET", "https://media.redgifs.com/SomeClip-mobile.mp4"))
+        assertEquals("www.redgifs.com/auth/signin", shape("GET", "https://www.redgifs.com/auth/signin"))
+        assertEquals("auth.redgifs.com/oauth2/token", shape("GET", "https://auth.redgifs.com/oauth2/token"))
+        assertEquals("api.redgifs.com/v2/auth/~", shape("GET", "https://api.redgifs.com/v2/auth/abc123def"))
+        assertEquals("www.redgifs.com/", shape("GET", "https://www.redgifs.com/"))
+        // Off the site: the host and nothing more. A site that only looks like RedGifs is off the site.
+        assertEquals("challenges.example.com", shape("POST", "https://challenges.example.com/a/b/c?token=1"))
+        assertEquals("notredgifs.com", shape("GET", "https://notredgifs.com/v2/auth/temporary"))
+        assertEquals("?", Session.shapeOf("GET", null, emptyList()))
+
+        val asked = SessionRenewer.Asked()
+        repeat(2) { asked.note("GET", "api.redgifs.com", listOf("v2", "me")) }
+        asked.note("POST", "api.redgifs.com", listOf("v2", "auth", "refresh"))
+        asked.note("GET", "www.redgifs.com", listOf("static", "app.js"))
+        asked.note("GET", "cdn.example.com", listOf("x"))
+        assertEquals("of RedGifs [POST v2/auth/refresh ×1, v2/me ×2, www.redgifs.com/static/… ×1]; of others [cdn.example.com ×1]", asked.describe())
+        assertEquals("of RedGifs []; of others []", SessionRenewer.Asked().describe())
     }
 
     /** The log line about a renewal that failed carries numbers and nothing of a token. */

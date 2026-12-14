@@ -65,6 +65,24 @@ object Session {
         return typed?.takeIf { t -> t.isNotBlank() && (known.isEmpty() || known.any { it.equals(t, ignoreCase = true) }) } ?: known.firstOrNull()
     }
 
+    /**
+     * What a request asked for, in a shape that names no one: off the site only the host; on the site the host and the
+     * first word of the address (two on its API), and one more after a word about signing in. A part that isn't a short
+     * plain word (a name with digits, an ID) is left out as "~"; what follows is "…".
+     */
+    fun shapeOf(method: String?, host: String?, segments: List<String>): String {
+        val h = host?.lowercase() ?: return "?"
+        if (!(h == "redgifs.com" || h.endsWith(".redgifs.com"))) return h
+        val seg = segments.map { s -> s.lowercase().takeIf { Regex("v[0-9]|oauth2|[a-z-]{2,12}").matches(it) } ?: "~" }
+        val keep = when {
+            Regex("auth|token|session|login|signin").containsMatchIn(seg.take(2).joinToString("/")) -> 3
+            h == "api.redgifs.com" -> 2
+            else -> 1
+        }
+        val verb = method?.uppercase()?.takeIf { it != "GET" && Regex("[A-Z]{3,7}").matches(it) }?.let { "$it " } ?: ""
+        return verb + h + "/" + seg.take(keep).joinToString("/") + if (seg.size > keep) "/…" else ""
+    }
+
     /** A renewed session is kept only when it is not for another account than the one before (where both name theirs). */
     fun sameAccount(before: String?, after: String): Boolean {
         val was = before?.let(::accountOf) ?: return true

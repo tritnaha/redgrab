@@ -30,6 +30,7 @@ class RenewalLookTest {
         val seen = SessionRenewer.Seen()
         runBlocking { withTimeoutOrNull(30_000) { SessionRenewer.capture(app, ua, seen, check = false) } }
         Log.i("RedGrabTest", "the page out of sight: ${seen.describe()}")
+        Log.i("RedGrabTest", "the page out of sight, further: ${seen.further()}")
         Log.i("RedGrabTest", "a visitor's token carries ${seen.fields}; the site keeps ${seen.keys}; cookies " +
             (CookieManager.getInstance().getCookie("https://www.redgifs.com") ?: "").split(';').map { it.substringBefore('=').trim().replace(Regex("[0-9]"), "#") }.filter { it.isNotEmpty() })
     }
