@@ -156,11 +156,12 @@ class DrawnPageTest {
             }
             val what = if (!drawn) "never drawn" else if (out != null) "drawn out of sight" else "meant to be drawn, refused ($refused)"
             try {
-                Thread.sleep(4000)
+                // Counted over the last ten seconds: the site may move to another page of its own in the first ones (seen 2026-12), which starts the count anew.
+                Thread.sleep(20_000)
                 js(web, "$counting; JSON.stringify([])")
-                Thread.sleep(26_000)
+                Thread.sleep(10_000)
                 val onSite = runCatching { var h: String? = null; inst.runOnMainSync { h = android.net.Uri.parse(web.url ?: "").host }; own(h ?: "") }.getOrDefault(false)
-                note("the real page, $what: ${if (onSite) js(web, counted) else listOf("not on the site")}")
+                note("the real page, $what, in its last ten seconds: ${if (onSite) js(web, counted) else listOf("not on the site")}")
                 note("the real page, $what: ${asked.values.sum()} requests, ${withToken.get()} to the API with a token, ${clips.get()} for pictures and clips (none fetched); " +
                     "tokens kept ${if (onSite) js(web, SessionRenewer.STORED_TOKENS_JS).size else 0}; the site keeps ${if (onSite) js(web, SessionRenewer.STORAGE_KEYS_JS).sorted() else emptyList()}")
                 asked.entries.filter { own(it.key.substringBefore('/')) }.sortedBy { it.key }.map { "${it.key} ×${it.value}" }.chunked(14)
