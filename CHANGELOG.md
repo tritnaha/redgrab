@@ -6,6 +6,16 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.105 (build 118) · 2026-12-14
+
+### Fixed
+- RedGifs sign-in: your name is in the log-in form even if you never typed it there. It is taken from your session.
+- RedGifs sign-in: with your name filled in, the app sends the form. A browser RedGifs still knows is signed in without a touch.
+- RedGifs sign-in: the log-in form comes after 30 seconds instead of 15. Renewing by itself took the site up to 15.
+
+### Changed
+- The code RedGifs emails, and any check it puts up, stay yours. The activity log says whether the form was sent or left to you.
+
 ## 13.103 (build 116) · 2026-12-14
 
 ### Added
@@ -14,6 +24,8 @@ and a link to the code that made it.
 
 ### Changed
 - The activity log says how long each copy for sharing took, with the clip's size and length, and which way it was made.
+
+[Details](https://github.com/tritnaha/redgrab/commit/d149335)
 
 ## 13.101 (build 114) · 2026-12-13
 
