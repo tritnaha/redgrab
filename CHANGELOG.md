@@ -6,10 +6,29 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.106 (build 119) · 2026-12-14
+
+### Fixed
+- RedGifs sign-in: your name from the session, the form sent for you, 30 seconds before the form (13.105, below).
+
+## 13.105 (build 118) · 2026-12-14
+
+### Fixed
+- RedGifs sign-in: your name is in the log-in form even if you never typed it there. It is taken from your session.
+- RedGifs sign-in: with your name filled in, the app sends the form. A browser RedGifs still knows is signed in without a touch.
+- RedGifs sign-in: the log-in form comes after 30 seconds instead of 15. Renewing by itself took the site up to 15.
+
+### Changed
+- The code RedGifs emails, and any check it puts up, stay yours. The activity log says whether the form was sent or left to you.
+
+[Details](https://github.com/tritnaha/redgrab/commit/5f0b543)
+
 ## 13.104 (build 117) · 2026-12-14
 
 ### Added
 - The quick blurred copy as a trial in Settings, and how long each copy for sharing took in the log (13.103, below).
+
+[Details](https://github.com/tritnaha/redgrab/commit/9b8803f)
 
 ## 13.103 (build 116) · 2026-12-14
 

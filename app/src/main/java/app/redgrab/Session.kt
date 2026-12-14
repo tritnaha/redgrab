@@ -49,6 +49,22 @@ object Session {
         listOf("sub", "username", "user_id", "uid").firstNotNullOfOrNull { k -> json.opt(k)?.toString()?.takeIf { it.isNotBlank() && it != "null" } }
     }.getOrNull()
 
+    /** What a token says its account logs in with: the username, then the email address (never shown or logged). */
+    fun loginsOf(token: String): List<String> = runCatching {
+        val payload = token.split(".").getOrNull(1) ?: return emptyList()
+        val json = JSONObject(String(java.util.Base64.getUrlDecoder().decode(payload.trimEnd('='))))
+        listOf("preferred_username", "email").mapNotNull { k -> json.optString(k).trim().takeIf { it.isNotEmpty() && it != "null" && it.length <= 120 } }
+    }.getOrDefault(emptyList())
+
+    /**
+     * The name for RedGifs' log-in form: what was [typed] there last time, as long as the [token] agrees it is this
+     * account's (or names none); otherwise the token's own. So a session that was only ever renewed has its name too.
+     */
+    fun loginName(typed: String?, token: String?): String? {
+        val known = token?.let(::loginsOf).orEmpty()
+        return typed?.takeIf { t -> t.isNotBlank() && (known.isEmpty() || known.any { it.equals(t, ignoreCase = true) }) } ?: known.firstOrNull()
+    }
+
     /** A renewed session is kept only when it is not for another account than the one before (where both name theirs). */
     fun sameAccount(before: String?, after: String): Boolean {
         val was = before?.let(::accountOf) ?: return true

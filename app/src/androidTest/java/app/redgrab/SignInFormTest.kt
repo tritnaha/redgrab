@@ -66,4 +66,45 @@ class SignInFormTest {
             inst.runOnMainSync { web.destroy() }
         }
     }
+
+    /** The form the app filled in is sent once, by its own button; any other form is left alone. */
+    @Test fun theFormIsSentOnlyWithTheNameTheAppFilledIn() {
+        inst.runOnMainSync { web = WebView(ApplicationProvider.getApplicationContext<RedGrabApp>()).apply { settings.javaScriptEnabled = true } }
+        try {
+            fun form(inside: String) = page("""<form onsubmit="window.sends = (window.sends || 0) + 1; return false;">$inside</form>""")
+            fun sends() = js("JSON.stringify([String(window.sends || 0)])")[0]
+            fun send(name: String = "northlight", press: Boolean = true) = js(SessionRenewer.sendFormJs(name, press))[0]
+
+            form("""<input type="text" name="login"><button>Continue</button><button type="button">Help</button>""")
+            // Nothing in the field yet, or another name than the app's: not sent.
+            assertEquals("changed", send())
+            assertEquals(listOf("field", "filled", "northlight"), js(SessionRenewer.nameFieldJs("northlight")))
+            assertEquals("changed", send("someone-else"))
+            // Asked without pressing (how the real site is looked at): nothing is sent.
+            assertEquals("would send", send(press = false)); assertEquals("0", sends())
+            // Pressed: the page gets it as a tap on its button.
+            assertEquals("sent", send()); assertEquals("1", sends())
+            // You changed the name after it was filled in: left to you.
+            js("(function(){ var f = document.querySelector('[name=login]'); f.value = 'tidepool'; f.dispatchEvent(new Event('input', { bubbles: true })); return JSON.stringify([]); })()")
+            assertEquals("changed", send()); assertEquals("1", sends())
+
+            // A button that can't be pressed yet is waited for.
+            form("""<input type="text" name="login" value="northlight"><button type="submit" disabled>Continue</button>""")
+            assertEquals("wait", send()); assertEquals("0", sends())
+            // Two buttons that send the form, or none: not the app's to choose.
+            form("""<input type="text" name="login" value="northlight"><button>Continue</button><input type="submit" value="Other">""")
+            assertEquals("buttons 2", send()); assertEquals("0", sends())
+            form("""<input type="text" name="login" value="northlight"><button type="button">Continue</button>""")
+            assertEquals("buttons 0", send())
+            // A form that asks for a password, a field outside any form, a page without the field: never sent.
+            form("""<input type="text" name="login" value="northlight"><input type="password" name="secret"><button>Log in</button>""")
+            assertEquals("password", send()); assertEquals("0", sends())
+            page("""<input type="text" name="login" value="northlight"><button>Continue</button>""")
+            assertEquals("none", send())
+            form("""<input type="text" name="search" value="northlight"><button>Go</button>""")
+            assertEquals("none", send()); assertEquals("0", sends())
+        } finally {
+            inst.runOnMainSync { web.destroy() }
+        }
+    }
 }

@@ -97,6 +97,13 @@ class RenewalLookTest {
             val filled = js(SessionRenewer.nameFieldJs("sample-name"))
             Thread.sleep(1500)
             note("filling in a sample name: ${filled.take(2)}, the field then holds it: ${js("JSON.stringify([String((document.querySelector('input[name=\"login\"]')||{}).value === 'sample-name')])")}")
+            // What sends the form: its buttons in shape only (kind, a short label with digits masked, whether they can be pressed), and
+            // what the app would do with it. Nothing is pressed and nothing is sent: the name is a sample.
+            note("the form's buttons: ${js("""(function(){ var f = document.querySelector('input[name="login"]'); if (!f) return JSON.stringify(['no field']); if (!f.form) return JSON.stringify(['field outside a form']);
+                var o = ['password fields ' + f.form.querySelectorAll('input[type="password"]').length];
+                [].forEach.call(f.form.querySelectorAll('button, input[type="submit"]'), function(b){ o.push([b.tagName.toLowerCase(), 'type=' + (b.getAttribute('type')||''), '"' + (b.innerText||b.value||'').trim().replace(/[0-9]/g,'#').slice(0,24) + '"',
+                    (b.disabled || b.getAttribute('aria-disabled') === 'true') ? 'off' : 'on', b.offsetParent ? 'shown' : 'not shown'].join(' ')); });
+                return JSON.stringify(o.slice(0,10)); })()""")}; the app would: ${js(SessionRenewer.sendFormJs("sample-name", press = false))}")
             // How the site's own code speaks of signing in and renewing: addresses and words from its scripts, nothing of anyone.
             val code = js("""(function(){ window.__found = window.__found || null; if (window.__found) return JSON.stringify(window.__found);
                 var srcs = [].map.call(document.querySelectorAll('script[src]'), function(x){ return x.src; }).filter(function(u){ try { return /redgifs\.com${'$'}/.test(new URL(u).host); } catch(e){ return false; } }).slice(0, 40);
