@@ -6,6 +6,15 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.103 (build 116) · 2026-12-14
+
+### Added
+- Settings → Privacy → "Quick blurred copies (trial)": the blur goes in front of the clip, which is copied instead of encoded again.
+- With it on, a blurred copy is 0.2 s longer and keeps the clip's own first moments. A clip it can't do is made the old way.
+
+### Changed
+- The activity log says how long each copy for sharing took, with the clip's size and length, and which way it was made.
+
 ## 13.101 (build 114) · 2026-12-13
 
 ### Fixed
@@ -21,6 +30,8 @@ and a link to the code that made it.
 - Cutting, making clips smaller and the format trial also stop the moving previews while they run.
 - The activity log says what the phone answered when a conversion fails, and how many previews were playing.
 - After a failed sign-in renewal the site is not loaded again for 2 minutes, 15 when the site itself was signed out.
+
+[Details](https://github.com/tritnaha/redgrab/commit/a0fe761)
 
 ## 13.99 (build 112) · 2026-12-13
 
