@@ -6,10 +6,28 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.104 (build 117) · 2026-12-14
+
+### Added
+- The quick blurred copy as a trial in Settings, and how long each copy for sharing took in the log (13.103, below).
+
+## 13.103 (build 116) · 2026-12-14
+
+### Added
+- Settings → Privacy → "Quick blurred copies (trial)": the blur goes in front of the clip, which is copied instead of encoded again.
+- With it on, a blurred copy is 0.2 s longer and keeps the clip's own first moments. A clip it can't do is made the old way.
+
+### Changed
+- The activity log says how long each copy for sharing took, with the clip's size and length, and which way it was made.
+
+[Details](https://github.com/tritnaha/redgrab/commit/d149335)
+
 ## 13.102 (build 115) · 2026-12-13
 
 ### Fixed
 - Blurred shares and preview copies beside moving previews, the RedGifs sign-in renewal and renamed niches (13.101, below).
+
+[Details](https://github.com/tritnaha/redgrab/commit/a6a4175)
 
 ## 13.101 (build 114) · 2026-12-13
 

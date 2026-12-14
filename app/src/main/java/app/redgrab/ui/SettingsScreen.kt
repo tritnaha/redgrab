@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.activity.compose.BackHandler
@@ -492,6 +493,9 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 SwitchRow(Icons.AutoMirrored.Filled.VolumeDown, "Speaker volume guard",
                     "Caps the phone's own speaker.",
                     vm.volumeGuard, onChange = vm::changeVolumeGuard)
+                SwitchRow(Icons.Default.BlurOn, "Quick blurred copies (trial)",
+                    "Blur preview without encoding the clip again.",
+                    vm.quickBlur, onChange = vm::changeQuickBlur)
                 if (vm.volumeGuard) Find("speaker volume guard limit") {
                     // The value is said beside the slider, not in a sentence above it.
                     Row(Modifier.padding(start = 16.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {

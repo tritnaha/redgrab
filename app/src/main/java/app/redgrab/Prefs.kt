@@ -149,6 +149,8 @@ class Prefs(context: Context) : RedditStore {
      * clip opens as a larger view over the grid, which stays visible around it.
      */
     var playerFill: Boolean by bool("playerFill", false)
+    /** A blurred copy for sharing is made the quick way where it can be (see [OpeningSplice]). A trial: off unless switched on. */
+    var quickBlur: Boolean by bool("quickBlur", false)
     /** Clip view: the details (size, site, description, qualities) are shown. Off = only name, tags and buttons. */
     var playerInfo: Boolean by bool("playerInfo", false)
     /** Online: three quick taps on a preview save it. A single tap then opens a moment later, once it is clear no more follow. */
