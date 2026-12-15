@@ -2802,8 +2802,9 @@ class ScreenshotsTest {
     /**
      * "Make smaller", from the selection's menu to the files: every level says what it would free and what it leaves
      * alone; a clip that is small already is never converted; each result is shown against its original and replaces it
-     * only after a Yes; a clip its site no longer has is asked about even when "for all selected" was ticked; and what
-     * was made smaller is left alone the next time. The sizes and the picture's likeness are this emulator's
+     * only after a Yes; a clip its site no longer has is asked about even when "for all selected" was ticked; what
+     * would be converted is listed with what each frees; and the next time, what was made smaller is left alone and only
+     * the file that changed is read again. The sizes and the picture's likeness are this emulator's
      * (software H.265); on the owner's phone they are only seen there.
      */
     @Test fun clipsAreMadeSmallerOnlyWhereItPaysAndAfterALookAtEach() = withApp { scenario, vm, mine ->
@@ -2817,7 +2818,9 @@ class ScreenshotsTest {
         val all = listOf(first, gone, small)
         fun file(c: Clip) = File(PrivateDocs.dir(app), Quality.HD.fileName(c.id))
         fun state() = Smaller.state.value
+        val keptReads = File(app.filesDir, "smaller-known.tsv")
         try {
+            keptReads.delete()
             lib.prefs.folderUri = PrivateDocs.TREE
             lib.prefs.folderLabel = "Inside the app"
             InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { input -> low.outputStream().use { input.copyTo(it) } }
@@ -2845,6 +2848,7 @@ class ScreenshotsTest {
             await("Start")
             val ready = state()
             check(ready.phase == Smaller.Phase.Ready && ready.items.map { it.clip.id }.toSet() == all.map { it.id }.toSet()) { "looked at ${ready.items.size} of 3, ${ready.phase}" }
+            check(ready.read == 3 && keptReads.exists()) { "the first look read ${ready.read} of 3 files; kept: ${keptReads.exists()}" }
             val f = ready.items.first { it.clip.id == first.id }.facts ?: error("the file wasn't read")
             check(f.bytes == big && f.width.toLong() * f.height == pixels && f.mime == "video/avc" && f.seconds in 1.5..2.6 && f.fps in 10.0..65.0 && f.videoBytes in 1..big) { "the file was read as $f" }
             check(ready.items.first { it.clip.id == gone.id }.irreplaceable && ready.items.none { it.clip.id != gone.id && it.irreplaceable }) { "which clip can't be fetched again isn't known" }
@@ -2855,6 +2859,9 @@ class ScreenshotsTest {
             check(device.hasObject(By.textContains("2 of 3 clips")) && device.hasObject(By.textContains("1 already small")) && device.hasObject(By.textContains("1 only on this phone"))) {
                 "the question doesn't say what is converted and what is left; on screen: ${onScreen()}" }
             check(Smaller.Level.entries.all { device.hasObject(By.text(it.label)) } && device.findObjects(By.textContains("frees about")).size == 3) { "the levels don't say what they free; on screen: ${onScreen()}" }
+            // Under the levels, the two that would be converted, each with what it frees, in an order to choose.
+            check(device.hasObject(By.text("Most freed")) && device.hasObject(By.text("Largest")) && device.hasObject(By.text("All")) &&
+                device.findObjects(By.textStartsWith("\u2212")).size == 2) { "the clips aren't listed with what each frees; on screen: ${onScreen()}" }
             device.findObject(By.text("Light")).click()
             Thread.sleep(600)
             shot("v13-smaller-levels")
@@ -2912,6 +2919,7 @@ class ScreenshotsTest {
             // Asked again: what was made smaller is left alone, at every level.
             scenario.onActivity { vm.makeSmaller(all.map { it.id }) }
             within({ "the second look didn't finish: ${state().phase}" }) { state().phase == Smaller.Phase.Ready }
+            check(state().read == 1) { "the second look read ${state().read} files again; only the one made smaller changed" }
             Smaller.Level.entries.forEach { l ->
                 val x = Smaller.sum(state().items, l)
                 check(x.convert == 1 && x.left == mapOf(Smaller.Why.Small to 1, Smaller.Why.Before to 1)) { "asked again, ${l.label} would convert ${x.convert} and leave ${x.left}" }
@@ -2920,7 +2928,7 @@ class ScreenshotsTest {
             device.findObject(By.text("Cancel")).click()
             Log.i("RedGrabTest", "smaller: a ${big / 1024} KB clip (${"%.1f".format(f.videoBytes * 8 / f.seconds / 1_000_000)} Mbit/s, ${(f.bytes - f.videoBytes) / 1024} KB of it not picture) became ${made / 1024} KB " +
                 "(${rest / 1024} KB not picture; Light said about ${Smaller.estimate(Smaller.Level.Light, f) / 1024} KB) at ${"%.1f".format(db)} dB after a Yes; " +
-                "the one that is only on this phone was asked about by itself and kept; the small one (${low.length() / 1024} KB) was never converted; asked again, the one made smaller is left alone")
+                "the one that is only on this phone was asked about by itself and kept; the small one (${low.length() / 1024} KB) was never converted; asked again, the one made smaller is left alone and only its file was read again")
         } finally {
             Smaller.stop()
             Thread.sleep(500)
@@ -2932,6 +2940,7 @@ class ScreenshotsTest {
             low.delete(); fat.delete()
             lib.forgetFiles(all.map { Quality.HD.fileName(it.id) })
             lib.store.deleteSmaller(lib.store.smaller().map { it.name })
+            keptReads.delete()
             lib.store.deleteOnlineChecks(lib.onlineChecks().keys.toList())
             lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
             lib._state.update { it.copy(online = emptyMap(), sizes = emptyMap()) }

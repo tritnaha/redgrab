@@ -74,6 +74,62 @@ object Smaller {
     data class Facts(val bytes: Long, val videoBytes: Long, val seconds: Double, val width: Int, val height: Int, val fps: Double, val mime: String)
 
     /**
+     * What earlier looks read of each file, by file name, so that a look reads only the files that are new or changed
+     * since: an entry holds while its file keeps the size it had. A file that couldn't be read is kept as such (no
+     * picture, no length), so that it isn't read again every time either.
+     */
+    internal object Known {
+        private fun file(ctx: Context) = File(ctx.filesDir, "smaller-known.tsv")
+
+        /** The entry for [name] when its file still has [bytes]; null when the file has to be read. */
+        fun of(known: Map<String, Facts>, name: String, bytes: Long?): Facts? = known[name]?.takeIf { bytes != null && it.bytes == bytes }
+
+        /** What a file of [bytes] that couldn't be read is kept as. */
+        fun unreadable(bytes: Long) = Facts(bytes, 0, 0.0, 0, 0, 0.0, "")
+
+        /** One line a file: its name and its facts, split by tabs. */
+        fun encode(known: Map<String, Facts>): String = buildString {
+            for ((name, f) in known) {
+                if ((name + f.mime).any { it == '\t' || it == '\n' || it == '\r' } || name.isEmpty()) continue
+                append(name).append('\t').append(f.bytes).append('\t').append(f.videoBytes).append('\t').append(f.seconds).append('\t')
+                    .append(f.width).append('\t').append(f.height).append('\t').append(f.fps).append('\t').append(f.mime).append('\n')
+            }
+        }
+
+        fun decode(text: String): Map<String, Facts> = buildMap {
+            for (line in text.lineSequence()) {
+                val p = line.split('\t')
+                if (p.size != 8 || p[0].isEmpty()) continue
+                runCatching { Facts(p[1].toLong(), p[2].toLong(), p[3].toDouble(), p[4].toInt(), p[5].toInt(), p[6].toDouble(), p[7]) }.getOrNull()?.let { put(p[0], it) }
+            }
+        }
+
+        fun read(ctx: Context): Map<String, Facts> = runCatching { file(ctx).takeIf { it.exists() }?.readText()?.let(::decode) }.getOrNull().orEmpty()
+
+        fun write(ctx: Context, known: Map<String, Facts>) {
+            runCatching {
+                val f = file(ctx)
+                val next = File(f.path + ".new")
+                next.writeText(encode(known))
+                if (!next.renameTo(f)) { f.delete(); check(next.renameTo(f)) }
+            }.onFailure { AppLog.w("What Make smaller read couldn't be kept", it) }
+        }
+    }
+
+    /** How a list of clips is ordered: by what each would free at the level, or by the size of its file. */
+    enum class Rank(val label: String) { Frees("Most freed"), Size("Largest") }
+
+    /** What [l] would convert among [items], the first first by [by]. */
+    fun ranked(items: List<Item>, l: Level, by: Rank): List<Item> =
+        items.filter { leave(l, it.name, it.facts, it.before) == null }.sortedByDescending { i ->
+            val f = i.facts!!
+            if (by == Rank.Size) f.bytes else f.bytes - estimate(l, f)
+        }
+
+    /** The clips left out when only the first [n] of [ranked] are kept. */
+    fun beyond(ranked: List<Item>, n: Int): Set<String> = ranked.drop(n).mapTo(HashSet()) { it.clip.id }
+
+    /**
      * The data rate a picture of this size is given at [l]. A smaller picture needs more per pixel to look the same and a
      * faster one less per frame: the usual rule of thumb (three quarters power of the pixels, square root of the frame rate).
      */
@@ -143,8 +199,8 @@ object Smaller {
 
     data class State(
         val phase: Phase = Phase.Idle,
-        /** While looking: how many of [total] files were read. */
-        val looked: Int = 0, val total: Int = 0, val items: List<Item> = emptyList(),
+        /** While looking: how many of [total] files were looked at, and how many of those had to be [read] (the rest were known). */
+        val looked: Int = 0, val total: Int = 0, val read: Int = 0, val items: List<Item> = emptyList(),
         val level: Level? = null,
         /** While working: [done] of [todo], and how far the one in work is (0..100). */
         val done: Int = 0, val todo: Int = 0, val part: Int = 0,
@@ -179,37 +235,54 @@ object Smaller {
         _state.value = State(Phase.Looking, total = clips.size)
         job = scope.launch {
             val items = ArrayList<Item>()
+            val known = HashMap<String, Facts>()
+            var read = 0
             try {
                 withContext(Dispatchers.IO) {
+                    known += Known.read(app)
                     val rows = lib.smallerRows()
                     for (c in clips) {
                         ensureActive()
                         val found = lib.localFile(c)
                         val name = c.copyFile ?: found?.second?.fileName(c.id)
                         if (found != null && name != null) {
-                            val facts = runCatching { probe(app, found.first) }.getOrNull()
-                            items += Item(c, name, found.first, facts, facts != null && rows[name]?.after == facts.bytes, c.isCopy || s.reach(c) == false)
+                            val bytes = sizeOf(app, found.first)
+                            val facts = Known.of(known, name, bytes) ?: run {
+                                read++
+                                (runCatching { probe(app, found.first) }.getOrNull() ?: bytes?.let(Known::unreadable))?.also { known[name] = it }
+                            }
+                            val usable = facts?.takeIf { it.seconds > 0 }
+                            items += Item(c, name, found.first, usable, usable != null && rows[name]?.after == usable.bytes, c.isCopy || s.reach(c) == false)
                         }
-                        _state.update { it.copy(looked = it.looked + 1) }
+                        _state.update { it.copy(looked = it.looked + 1, read = read) }
                     }
                 }
+                AppLog.i("Make smaller: looked at %,d clips, read %,d of them, the rest were known".format(clips.size, read))
                 _state.update { it.copy(phase = Phase.Ready, items = items) }
             } catch (e: CancellationException) {
                 _state.value = State()
                 throw e
+            } finally {
+                // What was read is kept, also when the look was stopped; files of clips that are gone are forgotten.
+                if (read > 0 || known.isNotEmpty()) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                    val names = lib.state.value.clips.flatMapTo(HashSet()) { c -> listOfNotNull(c.copyFile) + Quality.entries.map { it.fileName(c.id) } }
+                    known.keys.retainAll(names)
+                    Known.write(app, known)
+                }
             }
         }
     }
 
-    /** Converts what [level] finds worth converting among what was looked at. What is replaced stays replaced when the run is stopped. */
-    @Synchronized fun start(ctx: Context, level: Level) {
+    /** Converts what [level] finds worth converting among what was looked at, but for the clips in [skip]. What is replaced stays replaced when the run is stopped. */
+    @Synchronized fun start(ctx: Context, level: Level, skip: Set<String> = emptySet()) {
         if (busy) return
         val before = _state.value
         if (before.phase != Phase.Ready) return
         val app = ctx.applicationContext
         val lib = app.library
-        val todo = before.items.filter { leave(level, it.name, it.facts, it.before) == null }
-        val left = HashMap(sum(before.items, level).left)
+        val chosen = before.items.filter { it.clip.id !in skip }
+        val todo = chosen.filter { leave(level, it.name, it.facts, it.before) == null }
+        val left = HashMap(sum(chosen, level).left)
         _state.value = before.copy(phase = Phase.Working, level = level, todo = todo.size, done = 0, part = 0, replaced = 0, freed = 0, left = left.toMap(), ask = null, message = null)
         job = scope.launch {
             val work = File(app.cacheDir, "smaller").apply { deleteRecursively(); mkdirs() }
@@ -295,6 +368,9 @@ object Smaller {
             }
         }
     }
+
+    /** How many bytes the file takes, or null when it can't be opened. */
+    private fun sizeOf(ctx: Context, uri: Uri): Long? = runCatching { ctx.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull()
 
     /** What a file takes and what its picture track is, read from the file itself. */
     internal fun probe(ctx: Context, uri: Uri): Facts? {
