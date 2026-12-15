@@ -131,4 +131,47 @@ class SmallerTest {
         assertEquals(0L, none.frees)
         assertEquals("", Smaller.reasons(emptyMap()))
     }
+
+    @Test fun whatWasReadIsKeptAndReadAgainOnlyWhenTheFileChanged() {
+        val a = facts(8.0)
+        val gone = Smaller.Known.unreadable(5_000)
+        val known = mapOf("a-hd.mp4" to a, "b-hd.mp4" to gone, "c.mp4" to facts(3.0, w = 720, h = 1280, fps = 29.97, seconds = 7.25, mime = MimeTypes.VIDEO_H265))
+        // Kept and read back as it was.
+        val back = Smaller.Known.decode(Smaller.Known.encode(known))
+        assertEquals(known, back)
+        // Known while the file keeps its size; read again once it has another, or when its size can't be had.
+        assertEquals(a, Smaller.Known.of(back, "a-hd.mp4", a.bytes))
+        assertNull(Smaller.Known.of(back, "a-hd.mp4", a.bytes - 1))
+        assertNull(Smaller.Known.of(back, "a-hd.mp4", null))
+        assertNull(Smaller.Known.of(back, "new-hd.mp4", 10))
+        // A file that couldn't be read is known as such: left alone without being read again.
+        assertEquals(gone, Smaller.Known.of(back, "b-hd.mp4", 5_000))
+        assertEquals(Smaller.Why.Unreadable, Smaller.leave(medium, "b-hd.mp4", gone, before = false))
+        // A name that would break a line is not kept; broken lines are passed over.
+        assertEquals(emptyMap<String, Smaller.Facts>(), Smaller.Known.decode(Smaller.Known.encode(mapOf("x\ty.mp4" to a, "" to a))))
+        assertEquals(mapOf("a-hd.mp4" to a), Smaller.Known.decode("junk\n" + Smaller.Known.encode(mapOf("a-hd.mp4" to a)) + "a\tb\tc\td\te\tf\tg\th\n"))
+    }
+
+    @Test fun theListIsOrderedByWhatEachFreesOrByItsSizeAndTheTopCanBePicked() {
+        // b frees the most (a long file at a high rate); c is the largest file but in a format that is left alone; d is small already.
+        val items = listOf(
+            item("a", facts(8.0, seconds = 10.0)),
+            item("b", facts(12.0, seconds = 20.0)),
+            item("c", facts(20.0, seconds = 30.0, mime = MimeTypes.VIDEO_H265)),
+            item("d", facts(2.0)),
+            item("e", facts(6.0, w = 1280, h = 720, seconds = 25.0)),
+        )
+        val byFrees = Smaller.ranked(items, medium, Smaller.Rank.Frees)
+        assertEquals(listOf("b", "e", "a"), byFrees.map { it.clip.id })
+        val frees = byFrees.map { it.facts!!.bytes - Smaller.estimate(medium, it.facts!!) }
+        assertEquals(frees.sortedDescending(), frees)
+        val bySize = Smaller.ranked(items, medium, Smaller.Rank.Size)
+        assertEquals(bySize.map { it.facts!!.bytes }.sortedDescending(), bySize.map { it.facts!!.bytes })
+        assertEquals(setOf("a", "b", "e"), bySize.map { it.clip.id }.toSet())
+        // The top two keep b and e; a is taken out, and what isn't converted anyway is never in the list.
+        assertEquals(setOf("a"), Smaller.beyond(byFrees, 2))
+        assertEquals(emptySet<String>(), Smaller.beyond(byFrees, 10))
+        val chosen = items.filter { it.clip.id !in Smaller.beyond(byFrees, 2) }
+        assertEquals(2, Smaller.sum(chosen, medium).convert)
+    }
 }

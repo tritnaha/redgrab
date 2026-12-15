@@ -6,10 +6,27 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.110 (build 123) · 2026-12-15
+
+### Added
+- Make smaller remembers what it read, and lists the clips it would convert, with picks (13.109, below).
+
+## 13.109 (build 122) · 2026-12-15
+
+### Added
+- Make smaller: under the levels, the clips it would convert, by what each frees or by size. Untick any, or pick the top 10, 25 or 50.
+
+### Changed
+- Make smaller remembers what it read of each file. The next time, it reads only new files and files that changed.
+
+[Details](https://github.com/tritnaha/redgrab/commit/52771a4)
+
 ## 13.108 (build 121) · 2026-12-14
 
 ### Changed
 - RedGifs renewal in the background: its page is drawn where nobody sees it, and the log says what it asked for (13.107, below).
+
+[Details](https://github.com/tritnaha/redgrab/commit/cfacb58)
 
 ## 13.107 (build 120) · 2026-12-14
 

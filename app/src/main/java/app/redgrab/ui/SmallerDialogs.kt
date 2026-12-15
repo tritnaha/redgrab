@@ -4,6 +4,14 @@ import app.redgrab.*
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import coil3.compose.AsyncImage
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -89,14 +97,20 @@ fun SmallerDialogs(vm: MainViewModel) {
         )
         Smaller.Phase.Ready -> {
             var level by rememberSaveable { mutableStateOf(Smaller.Level.Medium) }
-            val sums = remember(st.items) { Smaller.Level.entries.associateWith { Smaller.sum(st.items, it) } }
+            var rank by rememberSaveable { mutableStateOf(Smaller.Rank.Frees) }
+            // The clips taken out of the run: none at first.
+            var skip by remember(st.items) { mutableStateOf(emptySet<String>()) }
+            val chosen = remember(st.items, skip) { st.items.filter { it.clip.id !in skip } }
+            val sums = remember(chosen) { Smaller.Level.entries.associateWith { Smaller.sum(chosen, it) } }
             val sum = sums.getValue(level)
+            val ranked = remember(st.items, level, rank) { Smaller.ranked(st.items, level, rank) }
+            val lib by vm.state.collectAsStateWithLifecycle()
             AlertDialog(
                 onDismissRequest = ::close,
                 title = { Text("Make smaller") },
                 text = {
-                    Column {
-                        Smaller.Level.entries.forEach { l ->
+                    LazyColumn {
+                        items(Smaller.Level.entries, key = { it.name }) { l ->
                             val x = sums.getValue(l)
                             Row(Modifier.fillMaxWidth().selectable(selected = l == level, role = Role.RadioButton, onClick = { level = l }).padding(vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
@@ -108,15 +122,53 @@ fun SmallerDialogs(vm: MainViewModel) {
                                 }
                             }
                         }
-                        val lines = listOfNotNull(
-                            "%,d of %,d".format(sum.convert, st.items.size) + if (st.items.size == 1) " clip" else " clips",
-                            Smaller.reasons(sum.left).takeIf { it.isNotEmpty() }?.let { "Left alone: $it" },
-                            "%,d only on this phone: asked one by one".format(sum.ask).takeIf { sum.ask > 0 },
-                        )
-                        Text(lines.joinToString(". "), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
+                        item(key = "sum") {
+                            val lines = listOfNotNull(
+                                "%,d of %,d".format(sum.convert, st.items.size) + if (st.items.size == 1) " clip" else " clips",
+                                Smaller.reasons(sum.left).takeIf { it.isNotEmpty() }?.let { "Left alone: $it" },
+                                "%,d not chosen".format(st.items.size - chosen.size).takeIf { chosen.size < st.items.size },
+                                "%,d only on this phone: asked one by one".format(sum.ask).takeIf { sum.ask > 0 },
+                            )
+                            Text(lines.joinToString(". "), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
+                        }
+                        if (ranked.isNotEmpty()) {
+                            item(key = "order") {
+                                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+                                    Smaller.Rank.entries.forEachIndexed { i, r ->
+                                        SegmentedButton(rank == r, { rank = r }, SegmentedButtonDefaults.itemShape(i, Smaller.Rank.entries.size)) { Text(r.label, maxLines = 1) }
+                                    }
+                                }
+                            }
+                            item(key = "picks") {
+                                FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilterChip(skip.isEmpty(), { skip = emptySet() }, { Text("All") })
+                                    listOf(10, 25, 50).filter { it < ranked.size }.forEach { n ->
+                                        val beyond = Smaller.beyond(ranked, n)
+                                        FilterChip(skip == beyond, { skip = beyond }, { Text("Top $n") })
+                                    }
+                                }
+                            }
+                            items(ranked, key = { it.clip.id }) { i ->
+                                val on = i.clip.id !in skip
+                                val f = i.facts!!
+                                val after = Smaller.estimate(level, f)
+                                Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Checkbox) { skip = if (it) skip - i.clip.id else skip + i.clip.id }.padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(on, null)
+                                    AsyncImage(model = thumbModel(lib, vm.library, i.clip), contentDescription = null, contentScale = ContentScale.Crop,
+                                        modifier = Modifier.padding(start = 8.dp).size(36.dp, 48.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh))
+                                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                        Text(i.clip.user.ifEmpty { i.clip.tags.firstOrNull() ?: "Clip" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${Format.size(f.bytes)} → about ${Format.size(after)}", style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                    }
+                                    Text("−" + Format.size((f.bytes - after).coerceAtLeast(0)), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                                }
+                            }
+                        }
                     }
                 },
-                confirmButton = { Button(onClick = { Smaller.start(ctx, level) }, enabled = sum.convert > 0) { Text("Start") } },
+                confirmButton = { Button(onClick = { Smaller.start(ctx, level, skip) }, enabled = sum.convert > 0) { Text("Start") } },
                 dismissButton = { TextButton(onClick = ::close) { Text("Cancel") } },
             )
         }
