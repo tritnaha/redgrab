@@ -32,6 +32,7 @@ class RedGrabApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         AppLog.init(this)
+        Traffic.load(this)
         library = Library(this)
         AppLock.install(this, library.prefs)
         runCatching { SyncWorker.schedule(this) }

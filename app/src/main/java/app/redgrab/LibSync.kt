@@ -61,9 +61,12 @@ internal fun Library.copyClip(e: EditCopy, orig: Clip?) = Clip(
 suspend fun Library.refresh(full: Boolean = false, asked: Boolean = false): Result<Unit> = refreshLock.withLock {
     // A session that has run out, or is about to, is renewed out of sight first. [asked]: you started this sync yourself.
     if (Session.due(prefs)) SessionRenewer.renew(ctx, asked)
+    // What the sync downloads, for the log (anything else the app fetched meanwhile is in it too).
+    val bytes = Traffic.bytes(); val calls = Traffic.calls()
     val first = sync(full)
     // RedGifs turned the session down mid-way (it also does when the network changed): renew once and start over.
-    if (first.exceptionOrNull() is AuthException && SessionRenewer.renew(ctx, asked)) sync(full) else first
+    (if (first.exceptionOrNull() is AuthException && SessionRenewer.renew(ctx, asked)) sync(full) else first)
+        .also { AppLog.i("Sync downloaded ${Traffic.since(bytes, calls)}") }
 }
 
 internal suspend fun Library.sync(asked: Boolean): Result<Unit> =

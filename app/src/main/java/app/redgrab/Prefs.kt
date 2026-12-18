@@ -27,6 +27,28 @@ class Prefs(context: Context) : RedditStore {
         if (sp.contains("hd") || sp.contains("downloadWaiting")) sp.edit { remove("hd"); remove("downloadWaiting") }
     }
 
+    // ---- backups ----
+
+    /** The settings and follows a backup takes ([Backup.SETTINGS], [Backup.isFollow]): never a sign-in, which isn't kept here anyway. */
+    fun backupValues(): Map<String, Any> =
+        sp.all.filter { (k, v) -> v != null && v !is Set<*> && (k in Backup.SETTINGS || Backup.isFollow(k)) }.mapValues { it.value!! }
+
+    /**
+     * Takes a backup's values: with [settings], each setting it has (of the kind it is stored as); with [follows], what
+     * you follow and searched for is added to what is here.
+     */
+    fun restoreValues(values: Map<String, Any>, settings: Boolean, follows: Boolean) = sp.edit {
+        for ((k, v) in values) {
+            if (settings && k in Backup.SETTINGS) when (v) {
+                is Boolean -> putBoolean(k, v); is Int -> putInt(k, v); is Long -> putLong(k, v); is Float -> putFloat(k, v); is String -> putString(k, v)
+            }
+            if (follows && Backup.isFollow(k) && v is String) {
+                val mine = sp.getString(k, "") ?: ""
+                putString(k, if (k.startsWith("creatorSeen.")) mine.ifEmpty { v } else Backup.mergeLines(mine, v))
+            }
+        }
+    }
+
     // ---- how a setting is stored ----
 
     private fun <T> stored(get: () -> T, set: (T) -> Unit) = object : ReadWriteProperty<Any?, T> {

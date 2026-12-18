@@ -195,6 +195,8 @@ class RedGifsApi(private val token: String, private val userAgent: String,
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
+            // What comes in over the network, by kind (see Traffic).
+            .addNetworkInterceptor(Traffic.interceptor)
             .build()
 
         /**

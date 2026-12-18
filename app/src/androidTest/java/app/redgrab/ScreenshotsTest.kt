@@ -2800,6 +2800,93 @@ class ScreenshotsTest {
     }
 
     /**
+     * A backup, written as Settings writes one and restored through its question: with files, a clip saved from Online,
+     * a saved file, a collection, a setting and a follow come back after they were lost, and nothing that is there is
+     * replaced; links only, the clip comes back without a file and is kept online, to download when you choose.
+     */
+    @Test fun aBackupBringsBackWhatWasLost() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        val zip = File(app.cacheDir, "backup-test.zip")
+        val links = File(app.cacheDir, "backup-test-links.zip")
+        val kept = mine[2]
+        val saved = sample(41, "saved", setOf("Discover"))
+        fun file(c: Clip) = File(PrivateDocs.dir(app), Quality.HD.fileName(c.id))
+        fun within(what: () -> String, ms: Long = 60_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what() }
+        fun lose() {
+            file(kept).delete()
+            lib.state.value.localCollections.firstOrNull { it.name == "Backed up" }?.let { lib.deleteLocalCollection(it.id) }
+            synchronized(lib.lock) { lib.store.deleteClips(listOf(saved.id)); lib.store.deleteOnlineOnly(listOf(saved.id)); lib.reloadAfterRestore() }
+            lib.prefs.columns = 3
+            lib.prefs.setFollows("RedGifs", emptyList())
+            lib.rescan()
+        }
+        try {
+            lib.prefs.folderUri = PrivateDocs.TREE
+            lib.prefs.folderLabel = "Inside the app"
+            InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { input -> file(kept).outputStream().use { input.copyTo(it) } }
+            val bytes = file(kept).length()
+            lib.rescan()
+            lib.addExtra(saved)
+            val col = lib.localCollection("Backed up")
+            lib.setLocalMembers(listOf(saved.id, kept.id), add = setOf(col.id), remove = emptySet())
+            lib.prefs.columns = 5
+            lib.prefs.setFollows("RedGifs", listOf("@backedup"))
+            check(kept.id in lib.state.value.qualities) { "the sample file isn't counted as saved" }
+
+            zip.outputStream().use { lib.writeBackup(it, withFiles = true) {} }
+            links.outputStream().use { lib.writeBackup(it, withFiles = false) {} }
+            val names = java.util.zip.ZipFile(zip).use { z -> z.entries().toList().map { it.name } }
+            check(names.first() == Backup.JSON && "files/${Quality.HD.fileName(kept.id)}" in names) { "the backup holds ${names.size} entries, the file among them: ${"files/${Quality.HD.fileName(kept.id)}" in names}" }
+            check(java.util.zip.ZipFile(links).use { z -> z.entries().toList().map { it.name } } == listOf(Backup.JSON)) { "a links-only backup holds files" }
+            val listed = java.util.zip.ZipFile(zip).use { z -> String(z.getInputStream(z.getEntry(Backup.JSON)).readBytes()) }
+            check("\"token\"" !in listed && "\"folder\"" !in listed && "sample" !in Backup.fromJson(listed).values.values.map { it.toString() }) { "the backup holds a sign-in or the save folder" }
+
+            // Lost: the file, the clip saved from Online, the collection, a setting, a follow.
+            lose()
+            check(!file(kept).exists() && lib.state.value.clips.none { it.id == saved.id } && kept.id !in lib.state.value.qualities) { "the loss didn't happen" }
+
+            // Restored through Settings' question, everything ticked.
+            tab("Settings"); await("Accounts")
+            scenario.onActivity { vm.askRestore(Uri.fromFile(zip)) }
+            await("Restore backup?")
+            check(Backup.Part.entries.all { device.hasObject(By.text(it.label)) } && device.hasObject(By.textContains("with files"))) { "the question doesn't list what can be restored; on screen: ${onScreen()}" }
+            shot("v13-backup-restore")
+            // The question's own button: the one nearest under its title (Settings has a "Restore" of its own further down).
+            val title = device.findObject(By.text("Restore backup?")).visibleBounds
+            device.findObjects(By.text("Restore")).filter { it.visibleBounds.top > title.top }.minBy { it.visibleBounds.top - title.top }.click()
+            within({ "the restore didn't finish; on screen: ${onScreen()}" }) { vm.backupStatus == null && vm.restoreAsk == null && lib.state.value.clips.any { it.id == saved.id } }
+            val s = lib.state.value
+            check(file(kept).length() == bytes && kept.id in s.qualities) { "the saved file didn't come back whole (${file(kept).length()} of $bytes B)" }
+            check(saved.id in s.onlineOnly) { "the clip without a file isn't kept online" }
+            val back = lib.state.value.localCollections.firstOrNull { it.name == "Backed up" } ?: error("the collection didn't come back")
+            check(s.clips.first { it.id == saved.id }.cols.contains(back.id) && s.clips.first { it.id == kept.id }.cols.contains(back.id)) { "the collection came back without its clips" }
+            check(lib.prefs.columns == 5 && lib.prefs.follows("RedGifs") == listOf("@backedup")) { "settings or follows didn't come back: ${lib.prefs.columns} columns, ${lib.prefs.follows("RedGifs").size} follows" }
+            within({ "the restart question didn't come up; on screen: ${onScreen()}" }) { device.hasObject(By.text("Settings restored")) }
+            device.findObject(By.text("Later")).click()
+
+            // Again: nothing is doubled or replaced.
+            val clipsBefore = lib.state.value.clips.size
+            val made = lib.restoreBackup({ zip.inputStream() }, Backup.Part.entries.toSet()) {}
+            check(made.clips == 0 && made.files == 0 && made.filesThere >= 1 && made.collections == 0 && lib.state.value.clips.size == clipsBefore) { "a second restore added $made" }
+
+            // Links only: the clip comes back, kept online; no file is written.
+            lose()
+            val l = lib.restoreBackup({ links.inputStream() }, setOf(Backup.Part.Clips)) {}
+            check(l.clips == 1 && l.keptOnline == 1 && l.files == 0 && !file(kept).exists() && saved.id in lib.state.value.onlineOnly) { "links only restored $l" }
+            check(lib.prefs.columns == 3) { "a setting came back though settings weren't asked for" }
+            Log.i("RedGrabTest", "backup: with files ${zip.length() / 1024} KB, links only ${links.length() / 1024} KB; restored $made then $l")
+        } finally {
+            file(kept).delete()
+            lib.state.value.localCollections.filter { it.name == "Backed up" }.forEach { lib.deleteLocalCollection(it.id) }
+            synchronized(lib.lock) { lib.store.deleteClips(listOf(saved.id)); lib.store.deleteOnlineOnly(listOf(saved.id)); lib.reloadAfterRestore() }
+            lib.prefs.setFollows("RedGifs", emptyList())
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+            zip.delete(); links.delete()
+        }
+    }
+
+    /**
      * "Make smaller", from the selection's menu to the files: every level says what it would free and what it leaves
      * alone; a clip that is small already is never converted; each result is shown against its original and replaces it
      * only after a Yes; a clip its site no longer has is asked about even when "for all selected" was ticked; what

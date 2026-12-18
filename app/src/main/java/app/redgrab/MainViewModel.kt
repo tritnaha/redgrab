@@ -66,6 +66,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Progress text while a folder is being imported; null when idle. */
     var importStatus by mutableStateOf<String?>(null)
         internal set
+    /** Progress text while a backup is written or restored; null when idle. */
+    var backupStatus by mutableStateOf<String?>(null)
+        internal set
+    /** A backup that was picked, read and not restored yet: what is asked before it is. */
+    var restoreAsk by mutableStateOf<RestoreAsk?>(null)
+        internal set
+    /** Settings came back from a backup: they take effect once the app is opened again. */
+    var restartAsk by mutableStateOf(false)
+    data class RestoreAsk(val uri: android.net.Uri, val clips: Int, val withFiles: Boolean, val made: Long, val collections: Int, val settings: Boolean)
     var adv by mutableStateOf(AdvFilters(sort = Sort.entries.firstOrNull { it.name == prefs.sort } ?: Sort.Saved))
     var discover by mutableStateOf(DiscoverState(feed = Feed.home(
         startViewOf(prefs.startView).second ?: OnlineSource.entries.firstOrNull { it.name == prefs.onlineSource } ?: OnlineSource.RedGifs)))
