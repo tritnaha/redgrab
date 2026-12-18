@@ -130,6 +130,15 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
     val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> if (uri != null) vm.makeBackup(uri, backupWithFiles) }
     val pickRestore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.askRestore(uri) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    // The restore's question and its "restart" come up wherever Settings is open, not only in the part with Backup.
+    vm.restoreAsk?.let { ask -> RestoreDialog(ask, onRestore = vm::restore, onCancel = vm::cancelRestore) }
+    if (vm.restartAsk) AlertDialog(
+        onDismissRequest = { vm.restartAsk = false },
+        title = { Text("Settings restored") },
+        text = { Text("They take effect when the app restarts.") },
+        confirmButton = { TextButton(onClick = { vm.restartAsk = false; restartApp(ctx) }) { Text("Restart") } },
+        dismissButton = { TextButton(onClick = { vm.restartAsk = false }) { Text("Later") } },
+    )
     val redditSignIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { vm.onResume() }
     val sexSignIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> if (r.resultCode == android.app.Activity.RESULT_OK) vm.sexAccountCheck() }
 
@@ -367,14 +376,6 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     },
                     confirmButton = { TextButton(onClick = { backupAsk = false; pickBackup.launch(app.redgrab.backupName(backupWithFiles)) }) { Text("Save as") } },
                     dismissButton = { TextButton(onClick = { backupAsk = false }) { Text("Cancel") } },
-                )
-                vm.restoreAsk?.let { ask -> RestoreDialog(ask, onRestore = vm::restore, onCancel = vm::cancelRestore) }
-                if (vm.restartAsk) AlertDialog(
-                    onDismissRequest = { vm.restartAsk = false },
-                    title = { Text("Settings restored") },
-                    text = { Text("They take effect when the app restarts.") },
-                    confirmButton = { TextButton(onClick = { vm.restartAsk = false; restartApp(ctx) }) { Text("Restart") } },
-                    dismissButton = { TextButton(onClick = { vm.restartAsk = false }) { Text("Later") } },
                 )
                 Row_(Icons.Default.Backup, "Backup", vm.backupStatus ?: "One file. Restore adds what is missing.")
                 Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
