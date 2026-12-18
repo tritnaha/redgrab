@@ -181,6 +181,87 @@ class SearchTest {
         assertTrue(AppDb.foldCategories(emptyList(), 0).first.isEmpty())
     }
 
+    /** One view for saved and online clips: what is open online names a part of the library, and what is saved of it comes first. */
+    @Test fun aFeedNamesAPartOfTheLibrary() {
+        fun clip(id: String, user: String = "", tags: List<String> = emptyList(), niches: List<String> = emptyList()) = Clip(id = id, hd = null, sd = null,
+            thumb = null, duration = 1.0, width = 1, height = 1, hasAudio = false, user = user, created = 0, sources = setOf("Liked"), tags = tags, niches = niches)
+        // Nothing chosen: the site's own lists. They name no part of the library.
+        listOf(Feed.MyNiches, Feed.ForYou, Feed.Search(""), Feed.AllSites(" "), Feed.RedditHome, Feed.SexSearch(""), Feed.EromeExplore(true), Feed.ChanThreads(""))
+            .forEach { assertTrue("$it", Unified.isHome(it)); assertNull("$it", Unified.scope(it)) }
+        // A tag, a creator, a niche: the same thing in the library. Several tags, or words: a search of it.
+        assertEquals(Unified.Scope(Facet(Facet.Kind.Tag, "Sunset")), Unified.scope(Feed.Tags(listOf("Sunset"))))
+        assertEquals(Unified.Scope(query = "Sunset Coast"), Unified.scope(Feed.Tags(listOf("Sunset", "Coast"))))
+        assertEquals(Unified.Scope(Facet(Facet.Kind.Performer, "northlight")), Unified.scope(Feed.Performer("northlight")))
+        assertEquals(Unified.Scope(Facet(Facet.Kind.Performer, "someone")), Unified.scope(Feed.FikFapUser("someone")))
+        assertEquals(Unified.Scope(Facet(Facet.Kind.Niche, "Slow Dance")), Unified.scope(Feed.Niche("slow-dance", "Slow Dance")))
+        assertEquals(Unified.Scope(Facet(Facet.Kind.Tag, "EarthPorn")), Unified.scope(Feed.Subreddit("EarthPorn")))
+        assertEquals(Unified.Scope(query = "night sky"), Unified.scope(Feed.Search(" night sky ")))
+        assertEquals(Unified.Scope(query = "yoga"), Unified.scope(Feed.SexSearch("yoga")))
+        assertFalse(Unified.isHome(Feed.Tags(listOf("Sunset"))))
+        // Related clips and your own lists on a site are neither: no part of the library, and not a home either.
+        assertNull(Unified.scope(Feed.Related("abc", "x"))); assertFalse(Unified.isHome(Feed.Related("abc", "x")))
+        assertNull(Unified.scope(Feed.RedditSaved))
+        // What is saved of it: only clips on the phone, the one saved last first.
+        val s = LibraryState(clips = listOf(clip("a", tags = listOf("sunset")), clip("b", tags = listOf("Sunset", "coast")), clip("c", tags = listOf("sunset")), clip("d", user = "Northlight")),
+            qualities = mapOf("a" to setOf(Quality.HD), "b" to setOf(Quality.SD), "d" to setOf(Quality.HD)), savedAt = mapOf("a" to 10L, "b" to 20L, "d" to 5L))
+        assertEquals(listOf("b", "a"), Unified.saved(s, Unified.scope(Feed.Tags(listOf("Sunset")))!!).map { it.id })
+        assertEquals(listOf("d"), Unified.saved(s, Unified.scope(Feed.Performer("northlight"))!!).map { it.id })
+        assertEquals(listOf("b"), Unified.saved(s, Unified.scope(Feed.Search("coast"))!!).map { it.id })
+    }
+
+    /** The two builds never take each other's updates: the app wants a plain APK from a release, the dev build an encrypted file from a "dev-" pre-release. */
+    @Test fun theAppAndTheDevBuildNeverTakeEachOthersUpdates() {
+        fun release(tag: String, asset: String) = """{"tag_name":"$tag","body":"notes","assets":[{"name":"$asset","size":7,"url":"https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases/assets/1"}]}"""
+        val app = release("v13.50", "RedGrab-13.50-70.apk")
+        val dev53 = release("dev-13.40-53", "RedGrab-dev-13.40-53.apk.enc")
+        val dev54 = release("dev-13.41-54", "RedGrab-dev-13.41-54.apk.enc")
+        val list = "[$app,$dev53,$dev54," + release("v13.38", "RedGrab-13.38-51.apk") + "]"
+        // The dev build: the newest of its own, and never the app's release, however new that is.
+        assertEquals(54, Updater.parseDevRelease(list)?.build)
+        assertNull(Updater.parseDevRelease("[$app]"))
+        // Not a plain APK under a dev tag either, nor an encrypted file under one of the app's tags.
+        assertNull(Updater.parseDevRelease("[" + release("dev-13.41-54", "RedGrab-dev-13.41-54.apk") + "]"))
+        assertNull(Updater.parseDevRelease("[" + release("v13.50", "RedGrab-13.50-70.apk.enc") + "]"))
+        // The app: a plain APK, and an encrypted file is nothing to it even if GitHub handed one over as "latest".
+        assertEquals(70, Updater.parseRelease(app, dev = false)?.build)
+        assertNull(Updater.parseRelease(dev54, dev = false))
+        // This build (the one the tests run in) is the app, not the dev build.
+        assertFalse(BuildConfig.DEV_CHANNEL); assertEquals("", BuildConfig.DEV_KEY)
+        // A file of another repository is no update for either.
+        val elsewhere = """{"tag_name":"v9","assets":[{"name":"RedGrab-9-99.apk","size":7,"url":"https://api.github.com/repos/someone/else/releases/assets/1"}]}"""
+        assertNull(Updater.parseRelease(elsewhere, dev = false))
+    }
+
+    /** What the publishing script encrypts, the dev build opens again, with the right key only. (Run with the real script.) */
+    @Test fun aPublishedDevBuildOpensOnlyWithItsKey() {
+        val script = File("../.github/scripts/dev-encrypt.sh")
+        org.junit.Assume.assumeTrue("needs bash and openssl", script.exists() && listOf("bash", "openssl").all { tool ->
+            runCatching { ProcessBuilder("sh", "-c", "command -v $tool").start().waitFor() == 0 }.getOrDefault(false) })
+        val dir = File(System.getProperty("java.io.tmpdir"), "rg-dev-" + System.nanoTime()).apply { mkdirs() }
+        try {
+            val key = "0f".repeat(32)
+            // Stands in for an APK: starts as one does, and is not a whole number of cipher blocks long.
+            val plain = File(dir, "in.apk").apply { writeBytes(byteArrayOf(0x50, 0x4b, 3, 4) + ByteArray(70_001) { (it * 31 % 251).toByte() }) }
+            val enc = File(dir, "out.apk.enc")
+            val made = ProcessBuilder("bash", script.path, plain.path, enc.path).apply { environment()["DEV_KEY"] = key }.redirectErrorStream(true).start()
+            val said = made.inputStream.bufferedReader().readText()
+            assertEquals(said, 0, made.waitFor())
+            // Nothing an installer or a zip tool would take, and not the APK's bytes.
+            assertEquals("RGD1", String(enc.readBytes().copyOf(4), Charsets.US_ASCII))
+            assertFalse(enc.readBytes().drop(20).take(4) == plain.readBytes().take(4))
+            val back = File(dir, "back.apk")
+            DevFile.decrypt(enc, back, key)
+            assertTrue(back.readBytes().contentEquals(plain.readBytes()))
+            // Another key, no key, or a file that isn't a dev build: nothing comes out.
+            for (bad in listOf("1e".repeat(32), "", "xyz")) {
+                val out = File(dir, "bad.apk")
+                assertTrue(runCatching { DevFile.decrypt(enc, out, bad) }.exceptionOrNull() is java.io.IOException)
+                assertFalse(out.exists() && out.readBytes().contentEquals(plain.readBytes()))
+            }
+            assertTrue(runCatching { DevFile.decrypt(plain, File(dir, "x.apk"), key) }.exceptionOrNull() is java.io.IOException)
+        } finally { dir.deleteRecursively() }
+    }
+
     /** A folder that is brought in, an export included: every clip file ends up where the library looks for it. */
     @Test fun broughtInFilesGoWhereTheLibraryLooks() {
         val ids = setOf("brightwave", "sx-12")

@@ -1,0 +1,72 @@
+# The dev build with the tests' sample library in place (see seedForFlows) and Online off: the grid, the clip view, the editor with a crop
+# frame that is moved by touch, an edited copy saved for real, and the copy reached through its clip.
+appId: app.redgrab
+name: Clip view, crop and an edited copy
+---
+- launchApp
+- extendedWaitUntil:
+    visible: ".*on phone.*"
+    timeout: 180000
+# The clip with a real video behind it: the one that is eight seconds long.
+- scrollUntilVisible:
+    element: "0:08"
+    direction: DOWN
+    timeout: 120000
+    centerElement: true
+- tapOn: "0:08"
+- extendedWaitUntil:
+    visible: "WhatsApp"
+    timeout: 60000
+- assertNotVisible: "Original"
+- tapOn: "Edit"
+- extendedWaitUntil:
+    visible: "Edit clip"
+    timeout: 60000
+- extendedWaitUntil:
+    visible: "Crop frame: whole picture"
+    timeout: 60000
+# The trim strip with its two ends, and an arrow that moves an end by one picture of the video.
+- assertVisible: "Trim: 0:00.00 to 0:0[78].*"
+- tapOn: "Start one frame on"
+- assertVisible: "Trim: 0:00.0[1-9] to 0:0[78].*"
+- tapOn: "Start one frame back"
+- assertVisible: "Trim: 0:00.00 to 0:0[78].*"
+# The options under the picture are a short list on a small screen: moved up a little, slowly, so the shapes are in view.
+- swipe:
+    start: "50%, 76%"
+    end: "50%, 58%"
+    duration: 2000
+# A square out of the 720×1280 picture: its full width, in the middle.
+- tapOn: "1:1"
+- assertVisible: "720×720"
+- assertVisible: "Crop frame: 720×720, 0 from the left, 280 from the top"
+# Dragged upwards from inside, the frame moves and stops at the picture's edge.
+- swipe:
+    from:
+      text: "Crop frame: 720×720.*"
+    direction: UP
+- assertVisible: "Crop frame: 720×720, 0 from the left, 0 from the top"
+- tapOn: "Save as copy"
+# Back on the grid, the clip's tile says it has a copy.
+- extendedWaitUntil:
+    visible: ".*1 edited copy.*"
+    timeout: 240000
+- tapOn: "0:08"
+- extendedWaitUntil:
+    visible: "Edit 1"
+    timeout: 60000
+- assertVisible: "Original"
+- tapOn: "Edit 1"
+- extendedWaitUntil:
+    visible: "Delete edited copy"
+    timeout: 30000
+- tapOn: "Delete edited copy"
+- assertVisible: "Delete this edited copy\\?"
+- tapOn: "Delete"
+# The copy is gone: the clip view is on the original, with nothing to choose between.
+- extendedWaitUntil:
+    notVisible: "Edit 1"
+    timeout: 30000
+- assertVisible: "WhatsApp"
+- back
+- assertNotVisible: ".*edited copy.*"

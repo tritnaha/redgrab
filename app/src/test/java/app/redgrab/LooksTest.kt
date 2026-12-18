@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Tune
@@ -133,6 +132,7 @@ private fun Sample(online: Boolean) {
     val m = gridMetrics(false, l)
     val bands = l.bands
     val actions: @Composable RowScope.() -> Unit = {
+        Switch(online, {}, modifier = Modifier.scale(0.82f))
         IconButton({}) { Icon(Icons.Default.Visibility, null) }
         IconButton({}) { Icon(Icons.Default.MoreVert, null) }
     }
@@ -159,8 +159,7 @@ private fun Sample(online: Boolean) {
         states = if (online) null else ({ FilterChip(false, {}, { Text("Removed · 2") }) }),
         rowTools = if (online) null else ({ IconButton({}) { Icon(Icons.AutoMirrored.Filled.Sort, null) }; IconButton({}) { Icon(Icons.Default.Tune, null) } }),
     )
-    val nav = listOf(NavItem(0, "Saved", Icons.Default.Smartphone), NavItem(1, "Browse", Icons.Default.Explore), NavItem(4, "Online", Icons.Default.Public),
-        NavItem(3, "Settings", Icons.Default.Settings, badge = true))
+    val nav = listOf(NavItem(0, "Clips", Icons.Default.Smartphone), NavItem(1, "Browse", Icons.Default.Explore), NavItem(3, "Settings", Icons.Default.Settings, badge = true))
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
             ListHead(p, rememberTopAppBarState())
@@ -187,7 +186,7 @@ private fun Sample(online: Boolean) {
         }
         Column(Modifier.align(Alignment.BottomCenter)) {
             if (l.below) ListDock(p)
-            CompactNavBar(nav, if (online) 4 else 0, 16.dp, {}, lead = if (l.search == SearchAt.Tabs) ({ TabsSearch(p) }) else null)
+            CompactNavBar(nav, 0, 16.dp, {}, lead = if (l.search == SearchAt.Tabs) ({ TabsSearch(p) }) else null)
         }
     }
 }

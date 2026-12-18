@@ -7,8 +7,12 @@
 #
 # This is the app's own updater end to end, as an installed older version runs it. It needs two
 # published releases and a network path from the emulator to GitHub.
+#
+# The dev build is tried the same way: PKG and ACT name it, OLD_APK is the build to update from
+# (its published file, opened with the key) and WANT the build number it has to reach.
 set -uo pipefail
-PKG=app.redgrab
+PKG=${PKG:-app.redgrab}
+ACT=${ACT:-$PKG/.MainActivity}
 
 # The app asks GitHub without a token. A private repository answers "not found" to that, and no
 # installed app can find an update: say so at once instead of waiting for the emulator to show it.
@@ -27,6 +31,11 @@ if limited "$code"; then
   exit 0
 fi
 
+if [ -n "${OLD_APK:-}" ]; then
+  # Given from outside (the dev build): what to update from, and the build it has to become.
+  rm -rf e2e && mkdir -p e2e/old && cp "$OLD_APK" e2e/old/old.apk
+  old="the build before"; new="the build just published"; want="$WANT"
+else
 # The app's own releases only: test builds are pre-releases, which the app never updates to.
 tags=$(gh release list --exclude-pre-releases --exclude-drafts --limit 2 --json tagName --jq '.[].tagName')
 new=$(echo "$tags" | sed -n 1p)
@@ -36,6 +45,7 @@ rm -rf e2e && mkdir -p e2e/old e2e/new
 gh release download "$old" --pattern '*.apk' --dir e2e/old
 # The build number is in the file name: RedGrab-<version>-<build>.apk
 want=$(gh release view "$new" --json assets --jq '.assets[].name' | sed -n 's/.*-\([0-9]*\)\.apk$/\1/p' | head -1)
+fi
 echo "Installing $old; it should update itself to $new (build $want)"
 
 build() { adb shell dumpsys package "$PKG" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1; }
@@ -79,7 +89,7 @@ adb shell appops set "$PKG" REQUEST_INSTALL_PACKAGES allow
 adb shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 echo "Installed build $(build); installer of record: $(adb shell pm list packages -i "$PKG" | tr -d '\r')"
 adb logcat -c
-adb shell am start -W -n "$PKG/.MainActivity" > /dev/null
+adb shell am start -W -n "$ACT" > /dev/null
 # On opening, the app looks for a release, downloads it and offers it in a dialog: "Install".
 # Android then installs it (an app that updates itself needs no further confirmation; if a
 # system dialog does come up, its button is tapped too).
@@ -102,7 +112,7 @@ done_check() {
       echo "Android's log: $(adb logcat -d | grep -iE "Background activity (start|launch)|MY_PACKAGE_REPLACED|ReopenReceiver" | tail -6 | cut -c1-420 | tr '\n' '|')"
     fi
     adb logcat -c
-    adb shell am start -W -S -n "$PKG/.MainActivity" > /dev/null
+    adb shell am start -W -S -n "$ACT" > /dev/null
     sleep 15
     if adb logcat -d | grep -A3 "FATAL EXCEPTION" | grep -q "Process: $PKG" || ! adb shell pidof "$PKG" > /dev/null; then
       report; echo "::error::The app updated itself but doesn't start afterwards"; exit 1

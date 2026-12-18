@@ -167,10 +167,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     val saved = clip.id in s.saved
     /** A clip from online browsing that isn't in the library (yet). */
     val online = clipId !in byId
-    // A tag, niche or creator tapped here opens on the clip's site, whichever list the clip was opened from and whether or
-    // not it is saved. Only when the site can't be used (no connection, SFW mode, not signed in) is it your own clips.
-    val clipSite = if (clip.imported) vm.discover.feed.source else OnlineSource.of(clip.copyOf ?: clip.id)
-    val goOnline = vm.canBrowseOnline(clipSite)
+    // Where a saved clip's tags, creator and niches lead online: its own site; for a file of your own, the site last used.
+    fun siteOf(c: Clip): OnlineSource = if (c.imported) vm.discover.feed.source else OnlineSource.of(c.copyOf ?: c.id)
     /** Opened from the list that is open on the online side. */
     val cameFromFeed = remember(listedId, vm.discover.feed) { vm.discover.items.any { it.id == listedId } }
     val currentClip by rememberUpdatedState(clip)
@@ -581,7 +579,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         if (clip.user.isNotEmpty()) {
                             Row(verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.clickable {
-                                    vm.fromPlayer { if (goOnline) vm.openPerformerOnline(clip.user, clipSite) else vm.browse(Facet(Facet.Kind.Performer, clip.user)) }
+                                    vm.fromPlayer { if (online) vm.openPerformerOnline(clip.user, OnlineSource.of(clip.id)) else vm.browse(Facet(Facet.Kind.Performer, clip.user), siteOf(clip)) }
                                 }) {
                                 ClipBand(mark)
                                 Text(clip.user, color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -614,7 +612,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     }
                 }
                 // RedGifs can be asked: the niches can be followed and open as lists there.
-                val rgOnline = vm.canBrowseOnline(OnlineSource.RedGifs)
+                val rgOnline = vm.onlineNow && vm.canBrowseOnline(OnlineSource.RedGifs)
                 val fromNiche = (vm.discover.feed as? Feed.Niche)?.takeIf { rgOnline && cameFromFeed }?.name
                 LaunchedEffect(rgOnline, clip.niches.isNotEmpty() || fromNiche != null) { if (rgOnline && (clip.niches.isNotEmpty() || fromNiche != null)) vm.loadFollowedNiches() }
                 if (clip.tags.isNotEmpty() || clip.niches.isNotEmpty() || clip.cols.isNotEmpty() || fromNiche != null) {
@@ -636,8 +634,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                             val following = nicheId != null && vm.follows(nicheId)
                             Row(Modifier.clip(l.chip).background(RgPurple.copy(alpha = if (following) 0.8f else 0.45f)), verticalAlignment = Alignment.CenterVertically) {
                                 Text("◆ $n", color = Color.White, fontSize = 12.sp, maxLines = 1,
-                                    // (A niche of your own has no list on RedGifs: your clips of it.)
-                                    modifier = Modifier.clickable { vm.fromPlayer { if (rgOnline && nicheId != null) vm.openNicheOnline(n) else vm.browse(Facet(Facet.Kind.Niche, n)) } }
+                                    modifier = Modifier.clickable { vm.fromPlayer { if (online) vm.openNicheOnline(n) else vm.browse(Facet(Facet.Kind.Niche, n), siteOf(clip)) } }
                                         .padding(start = 10.dp, end = if (canFollow) 8.dp else 10.dp, top = 4.dp, bottom = 4.dp))
                                 if (canFollow) Text(if (following) "Following" else "Follow", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                                     modifier = Modifier.background(Color.White.copy(alpha = if (following) 0f else 0.22f))
@@ -648,7 +645,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         clip.tags.forEach { t ->
                             Text(t, color = Color.White, fontSize = 12.sp,
                                 modifier = Modifier.clip(l.chip).background(Color.White.copy(alpha = 0.15f))
-                                    .clickable { vm.fromPlayer { if (goOnline) vm.searchOnline(t, clipSite) else vm.browse(Facet(Facet.Kind.Tag, t)) } }
+                                    .clickable { vm.fromPlayer { if (online) vm.searchOnline(t, OnlineSource.of(clip.id)) else vm.browse(Facet(Facet.Kind.Tag, t), siteOf(clip)) } }
                                     .padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                     }

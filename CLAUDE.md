@@ -65,6 +65,10 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
   `distributionSha256Sum` (from gradle.org/release-checksums) in `gradle/wrapper/gradle-wrapper.properties`.
 - The job that holds the signing key runs only GitHub's own actions and restores no cache. Release builds only `main` and
   `online-sources`; the publish job refuses a file whose checksum is not the one the build job noted.
+- Dev build: the job with the key (`dev`) builds, checks and encrypts, and nothing else. The emulator, the on-device tests and
+  Maestro run in `tests`, which has no key. The dev build's own file can't be handed to that job (no artifact that runs), so it
+  starts a twin there: the same release build under the dev build's name, with a throwaway signing key and a made-up `DEV_KEY`.
+  The published file itself is first run by the `updater` job, after publishing (that job still needs the key, to open the build before).
 - Features that can't be checked here are held back until the emulator run has passed; say plainly what was
   compiled but not run, and what was never tried on a phone.
 
@@ -86,6 +90,17 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
   (`themesOfTheirOwn` for the lists, `themesReachFurther` for the rest).
 - In a cloud session Maven Central may refuse Robolectric's large files (429). Google's mirror of it has them:
   `https://maven-central.storage-download.googleapis.com/maven2`, added for this machine only in `~/.gradle/init.d/` (not in the repository).
+
+## Design skill (Impeccable), dev branch only
+
+- `.claude/skills/impeccable/` and the helper agents in `.claude/agents/` are a third-party design skill (Apache 2.0, version
+  in `scripts/VERSION`), installed at the owner's request for the theme work. `PRODUCT.md` and `DESIGN.md` are its records.
+- Its hook is in `.claude/settings.json`: a compiled program (its "engine") runs at session start, after each Edit or Write
+  and at the end of a turn. It checks web files only, so it has nothing to say about Kotlin. The owner chose to have it.
+  Usage data is switched off by `env` in that file; leave it off.
+- The engine is not in the repository. The cloud environment's setup script fetches it from npm (`@impeccable/cli-linux-x64`,
+  the version pinned there as `IMP`). After an update of the skill that version has to match `scripts/engine-checksums.txt`.
+- Never sign in to an Impeccable account or create one (`impeccable login`): that is the owner's to do, like every sign-in.
 
 ## Standing rules from the owner
 

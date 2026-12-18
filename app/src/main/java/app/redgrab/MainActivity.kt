@@ -18,8 +18,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.CompositionLocalProvider
@@ -133,7 +133,8 @@ class MainActivity : ComponentActivity() {
                 }
                 val snack = remember { SnackbarHostState() }
                 // Opens on what "Open on" in Settings says: the Saved tab, or Online.
-                var tab by rememberSaveable { mutableIntStateOf(startViewOf(vm.startView).first) }
+                // One tab for clips, saved and online together; which of the two it opens on is the Online switch.
+                var tab by rememberSaveable { mutableIntStateOf(0) }
                 // The tabs visited on the way here, for Back.
                 var tabTrail by rememberSaveable { mutableStateOf(listOf<Int>()) }
                 // (Statistics, 5, is part of the Saved tab: Back from another tab returns to that tab, not into it.)
@@ -169,7 +170,7 @@ class MainActivity : ComponentActivity() {
                 val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val navPad = NavBarHeight + navInset
                 val navPx = with(LocalDensity.current) { navPad.toPx() }
-                val gridTab = tab == 0 || tab == 4 // these pad their own scrolling content
+                val gridTab = tab == 0 // pads its own scrolling content
                 // The log is opened from Settings; Back returns there.
                 // Back returns to the tab you came from (then to Saved) instead of leaving the app. Screens put their
                 // own Back on top of this (closing a search, leaving a niche). From the Saved tab Back leaves as usual.
@@ -182,9 +183,8 @@ class MainActivity : ComponentActivity() {
                 // Statistics is opened from the Saved tab; Back returns there.
                 BackHandler(tab == 5) { tab = 0 }
                 val nav = listOf(
-                    NavItem(0, "Saved", Icons.Default.Smartphone),
+                    NavItem(0, "Clips", Icons.Default.Smartphone),
                     NavItem(1, "Browse", Icons.Default.Explore),
-                    NavItem(4, "Online", Icons.Default.Public),
                     NavItem(3, "Settings", Icons.Default.Settings, badge = errorCount > dotSeen),
                 )
                 LaunchedEffect(vm.appLock) { AppLock.settingChanged(this@MainActivity, vm.appLock) }
@@ -193,11 +193,12 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                         Box(Modifier.fillMaxSize().padding(bottom = if (gridTab) 0.dp else navPad).consumeWindowInsets(WindowInsets.navigationBars)) {
                             when (tab) {
-                                0 -> LibraryScreen(vm, snack, onSignIn = openSignIn, onOpenSettings = { vm.settingsQuery = ""; vm.settingsPage = app.redgrab.ui.SettingsGroup.Library; goTo(3) }, onStats = { tab = 5 })
+                                // Online on (and usable): the feed, with what is saved of it first. Otherwise, or when asked for, the library.
+                                0 -> if (vm.onlineNow && !vm.libraryOpen) DiscoverScreen(vm, onSignIn = openSignIn, onOpenSettings = { vm.settingsQuery = ""; vm.settingsPage = app.redgrab.ui.SettingsGroup.Accounts; goTo(3) }, onStats = { tab = 5 })
+                                    else LibraryScreen(vm, snack, onSignIn = openSignIn, onOpenSettings = { vm.settingsQuery = ""; vm.settingsPage = app.redgrab.ui.SettingsGroup.Library; goTo(3) }, onStats = { tab = 5 })
                                 1 -> BrowseScreen(vm, onOpen = { goTo(0) })
                                 2 -> LogScreen(snack, onBack = { tab = 3 })
                                 5 -> app.redgrab.ui.StatsScreen(vm, onBack = { tab = 0 }, onSaved = { goTo(0) })
-                                4 -> DiscoverScreen(vm, onSignIn = openSignIn, onOpenSettings = { vm.settingsQuery = ""; vm.settingsPage = app.redgrab.ui.SettingsGroup.Accounts; goTo(3) })
                                 else -> SettingsScreen(vm, onSignIn = openSignIn, onOpenLog = { vm.whenItsYou("Activity log") { tab = 2 } }, logHasErrors = hasNewErrors)
                             }
                         }
@@ -235,7 +236,9 @@ class MainActivity : ComponentActivity() {
                 if (AppLock.locked) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
                     .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } })
                 LaunchedEffect(vm.facet) { if (vm.facet != null) goTo(0) }
-                LaunchedEffect(vm.discoverRequests) { if (vm.discoverRequests > 0) goTo(4) }
+                LaunchedEffect(vm.discoverRequests) { if (vm.discoverRequests > 0) goTo(0) }
+                // A connection that goes away leaves you in the library; one that comes back doesn't pull you out of it.
+                LaunchedEffect(vm.offline) { if (vm.offline && vm.onlineMode) vm.libraryOpen = true }
 
                 // Nothing below is shown while the app is locked: a dialog opened later would lie over the lock screen.
                 val unlocked = !AppLock.locked
