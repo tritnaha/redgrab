@@ -99,6 +99,53 @@ object SessionRenewer {
         })()
     """.trimIndent()
 
+    /** Words that mark a pressable thing near the top of the site as the way to your account or to logging in. */
+    private const val ACCOUNT_WORDS = "/account|user|profile|avatar|person|log.?in|sign.?in|auth/i"
+
+    /** The pressable things without words near the top of the page, in shape only: kind, screen-reader label, where it leads, class words about accounts, what it holds. */
+    internal val ACCOUNT_ICONS_JS = """
+        (function(){
+          var o = [];
+          [].forEach.call(document.querySelectorAll('a,button,[role=button]'), function(b){
+            var r = b.getBoundingClientRect(); if (!r.width || r.top > 140 || (b.innerText||'').trim()) return;
+            var m = function(v){ return (v||'').replace(/[0-9]/g,'#').slice(0,30); };
+            var href = ''; try { href = b.href ? new URL(b.href).pathname : ''; } catch(e){}
+            var cls = (typeof b.className === 'string' ? b.className : '').split(/\s+/).filter(function(c){ return $ACCOUNT_WORDS.test(c); }).slice(0,3).join('.');
+            o.push([b.tagName.toLowerCase(), 'label=' + m(b.getAttribute('aria-label')), 'title=' + m(b.getAttribute('title')), 'to=' + m(href), 'class=' + m(cls),
+              b.querySelector('svg') ? 'svg' : '', b.querySelector('img') ? 'img' : '', 'x=' + Math.round(r.left)].join(' '));
+          });
+          return JSON.stringify(o.slice(0,16));
+        })()
+    """.trimIndent()
+
+    /**
+     * Presses the site's account icon (the little person at the top) once: a pressable thing without words near the top
+     * whose screen-reader label, title, address or class speaks of an account, a user or logging in. Answers what it
+     * pressed, in shape ("label", "title", "to" or "class" and the word), or "none". Nothing else is touched.
+     */
+    internal val PRESS_ACCOUNT_JS = """
+        (function(){
+          var re = $ACCOUNT_WORDS;
+          var hit = 'none';
+          [].some.call(document.querySelectorAll('a,button,[role=button]'), function(b){
+            var r = b.getBoundingClientRect(); if (!r.width || r.top > 140 || (b.innerText||'').trim()) return false;
+            var href = ''; try { href = b.href ? new URL(b.href).pathname : ''; } catch(e){}
+            var cls = typeof b.className === 'string' ? b.className : '';
+            var why = re.test(b.getAttribute('aria-label')||'') ? 'label' : re.test(b.getAttribute('title')||'') ? 'title' : re.test(href) ? 'to' : re.test(cls) ? 'class' : '';
+            if (!why) return false;
+            b.click(); hit = why; return true;
+          });
+          return JSON.stringify([hit]);
+        })()
+    """.trimIndent()
+
+    /** The shown buttons and links whose words are about logging in, in shape (the words, digits masked). */
+    internal val LOG_IN_WORDS_JS = """
+        (function(){ var o = {}; [].forEach.call(document.querySelectorAll('a,button,[role=button]'), function(b){
+          var t = (b.innerText||b.getAttribute('aria-label')||'').trim(); if (b.offsetParent && t.length < 24 && /log.?in|sign.?in/i.test(t)) o[t.replace(/[0-9]/g,'#')] = 1; });
+          return JSON.stringify(Object.keys(o).slice(0,8)); })()
+    """.trimIndent()
+
     /** The names the site keeps things under (never what is kept), digits masked: "local:name" and "session:name". */
     internal val STORAGE_KEYS_JS = """
         (function(){ var o = []; function all(s, p){ try { for (var i = 0; i < s.length && o.length < 24; i++) o.push(p + (s.key(i)||'').replace(/[0-9]/g,'#').slice(0,28)); } catch(e){} }

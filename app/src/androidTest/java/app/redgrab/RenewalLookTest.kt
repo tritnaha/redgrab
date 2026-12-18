@@ -36,6 +36,62 @@ class RenewalLookTest {
     }
 
     /**
+     * The site's account icon (the little person at the top), as a visitor: the pressable things near the top of the page
+     * that carry no words, in shape only (kind, its label for screen readers, where it leads, class words about accounts,
+     * whether it holds a picture), and where pressing the one about accounts leads, with the fields shown there. Nothing
+     * is typed or sent; no picture or clip is fetched. Looked at on the first page and on the form's own address.
+     */
+    @Test fun theAccountIcon() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("liveRenewal") == "1")
+        val app = ApplicationProvider.getApplicationContext<RedGrabApp>()
+        val inst = InstrumentationRegistry.getInstrumentation()
+        fun note(what: String) = Log.i("RedGrabTest", "account icon: $what")
+        inst.runOnMainSync { CookieManager.getInstance().removeAllCookies(null); WebStorage.getInstance().deleteAllData() }
+        lateinit var web: android.webkit.WebView
+        inst.runOnMainSync {
+            web = android.webkit.WebView(app).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.blockNetworkImage = true
+                webViewClient = object : android.webkit.WebViewClient() {
+                    override fun shouldInterceptRequest(view: android.webkit.WebView, req: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? =
+                        if (req.url.host == "media.redgifs.com" || req.url.host == "userpic.redgifs.com") android.webkit.WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0))) else null
+                }
+                // A phone's width, so the page lays itself out as it does on one.
+                measure(android.view.View.MeasureSpec.makeMeasureSpec(412, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(915, android.view.View.MeasureSpec.EXACTLY))
+                layout(0, 0, 412, 915)
+            }
+        }
+        fun js(code: String): List<String> {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            var raw: String? = null
+            inst.runOnMainSync { web.evaluateJavascript(code) { raw = it; latch.countDown() } }
+            latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            return SessionRenewer.parseList(raw)
+        }
+        fun open(url: String) { inst.runOnMainSync { web.loadUrl(url) } }
+        val where = "JSON.stringify([location.host + location.pathname.replace(/[0-9]/g,'#').slice(0,40)])"
+        val fields = """(function(){ var o = []; [].forEach.call(document.querySelectorAll('input,textarea'), function(i){ if (i.type != 'hidden')
+            o.push([i.tagName.toLowerCase(), i.type||'', 'name=' + (i.name||''), i.offsetParent ? 'shown' : 'not shown'].join(' ')); }); return JSON.stringify(o.slice(0,8)); })()"""
+        fun icons() = js(SessionRenewer.ACCOUNT_ICONS_JS)
+        try {
+            for (start in listOf("https://www.redgifs.com/", LoginActivity.SIGN_IN_PAGE)) {
+                open("about:blank"); Thread.sleep(800)
+                open(start)
+                var found = emptyList<String>()
+                for (i in 1..20) { Thread.sleep(1000); found = icons(); if (found.isNotEmpty() && i >= 6) break }
+                note("at ${js(where)}: fields ${js(fields)}")
+                found.chunked(4).forEachIndexed { i, part -> note("at ${js(where)}, pressable without words (${i + 1}): $part") }
+                val pressed = js(SessionRenewer.PRESS_ACCOUNT_JS)
+                Thread.sleep(5000)
+                note("pressed ${pressed}; now at ${js(where)}: fields ${js(fields)}; log-in words ${js(SessionRenewer.LOG_IN_WORDS_JS)}")
+            }
+        } finally {
+            inst.runOnMainSync { web.stopLoading(); web.destroy() }
+        }
+    }
+
+    /**
      * The shape of the site's sign-in form, as a visitor: where it is (paths), which fields it has (type, name,
      * what the browser is told to fill in) and which frames it sits in (hosts). Nothing is typed, sent or pressed
      * but a "log in" link or button; no picture or clip is fetched.
