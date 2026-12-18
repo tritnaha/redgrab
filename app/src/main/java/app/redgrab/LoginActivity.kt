@@ -65,8 +65,9 @@ class LoginActivity : ComponentActivity() {
         const val SIGN_IN_PAGE = "https://www.redgifs.com/auth/signin"
         /** Looks at the page (every 2.5 s) before the log-in form is opened for a login the site no longer has: thirty seconds. */
         const val FORM_AFTER_ROUNDS = 12
-        /** Presses the site's own "Log in", where its address didn't bring the form up. */
-        const val PRESS_LOG_IN_JS = "(function(){ [].some.call(document.querySelectorAll('a,button,[role=button]'), function(b){ var t = (b.innerText||b.getAttribute('aria-label')||'').trim(); if (/^(log.?in|sign.?in)${'$'}/i.test(t)) { b.click(); return true; } return false; }); })()"
+        /** Times the way to the form (the account icon) is pressed where the form's address didn't bring its name field up, and how far apart. */
+        const val PRESSES = 3
+        const val PRESS_EVERY_MS = 5000L
     }
 
     /** Last bearer token seen on a request to api.redgifs.com. */
@@ -258,7 +259,8 @@ class LoginActivity : ComponentActivity() {
     private var formOpened = false
     private var formShown by mutableStateOf(false)
     private var formAt = 0L
-    private var pressed = false
+    private var presses = 0
+    private var pressedAt = 0L
     private var filled = false
     /** Every token the site has was looked at and none is a signed-in one: the site no longer knows the login. */
     @Volatile private var siteSignedOut = false
@@ -285,7 +287,8 @@ class LoginActivity : ComponentActivity() {
      * your session carries) is put into its name field (once, and only into an empty one), and the form is then sent
      * once, as a tap on its button would, so a browser RedGifs still knows is signed in without a touch. What is typed
      * there is noted for next time. The code RedGifs emails is yours to type, and so is any check it puts up; neither
-     * is read or touched. Should the form's address not lead to the form, the site's own "Log in" is pressed once.
+     * is read or touched. Should the form's address not bring its name field up, the site's account icon (the little
+     * person at the top, which leads to the form) is pressed, a few times at most.
      */
     private suspend fun tendForm() {
         val w = web ?: return
@@ -310,13 +313,14 @@ class LoginActivity : ComponentActivity() {
         // (Never a short run of digits: should the emailed code ever be asked for in a field of the same name, it isn't kept.)
         state.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() && it.length <= 120 && !Regex("\\d{4,8}").matches(it) }?.let { typedName = it }
         val waited = now - formAt
-        if (formOpened && state.getOrNull(0) != "field" && !pressed && waited > 6000 && siteSignedOutOrNew()) {
-            pressed = true
-            w.evaluateJavascript(PRESS_LOG_IN_JS, null)
+        // Once the form is wanted, whatever the site's tokens say: a page without the name field gets the icon pressed.
+        if (formOpened && state.getOrNull(0) != "field" && presses < PRESSES && waited > 4000 && now - pressedAt >= PRESS_EVERY_MS) {
+            presses++
+            pressedAt = now
+            val how = SessionRenewer.parseList(suspendCancellableCoroutine { cont -> w.evaluateJavascript(SessionRenewer.PRESS_ACCOUNT_JS) { cont.resume(it) } }).firstOrNull() ?: "no answer"
+            AppLog.i("Sign-in: no name field on the page; " + if (how == "none") "nothing to press for the form" else "pressed the account icon ($how)")
         }
     }
-
-    private fun siteSignedOutOrNew() = !renew || siteSignedOut
 
     private val renew by lazy { intent.getBooleanExtra(EXTRA_RENEW, false) }
 

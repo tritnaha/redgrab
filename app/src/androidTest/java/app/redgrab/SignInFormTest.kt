@@ -107,4 +107,39 @@ class SignInFormTest {
             inst.runOnMainSync { web.destroy() }
         }
     }
+
+    /**
+     * A page without the name field: the account icon (a person drawn, no words, its label "Log in", as on the site in
+     * 2026-12) is pressed, and the form it brings up gets the name. Words "Sign in" are pressed where no icon is.
+     */
+    @Test fun theAccountIconIsPressedWhenTheFieldIsNotThere() {
+        inst.runOnMainSync { web = WebView(ApplicationProvider.getApplicationContext<RedGrabApp>()).apply { settings.javaScriptEnabled = true } }
+        try {
+            val form = "<form><input type=text name=login><button>Continue</button></form>"
+            fun header(icon: String) = page("""<div style="height:56px"><a href="/" aria-label="Link to home page"><svg width=20 height=20></svg></a>
+                $icon<button aria-label="Open the menu"><svg width=20 height=20></svg></button></div><main id=m><p>Clips</p></main>
+                <script>window.opened = 0; function open_(){ window.opened++; document.getElementById('m').innerHTML = '$form'; }</script>""")
+            fun opened() = js("JSON.stringify([String(window.opened)])")[0]
+
+            header("""<button class="_profileButton_x1y2 icon" aria-label="Log in" onclick="open_()"><svg width=24 height=24></svg></button>""")
+            assertEquals("none", js(SessionRenewer.nameFieldJs("northlight"))[0])
+            assertEquals(listOf("label"), js(SessionRenewer.PRESS_ACCOUNT_JS))
+            assertEquals("1", opened())
+            assertEquals(listOf("field", "filled", "northlight"), js(SessionRenewer.nameFieldJs("northlight")))
+
+            // No label: the class tells it apart (the menu button beside it is never pressed).
+            header("""<button class="_profileButton_x1y2" onclick="open_()"><svg width=24 height=24></svg></button>""")
+            assertEquals(listOf("class"), js(SessionRenewer.PRESS_ACCOUNT_JS)); assertEquals("1", opened())
+
+            // No icon at all: a "Sign in" with words.
+            header("""<p style="margin-top:300px"><button onclick="open_()">Sign in</button></p>""")
+            assertEquals(listOf("words"), js(SessionRenewer.PRESS_ACCOUNT_JS)); assertEquals("1", opened())
+
+            // Nothing that leads to the form: nothing is pressed.
+            header("")
+            assertEquals(listOf("none"), js(SessionRenewer.PRESS_ACCOUNT_JS)); assertEquals("0", opened())
+        } finally {
+            inst.runOnMainSync { web.destroy() }
+        }
+    }
 }

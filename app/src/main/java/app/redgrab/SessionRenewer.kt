@@ -119,21 +119,29 @@ object SessionRenewer {
     """.trimIndent()
 
     /**
-     * Presses the site's account icon (the little person at the top) once: a pressable thing without words near the top
-     * whose screen-reader label, title, address or class speaks of an account, a user or logging in. Answers what it
-     * pressed, in shape ("label", "title", "to" or "class" and the word), or "none". Nothing else is touched.
+     * Presses the way to RedGifs' log-in form once: the site's account icon (the little person at the top: a pressable
+     * thing without words near the top whose screen-reader label, title, address or class speaks of an account, a user
+     * or logging in), else a shown button or link that reads "Log in" or "Sign in". Answers what it pressed, in shape
+     * ("label", "title", "to", "class" or "words"), or "none". Nothing else is touched.
      */
     internal val PRESS_ACCOUNT_JS = """
         (function(){
           var re = $ACCOUNT_WORDS;
           var hit = 'none';
-          [].some.call(document.querySelectorAll('a,button,[role=button]'), function(b){
+          var all = document.querySelectorAll('a,button,[role=button]');
+          [].some.call(all, function(b){
             var r = b.getBoundingClientRect(); if (!r.width || r.top > 140 || (b.innerText||'').trim()) return false;
             var href = ''; try { href = b.href ? new URL(b.href).pathname : ''; } catch(e){}
             var cls = typeof b.className === 'string' ? b.className : '';
             var why = re.test(b.getAttribute('aria-label')||'') ? 'label' : re.test(b.getAttribute('title')||'') ? 'title' : re.test(href) ? 'to' : re.test(cls) ? 'class' : '';
             if (!why) return false;
             b.click(); hit = why; return true;
+          });
+          if (hit === 'none') [].some.call(all, function(b){
+            var r = b.getBoundingClientRect(); if (!r.width) return false;
+            var t = (b.innerText||b.getAttribute('aria-label')||'').trim();
+            if (!/^(log.?in|sign.?in)${'$'}/i.test(t)) return false;
+            b.click(); hit = 'words'; return true;
           });
           return JSON.stringify([hit]);
         })()
