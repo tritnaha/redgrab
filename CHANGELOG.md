@@ -6,6 +6,16 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.111 (build 124) · 2026-12-19
+
+### Added
+- Backup in Settings → Storage: one file with your clips' links, collections, history, settings and follows. Optionally every saved file too.
+- Restore adds what is missing and never replaces. Clips without a file on the phone are listed online, to download later.
+- Troubleshooting → Data used: what the app downloaded, as lists and pages, pictures and clips. The log notes each sync's share.
+
+### Fixed
+- RedGifs sign-in: where the log-in page shows no name field, the app presses the site's account icon itself, then fills in your name.
+
 ## 13.109 (build 122) · 2026-12-15
 
 ### Added
@@ -13,6 +23,8 @@ and a link to the code that made it.
 
 ### Changed
 - Make smaller remembers what it read of each file. The next time, it reads only new files and files that changed.
+
+[Details](https://github.com/tritnaha/redgrab/commit/52771a4)
 
 ## 13.107 (build 120) · 2026-12-14
 
