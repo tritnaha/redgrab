@@ -2280,7 +2280,8 @@ class ScreenshotsTest {
                 val said = runCatching {
                     device.executeShellCommand("logcat -d -t 4000").lineSequence()
                         .filter { l -> listOf("ExoPlayer", "MediaCodec", "CCodec", "Codec2", "VideoFrame", "goldfish").any { it in l } && (" W " in l || " E " in l) }
-                        .toList().takeLast(25).map { it.take(220) }
+                        // From the player's own error on, when there is one: what comes after it is its consequences.
+                        .toList().let { all -> all.indexOfFirst { "Playback error" in it }.let { i -> if (i >= 0) all.drop(i).take(40) else all.takeLast(25) } }.map { it.take(220) }
                 }.getOrDefault(emptyList())
                 android.util.Log.i("RedGrabTest", "trim strip, picture not following: after an arrow $arrow; then playing $played; ${said.size} warning(s) from the player and the decoders follow")
                 said.forEach { android.util.Log.i("RedGrabTest", "trim strip: $it") }
@@ -2305,6 +2306,52 @@ class ScreenshotsTest {
             val fine = ends().first
             check(fine - steppedStart in 100..900) { "held and moved a quarter of the strip, the start went from $steppedStart to $fine ms" }
             shot("v13-editor-trim")
+
+            // The player made to stop with an error, as Media3's effects now and then do on a seek: it starts again by itself,
+            // stays paused, and the picture goes on following. The same with a look on, which is what turns the effects on.
+            val failed = java.util.concurrent.CopyOnWriteArrayList<String>()
+            fun <T> player(block: (androidx.media3.exoplayer.ExoPlayer) -> T): T {
+                var out: Result<T>? = null
+                scenario.onActivity { a ->
+                    fun find(v: android.view.View): androidx.media3.ui.PlayerView? = v as? androidx.media3.ui.PlayerView
+                        ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+                    out = runCatching { block((find(a.window.decorView)?.player ?: error("no player on screen")) as androidx.media3.exoplayer.ExoPlayer) }
+                }
+                return out!!.getOrThrow()
+            }
+            player { it.addListener(object : androidx.media3.common.Player.Listener {
+                override fun onPlayerError(e: androidx.media3.common.PlaybackException) { failed += generateSequence<Throwable>(e) { it.cause }.last().javaClass.simpleName }
+            }) }
+            fun failAndRecover(how: String) {
+                val before = failed.size
+                player { it.createMessage { _, _ -> throw IllegalStateException("made to fail by the test") }.send() }
+                val since = System.currentTimeMillis()
+                while (failed.size == before || player { it.playerError != null || it.playbackState != androidx.media3.common.Player.STATE_READY }) {
+                    check(System.currentTimeMillis() - since < 30_000) { "$how: the player didn't come back after an error (${failed.size - before} seen, state ${player { it.playbackState }})" }
+                    Thread.sleep(250)
+                }
+                check(!player { it.playWhenReady }) { "$how: a paused player plays after an error" }
+            }
+            failAndRecover("plain")
+            device.click(x(0.62f), y)
+            val afterError = brightness("the touch at 3.7 s, after an error", 135..185)
+            check(afterError in 135..185) { "after an error the picture doesn't follow a touch: brightness $afterError" }
+
+            for (i in 0 until 6) {
+                if (device.hasObject(By.text("B&W"))) break
+                device.swipe(device.displayWidth / 2, device.displayHeight * 85 / 100, device.displayWidth / 2, device.displayHeight * 65 / 100, 30)
+                device.waitForIdle()
+            }
+            (device.findObject(By.text("B&W")) ?: error("no look to choose; on screen: ${onScreen()}")).click()
+            Thread.sleep(2000)
+            player { it.seekTo(1_000) }
+            val looked = brightness("1 s with a look", 15..75)
+            check(looked in 15..75) { "with a look the picture doesn't follow: brightness $looked at 1 s" }
+            failAndRecover("with a look")
+            player { it.seekTo(3_700) }
+            val lookedAfter = brightness("3.7 s with a look, after an error", 135..185)
+            check(lookedAfter in 135..185) { "with a look, after an error, the picture doesn't follow: brightness $lookedAfter" }
+            android.util.Log.i("RedGrabTest", "editor: the player came back after ${failed.size} error(s) $failed; brightness $afterError, then with a look $looked and $lookedAfter")
         } finally {
             scenario.onActivity { vm.closeEditor() }
             video.delete()

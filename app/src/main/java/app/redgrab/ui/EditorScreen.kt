@@ -113,6 +113,20 @@ import androidx.compose.ui.graphics.asImageBitmap
 import app.redgrab.Trim
 import kotlinx.coroutines.isActive
 
+private const val PREVIEW_STOPPED = "The preview stopped. Tap the picture to start it."
+
+/** Whether a player that stopped with an error is started again: up to [max] times within [windowMs], so a clip that can't be played isn't tried for ever. */
+internal class Restarts(private val max: Int = 4, private val windowMs: Long = 20_000) {
+    private val at = ArrayDeque<Long>()
+    fun again(now: Long): Boolean {
+        while (at.isNotEmpty() && now - at.first() > windowMs) at.removeFirst()
+        if (at.size >= max) return false
+        at.addLast(now)
+        return true
+    }
+    fun reset() = at.clear()
+}
+
 /**
  * Simple clip editor: trim (a strip of the clip's pictures with a handle at each end; the preview loops the selection
  * and follows whatever is dragged), crop, looks, fade in/out, mute.
@@ -162,6 +176,9 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
     }
 
     val exo = remember { ExoPlayer.Builder(ctx).build().apply { repeatMode = Player.REPEAT_MODE_OFF; volume = 0f } }
+    val restarts = remember { Restarts() }
+    // Whether the player has been given a look: only then does it draw the picture through its effects.
+    var looked by remember { mutableStateOf(false) }
 
     // Find the saved file to edit (edits always work on the phone's copy, never a stream).
     LaunchedEffect(clip.id) {
@@ -181,6 +198,20 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
             }
             override fun onVideoSizeChanged(size: VideoSize) {
                 if (size.width > 0 && size.height > 0) playerAspect = size.width * size.pixelWidthHeightRatio / size.height
+            }
+            // The player stops for good on an error, and the picture then stays as it is whatever is dragged. (Media3's effects
+            // can fail on a seek: a picture arrives after its queue was emptied, ExternalTextureManager, 1.11.1.) Started
+            // again it goes on where it was put.
+            override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
+                val why = generateSequence<Throwable>(e) { it.cause }.last().javaClass.simpleName
+                if (restarts.again(android.os.SystemClock.elapsedRealtime())) {
+                    AppLog.w("Editor: the player stopped (${e.errorCodeName}, $why) and was started again")
+                    exo.prepare()
+                } else {
+                    AppLog.w("Editor: the player keeps stopping (${e.errorCodeName}, $why)")
+                    exo.pause(); playing = false
+                    loadError = if (durationMs == 0L) "The clip can't be played." else PREVIEW_STOPPED
+                }
             }
         }
         exo.addListener(l)
@@ -253,10 +284,14 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
     // Live preview of the look/adjustments (fades are only applied when saving).
     LaunchedEffect(adjust, durationMs) {
         if (durationMs == 0L) return@LaunchedEffect
+        val effects = ClipExporter.pictureEffects(adjust)
+        // Even an empty list turns the player's effects on, so none is given before there is a look to show.
+        if (effects.isEmpty() && !looked) return@LaunchedEffect
         delay(250) // wait until the slider settles; each change restarts this effect
         runCatching {
             val pos = exo.currentPosition
-            exo.setVideoEffects(ClipExporter.pictureEffects(adjust))
+            exo.setVideoEffects(effects)
+            looked = true
             // Paused stays paused: the picture is shown with the new look and doesn't start to play.
             exo.stop(); exo.prepare(); exo.seekTo(pos)
         }.onFailure { AppLog.w("Live filter preview not supported on this device: ${it.message}") }
@@ -326,6 +361,7 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
                     .clickable(remember { MutableInteractionSource() }, null) {
                         // By what was asked for, not by whether a picture is moving right now: while the clip is still being
                         // made ready a tap pauses it too.
+                        if (exo.playerError != null) { restarts.reset(); if (loadError == PREVIEW_STOPPED) loadError = null; exo.prepare() }
                         if (exo.playWhenReady) exo.pause() else exo.play(); playing = exo.playWhenReady
                     },
                 contentAlignment = Alignment.Center,
