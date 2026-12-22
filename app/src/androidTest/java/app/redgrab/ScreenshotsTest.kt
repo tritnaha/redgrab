@@ -2821,6 +2821,7 @@ class ScreenshotsTest {
             lib.prefs.setFollows("RedGifs", emptyList())
             lib.rescan()
         }
+        val columnsBefore = lib.prefs.columns
         try {
             lib.prefs.folderUri = PrivateDocs.TREE
             lib.prefs.folderLabel = "Inside the app"
@@ -2929,6 +2930,8 @@ class ScreenshotsTest {
             lib.state.value.localCollections.filter { it.name == "Backed up" }.forEach { lib.deleteLocalCollection(it.id) }
             synchronized(lib.lock) { lib.store.deleteClips(listOf(saved.id)); lib.store.deleteOnlineOnly(listOf(saved.id)); lib.reloadAfterRestore() }
             lib.prefs.setFollows("RedGifs", emptyList())
+            // The restores bring the backup's settings back (5 columns): the tests after this one start as before it.
+            lib.prefs.columns = columnsBefore
             lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
             zip.delete(); links.delete()
         }
