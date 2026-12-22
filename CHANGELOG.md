@@ -6,6 +6,12 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.116 (build 129) · 2026-12-22
+
+### Fixed
+- Editor: the picture no longer freezes while you trim. The player isn't put through effects when there is no look.
+- Editor: a player that stops with an error starts again where it was, with or without a look.
+
 ## 13.115 (build 128) · 2026-12-22
 
 ### Fixed
@@ -14,6 +20,8 @@ and a link to the code that made it.
 
 ### Added
 - Settings → Backup → Delete file: pick a backup file, see its size and whether it is complete, and delete it.
+
+[Details](https://github.com/tritnaha/redgrab/commit/a65dee1)
 
 ## 13.114 (build 127) · 2026-12-22
 
