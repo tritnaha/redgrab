@@ -6,6 +6,12 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.113 (build 126) · 2026-12-22
+
+### Added
+- Backup to Elgiganten Cloud (Sweden): sign in on its own page in Settings → Storage, then back up there, links only or with files.
+- Restore from Elgiganten Cloud: lists the backups there; the one you pick is fetched and restored as a file backup is.
+
 ## 13.111 (build 124) · 2026-12-19
 
 ### Added
@@ -15,6 +21,8 @@ and a link to the code that made it.
 
 ### Fixed
 - RedGifs sign-in: where the log-in page shows no name field, the app presses the site's account icon itself, then fills in your name.
+
+[Details](https://github.com/tritnaha/redgrab/commit/d80f5d5)
 
 ## 13.109 (build 122) · 2026-12-15
 
