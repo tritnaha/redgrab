@@ -84,6 +84,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** What a backup cut short left on the phone (the app was closed while it ran), in bytes; null when nothing is left. */
     var backupLeftover by mutableStateOf<Long?>(null)
         internal set
+    /** A backup file that was picked to be deleted, asked about before it is. [whole]: written to its end; null when that can't be told. */
+    data class BackupFile(val uri: android.net.Uri, val name: String, val bytes: Long, val whole: Boolean?)
+    var deleteAsk by mutableStateOf<BackupFile?>(null)
+        internal set
     /** A backup fetched from the cloud for restoring: removed once it is restored or not. */
     internal var cloudTemp: java.io.File? = null
     var adv by mutableStateOf(AdvFilters(sort = Sort.entries.firstOrNull { it.name == prefs.sort } ?: Sort.Saved))

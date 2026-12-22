@@ -29,21 +29,76 @@ fun MainViewModel.makeBackup(uri: Uri, withFiles: Boolean) {
         val app = getApplication<Application>()
         // Noted while it is written: if the app is closed before it is done, what it left can be found and removed.
         prefs.backupWriting = uri.toString()
+        // Kept across a restart of the app, or it couldn't remove the file then.
+        runCatching { app.contentResolver.takePersistableUriPermission(uri, KEEP) }
         val r = runCatching {
             (app.contentResolver.openOutputStream(uri, "wt") ?: error("The file can't be written")).use { out ->
                 library.writeBackup(out, withFiles) { backupStatus = it }
             }
         }
-        if (r.isSuccess) prefs.backupWriting = null
+        if (r.isSuccess) forgetWriting(uri)
         backupStatus = null
         r.onSuccess { b ->
             say("Backed up %,d clips".format(b.clips) + if (withFiles) ", %,d files (%s)".format(b.files, Format.size(b.bytes)) else "")
         }.onFailure {
             AppLog.e("Backup failed", it)
             // A backup cut short is no backup: the file is removed.
-            if (runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) }.getOrDefault(false)) prefs.backupWriting = null
+            if (deleteDoc(uri)) forgetWriting(uri)
+            findBackupLeftovers()
             say("Backup failed: ${it.message}")
         }
+    }
+}
+
+private const val KEEP = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+
+private fun MainViewModel.forgetWriting(uri: Uri) {
+    prefs.backupWriting = null
+    runCatching { getApplication<Application>().contentResolver.releasePersistableUriPermission(uri, KEEP) }
+}
+
+private fun MainViewModel.deleteDoc(uri: Uri): Boolean =
+    runCatching { android.provider.DocumentsContract.deleteDocument(getApplication<Application>().contentResolver, uri) }
+        .onFailure { AppLog.w("A backup file couldn't be deleted: ${it.javaClass.simpleName}") }.getOrDefault(false)
+
+/** Looks at the file at [uri] and, when it is a backup of this app (whole or cut short), asks whether to delete it. */
+fun MainViewModel.askDeleteBackup(uri: Uri) {
+    if (busy()) return
+    viewModelScope.launch(Dispatchers.IO) {
+        val resolver = getApplication<Application>().contentResolver
+        val r = runCatching {
+            val (name, bytes) = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0).orEmpty() to c.getLong(1) else null } ?: error("The file can't be read")
+            val ours = name.startsWith("RedGrab backup ") || runCatching { resolver.openInputStream(uri)!!.use { library.peekBackup(it) } }.isSuccess
+            require(ours) { "Not a RedGrab backup" }
+            val whole = runCatching {
+                resolver.openFileDescriptor(uri, "r")!!.use { fd ->
+                    java.io.FileInputStream(fd.fileDescriptor).use { f ->
+                        f.channel.position((f.channel.size() - 22).coerceAtLeast(0))
+                        Backup.closed(f.readNBytes(22))
+                    }
+                }
+            }.getOrNull()
+            MainViewModel.BackupFile(uri, name, bytes, whole)
+        }
+        r.onSuccess { deleteAsk = it }.onFailure { say("Not deleted: ${it.message}") }
+    }
+}
+
+fun MainViewModel.cancelDeleteBackup() { deleteAsk = null }
+
+/** Deletes the backup file that was asked about. */
+fun MainViewModel.deleteBackup() {
+    val f = deleteAsk ?: return
+    deleteAsk = null
+    if (busy()) return
+    viewModelScope.launch(Dispatchers.IO) {
+        if (deleteDoc(f.uri)) {
+            if (prefs.backupWriting == f.uri.toString()) forgetWriting(f.uri)
+            AppLog.i("Deleted a backup file: ${Format.size(f.bytes)}")
+            say("Deleted ${Format.size(f.bytes)}")
+        } else say("Couldn't delete it. Delete it in the Files app.")
+        findBackupLeftovers()
     }
 }
 
@@ -148,13 +203,12 @@ fun MainViewModel.clearBackupLeftovers() {
     val freed = backupLeftover ?: return
     backupLeftover = null
     viewModelScope.launch(Dispatchers.IO) {
-        val app = getApplication<Application>()
-        cloudLeftovers().forEach { it.delete() }
-        prefs.backupWriting?.let { u ->
-            if (runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, Uri.parse(u)) }.getOrDefault(false)) prefs.backupWriting = null
-        }
-        AppLog.i("Removed what a backup cut short left: ${Format.size(freed)}")
-        say("Removed ${Format.size(freed)}")
+        var gone = cloudLeftovers().all { it.delete() }
+        prefs.backupWriting?.let { u -> if (deleteDoc(Uri.parse(u))) forgetWriting(Uri.parse(u)) else gone = false }
+        if (gone) {
+            AppLog.i("Removed what a backup cut short left: ${Format.size(freed)}")
+            say("Removed ${Format.size(freed)}")
+        } else say("Couldn't remove all of it. Use Delete file.")
         findBackupLeftovers()
     }
 }

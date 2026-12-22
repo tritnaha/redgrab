@@ -21,6 +21,9 @@ object Backup {
      */
     const val CLOUD_FILES = "cloud-files.txt"
 
+    /** Whether a zip that ends in [tail] (its last 22 bytes) was written to its end: a backup cut short lacks the closing record. */
+    fun closed(tail: ByteArray): Boolean = tail.size == 22 && tail[0] == 0x50.toByte() && tail[1] == 0x4b.toByte() && tail[2] == 5.toByte() && tail[3] == 6.toByte()
+
     /** The paths [CLOUD_FILES] names, each one a backup may put back. */
     fun cloudFiles(text: String): List<String> = text.lineSequence().map { it.substringBefore('\t') }
         .filter { it.isNotEmpty() && target(FILES + it) != null }.distinct().toList()

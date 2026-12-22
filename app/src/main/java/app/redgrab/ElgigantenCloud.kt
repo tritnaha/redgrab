@@ -41,7 +41,8 @@ data class CloudFile(val name: String, val bytes: Long, val modified: String)
  *   a file is read with GET ?mode=bin.
  * - Upload: POST api.jottacloud.com/files/v1/allocate {bytes, md5, created, modified, path: /jfs/Jotta/Archive/RedGrab/name}
  *   → {state, upload_url, resume_pos}; unless state is COMPLETED, the bytes go to upload_url.
- * The token is sent only to these hosts, over https.
+ * The token is sent only to these hosts and to the upload address the service names in its reply (as rclone and
+ * Duplicati do: it need not be under jottacloud.com), always over https.
  */
 class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpClient) {
 
@@ -92,6 +93,12 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
          * "files" (named as a backup names it: one file, or one in "imported").
          */
         fun isAppPath(path: String) = isBackupName(path) || (path.startsWith("$FILES/") && Backup.target(path) != null)
+
+        /**
+         * Where the bytes go: the address the allocate reply names, whatever its host, over https only; one without a
+         * host is on the service itself. Null when there is none.
+         */
+        fun uploadAddress(url: String): HttpUrl? = if (url.isBlank()) null else API.toHttpUrl().resolve(url.trim())?.takeIf { it.isHttps }
 
         /** RFC 3339, as the allocate call wants its times. */
         fun rfc3339(ms: Long): String = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.ROOT)
@@ -195,6 +202,11 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
 
     private fun authed(url: HttpUrl): Request.Builder {
         require(tokenHost(url)) { "not the file service" }
+        return withToken(url)
+    }
+
+    private fun withToken(url: HttpUrl): Request.Builder {
+        require(url.isHttps) { "not https" }
         return Request.Builder().url(url).header("Authorization", "Bearer ${access()}")
     }
 
@@ -253,6 +265,7 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
         upload(path, file.length(), file.lastModified(), md5(file.inputStream()), { file.inputStream() }, progress)
 
     private var folderMade = false
+    private var hostNoted = false
 
     /**
      * Puts [bytes] bytes read from [open] in the cloud's RedGrab folder at [path], straight from where they are: nothing
@@ -264,14 +277,19 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
         if (!folderMade) { makeFolder(); folderMade = true }
         val alloc = authed((API + "files/v1/allocate").toHttpUrl())
             .post(allocateRequest(path, bytes, md5, modified).toString().toRequestBody("application/json".toMediaType())).build()
-        val (state, uploadUrl, resume) = http.newCall(alloc).execute().use { r ->
+        val (state, address, resume) = http.newCall(alloc).execute().use { r ->
             val body = r.body?.string().orEmpty()
             if (!r.isSuccessful) fail("starting the upload", r.code, body)
             val j = JSONObject(body)
-            Triple(j.text("state"), j.text("upload_url"), j.optLong("resume_pos", 0))
+            val to = uploadAddress(j.text("upload_url"))
+            // What came back, in shape only: the state, the host, and the names of the fields when there is no address.
+            if (to == null && j.text("state") != "COMPLETED")
+                AppLog.w("$NAME: no upload address; state ${j.text("state").take(30)}, scheme ${j.text("upload_url").substringBefore(':', "none").take(10)}, fields ${j.keys().asSequence().sorted().joinToString(",").take(200)}")
+            else if (to != null && !hostNoted) { hostNoted = true; AppLog.i("$NAME: uploads go to ${to.host}") }
+            Triple(j.text("state"), to, j.optLong("resume_pos", 0).coerceIn(0, bytes))
         }
         if (state == "COMPLETED") { progress(bytes); return }
-        val to = runCatching { uploadUrl.toHttpUrl() }.getOrNull()?.takeIf { tokenHost(it) } ?: throw java.io.IOException("$NAME gave no upload address")
+        val to = address ?: throw java.io.IOException("$NAME gave no upload address")
         val rest = bytes - resume
         val body = object : RequestBody() {
             override fun contentType() = "application/octet-stream".toMediaType()
@@ -284,7 +302,7 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
                 }
             }
         }
-        val req = authed(to).post(body).apply { if (resume > 0) header("Range", "bytes=$resume-${bytes - 1}") }.build()
+        val req = withToken(to).post(body).apply { if (resume > 0) header("Range", "bytes=$resume-${bytes - 1}") }.build()
         // Uploads take as long as they take: no read time-out while the bytes go up.
         http.newBuilder().writeTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS).readTimeout(5, java.util.concurrent.TimeUnit.MINUTES).build()
             .newCall(req).execute().use { r -> if (!r.isSuccessful) fail("uploading", r.code, r.body?.string().orEmpty()) }

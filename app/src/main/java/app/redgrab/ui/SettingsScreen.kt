@@ -129,6 +129,16 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
     var backupWithFiles by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> if (uri != null) vm.makeBackup(uri, backupWithFiles) }
     val pickRestore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.askRestore(uri) }
+    val pickDelete = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.askDeleteBackup(uri) }
+    vm.deleteAsk?.let { f ->
+        AlertDialog(
+            onDismissRequest = { vm.cancelDeleteBackup() },
+            title = { Text("Delete backup file?") },
+            text = { Text(listOfNotNull(f.name, Format.size(f.bytes), when (f.whole) { true -> "Complete"; false -> "Not complete"; null -> null }).joinToString("\n")) },
+            confirmButton = { TextButton(onClick = { vm.deleteBackup() }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { vm.cancelDeleteBackup() }) { Text("Cancel") } },
+        )
+    }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // The restore's question and its "restart" come up wherever Settings is open, not only in the part with Backup.
     vm.restoreAsk?.let { ask -> RestoreDialog(ask, onRestore = vm::restore, onCancel = vm::cancelRestore) }
@@ -409,9 +419,10 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 )
                 Row_(Icons.Default.Backup, "Backup", vm.backupStatus ?: vm.backupLeftover?.let { "A backup cut short left ${app.redgrab.Format.size(it)}." }
                     ?: "One file. Restore adds what is missing.")
-                Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.foundation.layout.FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { vm.whenItsYou("Back up") { backupAsk = "file" } }, enabled = vm.backupStatus == null) { Text("Back up") }
                     OutlinedButton(onClick = { pickRestore.launch(arrayOf("application/zip", "application/octet-stream")) }, enabled = vm.backupStatus == null) { Text("Restore") }
+                    TextButton(onClick = { pickDelete.launch(arrayOf("*/*")) }, enabled = vm.backupStatus == null) { Text("Delete file") }
                     if (vm.backupLeftover != null && vm.backupStatus == null) TextButton(onClick = { vm.clearBackupLeftovers() }) { Text("Clear") }
                 }
                 Row_(Icons.Default.Cloud, app.redgrab.ElgigantenCloud.NAME, if (vm.cloudSignedIn) "Signed in. Files go up one by one; ones already there are skipped." else "Not signed in.")

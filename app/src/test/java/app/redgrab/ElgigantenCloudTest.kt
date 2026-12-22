@@ -189,4 +189,40 @@ class ElgigantenCloudTest {
         assertEquals("https://jfs.jottacloud.com/jfs/u1/Jotta/Archive/RedGrab/files/imported/holiday.jpg?mode=bin", seen.last().url)
         try { cloud.download("files/../secret", ByteArrayOutputStream()) {}; fail("fetched outside the app's places") } catch (_: IllegalArgumentException) {}
     }
+
+    @Test fun theFileGoesWhereverTheServiceSaysOverHttpsOnly() {
+        val base = "https://api.jottacloud.com"
+        assertEquals("https://upload.example.net/a?b=1", ElgigantenCloud.uploadAddress("https://upload.example.net/a?b=1").toString())
+        assertEquals("$base/files/v1/upload/x", ElgigantenCloud.uploadAddress("/files/v1/upload/x").toString())
+        listOf("", "  ", "http://up.jottacloud.com/x", "ftp://up.jottacloud.com/x").forEach { assertNull(it, ElgigantenCloud.uploadAddress(it)) }
+
+        fun run(address: String): Pair<List<Seen>, Throwable?> {
+            val store = Mem().apply { cloudRefresh = "R1"; cloudAccess = "A1"; cloudAccessExp = System.currentTimeMillis() / 1000 + 3600; cloudUser = "u1" }
+            val seen = mutableListOf<Seen>()
+            val http = client(seen) { req, _ ->
+                if (req.url.encodedPath == "/files/v1/allocate") 200 to JSONObject().put("state", "INCOMPLETE").put("upload_url", address).put("resume_pos", 0).toString() else 200 to "<folder/>"
+            }
+            val e = runCatching { ElgigantenCloud(store, http).upload("files/abc.mp4", 5, 0, "00", { "hello".byteInputStream() }) {} }.exceptionOrNull()
+            return seen to e
+        }
+        listOf("https://cloud.elgiganten.se/files/v1/upload/1", "https://upload.example.net/u/1").forEach { a ->
+            val (ok, none) = run(a)
+            assertNull(none)
+            assertEquals(a, ok.last().url); assertEquals("hello", ok.last().body); assertEquals("Bearer A1", ok.last().auth)
+        }
+        // No address, or one without https: nothing is sent.
+        listOf("", "http://upload.example.net/u/1").forEach { a ->
+            val (seen, e) = run(a)
+            assertTrue(e!!.message!!.contains("no upload address")); assertTrue(seen.last().url.endsWith("/files/v1/allocate"))
+        }
+    }
+
+    @Test fun aBackupCutShortIsToldFromAWholeOne() {
+        val out = ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(out).use { z -> z.putNextEntry(java.util.zip.ZipEntry("backup.json")); z.write(ByteArray(5000) { it.toByte() }); z.closeEntry() }
+        val zip = out.toByteArray()
+        assertTrue(Backup.closed(zip.takeLast(22).toByteArray()))
+        assertFalse(Backup.closed(zip.take(zip.size / 2).takeLast(22).toByteArray()))
+        assertFalse(Backup.closed(ByteArray(0)))
+    }
 }

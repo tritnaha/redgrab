@@ -2925,7 +2925,39 @@ class ScreenshotsTest {
             } finally { listFile.delete() }
             check(fromCloud.files == 1 && file(kept).length() == bytes && kept.id in lib.state.value.qualities) { "the file didn't come back from the cloud: $fromCloud" }
             Log.i("RedGrabTest", "backup to the cloud: sent ${up.sent} file(s) of ${up.files}, then ${again.sent}; list ${listZip.size / 1024} KB; restored $fromCloud")
+
+            // A backup file that was cut short is picked, shown for what it is, and deleted; a file that is no backup is not.
+            fun doc(name: String, bytes: ByteArray): Uri {
+                val u = lib.folder()!!.createFile("application/zip", name)!!.uri
+                app.contentResolver.openOutputStream(u, "wt")!!.use { it.write(bytes) }
+                return u
+            }
+            val inApp = PrivateDocs.dir(app)
+            val half = doc("RedGrab backup 2026-01-01 with files.zip", zip.readBytes().let { it.copyOf(it.size / 2) })
+            val other = doc("holiday.zip", ByteArray(100))
+            scenario.onActivity { vm.askDeleteBackup(other) }
+            Thread.sleep(1500)
+            check(vm.deleteAsk == null) { "a file that is no backup is offered for deleting" }
+            scenario.onActivity { vm.askDeleteBackup(half) }
+            await("Delete backup file?")
+            check(vm.deleteAsk?.whole == false && device.hasObject(By.textContains("Not complete"))) { "a backup cut short isn't shown as one; on screen: ${onScreen()}" }
+            shot("v13-backup-delete")
+            device.findObject(By.text("Delete")).click()
+            within({ "the cut-short backup is still there" }) { !File(inApp, "RedGrab backup 2026-01-01 with files.zip").exists() }
+            check(File(inApp, "holiday.zip").exists()) { "another file was deleted" }
+            File(inApp, "holiday.zip").delete()
+
+            // One the app was closed on: found again by itself, its size shown, removed with Clear.
+            val left = doc("RedGrab backup 2026-01-02 with files.zip", ByteArray(3000))
+            val old = File(app.cacheDir, "cloud-upload.zip").apply { writeBytes(ByteArray(2000)) }
+            lib.prefs.backupWriting = left.toString()
+            scenario.onActivity { vm.findBackupLeftovers() }
+            within({ "what a backup left isn't found: ${vm.backupLeftover}" }) { vm.backupLeftover == 5000L }
+            scenario.onActivity { vm.clearBackupLeftovers() }
+            within({ "what a backup left isn't removed" }) { !old.exists() && !File(inApp, "RedGrab backup 2026-01-02 with files.zip").exists() && lib.prefs.backupWriting == null && vm.backupLeftover == null }
         } finally {
+            lib.prefs.backupWriting = null
+            PrivateDocs.dir(app).listFiles { f -> f.name.startsWith("RedGrab backup ") || f.name == "holiday.zip" }?.forEach { it.delete() }
             file(kept).delete()
             lib.state.value.localCollections.filter { it.name == "Backed up" }.forEach { lib.deleteLocalCollection(it.id) }
             synchronized(lib.lock) { lib.store.deleteClips(listOf(saved.id)); lib.store.deleteOnlineOnly(listOf(saved.id)); lib.reloadAfterRestore() }
