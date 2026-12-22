@@ -75,6 +75,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Settings came back from a backup: they take effect once the app is opened again. */
     var restartAsk by mutableStateOf(false)
     data class RestoreAsk(val uri: android.net.Uri, val clips: Int, val withFiles: Boolean, val made: Long, val collections: Int, val settings: Boolean)
+    /** Signed in to Elgiganten Cloud on this phone. */
+    var cloudSignedIn by mutableStateOf(prefs.cloudRefresh != null)
+        internal set
+    /** The backups listed in Elgiganten Cloud, while you pick one to restore; null otherwise. */
+    var cloudFiles by mutableStateOf<List<CloudFile>?>(null)
+        internal set
+    /** A backup fetched from the cloud for restoring: removed once it is restored or not. */
+    internal var cloudTemp: java.io.File? = null
     var adv by mutableStateOf(AdvFilters(sort = Sort.entries.firstOrNull { it.name == prefs.sort } ?: Sort.Saved))
     var discover by mutableStateOf(DiscoverState(feed = Feed.home(
         startViewOf(prefs.startView).second ?: OnlineSource.entries.firstOrNull { it.name == prefs.onlineSource } ?: OnlineSource.RedGifs)))

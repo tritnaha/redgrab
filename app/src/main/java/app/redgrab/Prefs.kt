@@ -10,7 +10,7 @@ import kotlin.reflect.KProperty
  * The app's settings and small bits of remembered state. Each is one line: the name it is stored
  * under and what it is when nothing is stored. Sign-in secrets go to [SecretStore] instead.
  */
-class Prefs(context: Context) : RedditStore {
+class Prefs(context: Context) : RedditStore, CloudStore {
     private val sp = context.getSharedPreferences("redgrab", Context.MODE_PRIVATE)
 
     /** Sign-in secrets are kept encrypted, apart from the ordinary settings. */
@@ -325,6 +325,14 @@ class Prefs(context: Context) : RedditStore {
         secrets["redditAccess"] = null; secrets["redditRefresh"] = null
         sp.edit { remove("redditAccessExp"); remove("redditUser") }
     }
+
+    // ---- Elgiganten Cloud: where backups can go ----
+
+    override var cloudAccess: String? by secret("cloudAccess")
+    override var cloudAccessExp: Long by long("cloudAccessExp")
+    override var cloudRefresh: String? by secret("cloudRefresh")
+    override var cloudTokenUrl: String? by text("cloudTokenUrl")
+    override var cloudUser: String? by secret("cloudUser")
 
     // ---- updates through GitHub ----
 

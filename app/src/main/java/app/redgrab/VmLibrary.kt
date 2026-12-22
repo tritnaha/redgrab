@@ -44,6 +44,7 @@ fun MainViewModel.onResume() {
     if (sessionState == Session.State.Expired || sessionState == Session.State.ExpiringSoon) keepSessionAlive()
     verifyNeeded = prefs.pendingVerification != null
     redditUser = if (prefs.redditRefresh != null) prefs.redditUser ?: "" else null
+    cloudSignedIn = prefs.cloudRefresh != null
 }
 
 /** Syncs with RedGifs: a quick one that fetches what is new, or with [full] everything again. */

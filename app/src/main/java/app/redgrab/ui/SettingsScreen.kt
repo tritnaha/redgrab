@@ -139,6 +139,29 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
         confirmButton = { TextButton(onClick = { vm.restartAsk = false; restartApp(ctx) }) { Text("Restart") } },
         dismissButton = { TextButton(onClick = { vm.restartAsk = false }) { Text("Later") } },
     )
+    val cloudSignIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { vm.onResume() }
+    // The cloud's backups, to pick one to restore.
+    vm.cloudFiles?.let { files ->
+        AlertDialog(
+            onDismissRequest = { vm.cloudPickDone() },
+            title = { Text("Restore from ${app.redgrab.ElgigantenCloud.NAME}") },
+            text = {
+                androidx.compose.foundation.lazy.LazyColumn {
+                    items(files.size) { i ->
+                        val f = files[i]
+                        ListItem(
+                            modifier = Modifier.clickable { vm.cloudRestore(f) },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            headlineContent = { Text(f.name.removePrefix("RedGrab backup ").removeSuffix(".zip")) },
+                            supportingContent = { Text(Format.size(f.bytes)) },
+                        )
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { vm.cloudPickDone() }) { Text("Cancel") } },
+        )
+    }
     val redditSignIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { vm.onResume() }
     val sexSignIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> if (r.resultCode == android.app.Activity.RESULT_OK) vm.sexAccountCheck() }
 
@@ -292,7 +315,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     vm.endSuggestions, onChange = vm::changeEndSuggestions)
             }
 
-            Section(if (vm.privateStorage) "Storage" else "Save folder", SettingsGroup.Library, find = "storage save folder inside the app visible folder export all bring in import a folder hide from gallery new subfolder backup back up restore") {
+            Section(if (vm.privateStorage) "Storage" else "Save folder", SettingsGroup.Library, find = "storage save folder inside the app visible folder export all bring in import a folder hide from gallery new subfolder backup back up restore cloud elgiganten jottacloud") {
                 var confirmMove by remember { mutableStateOf(false) }
                 if (confirmMove) AlertDialog(
                     onDismissRequest = { confirmMove = false },
@@ -356,9 +379,10 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         }
                     }
                 }
-                var backupAsk by remember { mutableStateOf(false) }
-                if (backupAsk) AlertDialog(
-                    onDismissRequest = { backupAsk = false },
+                // Where the backup asked about goes: a file you pick ("file") or Elgiganten Cloud ("cloud"); null = not asked.
+                var backupAsk by remember { mutableStateOf<String?>(null) }
+                if (backupAsk != null) AlertDialog(
+                    onDismissRequest = { backupAsk = null },
                     title = { Text("Back up") },
                     text = {
                         Column {
@@ -374,13 +398,28 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                             }
                         }
                     },
-                    confirmButton = { TextButton(onClick = { backupAsk = false; pickBackup.launch(app.redgrab.backupName(backupWithFiles)) }) { Text("Save as") } },
-                    dismissButton = { TextButton(onClick = { backupAsk = false }) { Text("Cancel") } },
+                    confirmButton = {
+                        val toCloud = backupAsk == "cloud"
+                        TextButton(onClick = {
+                            backupAsk = null
+                            if (toCloud) vm.cloudBackup(backupWithFiles) else pickBackup.launch(app.redgrab.backupName(backupWithFiles))
+                        }) { Text(if (toCloud) "Upload" else "Save as") }
+                    },
+                    dismissButton = { TextButton(onClick = { backupAsk = null }) { Text("Cancel") } },
                 )
                 Row_(Icons.Default.Backup, "Backup", vm.backupStatus ?: "One file. Restore adds what is missing.")
                 Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { vm.whenItsYou("Back up") { backupAsk = true } }, enabled = vm.backupStatus == null) { Text("Back up") }
+                    OutlinedButton(onClick = { vm.whenItsYou("Back up") { backupAsk = "file" } }, enabled = vm.backupStatus == null) { Text("Back up") }
                     OutlinedButton(onClick = { pickRestore.launch(arrayOf("application/zip", "application/octet-stream")) }, enabled = vm.backupStatus == null) { Text("Restore") }
+                }
+                Row_(Icons.Default.Cloud, app.redgrab.ElgigantenCloud.NAME, if (vm.cloudSignedIn) "Signed in. Backups go to its RedGrab folder." else "Not signed in.")
+                Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!vm.cloudSignedIn) OutlinedButton(onClick = { cloudSignIn.launch(android.content.Intent(ctx, app.redgrab.CloudLoginActivity::class.java)) }) { Text("Sign in") }
+                    else {
+                        OutlinedButton(onClick = { vm.whenItsYou("Back up") { backupAsk = "cloud" } }, enabled = vm.backupStatus == null) { Text("Back up") }
+                        OutlinedButton(onClick = { vm.cloudPick() }, enabled = vm.backupStatus == null) { Text("Restore") }
+                        TextButton(onClick = { vm.cloudSignOut() }, enabled = vm.backupStatus == null) { Text("Sign out") }
+                    }
                 }
             }
 

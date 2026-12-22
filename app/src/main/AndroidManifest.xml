@@ -60,6 +60,13 @@
             android:theme="@style/Theme.RedGrab"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
 
+        <!-- Elgiganten Cloud's own sign-in page; not exported. Only its pages open in it, and its redirect is read there only. -->
+        <activity
+            android:name=".CloudLoginActivity"
+            android:exported="false"
+            android:theme="@style/Theme.RedGrab"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
+
         <!-- sex.com's own sign-in page; not exported. Only that site's pages open in it. -->
         <activity
             android:name=".SexLoginActivity"
