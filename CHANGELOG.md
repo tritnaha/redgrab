@@ -6,11 +6,22 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.114 (build 127) · 2026-12-22
+
+### Changed
+- Elgiganten Cloud: files go up one by one, straight from the save folder, with no copy on the phone; ones already there are skipped.
+- Restoring from Elgiganten Cloud puts each file straight into the save folder. Backups made by 13.113 still restore.
+
+### Added
+- Settings → Backup: what a backup or restore cut short left on the phone is shown, with Clear.
+
 ## 13.113 (build 126) · 2026-12-22
 
 ### Added
 - Backup to Elgiganten Cloud (Sweden): sign in on its own page in Settings → Storage, then back up there, links only or with files.
 - Restore from Elgiganten Cloud: lists the backups there; the one you pick is fetched and restored as a file backup is.
+
+[Details](https://github.com/tritnaha/redgrab/commit/a67e99b)
 
 ## 13.111 (build 124) · 2026-12-19
 
