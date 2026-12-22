@@ -6,6 +6,15 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.115 (build 128) · 2026-12-22
+
+### Fixed
+- Elgiganten Cloud: a backup no longer stops with "gave no upload address"; files go to the address the service names.
+- Clear finds what a backup cut short left even after the app was closed, and says so when something couldn't be removed.
+
+### Added
+- Settings → Backup → Delete file: pick a backup file, see its size and whether it is complete, and delete it.
+
 ## 13.114 (build 127) · 2026-12-22
 
 ### Changed
@@ -14,6 +23,8 @@ and a link to the code that made it.
 
 ### Added
 - Settings → Backup: what a backup or restore cut short left on the phone is shown, with Clear.
+
+[Details](https://github.com/tritnaha/redgrab/commit/7a75235)
 
 ## 13.113 (build 126) · 2026-12-22
 
