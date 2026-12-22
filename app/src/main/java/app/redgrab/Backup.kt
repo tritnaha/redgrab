@@ -15,6 +15,15 @@ object Backup {
     const val FORMAT = 1
     const val JSON = "backup.json"
     const val FILES = "files/"
+    /**
+     * In a backup kept in Elgiganten Cloud: the files that belong to it, one "path<tab>size" a line. The files
+     * themselves are in the cloud's own "files" folder, one copy each, shared by every backup.
+     */
+    const val CLOUD_FILES = "cloud-files.txt"
+
+    /** The paths [CLOUD_FILES] names, each one a backup may put back. */
+    fun cloudFiles(text: String): List<String> = text.lineSequence().map { it.substringBefore('\t') }
+        .filter { it.isNotEmpty() && target(FILES + it) != null }.distinct().toList()
 
     enum class Part(val key: String, val label: String) {
         Clips("clips", "Clips"),

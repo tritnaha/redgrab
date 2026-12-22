@@ -81,6 +81,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** The backups listed in Elgiganten Cloud, while you pick one to restore; null otherwise. */
     var cloudFiles by mutableStateOf<List<CloudFile>?>(null)
         internal set
+    /** What a backup cut short left on the phone (the app was closed while it ran), in bytes; null when nothing is left. */
+    var backupLeftover by mutableStateOf<Long?>(null)
+        internal set
     /** A backup fetched from the cloud for restoring: removed once it is restored or not. */
     internal var cloudTemp: java.io.File? = null
     var adv by mutableStateOf(AdvFilters(sort = Sort.entries.firstOrNull { it.name == prefs.sort } ?: Sort.Saved))

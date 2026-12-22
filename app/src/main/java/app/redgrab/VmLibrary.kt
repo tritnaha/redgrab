@@ -45,6 +45,7 @@ fun MainViewModel.onResume() {
     verifyNeeded = prefs.pendingVerification != null
     redditUser = if (prefs.redditRefresh != null) prefs.redditUser ?: "" else null
     cloudSignedIn = prefs.cloudRefresh != null
+    findBackupLeftovers()
 }
 
 /** Syncs with RedGifs: a quick one that fetches what is new, or with [full] everything again. */

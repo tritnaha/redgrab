@@ -2876,6 +2876,54 @@ class ScreenshotsTest {
             check(l.clips == 1 && l.keptOnline == 1 && l.files == 0 && !file(kept).exists() && saved.id in lib.state.value.onlineOnly) { "links only restored $l" }
             check(lib.prefs.columns == 3) { "a setting came back though settings weren't asked for" }
             Log.i("RedGrabTest", "backup: with files ${zip.length() / 1024} KB, links only ${links.length() / 1024} KB; restored $made then $l")
+
+            // To Elgiganten Cloud (a stand-in that keeps what it is sent): the file goes up as itself, read where it is,
+            // with no copy on the phone; the list goes last and names it. A second backup sends nothing again. Restoring
+            // fetches the file straight into the save folder.
+            val cloudHeld = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+            var pending: String? = null
+            val stand = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+                val req = chain.request()
+                val sent = req.body?.let { b -> okio.Buffer().also { b.writeTo(it) }.readByteArray() } ?: ByteArray(0)
+                val path = req.url.encodedPath.removePrefix("/jfs/u1/Jotta/Archive/RedGrab").removePrefix("/").let { java.net.URLDecoder.decode(it, "UTF-8") }
+                fun listing(dir: String) = "<folder><files>" + cloudHeld.filterKeys { it.substringBeforeLast('/', "") == dir }.map { (k, v) ->
+                    "<file name=\"${k.substringAfterLast('/')}\"><currentRevision><state>COMPLETED</state><size>${v.size}</size></currentRevision></file>" }.joinToString("") + "</files></folder>"
+                val (code, text) = when {
+                    req.url.encodedPath == "/files/v1/allocate" -> {
+                        val j = org.json.JSONObject(String(sent)); pending = j.getString("path").removePrefix("/jfs/Jotta/Archive/RedGrab/")
+                        200 to """{"state":"INCOMPLETE","upload_url":"https://up.jottacloud.com/u","resume_pos":0}"""
+                    }
+                    req.url.host == "up.jottacloud.com" -> { cloudHeld[pending!!] = sent; 201 to "{}" }
+                    req.url.queryParameter("mkDir") == "true" -> 200 to "<folder/>"
+                    req.url.queryParameter("mode") == "bin" -> cloudHeld[path]?.let { 200 to String(it, Charsets.ISO_8859_1) } ?: (404 to "")
+                    req.method == "GET" -> 200 to listing(path)
+                    else -> 404 to ""
+                }
+                okhttp3.Response.Builder().request(req).protocol(okhttp3.Protocol.HTTP_1_1).code(code).message("x")
+                    .body(okhttp3.ResponseBody.Companion.run { text.toByteArray(Charsets.ISO_8859_1).toResponseBody(null) }).build()
+            }.build()
+            val store = object : CloudStore {
+                override var cloudAccess: String? = "A"; override var cloudAccessExp: Long = System.currentTimeMillis() / 1000 + 3600
+                override var cloudRefresh: String? = "R"; override var cloudTokenUrl: String? = null; override var cloudUser: String? = "u1"
+            }
+            lose(); lib.restoreBackup({ zip.inputStream() }, Backup.Part.entries.toSet()) {}
+            val cacheBefore = app.cacheDir.walk().sumOf { it.length() }
+            val up = lib.backupToCloud(ElgigantenCloud(store, stand), "RedGrab backup cloud with files.zip", withFiles = true) {}
+            val fileName = Quality.HD.fileName(kept.id)
+            check(up.sent == 1 && cloudHeld["files/$fileName"]?.size?.toLong() == bytes) { "the file didn't go up as itself: $up, ${cloudHeld.keys.size} held" }
+            check(app.cacheDir.walk().sumOf { it.length() } - cacheBefore < bytes) { "the backup was copied on the phone first" }
+            val listZip = cloudHeld["RedGrab backup cloud with files.zip"] ?: error("the list didn't go up")
+            val inList = java.util.zip.ZipInputStream(listZip.inputStream()).use { z -> generateSequence { z.nextEntry }.map { it.name }.toList() }
+            check(inList == listOf(Backup.JSON, Backup.CLOUD_FILES)) { "the list holds $inList" }
+            val again = lib.backupToCloud(ElgigantenCloud(store, stand), "RedGrab backup cloud with files.zip", withFiles = true) {}
+            check(again.sent == 0 && again.there == 1) { "a second backup sent it again: $again" }
+            lose()
+            val listFile = java.io.File(app.cacheDir, "cloud-list-test.zip").apply { writeBytes(listZip) }
+            val fromCloud = try {
+                lib.restoreBackup({ listFile.inputStream() }, Backup.Part.entries.toSet(), { path, out -> ElgigantenCloud(store, stand).download("files/$path", out) {} }) {}
+            } finally { listFile.delete() }
+            check(fromCloud.files == 1 && file(kept).length() == bytes && kept.id in lib.state.value.qualities) { "the file didn't come back from the cloud: $fromCloud" }
+            Log.i("RedGrabTest", "backup to the cloud: sent ${up.sent} file(s) of ${up.files}, then ${again.sent}; list ${listZip.size / 1024} KB; restored $fromCloud")
         } finally {
             file(kept).delete()
             lib.state.value.localCollections.filter { it.name == "Backed up" }.forEach { lib.deleteLocalCollection(it.id) }

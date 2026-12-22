@@ -98,7 +98,7 @@ internal fun Library.importedDir(create: Boolean): DocumentFile? {
 internal fun Library.children(tree: Uri, parentDocId: String, strict: Boolean = false): List<Library.Doc> {
     val out = ArrayList<Library.Doc>()
     val cols = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-        DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_MIME_TYPE)
+        DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE)
     val cursor = ctx.contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentDocId), cols, null, null, null)
     // No answer is not "empty": a move or export must not take a folder it couldn't read for one with nothing in it.
     if (cursor == null && strict) throw java.io.IOException("The folder couldn't be read")
@@ -108,7 +108,7 @@ internal fun Library.children(tree: Uri, parentDocId: String, strict: Boolean = 
             // A name is one path element; anything else is not taken along.
             if (strict && (name.isEmpty() || name == "." || name == ".." || '/' in name || '\\' in name || '\u0000' in name)) continue
             out += Library.Doc(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)), name, c.getLong(2),
-                c.getString(3) == DocumentsContract.Document.MIME_TYPE_DIR)
+                c.getString(3) == DocumentsContract.Document.MIME_TYPE_DIR, if (c.isNull(4)) -1 else c.getLong(4))
         }
     }
     return out

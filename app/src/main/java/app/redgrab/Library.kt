@@ -129,7 +129,7 @@ class Library(internal val ctx: Context) {
 
     // ---- files imported from a folder on the phone -------------------------------------------
 
-    internal data class Doc(val uri: Uri, val name: String, val modified: Long, val isDir: Boolean)
+    internal data class Doc(val uri: Uri, val name: String, val modified: Long, val isDir: Boolean, val size: Long = -1)
 
     /** Held while files in "imported" are listed or added, so a file is never listed twice. */
     internal val importLock = Any()

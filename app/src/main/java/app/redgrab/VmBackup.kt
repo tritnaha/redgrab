@@ -27,18 +27,21 @@ fun MainViewModel.makeBackup(uri: Uri, withFiles: Boolean) {
     backupStatus = "Starting"
     viewModelScope.launch(Dispatchers.IO) {
         val app = getApplication<Application>()
+        // Noted while it is written: if the app is closed before it is done, what it left can be found and removed.
+        prefs.backupWriting = uri.toString()
         val r = runCatching {
             (app.contentResolver.openOutputStream(uri, "wt") ?: error("The file can't be written")).use { out ->
                 library.writeBackup(out, withFiles) { backupStatus = it }
             }
         }
+        if (r.isSuccess) prefs.backupWriting = null
         backupStatus = null
         r.onSuccess { b ->
             say("Backed up %,d clips".format(b.clips) + if (withFiles) ", %,d files (%s)".format(b.files, Format.size(b.bytes)) else "")
         }.onFailure {
             AppLog.e("Backup failed", it)
             // A backup cut short is no backup: the file is removed.
-            runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) }
+            if (runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) }.getOrDefault(false)) prefs.backupWriting = null
             say("Backup failed: ${it.message}")
         }
     }
@@ -71,8 +74,10 @@ fun MainViewModel.restore(parts: Set<Backup.Part>) {
     backupStatus = "Starting"
     viewModelScope.launch(Dispatchers.IO) {
         val app = getApplication<Application>()
+        // A backup from the cloud names its files: each is fetched from there straight into the save folder.
+        val fetch: ((String, java.io.OutputStream) -> Unit)? = if (cloudTemp == null) null else { path, out -> cloud().download("${ElgigantenCloud.FILES}/$path", out) {} }
         val r = runCatching {
-            library.restoreBackup({ app.contentResolver.openInputStream(ask.uri) ?: error("The file can't be read") }, parts) { backupStatus = it }
+            library.restoreBackup({ app.contentResolver.openInputStream(ask.uri) ?: error("The file can't be read") }, parts, fetch) { backupStatus = it }
         }
         backupStatus = null
         dropCloudTemp()
@@ -98,31 +103,59 @@ private fun MainViewModel.cloudFailed(what: String, e: Throwable) {
     say("$what failed: ${e.message}")
 }
 
-/** Writes a backup on the phone first (the upload needs its size and checksum), sends it to the cloud, then removes it here. */
+/** Backs up to the cloud straight from the library: each file goes up as itself, ones already there are skipped. */
 fun MainViewModel.cloudBackup(withFiles: Boolean) {
     if (busy()) return
     backupStatus = "Starting"
     viewModelScope.launch(Dispatchers.IO) {
-        val app = getApplication<Application>()
-        val name = backupName(withFiles)
-        val temp = java.io.File(app.cacheDir, "cloud-upload.zip")
-        val r = runCatching {
-            val made = temp.outputStream().use { library.writeBackup(it, withFiles) { s -> backupStatus = s } }
-            val size = temp.length()
-            backupStatus = "Uploading"
-            var shown = -1L
-            cloud().upload(temp, name) { sent ->
-                val pct = if (size > 0) sent * 100 / size else 100
-                if (pct != shown) { shown = pct; backupStatus = "Uploading $pct%" }
-            }
-            made to size
-        }
-        temp.delete()
+        val r = runCatching { library.backupToCloud(cloud(), backupName(withFiles), withFiles) { backupStatus = it } }
         backupStatus = null
-        r.onSuccess { (b, size) ->
-            AppLog.i("Backed up to ${ElgigantenCloud.NAME}: ${Format.size(size)}")
-            say("Backed up %,d clips to ${ElgigantenCloud.NAME}".format(b.clips) + if (withFiles) ", %,d files (%s)".format(b.files, Format.size(b.bytes)) else "")
+        r.onSuccess { b ->
+            say("Backed up %,d clips to ${ElgigantenCloud.NAME}".format(b.clips) +
+                if (withFiles) " · %,d files sent (%s) · %,d already there".format(b.sent, Format.size(b.sentBytes), b.there) else "")
         }.onFailure { cloudFailed("Backup", it) }
+    }
+}
+
+// ---- What a backup cut short left on the phone ----
+
+/** Files the cloud's backups and restores keep for a moment (13.113 wrote whole backups there before sending them). */
+private fun MainViewModel.cloudLeftovers(): List<java.io.File> = getApplication<Application>().cacheDir.let { dir ->
+    listOf("cloud-upload.zip", "cloud-restore.zip").map { java.io.File(dir, it) }.filter { it.exists() && it != cloudTemp }
+}
+
+/** Looks for what a backup or restore cut short left on the phone; shown in Settings with a way to remove it. */
+fun MainViewModel.findBackupLeftovers() {
+    if (backupStatus != null) return
+    viewModelScope.launch(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        val files = cloudLeftovers()
+        var bytes = files.sumOf { it.length() }
+        var found = files.isNotEmpty()
+        prefs.backupWriting?.let { u ->
+            val size = runCatching {
+                app.contentResolver.query(Uri.parse(u), arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+            }.getOrNull()
+            if (size == null) prefs.backupWriting = null else { found = true; bytes += size }
+        }
+        if (backupStatus == null) backupLeftover = if (found) bytes else null
+    }
+}
+
+/** Removes what a backup or restore cut short left on the phone. */
+fun MainViewModel.clearBackupLeftovers() {
+    if (busy()) return
+    val freed = backupLeftover ?: return
+    backupLeftover = null
+    viewModelScope.launch(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        cloudLeftovers().forEach { it.delete() }
+        prefs.backupWriting?.let { u ->
+            if (runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, Uri.parse(u)) }.getOrDefault(false)) prefs.backupWriting = null
+        }
+        AppLog.i("Removed what a backup cut short left: ${Format.size(freed)}")
+        say("Removed ${Format.size(freed)}")
+        findBackupLeftovers()
     }
 }
 

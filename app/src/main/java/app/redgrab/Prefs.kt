@@ -333,6 +333,8 @@ class Prefs(context: Context) : RedditStore, CloudStore {
     override var cloudRefresh: String? by secret("cloudRefresh")
     override var cloudTokenUrl: String? by text("cloudTokenUrl")
     override var cloudUser: String? by secret("cloudUser")
+    /** The file a backup is being written to; still set after the app was closed mid-backup, so what it left can be removed. */
+    var backupWriting: String? by text("backupWriting")
 
     // ---- updates through GitHub ----
 

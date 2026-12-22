@@ -149,4 +149,44 @@ class ElgigantenCloudTest {
         val gone = ElgigantenCloud(store, client(mutableListOf()) { _, _ -> 400 to """{"error":"invalid_grant"}""" })
         try { gone.list(); fail("listed without a sign-in") } catch (e: CloudAuthException) { assertTrue(e.message!!.contains("again")) }
     }
+
+    @Test fun eachFileGoesUpAsItselfAndComesBackFromItsOwnPlace() {
+        assertTrue(ElgigantenCloud.isAppPath("files/abc.mp4"))
+        assertTrue(ElgigantenCloud.isAppPath("files/imported/holiday.jpg"))
+        assertTrue(ElgigantenCloud.isAppPath("RedGrab backup 2026-12-22 with files.zip"))
+        listOf("files/../x.mp4", "files/a/b.mp4", "files/.hidden", "notes.txt", "files/", "../files/x.mp4").forEach { assertFalse(it, ElgigantenCloud.isAppPath(it)) }
+        // The list names the backup's files; only places a backup may put back are taken from it.
+        assertEquals(listOf("abc.mp4", "imported/holiday.jpg"), Backup.cloudFiles("abc.mp4\t100\nimported/holiday.jpg\t-1\n../x\t1\nabc.mp4\t100\n\n"))
+        // Every file in a folder listing, not only backups.
+        assertEquals(setOf("RedGrab backup 2026-12-22 with files.zip", "RedGrab backup 2026-12-20 links.zip", "holiday.jpg"), ElgigantenCloud.readFolder(folderXml).map { it.name }.toSet())
+
+        val store = Mem().apply { cloudRefresh = "R1"; cloudAccess = "A1"; cloudAccessExp = System.currentTimeMillis() / 1000 + 3600; cloudUser = "u1" }
+        val seen = mutableListOf<Seen>()
+        var uploaded = ""
+        var range: String? = null
+        val http = client(seen) { req, body ->
+            when {
+                req.url.queryParameter("mode") == "bin" -> 200 to "clip"
+                req.url.encodedPath == "/jfs/u1/Jotta/Archive/RedGrab/files" -> 200 to folderXml
+                req.url.encodedPath == "/files/v1/allocate" -> 200 to """{"state":"INCOMPLETE","upload_url":"https://up.jottacloud.com/u/1","resume_pos":2}"""
+                req.url.host == "up.jottacloud.com" -> { uploaded = body; range = req.header("Range"); 201 to "{}" }
+                req.url.queryParameter("mkDir") == "true" -> 200 to "<folder/>"
+                else -> 404 to ""
+            }
+        }
+        val cloud = ElgigantenCloud(store, http)
+        assertEquals(96000L, cloud.files(ElgigantenCloud.FILES)["RedGrab backup 2026-12-22 with files.zip"]?.bytes)
+        assertEquals(emptyMap<String, CloudFile>(), cloud.files("files/imported"))
+        try { cloud.files("elsewhere"); fail("listed a folder the app doesn't use") } catch (_: IllegalArgumentException) {}
+        // Read from where it is; an upload cut short goes on from where it stopped.
+        cloud.upload("files/abc.mp4", 5, 0, "00", { "hello".byteInputStream() }) {}
+        assertEquals("llo", uploaded)
+        assertEquals("/jfs/Jotta/Archive/RedGrab/files/abc.mp4", JSONObject(seen.first { it.url.endsWith("/allocate") }.body).getString("path"))
+        assertEquals("bytes=2-4", range)
+        val out = ByteArrayOutputStream()
+        cloud.download("files/imported/holiday.jpg", out) {}
+        assertEquals("clip", out.toString())
+        assertEquals("https://jfs.jottacloud.com/jfs/u1/Jotta/Archive/RedGrab/files/imported/holiday.jpg?mode=bin", seen.last().url)
+        try { cloud.download("files/../secret", ByteArrayOutputStream()) {}; fail("fetched outside the app's places") } catch (_: IllegalArgumentException) {}
+    }
 }

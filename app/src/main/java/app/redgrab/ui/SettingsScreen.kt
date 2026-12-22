@@ -407,12 +407,14 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     },
                     dismissButton = { TextButton(onClick = { backupAsk = null }) { Text("Cancel") } },
                 )
-                Row_(Icons.Default.Backup, "Backup", vm.backupStatus ?: "One file. Restore adds what is missing.")
+                Row_(Icons.Default.Backup, "Backup", vm.backupStatus ?: vm.backupLeftover?.let { "A backup cut short left ${app.redgrab.Format.size(it)}." }
+                    ?: "One file. Restore adds what is missing.")
                 Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { vm.whenItsYou("Back up") { backupAsk = "file" } }, enabled = vm.backupStatus == null) { Text("Back up") }
                     OutlinedButton(onClick = { pickRestore.launch(arrayOf("application/zip", "application/octet-stream")) }, enabled = vm.backupStatus == null) { Text("Restore") }
+                    if (vm.backupLeftover != null && vm.backupStatus == null) TextButton(onClick = { vm.clearBackupLeftovers() }) { Text("Clear") }
                 }
-                Row_(Icons.Default.Cloud, app.redgrab.ElgigantenCloud.NAME, if (vm.cloudSignedIn) "Signed in. Backups go to its RedGrab folder." else "Not signed in.")
+                Row_(Icons.Default.Cloud, app.redgrab.ElgigantenCloud.NAME, if (vm.cloudSignedIn) "Signed in. Files go up one by one; ones already there are skipped." else "Not signed in.")
                 Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!vm.cloudSignedIn) OutlinedButton(onClick = { cloudSignIn.launch(android.content.Intent(ctx, app.redgrab.CloudLoginActivity::class.java)) }) { Text("Sign in") }
                     else {

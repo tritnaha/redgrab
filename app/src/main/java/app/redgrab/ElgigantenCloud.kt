@@ -11,6 +11,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -81,21 +82,33 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
             .addQueryParameter("code_challenge_method", "S256").build().toString()
 
         /** The upload's path as the allocate call wants it. */
-        fun allocatePath(name: String) = "/jfs/$DEVICE/$MOUNT/$FOLDER/$name"
+        fun allocatePath(path: String) = "/jfs/$DEVICE/$MOUNT/$FOLDER/$path"
+
+        /** Where a backup's files go in the RedGrab folder, each as itself; one copy of each, shared by every backup. */
+        const val FILES = "files"
+
+        /**
+         * A place in the RedGrab folder the app reads or writes: a backup's list at the top, or a saved file under
+         * "files" (named as a backup names it: one file, or one in "imported").
+         */
+        fun isAppPath(path: String) = isBackupName(path) || (path.startsWith("$FILES/") && Backup.target(path) != null)
 
         /** RFC 3339, as the allocate call wants its times. */
         fun rfc3339(ms: Long): String = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.ROOT)
             .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date(ms))
 
-        fun allocateRequest(name: String, bytes: Long, md5: String, modifiedMs: Long): JSONObject = JSONObject()
-            .put("bytes", bytes).put("md5", md5).put("path", allocatePath(name))
+        fun allocateRequest(path: String, bytes: Long, md5: String, modifiedMs: Long): JSONObject = JSONObject()
+            .put("bytes", bytes).put("md5", md5).put("path", allocatePath(path))
             .put("created", rfc3339(modifiedMs)).put("modified", rfc3339(modifiedMs))
 
         /**
          * The backups in a folder listing (the file service's XML): files that are complete and not deleted, and whose
          * name is a RedGrab backup's. Newest first by name (the name carries the date).
          */
-        fun parseFolder(xml: String): List<CloudFile> {
+        fun parseFolder(xml: String): List<CloudFile> = readFolder(xml).filter { isBackupName(it.name) }.sortedByDescending { it.name }
+
+        /** Every complete, not deleted file in a folder listing. */
+        fun readFolder(xml: String): List<CloudFile> {
             val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply {
                 isNamespaceAware = false; isExpandEntityReferences = false
                 runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
@@ -111,19 +124,19 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
                 fun child(tag: String) = f.getElementsByTagName(tag).item(0)?.textContent?.trim().orEmpty()
                 val state = child("state")
                 if (state.isNotEmpty() && state != "COMPLETED") continue
-                if (!isBackupName(name)) continue
+                if (name.isEmpty()) continue
                 out += CloudFile(name, child("size").toLongOrNull() ?: 0, child("modified"))
             }
-            return out.sortedByDescending { it.name }
+            return out
         }
 
         /** A name the app gives a backup: no folders, no dots in front, a zip. */
         fun isBackupName(name: String) = name.startsWith("RedGrab backup ") && name.endsWith(".zip") && '/' !in name && '\\' !in name && name.length <= 120
 
-        /** The md5 of [file], as the upload asks for it (lowercase hex). */
-        fun md5(file: File): String {
+        /** The md5 of what [input] holds, as the upload asks for it (lowercase hex). [progress] gets the bytes read so far. */
+        fun md5(input: InputStream, progress: (Long) -> Unit = {}): String {
             val d = MessageDigest.getInstance("MD5")
-            file.inputStream().use { input -> val buf = ByteArray(1 shl 16); while (true) { val n = input.read(buf); if (n < 0) break; d.update(buf, 0, n) } }
+            input.use { val buf = ByteArray(1 shl 16); var read = 0L; while (true) { val n = it.read(buf); if (n < 0) break; d.update(buf, 0, n); read += n; progress(read) } }
             return d.digest().joinToString("") { "%02x".format(it) }
         }
     }
@@ -205,17 +218,26 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
 
     private fun user() = store.cloudUser ?: customer().also { store.cloudUser = it }
 
-    private fun folderUrl(name: String? = null): HttpUrl = JFS.toHttpUrl().newBuilder()
+    /** A place in the RedGrab folder: [path] is empty for the folder itself, else names one under it ("files/imported"). */
+    private fun folderUrl(path: String = ""): HttpUrl = JFS.toHttpUrl().newBuilder()
         .addPathSegment(user()).addPathSegment(DEVICE).addPathSegment(MOUNT).addPathSegment(FOLDER)
-        .apply { if (name != null) addPathSegment(name) }.build()
+        .apply { path.split('/').filter { it.isNotEmpty() }.forEach { addPathSegment(it) } }.build()
 
     /** The backups in the cloud's RedGrab folder; none when the folder isn't there yet. */
-    fun list(): List<CloudFile> {
-        http.newCall(authed(folderUrl()).build()).execute().use { r ->
+    fun list(): List<CloudFile> = listing("")?.let(::parseFolder).orEmpty()
+
+    /** The files already in [dir] ("files" or "files/imported"), by name; none when it isn't there yet. */
+    fun files(dir: String): Map<String, CloudFile> {
+        require(dir == FILES || dir == "$FILES/${Library.IMPORT_DIR}")
+        return listing(dir)?.let(::readFolder).orEmpty().associateBy { it.name }
+    }
+
+    private fun listing(dir: String): String? {
+        http.newCall(authed(folderUrl(dir)).build()).execute().use { r ->
             val body = r.body?.string().orEmpty()
-            if (r.code == 404) return emptyList()
+            if (r.code == 404) return null
             if (!r.isSuccessful) fail("listing", r.code, body)
-            return parseFolder(body)
+            return body
         }
     }
 
@@ -226,13 +248,22 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
         }
     }
 
-    /** Puts [file] in the cloud's RedGrab folder as [name]. [progress] gets the bytes sent so far. */
-    fun upload(file: File, name: String, progress: (Long) -> Unit) {
-        require(isBackupName(name))
-        makeFolder()
-        val bytes = file.length()
+    /** Puts [file] in the cloud's RedGrab folder at [path]. [progress] gets the bytes sent so far. */
+    fun upload(file: File, path: String, progress: (Long) -> Unit) =
+        upload(path, file.length(), file.lastModified(), md5(file.inputStream()), { file.inputStream() }, progress)
+
+    private var folderMade = false
+
+    /**
+     * Puts [bytes] bytes read from [open] in the cloud's RedGrab folder at [path], straight from where they are: nothing
+     * is copied on the phone. [md5] is theirs. What the cloud already holds is not sent again, and an upload cut short
+     * goes on from where it stopped. [progress] gets the bytes sent so far.
+     */
+    fun upload(path: String, bytes: Long, modified: Long, md5: String, open: () -> InputStream, progress: (Long) -> Unit) {
+        require(isAppPath(path))
+        if (!folderMade) { makeFolder(); folderMade = true }
         val alloc = authed((API + "files/v1/allocate").toHttpUrl())
-            .post(allocateRequest(name, bytes, md5(file), file.lastModified()).toString().toRequestBody("application/json".toMediaType())).build()
+            .post(allocateRequest(path, bytes, md5, modified).toString().toRequestBody("application/json".toMediaType())).build()
         val (state, uploadUrl, resume) = http.newCall(alloc).execute().use { r ->
             val body = r.body?.string().orEmpty()
             if (!r.isSuccessful) fail("starting the upload", r.code, body)
@@ -246,7 +277,7 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
             override fun contentType() = "application/octet-stream".toMediaType()
             override fun contentLength() = rest
             override fun writeTo(sink: BufferedSink) {
-                file.inputStream().use { input ->
+                open().use { input ->
                     input.skipNBytes(resume)
                     val buf = ByteArray(1 shl 16); var sent = resume
                     while (true) { val n = input.read(buf); if (n < 0) break; sink.write(buf, 0, n); sent += n; progress(sent) }
@@ -259,10 +290,10 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
             .newCall(req).execute().use { r -> if (!r.isSuccessful) fail("uploading", r.code, r.body?.string().orEmpty()) }
     }
 
-    /** Writes the backup [name] from the cloud to [out]. [progress] gets the bytes read so far. */
-    fun download(name: String, out: OutputStream, progress: (Long) -> Unit) {
-        require(isBackupName(name))
-        val url = folderUrl(name).newBuilder().addQueryParameter("mode", "bin").build()
+    /** Writes [path] in the cloud's RedGrab folder (a backup's list, or a file under "files") to [out]. [progress] gets the bytes read so far. */
+    fun download(path: String, out: OutputStream, progress: (Long) -> Unit) {
+        require(isAppPath(path))
+        val url = folderUrl(path).newBuilder().addQueryParameter("mode", "bin").build()
         http.newCall(authed(url).build()).execute().use { r ->
             if (!r.isSuccessful) fail("downloading", r.code, r.body?.string().orEmpty())
             r.body!!.byteStream().use { input ->
