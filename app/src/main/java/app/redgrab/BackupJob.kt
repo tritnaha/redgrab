@@ -165,9 +165,6 @@ object BackupJob {
 
 class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
-    /** More than [BIG_BACKUP] to send and no Wi-Fi: an automatic backup waits for it. */
-    private class WaitForWifi(val bytes: Long) : RuntimeException()
-
     private val lib get() = applicationContext.library
     private val prefs get() = lib.prefs
 
@@ -227,11 +224,6 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             // Stopped by Android (or by Stop, which has cleared the job): it goes on later.
             if (BackupJob.current(prefs)?.id == job.id) BackupJob.status.value = BackupJob.waiting(job)
             throw e
-        } catch (e: WaitForWifi) {
-            AppLog.i("Backup: ${Format.size(e.bytes)} to send, waits for Wi-Fi")
-            note(job) { it.copy(wifi = true) }
-            BackupJob.current(prefs)?.let { BackupJob.enqueue(applicationContext, it, ExistingWorkPolicy.APPEND_OR_REPLACE) }
-            Result.success()
         } catch (e: Exception) {
             val signIn = e is CloudAuthException && e.message.orEmpty().let { "again" in it || "first" in it }
             val later = e is CloudCut || (e is CloudAuthException && !signIn) || (cloud != null && e is java.net.UnknownHostException)
@@ -285,10 +277,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 Outcome(r, "Backup ${r.outcome.name.lowercase()} · ${r.result()}", false)
             }
             BackupJob.Kind.Cloud -> {
-                val need: (Long) -> Unit = { n ->
-                    if (job.auto && !job.wifi && n >= BIG_BACKUP && !DownloadWorker.networkOk(applicationContext, wifiOnly = true)) throw WaitForWifi(n)
-                }
-                val b = lib.backupToCloud(cloud!!, job.name, job.withFiles, check, need, sent, progress)
+                val b = lib.backupToCloud(cloud!!, job.name, job.withFiles, check, sent = sent, progress = progress)
                 // What went up before it was cut short counts too; what arrived damaged doesn't.
                 val r = base.copy(clips = b.clips, files = b.files, done = b.done, sent = job.sent + b.sent, bytes = job.sentBytes + b.sentBytes, checked = b.checked, failed = b.failed)
                 Outcome(r, "Backup ${r.outcome.name.lowercase()} · ${r.result()}", false)

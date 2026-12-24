@@ -237,5 +237,5 @@ data class BackupRecord(
     }
 }
 
-/** From this many bytes on, a backup is proposed for Wi-Fi only. */
+/** From this many bytes on, Wi-Fi only is what a backup started by hand proposes. It is never forced on one. */
 const val BIG_BACKUP = 2_000_000_000L

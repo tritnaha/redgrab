@@ -159,7 +159,7 @@ fun BackupSettings(vm: MainViewModel) {
         }
         if (vm.autoBackupDays > 0) {
             SwitchRow(Icons.Default.SdStorage, "Include files", if (vm.autoBackupFiles) "Every saved file." else "Off: links only.", vm.autoBackupFiles, onChange = vm::changeAutoBackupFiles)
-            SwitchRow(Icons.Default.Wifi, "Back up over Wi-Fi only", if (vm.autoBackupWifi) "Waits for Wi-Fi." else "Off: 2 GB or more still waits for Wi-Fi.", vm.autoBackupWifi, onChange = vm::changeAutoBackupWifi)
+            SwitchRow(Icons.Default.Wifi, "Back up over Wi-Fi only", if (vm.autoBackupWifi) "Waits for Wi-Fi." else "Off: uses mobile data too.", vm.autoBackupWifi, onChange = vm::changeAutoBackupWifi)
         }
     }
 

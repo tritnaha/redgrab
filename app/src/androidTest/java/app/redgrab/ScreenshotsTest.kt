@@ -3176,11 +3176,14 @@ class ScreenshotsTest {
             prefs.autoBackupDays = 7
             val due = AutoBackupWorker.due(prefs) ?: error("nothing is due")
             check(due.auto && due.wifi && !due.withFiles && due.folder == "Phone") { "due: $due" }
+            // With "Wi-Fi only" off it doesn't wait for Wi-Fi, however much there is.
+            prefs.autoBackupWifi = false
+            check(AutoBackupWorker.due(prefs)?.wifi == false) { "it still waits for Wi-Fi" }
             Log.i("RedGrabTest", "backup by itself: ${r.result()}; ${part.result()}; ${back.result()}")
         } finally {
             BackupJob.stop(app)
             BackupJob.connect = connect
-            prefs.autoBackupDays = 0; prefs.autoBackupFiles = true; AutoBackupWorker.schedule(app)
+            prefs.autoBackupDays = 0; prefs.autoBackupFiles = true; prefs.autoBackupWifi = true; AutoBackupWorker.schedule(app)
             prefs.cloudRefresh = null; prefs.cloudFolder = ElgigantenCloud.FOLDER
             prefs.lastBackup = null; prefs.lastBackupFailed = null; prefs.lastRestore = null
             clips.forEach { file(it).delete() }
