@@ -2994,6 +2994,57 @@ class ScreenshotsTest {
     }
 
     /**
+     * Settings → Backup → "Play from the cloud": says what it will fetch, plays backed-up clips from the stand-in with the
+     * real player, asks for the rest of a file on a jump, names a clip that is refused and goes on, and changes nothing.
+     * How fast it is says nothing here; that is only seen on the owner's phone.
+     */
+    @Test fun clipsPlayStraightFromTheCloud() = withApp { scenario, vm, _ ->
+        val prefs = app.library.prefs
+        fun within(what: () -> String, ms: Long = 60_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what() }
+        val stand = CloudStand()
+        val connect = BackupJob.connect
+        try {
+            BackupJob.connect = { _, folder -> stand.cloud(folder) }
+            val sample = InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { it.readBytes() }
+            val base = "${prefs.cloudFolder}/files"
+            listOf("a", "b", "c").forEachIndexed { i, n -> stand.held["$base/$n.mp4"] = sample + ByteArray((i + 1) * 1000) }
+            stand.held["$base/picture.jpg"] = ByteArray(10)
+            // The largest is listed but refused: it is named as failed, and the others still play.
+            stand.refuse = { it.endsWith("c.mp4") }
+            val before = HashMap(stand.held)
+            prefs.cloudRefresh = "R"
+            scenario.onActivity { vm.onResume(); vm.settingsQuery = ""; vm.settingsPage = SettingsGroup.Backup }
+            tab("Settings")
+            await("Play from the cloud")
+            device.findObject(By.text("Try")).click()
+            within({ "what it will do isn't said; on screen: ${onScreen()}" }) { device.hasObject(By.textContains("3 backed-up clips")) }
+            shot("v13-cloud-play-ask")
+            // The dialog's Start, not the page's behind it.
+            val row = device.findObject(By.text("Close")).visibleCenter.y
+            device.findObjects(By.text("Start")).minBy { kotlin.math.abs(it.visibleCenter.y - row) }.click()
+            within({ "nothing plays; on screen: ${onScreen()}" }) { CloudTrial.state.value.lines.isNotEmpty() }
+            shot("v13-cloud-play-running")
+            within({ "it doesn't end: ${CloudTrial.state.value}" }, 180_000) { !CloudTrial.state.value.running }
+            val s = CloudTrial.state.value
+            Log.i("RedGrabTest", "cloud play: " + s.lines.joinToString("; ") { CloudTrial.said(it) } + "; rests asked for: ${stand.rests.size}")
+            check(s.lines.size == 3 && s.message == null) { "it says $s" }
+            s.lines.take(2).forEach { l -> check(l.note == null && l.startMs != null && l.jumpMs != null && l.ranged == true && l.seconds in 1.0..5.0) { "a clip came out as $l" } }
+            check(stand.rests.isNotEmpty()) { "no jump asked for the rest of a file" }
+            check(s.lines[2].note == "Failed: HTTP 404") { "the refused clip came out as ${s.lines[2]}" }
+            check(CloudTrial.player.value == null) { "the player is still there" }
+            check(stand.held == before && stand.uploads.isEmpty()) { "something in the cloud changed" }
+            await("Again"); await("Copy")
+            shot("v13-cloud-play-done")
+            device.findObject(By.text("Close")).click()
+        } finally {
+            BackupJob.connect = connect
+            CloudTrial.stop()
+            prefs.cloudRefresh = null; prefs.cloudUser = null
+            scenario.onActivity { vm.onResume(); vm.settingsPage = null }
+        }
+    }
+
+    /**
      * Settings → Backup from end to end, with a stand-in for Elgiganten Cloud: a folder is made and chosen, a backup with
      * files runs as background work and says how it went, one that loses its connection goes on by itself without
      * sending anything twice, a file that arrives damaged is named, a restore is chosen from the folder and checks what
@@ -3126,6 +3177,10 @@ class ScreenshotsTest {
         val uploads = java.util.concurrent.CopyOnWriteArrayList<String>()
         @Volatile var offline: (String) -> Boolean = { false }
         @Volatile var spoil: (String) -> Boolean = { false }
+        /** Listed, but not handed out. */
+        @Volatile var refuse: (String) -> Boolean = { false }
+        /** Where each request for the rest of a file started. */
+        val rests = java.util.concurrent.CopyOnWriteArrayList<Long>()
         @Volatile private var pending = ""
         private val store = object : CloudStore {
             override var cloudAccess: String? = "A"; override var cloudAccessExp: Long = System.currentTimeMillis() / 1000 + 36000
@@ -3149,7 +3204,12 @@ class ScreenshotsTest {
                 }
                 req.url.host == "up.jottacloud.com" -> { uploads += pending; held[pending] = if (spoil(pending)) ByteArray(sent.size) else sent; 201 to "{}".toByteArray() }
                 req.url.queryParameter("mkDir") == "true" -> { folders += path; 200 to "<folder/>".toByteArray() }
-                req.url.queryParameter("mode") == "bin" -> held[path]?.let { 200 to it } ?: (404 to ByteArray(0))
+                req.url.queryParameter("mode") == "bin" -> {
+                    val from = req.header("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
+                    val all = held[path].takeIf { !refuse(path) && req.header("Authorization") == "Bearer A" }
+                    if (from > 0) rests += from.toLong()
+                    if (all == null) 404 to ByteArray(0) else if (from > 0) 206 to all.copyOfRange(from, all.size) else 200 to all
+                }
                 req.method == "GET" -> 200 to listing(path).toByteArray()
                 else -> 404 to ByteArray(0)
             }

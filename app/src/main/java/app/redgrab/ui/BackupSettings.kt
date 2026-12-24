@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.SettingsBackupRestore
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Wifi
@@ -121,6 +122,7 @@ fun BackupSettings(vm: MainViewModel) {
     var asking by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf<BackupRecord?>(null) }
+    var trying by remember { mutableStateOf(false) }
     val idle = vm.backupStatus == null
 
     Section("Backup", SettingsGroup.Backup) {
@@ -139,6 +141,7 @@ fun BackupSettings(vm: MainViewModel) {
         if (vm.cloudSignedIn) {
             ActionRow(Icons.Default.Cloud, "Account", "Signed in", "Sign out", "elgiganten jottacloud", enabled = idle) { vm.cloudSignOut() }
             ActionRow(Icons.Default.Folder, "Save to", ElgigantenCloud.shown(vm.cloudFolder), "Change", "elgiganten cloud folder where", enabled = idle) { vm.cloudOpen(restore = false) }
+            ActionRow(Icons.Default.PlayCircle, "Play from the cloud", "Measures starts and jumps.", "Try", "elgiganten cloud stream speed", enabled = idle) { vm.whenItsYou("Play from the cloud") { trying = true } }
         } else ActionRow(Icons.Default.Cloud, "Account", "Not signed in", "Sign in", "elgiganten jottacloud") { signIn.launch(Intent(ctx, CloudLoginActivity::class.java)) }
     }
 
@@ -181,6 +184,7 @@ fun BackupSettings(vm: MainViewModel) {
         dismissButton = { TextButton(onClick = { choosing = false }) { Text("Cancel") } },
     )
     vm.cloudBrowse?.let { CloudDialog(vm, it) }
+    if (trying) CloudTrialDialog(vm.sfw) { trying = false }
     details?.let { RecordDialog(it) { details = null } }
     vm.restoreAsk?.let { ask -> RestoreDialog(ask, onRestore = vm::restore, onCancel = vm::cancelRestore) }
     if (vm.restartAsk) AlertDialog(

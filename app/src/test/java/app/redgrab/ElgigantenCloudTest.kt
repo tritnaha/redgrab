@@ -191,6 +191,30 @@ class ElgigantenCloudTest {
         try { cloud.download("files/../secret", ByteArrayOutputStream()) {}; fail("fetched outside the app's places") } catch (_: IllegalArgumentException) {}
     }
 
+    @Test fun aFileIsReadForThePlayerSignedInAndFromItsOwnPlaceOnly() {
+        val store = Mem().apply { cloudAccess = "A"; cloudAccessExp = System.currentTimeMillis() / 1000 + 3600; cloudRefresh = "R"; cloudUser = "u1" }
+        val cloud = ElgigantenCloud(store, client(mutableListOf()) { _, _ -> 200 to "" }, "Backups/Phone")
+        val r = cloud.reading("files/abc.mp4")
+        assertEquals("https://jfs.jottacloud.com/jfs/u1/Jotta/Archive/Backups/Phone/files/abc.mp4?mode=bin", r.url.toString())
+        assertEquals("Bearer A", r.header("Authorization"))
+        for (bad in listOf("files/../x.mp4", "other/abc.mp4", "files/abc.txt")) assertTrue(bad, runCatching { cloud.reading(bad) }.isFailure)
+    }
+
+    @Test fun theTrialPicksVideosOfEverySizeAndSaysHowTheyDid() {
+        val files = (1..20).map { CloudFile("$it.mp4", it * 1000L, "") } + CloudFile("big.jpg", 99_000, "") + CloudFile("empty.mp4", 0, "")
+        val picked = CloudTrial.pick(files.shuffled())
+        assertEquals(CloudTrial.CLIPS, picked.size)
+        assertEquals(1000L, picked.first().bytes); assertEquals(20_000L, picked.last().bytes)
+        assertEquals(picked.sortedBy { it.bytes }, picked); assertEquals(picked.size, picked.toSet().size)
+        assertEquals(2, CloudTrial.pick(files.take(2)).size)
+        assertEquals(emptyList<CloudFile>(), CloudTrial.pick(emptyList()))
+        val quick = CloudTrial.Line(5, 10.0, 640, 410); val near = CloudTrial.Line(5, 10.0, 500, 20, loaded = true); val slow = CloudTrial.Line(5, 10.0, 2000, 900, stops = 2)
+        assertEquals("Starts in %.1f s · jumps in %.1f s · no stops".format(0.64, 0.41), CloudTrial.said(quick))
+        assertTrue(CloudTrial.said(near).contains("jump already loaded")); assertTrue(CloudTrial.said(slow).endsWith("2 stops"))
+        // A jump to what was there already says nothing about the cloud.
+        assertEquals(640L to 900L, CloudTrial.middle(listOf(quick, near, slow, CloudTrial.Line(5, note = "Failed: HTTP 404"))))
+    }
+
     @Test fun theFileGoesWhereverTheServiceSaysOverHttpsOnly() {
         val base = "https://api.jottacloud.com"
         assertEquals("https://upload.example.net/a?b=1", ElgigantenCloud.uploadAddress("https://upload.example.net/a?b=1").toString())

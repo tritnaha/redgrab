@@ -3,6 +3,7 @@ package app.redgrab
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import app.redgrab.ui.CloudTrialDialog
 import app.redgrab.ui.RedGrabTheme
 import app.redgrab.ui.SettingsGroup
 import app.redgrab.ui.SettingsScreen
@@ -59,6 +60,20 @@ class BackupLookTest {
         draw("folder") { vm.cloudBrowse = MainViewModel.CloudBrowse(false, "Backups", CloudFolder(listOf("Phone", "RedGrab"), emptyList())) }
         draw("restore") { vm.cloudBrowse = null; vm.restoreAsk = MainViewModel.RestoreAsk(android.net.Uri.EMPTY, 1240, true, now, 4, true, "RedGrab", 980, 3, 12) }
         draw("closed") { vm.restoreAsk = null }
+        // Playing from the cloud, drawn by itself.
+        fun lines(n: Int) = listOf(CloudTrial.Line(2_100_000, 8.0, 640, 410, kbps = 48_000, ranged = true), CloudTrial.Line(9_400_000, 21.0, 720, 380, true, 0, 52_000),
+            CloudTrial.Line(31_000_000, 40.0, 1310, 900, stops = 1, kbps = 21_000, ranged = true), CloudTrial.Line(88_000_000, note = "Failed: HTTP 404")).take(n)
+        val connect = BackupJob.connect
+        BackupJob.connect = { _, _ -> error("not here") }
+        activity.setContent { RedGrabTheme(vm.themeId) { CloudTrialDialog(false) {} } }
+        repeat(5) { shadowOf(Looper.getMainLooper()).idleFor(400, TimeUnit.MILLISECONDS) }
+        val files = List(6) { CloudFile("$it.mp4", 20_000_000, "") }
+        draw("play-ask") { CloudTrial._state.value = CloudTrial.State(files = files) }
+        draw("play-done") { CloudTrial._state.value = CloudTrial.State(files = files, lines = lines(4), fetched = 74_000_000) }
+        CloudTrial._state.value = CloudTrial.State()
+        BackupJob.connect = connect
+        activity.setContent { RedGrabTheme(vm.themeId) { SettingsScreen(vm, {}, {}, false) } }
+        repeat(5) { shadowOf(Looper.getMainLooper()).idleFor(400, TimeUnit.MILLISECONDS) }
         // The questions the page itself opens: pressed through what accessibility sees.
         fun press(text: String, nth: Int = 0) {
             val root = activity.window.decorView

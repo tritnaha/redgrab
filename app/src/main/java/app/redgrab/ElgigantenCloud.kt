@@ -347,11 +347,18 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
             .newCall(req).execute().use { r -> if (!r.isSuccessful) fail("uploading", r.code, r.body?.string().orEmpty()) }
     }
 
+    /** The request that reads [path] in the backup folder, signed in; the player adds from where on. */
+    fun reading(path: String): Request {
+        require(isAppPath(path))
+        return authed(placeUrl(folder, path).newBuilder().addQueryParameter("mode", "bin").build()).build()
+    }
+
+    /** What makes the requests, for the player ([CloudSource]). */
+    internal val calls: OkHttpClient get() = http
+
     /** Writes [path] in the backup folder (a backup's list, or a file under "files") to [out]. [progress] gets the bytes read so far. */
     fun download(path: String, out: OutputStream, progress: (Long) -> Unit) {
-        require(isAppPath(path))
-        val url = placeUrl(folder, path).newBuilder().addQueryParameter("mode", "bin").build()
-        http.newCall(authed(url).build()).execute().use { r ->
+        http.newCall(reading(path)).execute().use { r ->
             if (!r.isSuccessful) fail("downloading", r.code, r.body?.string().orEmpty())
             r.body!!.byteStream().use { input ->
                 val buf = ByteArray(1 shl 16); var got = 0L
