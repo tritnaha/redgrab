@@ -350,6 +350,8 @@ class Prefs(context: Context) : RedditStore, CloudStore {
     var autoBackupDays: Int by int("autoBackupDays", 0)
     var autoBackupFiles: Boolean by bool("autoBackupFiles", true)
     var autoBackupWifi: Boolean by bool("autoBackupWifi", true)
+    /** Edited files go to the cloud as files even where their original and settings are enough to make them again. */
+    var uploadEdits: Boolean by bool("uploadEdits", false)
     /** Where that has got to ([AutoState]). */
     var autoState: String? by text("autoState")
 

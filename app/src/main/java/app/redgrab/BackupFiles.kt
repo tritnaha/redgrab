@@ -89,8 +89,8 @@ fun stepText(what: String, n: Int, of: Int, done: Long = 0, total: Long = 0): St
     return "$what · ${pct.coerceIn(0, 100)}%\n" + "%,d of %,d".format(n, of) + if (total > 0) "\n${Format.size(done.coerceAtMost(total))} of ${Format.size(total)}" else ""
 }
 
-/** Reads every file's checksum. Returns the files as a backup names them, and those that can't be read. [whole]: [items] are all there are. */
-fun readSums(items: List<BackupItem>, notes: Md5Notes, check: () -> Unit, whole: Boolean = true, progress: (String) -> Unit): Pair<List<BackupFileLine>, List<FileFailed>> {
+/** Reads every file's checksum. Returns the files as a backup names them, and those that can't be read. [keep]: the files there are; notes of others are dropped (null: none are). */
+fun readSums(items: List<BackupItem>, notes: Md5Notes, check: () -> Unit, keep: Set<String>? = items.mapTo(HashSet()) { it.path }, progress: (String) -> Unit): Pair<List<BackupFileLine>, List<FileFailed>> {
     val lines = ArrayList<BackupFileLine>(items.size)
     val failed = ArrayList<FileFailed>()
     for ((i, item) in items.withIndex()) {
@@ -101,7 +101,7 @@ fun readSums(items: List<BackupItem>, notes: Md5Notes, check: () -> Unit, whole:
             if (!item.gone()) failed += FileFailed(item.path, "Couldn't be read")
         }
     }
-    notes.save(if (whole) items.mapTo(HashSet()) { it.path } else null)
+    notes.save(keep)
     return lines to failed
 }
 
@@ -203,10 +203,26 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
         throw IOException("The backup's list didn't arrive as it was sent")
     }
 
+    /**
+     * Of edited files ([edits], by path) those that can be made again from what the cloud holds: the very file each was
+     * made from is there, confirmed by the cloud's own checksum. Answers that file's size, checksum and place for each.
+     */
+    fun covered(edits: Map<String, EditRecipe>): List<BackupFileLine> {
+        if (edits.isEmpty()) return emptyList()
+        val have = held(edits.values.map { it.file })
+        return edits.mapNotNull { (path, r) -> source(r, have)?.let { BackupFileLine(path, r.bytes, r.md5, it) } }
+    }
+
+    /** Where the cloud has the file [r] starts from; null when it hasn't. */
+    fun find(r: EditRecipe): String? = source(r, held(listOf(r.file)))
+
+    private fun source(r: EditRecipe, have: Map<String, CloudFile>) =
+        listOf(r.file, BackupFileLine.beside(r.file, r.md5)).firstOrNull { p -> have[p]?.let { it.bytes == r.bytes && it.md5 == r.md5 } == true }
+
     /** Of a backup's [lines]: those the cloud no longer has, and those it has a newer copy of (backups share one copy of each file). */
     fun compare(lines: List<BackupFileLine>): Pair<List<BackupFileLine>, List<BackupFileLine>> {
         if (lines.isEmpty()) return emptyList<BackupFileLine>() to emptyList()
-        val have = held(lines.map { it.path })
+        val have = held(lines.map { it.place })
         val (there, missing) = lines.partition { it.place in have }
         return missing to there.filter { !same(if (it.bytes < 0) it.copy(bytes = have.getValue(it.place).bytes) else it, have[it.place]) }
     }

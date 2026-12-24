@@ -30,7 +30,8 @@ import java.util.concurrent.TimeUnit
  * been compared. [place] is the account and folder they are in ([CloudHas.place]); notes of another one count for nothing.
  */
 class CloudHas(private val file: File, private val place: String) {
-    private class Note(val size: Long, val modified: Long)
+    /** [how]: 'f' = there as itself; an edited file whose original is there: 'e' = its settings go up with the next list, 'n' = they are there. */
+    private class Note(val size: Long, val modified: Long, val how: Char)
     private val notes = HashMap<String, Note>()
 
     init {
@@ -38,22 +39,31 @@ class CloudHas(private val file: File, private val place: String) {
             val lines = if (file.exists()) file.readLines() else emptyList()
             if (lines.firstOrNull() == "#$place") for (l in lines.drop(1)) {
                 val p = l.split('\t')
-                if (p.size == 3) notes[p[0]] = Note(p[1].toLong(), p[2].toLong())
+                if (p.size == 4) notes[p[0]] = Note(p[1].toLong(), p[2].toLong(), p[3].single())
             }
         }
     }
 
-    /** Whether [i] is there as it is now: a file that was changed since is not. */
-    fun has(i: BackupItem) = notes[i.path]?.let { it.size == i.size && it.modified == i.modified } == true
+    private fun note(i: BackupItem) = notes[i.path]?.takeIf { it.size == i.size && it.modified == i.modified }
 
-    /** Notes that [there] of [items] are in the cloud. [all]: nothing else is known any more. */
-    fun note(items: List<BackupItem>, there: Collection<String>, all: Boolean) {
+    /** Whether [i] is there as it is now: a file that was changed since is not. [notes]: an edited one needs no upload when its original is there. */
+    fun has(i: BackupItem, notes: Boolean = false) = note(i).let { it != null && (it.how == 'f' || notes) }
+
+    /** As [has], and an edited file's settings are there too. */
+    fun safe(i: BackupItem, notes: Boolean = false) = note(i).let { it != null && (it.how == 'f' || (notes && it.how == 'n')) }
+
+    /** Whether [i] is there only as its original and settings. */
+    fun asNote(i: BackupItem) = note(i)?.how == 'n'
+
+    /** Notes that [there] of [items] are in the cloud, and the originals of [edits]; [listed]: with the settings of those. [all]: nothing else is known any more. */
+    fun note(items: List<BackupItem>, there: Collection<String>, all: Boolean, edits: Collection<String> = emptyList(), listed: Boolean = false) {
         if (all) notes.clear()
         val ok = there.toHashSet()
-        for (i in items) if (i.path in ok) notes[i.path] = Note(i.size, i.modified)
+        val made = edits.toHashSet()
+        for (i in items) if (i.path in ok) notes[i.path] = Note(i.size, i.modified, 'f') else if (i.path in made) notes[i.path] = Note(i.size, i.modified, if (listed) 'n' else 'e')
         val part = File(file.path + ".part")
         runCatching {
-            part.bufferedWriter().use { w -> w.write("#$place\n"); notes.forEach { (k, n) -> w.write("$k\t${n.size}\t${n.modified}\n") } }
+            part.bufferedWriter().use { w -> w.write("#$place\n"); notes.forEach { (k, n) -> w.write("$k\t${n.size}\t${n.modified}\t${n.how}\n") } }
             part.renameTo(file)
         }
     }
@@ -236,23 +246,30 @@ private fun Library.cloudHas(place: String = CloudHas.place(prefs.cloudUser, pre
 internal fun Library.lookAtCloud(): Set<String> {
     if (!AutoUpload.on(prefs) || !prefs.autoBackupFiles) { _state.update { it.copy(cloudWaiting = null) }; return emptySet() }
     val has = cloudHas()
-    val paths = backupFiles().filterNot(has::has).mapTo(HashSet()) { it.path }
-    _state.update { s -> val owners = if (paths.isEmpty()) emptyMap() else ExportPlan.fileOwners(s); s.copy(cloudWaiting = paths.mapNotNullTo(HashSet()) { owners[it]?.id }) }
-    return paths
+    val items = backupFiles()
+    val notes = !prefs.uploadEdits
+    val waiting = items.filterNot { has.safe(it, notes) }
+    val asNotes = if (notes) items.filter(has::asNote) else emptyList()
+    _state.update { s ->
+        val owners = if (waiting.isEmpty() && asNotes.isEmpty()) emptyMap() else ExportPlan.fileOwners(s)
+        fun ids(l: List<BackupItem>) = l.mapNotNullTo(HashSet()) { owners[it.path]?.id }
+        s.copy(cloudWaiting = ids(waiting), cloudNotes = ids(asNotes))
+    }
+    return waiting.filterNot { has.has(it, notes) }.mapTo(HashSet()) { it.path }
 }
 
 /** Notes what a backup found or put in the cloud. */
-internal fun Library.noteInCloud(cloud: ElgigantenCloud, items: List<BackupItem>, there: Collection<String>, all: Boolean) = cloudHas(cloud.place()).note(items, there, all)
+internal fun Library.noteInCloud(cloud: ElgigantenCloud, items: List<BackupItem>, there: Collection<String>, all: Boolean, edits: Collection<String> = emptyList(), listed: Boolean = false) =
+    cloudHas(cloud.place()).note(items, there, all, edits, listed)
 
 /** Sends the saved files that aren't known to be in the cloud, without a list. */
 internal fun Library.uploadNew(cloud: ElgigantenCloud, check: () -> Unit, sent: (Long) -> Unit, progress: (String) -> Unit): List<FileFailed> {
     val has = cloudHas(cloud.place())
-    val items = backupFiles().filterNot(has::has)
-    val (lines, unread) = readSums(items, md5Notes(), check, whole = false, progress = progress)
-    val r = CloudSender(cloud, check).send(items, lines, {}, sent, progress)
-    noteInCloud(cloud, items, r.ok.map { it.path }, all = false)
-    AppLog.i("Backing up as you save: %,d new, %,d sent (%s), %,d there already, %,d confirmed by checksum, %,d failed".format(
-        items.size, r.sent, Format.size(r.bytes), r.there, r.checked, unread.size + r.failed.size))
+    val items = backupFiles().filterNot { has.has(it, notes = !prefs.uploadEdits) }
+    val (r, unread, edits) = sendFiles(CloudSender(cloud, check), items, null, check, {}, sent, progress)
+    noteInCloud(cloud, items, r.ok.map { it.path }, all = false, edits = edits.map { it.path })
+    AppLog.i("Backing up as you save: %,d new, %,d sent (%s), %,d there already, %,d confirmed by checksum, %,d as settings, %,d failed".format(
+        items.size, r.sent, Format.size(r.bytes), r.there, r.checked, edits.size, unread.size + r.failed.size))
     return unread + r.failed
 }
 
@@ -265,5 +282,5 @@ internal fun Library.listMark(withFiles: Boolean): String {
     val values = d.values.filterKeys { k -> k != "history" && !k.startsWith("recent.") && !k.startsWith("creatorSeen.") }.toSortedMap()
     val list = Backup.toJson(d.copy(made = 0, build = 0, shown = emptyList(), events = emptyList(), syncs = emptyList(), values = values))
     val files = if (withFiles) backupFiles().map { "${it.path}\t${it.size}\t${it.modified}" }.sorted().joinToString("\n") else ""
-    return ElgigantenCloud.md5((list + "\n" + files).byteInputStream())
+    return ElgigantenCloud.md5((list + "\n" + files + "\n" + prefs.uploadEdits).byteInputStream())
 }

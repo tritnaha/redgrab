@@ -1,6 +1,6 @@
 package app.redgrab.ui
 
-import app.redgrab.recipeOf
+import app.redgrab.recipeAfter
 import app.redgrab.noteEdit
 import app.redgrab.*
 import android.net.Uri
@@ -615,13 +615,7 @@ private fun saveResult(vm: MainViewModel, clip: Clip, out: File, p: EditParams, 
     val made = ClipExporter.pictureSize(ctx, Uri.fromFile(out))
     // What it is made from is noted before that may be replaced; an edit isn't lost for want of the note.
     val size = out.length()
-    val recipe = runCatching {
-        val (uri, q) = lib.localFile(clip) ?: error("no file")
-        val name = clip.copyFile ?: q!!.fileName(clip.id)
-        var bytes = 0L
-        val md5 = app.redgrab.ElgigantenCloud.md5(ctx.contentResolver.openInputStream(uri)!!) { bytes = it }
-        app.redgrab.EditRecipe.after(lib.recipeOf(name, bytes), clip.id, name, bytes, md5, p)
-    }.onFailure { AppLog.w("What the edit was made from isn't noted: ${it.message}") }.getOrNull()
+    val recipe = lib.recipeAfter(clip, p)
     try {
         if (overwrite) {
             val targetName = lib.replaceFile(clip, out)

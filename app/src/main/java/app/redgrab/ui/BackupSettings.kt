@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -76,6 +77,7 @@ import app.redgrab.cancelRestore
 import app.redgrab.changeAutoBackup
 import app.redgrab.changeAutoBackupFiles
 import app.redgrab.changeAutoBackupWifi
+import app.redgrab.changeUploadEdits
 import app.redgrab.clearBackupLeftovers
 import app.redgrab.cloudBackup
 import app.redgrab.cloudClose
@@ -144,6 +146,7 @@ fun BackupSettings(vm: MainViewModel) {
         if (vm.cloudSignedIn) {
             ActionRow(Icons.Default.Cloud, "Account", "Signed in", "Sign out", "elgiganten jottacloud", enabled = idle) { vm.cloudSignOut() }
             ActionRow(Icons.Default.Folder, "Save to", ElgigantenCloud.shown(vm.cloudFolder), "Change", "elgiganten cloud folder where", enabled = idle) { vm.cloudOpen(restore = false) }
+            SwitchRow(Icons.Default.ContentCut, "Upload edited files too", if (vm.uploadEdits) "Edits as files, beside their original." else "Off: the original and the edit's settings.", vm.uploadEdits, enabled = idle, onChange = vm::changeUploadEdits)
             ActionRow(Icons.Default.PlayCircle, "Play from the cloud", "Measures starts and jumps.", "Try", "elgiganten cloud stream speed", enabled = idle) { vm.whenItsYou("Play from the cloud") { trying = true } }
         } else ActionRow(Icons.Default.Cloud, "Account", "Not signed in", "Sign in", "elgiganten jottacloud") { signIn.launch(Intent(ctx, CloudLoginActivity::class.java)) }
     }

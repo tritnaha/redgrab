@@ -68,8 +68,22 @@ data class EditParams(val startMs: Long, val endMs: Long, val fadeInMs: Long, va
 object ClipExporter {
 
     /** Runs the export into a temp file in the app's cache and returns it. [onProgress] gets 0..100. */
-    suspend fun export(ctx: Context, src: Uri, p: EditParams, onProgress: (Int) -> Unit): File = coroutineScope {
-        val out = File(ctx.cacheDir, "edit").apply { mkdirs(); listFiles()?.forEach { it.delete() } }.resolve("out.mp4")
+    suspend fun export(ctx: Context, src: Uri, p: EditParams, onProgress: (Int) -> Unit): File =
+        File(ctx.cacheDir, "edit").apply { mkdirs(); listFiles()?.forEach { it.delete() } }.resolve("out.mp4").also { export(ctx, src, p, it, onProgress) }
+
+    /** Makes an edited file again from [base], the file it was made from: the same edits in the same order. The result is beside [base]. */
+    suspend fun remake(ctx: Context, base: File, r: EditRecipe, onProgress: (Int) -> Unit): File {
+        var src = base
+        r.steps.forEachIndexed { i, p ->
+            val out = File(base.parentFile, "step$i.mp4").apply { delete() }
+            export(ctx, Uri.fromFile(src), p, out, onProgress)
+            if (src != base) src.delete()
+            src = out
+        }
+        return src
+    }
+
+    private suspend fun export(ctx: Context, src: Uri, p: EditParams, out: File, onProgress: (Int) -> Unit) = coroutineScope {
         val lengthUs = p.lengthMs * 1000
 
         val item = MediaItem.Builder().setUri(src)
@@ -87,7 +101,6 @@ object ClipExporter {
             .build()
 
         run(ctx, edited, out, onProgress)
-        out
     }
 
     /** How much of a clip's opening [hideOpening] covers: the first frame and a few past it. */

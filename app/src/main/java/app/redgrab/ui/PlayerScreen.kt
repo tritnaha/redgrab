@@ -1,5 +1,7 @@
 package app.redgrab.ui
 
+import app.redgrab.getOriginal
+import app.redgrab.originalOf
 import app.redgrab.*
 import android.app.Activity
 import android.net.Uri
@@ -691,7 +693,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 // Where it's playing from and which qualities are saved (tap a missing one to save it). Part of the details.
                 val have = s.qualities[clip.id] ?: emptySet()
                 // What its files take on the phone, once the save folder has been measured.
-                val inCloud = s.cloudWaiting?.takeIf { clip.id in s.saved }?.let { if (clip.id in it) "Not in the cloud yet" else "In the cloud" }
+                val inCloud = s.cloudWaiting?.takeIf { clip.id in s.saved }?.let { if (clip.id in it) "Not in the cloud yet" else if (clip.id in s.cloudNotes) "Original in the cloud" else "In the cloud" }
                 val onPhone = listOfNotNull(s.sizes[clip.id]?.let(Format::size), inCloud).joinToString(" · ").ifEmpty { null }
                 // Deleted on its site since it was saved: this file is the only one there is.
                 val onlyHere = "Only on this phone".takeIf { clip.id in s.saved && !clip.isCopy && !app.redgrab.StillOnline.ownFile(clip) && s.reach(clip) == false }
@@ -722,6 +724,18 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                             }, onPhone, onlyHere).joinToString(" · "),
                             color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp,
                         )
+                    }
+                }
+                // An edit whose original isn't on the phone (any more): from the cloud, or its site.
+                if (info && clip.id in s.saved) {
+                    val original by androidx.compose.runtime.produceState<app.redgrab.Original?>(null, clip.id, s.sizes[clip.id], s.saved, vm.gettingOriginal) {
+                        value = withContext(Dispatchers.IO) { vm.library.originalOf(clip) }
+                    }
+                    if (original != null) {
+                        val busy = vm.gettingOriginal != null
+                        Text(if (vm.gettingOriginal == clip.id) "Getting the original…" else "Get the original", color = Color.White, fontSize = 12.sp, maxLines = 1,
+                            modifier = Modifier.padding(bottom = 6.dp).clip(l.chip).background(Color.White.copy(alpha = 0.15f))
+                                .clickable(enabled = !busy) { vm.getOriginal(clip) }.padding(horizontal = 12.dp, vertical = 5.dp))
                     }
                 }
                 // The clip's versions, when it has edited copies: the original first, then the copies as they were made.

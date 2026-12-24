@@ -96,6 +96,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var autoBackupFiles by mutableStateOf(prefs.autoBackupFiles)
         internal set
     var autoBackupWifi by mutableStateOf(prefs.autoBackupWifi)
+    var uploadEdits by mutableStateOf(prefs.uploadEdits)
+    /** The clip whose original is being fetched. */
+    var gettingOriginal by mutableStateOf<String?>(null)
         internal set
     /** What a backup to the cloud with files would send now, in bytes; null = not known (yet). */
     var cloudNeed by mutableStateOf<Long?>(null)

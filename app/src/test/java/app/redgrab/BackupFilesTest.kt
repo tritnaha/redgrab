@@ -111,6 +111,30 @@ class BackupFilesTest {
         assertEquals("2 of 2", up[1][1]); assertTrue(up.all { it.size == 3 })
     }
 
+    /** An edit is left out only where the very file it was made from is in the cloud, by the cloud's own checksum. */
+    @Test fun anEditNeedsNoUploadOnceItsOriginalIsThere() {
+        fun of(text: String, file: String = "a-hd.mp4") = EditRecipe("a", file, text.length.toLong(), ElgigantenCloud.md5(text.byteInputStream()), emptyList())
+        val s = Stand()
+        s.back(listOf(item("a-hd.mp4", "first"), item("imported/Trip/b.mp4", "trip")))
+        val sender = CloudSender(s.cloud)
+        val got = sender.covered(mapOf("a-hd.mp4" to of("first"), "a-edit-1.mp4" to of("first"), "b-edit-1.mp4" to of("trip", "imported/Trip/b.mp4"),
+            "same size.mp4" to of("other"), "other size.mp4" to of("longer"), "not there.mp4" to of("first", "c-hd.mp4")))
+        assertEquals(listOf("a-hd.mp4", "a-edit-1.mp4", "b-edit-1.mp4"), got.map { it.path })
+        assertEquals(listOf("a-hd.mp4", "a-hd.mp4", "imported/Trip/b.mp4"), got.map { it.place })
+        assertEquals(got, Backup.fileLines(Backup.fileLines(got)))
+        // A later version of the file lies beside the first: each edit finds its own.
+        s.back(listOf(item("a-hd.mp4", "other", modified = 2000)))
+        assertEquals(BackupFileLine.beside("a-hd.mp4", of("other").md5), sender.find(of("other")))
+        assertEquals("a-hd.mp4", sender.find(of("first")))
+        // What an edit is remade from is looked for before a restore, in its own folder.
+        assertEquals(0, sender.compare(got).first.size)
+        s.held.remove("RedGrab/files/a-hd.mp4")
+        assertEquals(listOf("a-hd.mp4", "a-edit-1.mp4"), sender.compare(got).first.map { it.path })
+        // No checksum from the cloud is no confirmation: the edit goes up as a file.
+        val quiet = Stand(md5s = false); quiet.back(listOf(item("a-hd.mp4", "first")))
+        assertEquals(emptyList<BackupFileLine>(), CloudSender(quiet.cloud).covered(mapOf("a-edit-1.mp4" to of("first"))))
+    }
+
     @Test fun everyFileIsSentOnceAndConfirmedByTheCloudsChecksum() {
         val s = Stand()
         val items = listOf(item("a.mp4", "aaaa"), item("b.mp4", "bbbbbb"), item("imported/c.jpg", "cc"))

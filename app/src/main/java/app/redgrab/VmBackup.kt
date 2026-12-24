@@ -188,6 +188,7 @@ private fun MainViewModel.autoChanged() {
 
 fun MainViewModel.changeAutoBackup(v: Boolean) { prefs.autoBackupDays = if (v) 1 else 0; autoBackup = v; autoChanged() }
 fun MainViewModel.changeAutoBackupFiles(v: Boolean) { prefs.autoBackupFiles = v; autoBackupFiles = v; autoChanged() }
+fun MainViewModel.changeUploadEdits(v: Boolean) { prefs.uploadEdits = v; uploadEdits = v; autoChanged() }
 fun MainViewModel.changeAutoBackupWifi(v: Boolean) { prefs.autoBackupWifi = v; autoBackupWifi = v; autoChanged() }
 
 // ---- What a backup cut short left on the phone ----

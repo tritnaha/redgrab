@@ -281,6 +281,7 @@ interface Store {
     @Query("SELECT * FROM edit") fun edits(): List<EditRow>
     @Query("SELECT * FROM edit WHERE name = :name") fun edit(name: String): EditRow?
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putEdits(rows: List<EditRow>)
+    @Query("DELETE FROM edit WHERE name = :name") fun deleteEdit(name: String)
 
     // files that were made smaller
     @Query("SELECT * FROM smaller") fun smaller(): List<SmallerRow>

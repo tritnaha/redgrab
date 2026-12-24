@@ -97,6 +97,18 @@ class AutoUploadTest {
         assertTrue(BackupJob.Job.fromJson(org.json.JSONObject(j.toJson()).apply { remove("list") }.toString())!!.list)
     }
 
+    @Test fun anEditIsSafeOnceItsSettingsAreThereToo() {
+        val f = File(dir.root, "has-edits.tsv"); val here = CloudHas.place("me", "RedGrab")
+        val a = item("a.mp4"); val e = item("a-edit-1.mp4")
+        CloudHas(f, here).note(listOf(a, e), listOf("a.mp4"), all = true, edits = listOf("a-edit-1.mp4"))
+        // Nothing to upload, but not said to be there before the list with its settings is.
+        CloudHas(f, here).run { assertTrue(has(e, notes = true)); assertFalse(safe(e, notes = true)); assertFalse(asNote(e)); assertTrue(safe(a)) }
+        CloudHas(f, here).note(listOf(a, e), emptyList(), all = false, edits = listOf("a-edit-1.mp4"), listed = true)
+        // Edits wanted as files after all: it is to be uploaded.
+        CloudHas(f, here).run { assertTrue(safe(e, notes = true)); assertTrue(asNote(e)); assertFalse(has(e)); assertFalse(safe(e)); assertTrue(has(a)) }
+        assertFalse(CloudHas(f, here).has(item("a-edit-1.mp4", size = 9), notes = true))
+    }
+
     @Test fun onlyWhatWasComparedCountsAsBeingInTheCloud() {
         val f = File(dir.root, "has.tsv")
         val here = CloudHas.place("me", "RedGrab")

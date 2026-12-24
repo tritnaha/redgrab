@@ -177,9 +177,17 @@ object BackupJob {
     }
 
     /** Files a cloud restore goes by: each one's bytes, and the checksums the cloud names. */
-    internal fun source(cloud: ElgigantenCloud, check: () -> Unit): FileSource {
+    internal fun source(ctx: Context, cloud: ElgigantenCloud, check: () -> Unit): FileSource {
         val sender = CloudSender(cloud, check)
-        return FileSource({ sender.sums(it) }, sender::rest) { path, out ->
+        val remake = { base: java.io.File, r: EditRecipe ->
+            kotlinx.coroutines.runBlocking {
+                val all = this
+                // Ends the conversion when the work is to stop.
+                val watch = launch(Dispatchers.Default) { while (true) { runCatching(check).onFailure { all.coroutineContext[kotlinx.coroutines.Job]?.cancel(); return@launch }; kotlinx.coroutines.delay(300) } }
+                try { ClipExporter.remake(ctx, base, r) {} } finally { watch.cancel() }
+            }
+        }
+        return FileSource({ sender.sums(it) }, sender::rest, remake) { path, out ->
             cloud.download("${ElgigantenCloud.FILES}/$path", out) { check() }
         }
     }
@@ -311,7 +319,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 Outcome(r, "Backup ${r.outcome.name.lowercase()} · ${r.result()}", false)
             }
             BackupJob.Kind.Restore -> {
-                val from = cloud?.let { BackupJob.source(it, check) }
+                val from = cloud?.let { BackupJob.source(applicationContext, it, check) }
                 val open = {
                     (if (job.temp != null) java.io.File(job.temp).inputStream() else resolver.openInputStream(Uri.parse(job.uri))) ?: error("The file can't be read")
                 }

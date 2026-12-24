@@ -141,6 +141,8 @@ data class LibraryState(
     val onlineOnly: Set<String> = emptySet(),
     /** With backing up as you save on: clips with a saved file that isn't known to be in the cloud yet. null = off, or not looked at. */
     val cloudWaiting: Set<String>? = null,
+    /** Of those that are: edited ones the cloud has as their original and their settings. */
+    val cloudNotes: Set<String> = emptySet(),
 ) {    /** Every collection, the app's own first. */
     val shelves: List<Shelf> by lazy { Shelf.all(localCollections, collections) }
 

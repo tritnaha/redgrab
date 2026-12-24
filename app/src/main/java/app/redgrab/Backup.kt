@@ -20,6 +20,8 @@ object Backup {
      * themselves are in the cloud's own "files" folder, one copy each, shared by every backup.
      */
     const val CLOUD_FILES = "cloud-files.txt"
+    /** After [CLOUD_FILES]: edited files that are not there themselves, each with the file it is remade from ([EditRecipe]): that one's size, checksum and place. */
+    const val CLOUD_EDITS = "cloud-edits.txt"
 
     /** Whether a zip that ends in [tail] (its last 22 bytes) was written to its end: a backup cut short lacks the closing record. */
     fun closed(tail: ByteArray): Boolean = tail.size == 22 && tail[0] == 0x50.toByte() && tail[1] == 0x4b.toByte() && tail[2] == 5.toByte() && tail[3] == 6.toByte()

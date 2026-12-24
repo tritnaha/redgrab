@@ -2225,6 +2225,11 @@ class ScreenshotsTest {
         val name = Quality.HD.fileName(clip.id)
         val video = File(PrivateDocs.dir(app), name)
         val copyId = "${clip.id}-edit-1"
+        val stand = CloudStand()
+        val connect = BackupJob.connect
+        val listFile = File(app.cacheDir, "edits-list.zip")
+        fun within(what: () -> String, ms: Long = 120_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what() }
+        fun files() = stand.held.keys.filter { it.startsWith("RedGrab/files/") }.toSet()
         /** Opens [c] in the editor, picks [look] and presses [save]; done when the editor has closed. */
         fun edit(c: Clip, look: Look, vararg save: String) {
             scenario.onActivity { vm.editing = c }
@@ -2242,6 +2247,9 @@ class ScreenshotsTest {
             InstrumentationRegistry.getInstrumentation().context.assets.open("ramp.mp4").use { input -> video.outputStream().use { input.copyTo(it) } }
             lib.rescan()
             val bytes = video.length(); val md5 = ElgigantenCloud.md5(video.inputStream())
+            lib.backupToCloud(stand.cloud(), "RedGrab backup 1 with files.zip", withFiles = true) {}
+            val before = files()
+            check("RedGrab/files/$name" in before) { "the original didn't go up: $before" }
             edit(clip, Look.Mono, "Save as copy")
             val copy = lib.state.value.clips.firstOrNull { it.id == copyId } ?: error("no copy was saved")
             val file = File(PrivateDocs.dir(app), copy.copyFile!!)
@@ -2258,9 +2266,51 @@ class ScreenshotsTest {
             edit(clip, Look.Noir, "Overwrite original", "Overwrite")
             val own = lib.recipeOf(name, video.length()) ?: error("the replaced original doesn't say what it was")
             check(own.md5 == md5 && own.bytes == bytes && own.steps.single().adjust.look == Look.Noir) { "the replaced original says $own" }
+
+            // Backed up: neither edit goes up as a file, both are named with the original they are remade from.
+            val up = lib.backupToCloud(stand.cloud(), "RedGrab backup 2 with files.zip", withFiles = true) {}
+            check(up.failed.isEmpty() && up.sent == 0 && files() == before) { "edits went up as files: $up, ${files() - before}" }
+            listFile.writeBytes(stand.held["RedGrab/RedGrab backup 2 with files.zip"] ?: error("no list"))
+            check(cloudFilesOf(listFile.inputStream()).filter { it.md5 == md5 }.map { it.path }.toSet() == setOf(name, copy.copyFile)) { "the list doesn't name both edits" }
+            // Lost and restored: both are made again from the original, and still know how.
+            lib.delete(emptyList(), listOf(copyId), hide = false); video.delete(); lib.rescan()
+            val back = lib.restoreBackup({ listFile.inputStream() }, setOf(Backup.Part.Clips), BackupJob.source(app, stand.cloud()) {}) {}
+            check(back.failed.isEmpty() && back.files == 2 && video.length() > 1000 && file.length() > 1000) { "the edits weren't remade: $back" }
+            val lengths = listOf(video, file).map { Smaller.probe(app, Uri.fromFile(it))?.seconds ?: 0.0 }
+            check(lengths.all { it in 5.5..6.5 }) { "remade edits last $lengths s" }
+            check(lib.recipeOf(name, video.length())?.steps == own.steps && lib.recipeOf(copy.copyFile!!, file.length())?.steps == again.steps) { "remade edits lost their settings" }
+            check(lib.state.value.clips.any { it.id == copyId }) { "the copy isn't listed again" }
+
+            // Back to the original: the edit in its place becomes a copy.
+            BackupJob.connect = { _, folder -> stand.cloud(folder) }
+            lib.prefs.cloudRefresh = "R"; lib.prefs.cloudUser = "u1"
+            fun original(c: Clip) { scenario.onActivity { vm.getOriginal(c) }; within({ "getting the original doesn't end" }) { vm.gettingOriginal == null } }
+            val now = lib.state.value.clips.first { it.id == clip.id }
+            check(lib.originalOf(now)?.inPlace == true) { "no original is offered: ${lib.originalOf(now)}" }
+            original(now)
+            check(video.length() == bytes && ElgigantenCloud.md5(video.inputStream()) == md5 && lib.recipeOf(name, bytes) == null) { "the original isn't back: ${video.length()} bytes" }
+            val kept = lib.state.value.clips.firstOrNull { it.id == "${clip.id}-edit-2" } ?: error("the edit wasn't kept as a copy")
+            check(lib.recipeOf(kept.copyFile!!, File(PrivateDocs.dir(app), kept.copyFile!!).length())?.steps == own.steps) { "the kept edit lost its settings" }
+            check(lib.originalOf(copy) == null) { "an original that is on the phone is offered" }
+
+            // Only the edits left, the original deleted and hidden: it comes back and is listed again.
+            lib.delete(listOf(clip.id), emptyList(), hide = true)
+            check(!video.exists() && lib.originalOf(copy)?.inPlace == false) { "no original is offered for a copy: ${lib.originalOf(copy)}" }
+            original(copy)
+            check(ElgigantenCloud.md5(video.inputStream()) == md5 && lib.state.value.clips.any { it.id == clip.id } && clip.id in lib.state.value.saved) { "the deleted original isn't back" }
+
+            // Wanted as files after all: both go up.
+            lib.prefs.uploadEdits = true
+            val asFiles = lib.backupToCloud(stand.cloud(), "RedGrab backup 3 with files.zip", withFiles = true) {}
+            check(asFiles.sent == 2 && (files() - before).size == 2) { "the edits didn't go up as files: $asFiles, ${files() - before}" }
+            Log.i("RedGrabTest", "edits: remade ${lengths.joinToString()} s, ${video.length()} bytes back, then ${asFiles.sent} as files")
         } finally {
             scenario.onActivity { vm.closeEditor() }
-            lib.delete(emptyList(), listOf(copyId), hide = false)
+            BackupJob.connect = connect
+            lib.prefs.cloudRefresh = null; lib.prefs.cloudUser = null; lib.prefs.uploadEdits = false
+            listFile.delete()
+            lib.delete(emptyList(), lib.copiesOf(listOf(clip.id)).map { it.id }, hide = false)
+            lib.unhide(listOf(clip.id))
             video.delete()
             lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
             lib.rescan()
@@ -3027,7 +3077,7 @@ class ScreenshotsTest {
             lib.restoreBackup({ zip.inputStream() }, setOf(Backup.Part.Clips)) {}
             check(f.readBytes().contentEquals(bytes) && mine().singleOrNull()?.id == clip.id) { "it didn't come back from the file: ${mine().size}" }
             lose()
-            val back = lib.restoreBackup({ list.inputStream() }, setOf(Backup.Part.Clips), BackupJob.source(stand.cloud()) {}) {}
+            val back = lib.restoreBackup({ list.inputStream() }, setOf(Backup.Part.Clips), BackupJob.source(app, stand.cloud()) {}) {}
             check(back.failed.isEmpty() && f.readBytes().contentEquals(bytes) && mine().singleOrNull()?.id == clip.id) { "it didn't come back from the cloud: $back, ${mine().size}" }
             Log.i("RedGrabTest", "imported: from the file and from the cloud, links only left out ${none.left}")
         } finally {
@@ -3089,7 +3139,7 @@ class ScreenshotsTest {
             list.writeBytes(stand.held["RedGrab/RedGrab backup folders with files.zip"] ?: error("the list didn't go up"))
             clear()
             check(mine().isEmpty() && inCollection("Trip").isEmpty()) { "the loss didn't happen" }
-            val back = lib.restoreBackup({ list.inputStream() }, setOf(Backup.Part.Clips, Backup.Part.Collections), BackupJob.source(stand.cloud()) {}) {}
+            val back = lib.restoreBackup({ list.inputStream() }, setOf(Backup.Part.Clips, Backup.Part.Collections), BackupJob.source(app, stand.cloud()) {}) {}
             check(back.failed.isEmpty()) { "restored $back" }
             right("restored")
         } finally {
@@ -3194,7 +3244,7 @@ class ScreenshotsTest {
             lose()
             val listFile = java.io.File(app.cacheDir, "cloud-list-test.zip").apply { writeBytes(listZip) }
             val fromCloud = try {
-                lib.restoreBackup({ listFile.inputStream() }, Backup.Part.entries.toSet(), BackupJob.source(stand.cloud()) {}) {}
+                lib.restoreBackup({ listFile.inputStream() }, Backup.Part.entries.toSet(), BackupJob.source(app, stand.cloud()) {}) {}
             } finally { listFile.delete() }
             check(fromCloud.files == 1 && fromCloud.checked == 1 && fromCloud.failed.isEmpty() && file(kept).length() == bytes && kept.id in lib.state.value.qualities) { "the file didn't come back from the cloud: $fromCloud" }
             Log.i("RedGrabTest", "backup to the cloud: sent ${up.sent} file(s) of ${up.files}, then ${again.sent}; list ${listZip.size / 1024} KB; restored $fromCloud")

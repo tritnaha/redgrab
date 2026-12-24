@@ -137,6 +137,28 @@ fun checkBackup(input: InputStream, check: () -> Unit = {}, progress: (String) -
  */
 data class CloudBackupMade(val clips: Int, val files: Int, val done: Int, val sent: Int, val sentBytes: Long, val there: Int, val checked: Int, val failed: List<FileFailed>)
 
+/** What [sendFiles] did. [edits]: the edited files that needn't go up, each with the file in the cloud it is remade from. */
+internal data class SentAll(val sent: FilesSent, val unread: List<FileFailed>, val edits: List<BackupFileLine>)
+
+/**
+ * Sends [items] to the cloud. An edited file goes up only when it can't be made again: its settings aren't known, the
+ * file it was made from isn't confirmed to be there, or you want edits uploaded too. [keep]: as for [readSums].
+ */
+internal fun Library.sendFiles(sender: CloudSender, items: List<BackupItem>, keep: Set<String>?, check: () -> Unit, need: (Long) -> Unit, sent: (Long) -> Unit, progress: (String) -> Unit): SentAll {
+    val notes = editNotes(items)
+    fun send(part: List<BackupItem>): Pair<FilesSent, List<FileFailed>> {
+        val (lines, unread) = readSums(part, md5Notes(), check, keep, progress)
+        return sender.send(part, lines, need, sent, progress) to unread
+    }
+    // The others first: an original may be among them.
+    val (r, unread) = send(items.filter { it.path !in notes })
+    val edits = sender.covered(notes)
+    val rest = notes.keys - edits.mapTo(HashSet()) { it.path }
+    if (rest.isEmpty()) return SentAll(r, unread, edits)
+    val (r2, unread2) = send(items.filter { it.path in rest })
+    return SentAll(FilesSent(r.ok + r2.ok, r.sent + r2.sent, r.bytes + r2.bytes, r.there + r2.there, r.checked + r2.checked, r.failed + r2.failed), unread + unread2, edits)
+}
+
 /**
  * Backs up to Elgiganten Cloud, straight from where things are: nothing is copied on the phone. With [withFiles] each
  * saved file goes up as itself into the cloud's "files" folder, unless the same one is there already; the cloud's
@@ -149,10 +171,9 @@ fun Library.backupToCloud(cloud: ElgigantenCloud, name: String, withFiles: Boole
     progress("Reading the library")
     val data = backupData(withFiles)
     val items = if (withFiles) backupFiles() else emptyList()
-    val (lines, unread) = readSums(items, md5Notes(), check, progress = progress)
     val sender = CloudSender(cloud, check)
-    val r = sender.send(items, lines, need, sent, progress)
-    if (withFiles) noteInCloud(cloud, items, r.ok.map { it.path }, all = true)
+    val (r, unread, edits) = sendFiles(sender, items, items.mapTo(HashSet()) { it.path }, check, need, sent, progress)
+    if (withFiles) noteInCloud(cloud, items, r.ok.map { it.path }, all = true, edits = edits.map { it.path })
     val failed = unread + r.failed
     progress("Uploading the list")
     val list = java.io.ByteArrayOutputStream()
@@ -164,27 +185,35 @@ fun Library.backupToCloud(cloud: ElgigantenCloud, name: String, withFiles: Boole
             zip.putNextEntry(ZipEntry(Backup.CLOUD_FILES))
             zip.write(Backup.fileLines(r.ok).toByteArray())
             zip.closeEntry()
+            if (edits.isNotEmpty()) {
+                zip.putNextEntry(ZipEntry(Backup.CLOUD_EDITS))
+                zip.write(Backup.fileLines(edits).toByteArray())
+                zip.closeEntry()
+            }
         }
     }
     sender.sendList(name, list.toByteArray())
-    AppLog.i("Backup to ${ElgigantenCloud.NAME}: %,d clips, %,d file(s): %,d sent (%s), %,d there already, %,d confirmed by checksum, %,d failed; list %s".format(
-        data.clips.size, r.ok.size + failed.size, r.sent, Format.size(r.bytes), r.there, r.checked, failed.size, Format.size(list.size().toLong())))
-    return CloudBackupMade(data.clips.size, r.ok.size + failed.size, r.ok.size, r.sent, r.bytes, r.there, r.checked, failed)
+    if (edits.isNotEmpty()) noteInCloud(cloud, items, emptyList(), all = false, edits = edits.map { it.path }, listed = true)
+    AppLog.i("Backup to ${ElgigantenCloud.NAME}: %,d clips, %,d file(s): %,d sent (%s), %,d there already, %,d confirmed by checksum, %,d as settings, %,d failed; list %s".format(
+        data.clips.size, r.ok.size + edits.size + failed.size, r.sent, Format.size(r.bytes), r.there, r.checked, edits.size, failed.size, Format.size(list.size().toLong())))
+    val e = edits.size
+    return CloudBackupMade(data.clips.size, r.ok.size + e + failed.size, r.ok.size + e, r.sent, r.bytes, r.there + e, r.checked + e, failed)
 }
 
 /** The bytes a backup with files would send to [cloud] now: by name and size only, so nothing is read for it. */
 fun Library.cloudNeed(cloud: ElgigantenCloud): Long {
-    val items = backupFiles()
+    val all = backupFiles()
+    val edits = CloudSender(cloud).covered(editNotes(all)).mapTo(HashSet()) { it.path }
+    val items = all.filter { it.path !in edits }
     val have = cloud.held(items.map { it.path })
     val sizes = have.entries.groupBy({ BackupFileLine.plain(it.key) }) { it.value.bytes }
     return items.filter { have[it.path]?.bytes != it.size && it.size !in sizes[it.path].orEmpty() }.sumOf { it.size.coerceAtLeast(0) }
 }
 
-/** The files a backup kept in the cloud names, read from its list; none for one with links only or with the files in it. */
+/** The files in the cloud that a backup kept there needs, read from its list, those its edits are remade from too; none for one with links only or with the files in it. */
 fun cloudFilesOf(input: InputStream): List<BackupFileLine> = ZipInputStream(input.buffered()).use { zip ->
     readList(zip)
-    val e = zip.nextEntry
-    if (e?.name == Backup.CLOUD_FILES) Backup.fileLines(String(zip.readNBytes(64 shl 20))) else emptyList()
+    generateSequence { zip.nextEntry }.takeWhile { it.name == Backup.CLOUD_FILES || it.name == Backup.CLOUD_EDITS }.flatMap { Backup.fileLines(String(zip.readNBytes(64 shl 20))) }.toList()
 }
 
 /** Reads the list of a backup without restoring anything: for what to ask before a restore. */
@@ -198,8 +227,12 @@ private fun readList(zip: ZipInputStream): Backup.Data {
     return Backup.fromJson(String(bytes))
 }
 
-/** Files of a backup that are kept elsewhere: [fetch] writes one (its path) to a stream, [sums] names the checksums of what is there now. */
-class FileSource(val sums: (List<String>) -> Map<String, String> = { emptyMap() }, val rest: (Long) -> Unit = {}, val fetch: (String, OutputStream) -> Unit)
+/**
+ * Files of a backup that are kept elsewhere: [fetch] writes one (its path) to a stream, [sums] names the checksums of what
+ * is there now. [remake] makes an edited file again from the one it was made from, in a file of its own.
+ */
+class FileSource(val sums: (List<String>) -> Map<String, String> = { emptyMap() }, val rest: (Long) -> Unit = {},
+                 val remake: (java.io.File, EditRecipe) -> java.io.File = { _, _ -> error("Edits can't be remade here") }, val fetch: (String, OutputStream) -> Unit)
 
 /** The save folder can't take any more: a restore stops there. */
 private class SaveFolderFailed(message: String) : java.io.IOException(message)
@@ -225,6 +258,7 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                 val folder = folder() ?: error("Choose a save folder first")
                 val resolver = ctx.contentResolver
                 val dirs = HashMap<String, androidx.documentfile.provider.DocumentFile>()
+                val recipes = data.edits.associateBy { it.name }
                 // Written as name.part and renamed once whole, so a file cut short is never taken for a clip.
                 fun putBack(path: String, md5: Set<String>, write: (OutputStream) -> Unit) {
                     val dir = if ('/' !in path) folder else dirs.getOrPut(ImportFolders.of(path).orEmpty()) {
@@ -247,6 +281,8 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                         }
                         if (md5.isNotEmpty()) { if (md.hex() !in md5) throw java.io.IOException(DIFFERS); checked++ }
                         DocumentsContract.renameDocument(resolver, part, name) ?: error("Could not rename ${AppLog.name(name)}")
+                        // Noted at once: a restore that goes on later finds the file there and passes it by.
+                        recipes[path]?.let { store.putEdits(listOf(it)) }
                     } catch (x: Throwable) {
                         runCatching { DocumentsContract.deleteDocument(resolver, part) }
                         throw x
@@ -254,6 +290,7 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                 }
                 fun onPhone(path: String) = fileUri(path)?.let(::exists) == true
                 var inCloud = emptyList<BackupFileLine>()
+                var edits = emptyList<BackupFileLine>()
                 var listed = emptyMap<String, BackupFileLine>()
                 val met = HashSet<String>()
                 try {
@@ -261,6 +298,7 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                         val e = zip.nextEntry ?: break
                         check()
                         if (e.name == Backup.CLOUD_FILES) { inCloud = Backup.fileLines(String(zip.readNBytes(64 shl 20))); continue }
+                        if (e.name == Backup.CLOUD_EDITS) { edits = Backup.fileLines(String(zip.readNBytes(64 shl 20))); continue }
                         if (e.name == Backup.FILE_LIST) { listed = Backup.fileLines(String(zip.readNBytes(64 shl 20))).associateBy { it.path }; continue }
                         val path = Backup.target(e.name) ?: continue
                         met += path
@@ -284,11 +322,11 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                 }
                 listed.keys.filter { it !in met }.forEach { failed += FileFailed(it, "Not whole in the backup") }
                 expected = if (listed.isNotEmpty()) listed.size else written + there + failed.size
-                if (inCloud.isNotEmpty()) {
-                    expected = inCloud.size
+                if (inCloud.isNotEmpty() || edits.isNotEmpty()) {
+                    expected = inCloud.size + edits.size
                     if (from == null) {
-                        AppLog.w("Restore: %,d file(s) are in ${ElgigantenCloud.NAME}, not in this file".format(inCloud.size))
-                        inCloud.filter { !onPhone(it.path) }.forEach { failed += FileFailed(it.path, "In ${ElgigantenCloud.NAME}") }
+                        AppLog.w("Restore: %,d file(s) are in ${ElgigantenCloud.NAME}, not in this file".format(expected))
+                        (inCloud + edits).filter { !onPhone(it.path) }.forEach { failed += FileFailed(it.path, "In ${ElgigantenCloud.NAME}") }
                     } else {
                         // Backups share one copy of each file, so one may have been replaced since by a newer one (a clip made
                         // smaller): whole is what the backup names or what the cloud itself says it holds now.
@@ -317,6 +355,41 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                                 if (x is CloudRefused || x.message == DIFFERS) row = 0 else if (++row >= 4 || i == inCloud.lastIndex) throw CloudCut(x)
                             }
                         }
+                        // Then the edits that are there only as their settings: made again from the file each was made from.
+                        val work = java.io.File(ctx.cacheDir, "remake").apply { deleteRecursively(); mkdirs() }
+                        try {
+                            val base = java.io.File(work, "original.mp4")
+                            var held: String? = null
+                            row = 0
+                            for ((i, f) in edits.sortedBy { it.md5 }.withIndex()) {
+                                check()
+                                if (onPhone(f.path)) { there++; continue }
+                                progress(stepText("Remaking edits", i + 1, edits.size))
+                                val r = EditRecipe.fromJson(recipes[f.path]?.recipe)?.takeIf { it.md5 == f.md5 }
+                                if (r == null) { failed += FileFailed(f.path, "Its settings can't be read"); continue }
+                                try {
+                                    if (held != r.md5) { held = null; getOriginal(r, f.place, from, base, check); held = r.md5; row = 0 }
+                                } catch (x: java.io.IOException) {
+                                    check()
+                                    failed += FileFailed(f.path, if (x is CloudRefused) (if (x.code == 404) "Its original isn't in the cloud" else "Refused (HTTP ${x.code})") else if (x.message == DIFFERS) DIFFERS else "Not fetched")
+                                    if (x is CloudRefused || x.message == DIFFERS) row = 0 else if (++row >= 4 || i == edits.lastIndex) throw CloudCut(x)
+                                    continue
+                                }
+                                try {
+                                    // Only made smaller: the original itself comes back.
+                                    val made = if (r.steps.isEmpty()) base else from.remake(base, r)
+                                    putBack(f.path, emptySet()) { out -> made.inputStream().use { it.copyTo(out, 1 shl 16) } }
+                                    if (r.steps.isEmpty()) store.deleteEdit(f.path) else noteEdit(f.path, made.length(), r)
+                                    checked++; written++
+                                    if (made != base) made.delete()
+                                } catch (x: Exception) {
+                                    check()
+                                    if (x is SaveFolderFailed) throw x
+                                    AppLog.w("Restore: an edit couldn't be remade", x)
+                                    failed += FileFailed(f.path, "Couldn't be remade")
+                                }
+                            }
+                        } finally { work.deleteRecursively() }
                     }
                 }
             }
@@ -375,6 +448,25 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
     adoptImported()
     AppLog.i("Restore: %,d clips added (%,d kept online), %,d file(s) put back, %,d already there, %,d checked, %,d failed, %,d collection(s)".format(added, online, written, there, checked, failed.size, cols))
     return Restored(added, online, written, there, cols, left, expected, checked, failed)
+}
+
+/** Puts the file [r] starts from into [to]: from the phone where that very file is there, or else from the cloud. Whole, or it throws. */
+internal fun Library.getOriginal(r: EditRecipe, place: String, from: FileSource, to: java.io.File, check: () -> Unit = {}) {
+    val own = fileUri(r.file)?.takeIf(::exists)
+    if (own != null && runCatching {
+        (ctx.contentResolver.openInputStream(own) ?: error("no file")).use { i -> to.outputStream().use { i.copyTo(it, 1 shl 16) } }
+        to.length() == r.bytes && ElgigantenCloud.md5(to.inputStream()) == r.md5
+    }.getOrDefault(false)) return
+    var tries = 0
+    while (true) try {
+        to.outputStream().use { from.fetch(place, it) }
+        if (ElgigantenCloud.md5(to.inputStream()) != r.md5) throw java.io.IOException(DIFFERS)
+        return
+    } catch (x: java.io.IOException) {
+        check()
+        if (x is CloudRefused || ++tries >= 3) throw x
+        from.rest(2000L * tries)
+    }
 }
 
 private const val DIFFERS = "Checksum differs"
