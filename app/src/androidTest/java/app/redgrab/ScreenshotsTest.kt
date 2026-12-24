@@ -2885,7 +2885,8 @@ class ScreenshotsTest {
             zip.outputStream().use { lib.writeBackup(it, withFiles = true) {} }
             links.outputStream().use { lib.writeBackup(it, withFiles = false) {} }
             val names = java.util.zip.ZipFile(zip).use { z -> z.entries().toList().map { it.name } }
-            check(names.first() == Backup.JSON && "files/${Quality.HD.fileName(kept.id)}" in names) { "the backup holds ${names.size} entries, the file among them: ${"files/${Quality.HD.fileName(kept.id)}" in names}" }
+            check(zip.inputStream().use { checkBackup(it) {} }.isEmpty()) { "a backup just written doesn't check out" }
+            check(names.take(2) == listOf(Backup.JSON, Backup.FILE_LIST) && "files/${Quality.HD.fileName(kept.id)}" in names) { "the backup holds ${names.size} entries, the file among them: ${"files/${Quality.HD.fileName(kept.id)}" in names}" }
             check(java.util.zip.ZipFile(links).use { z -> z.entries().toList().map { it.name } } == listOf(Backup.JSON)) { "a links-only backup holds files" }
             val listed = java.util.zip.ZipFile(zip).use { z -> String(z.getInputStream(z.getEntry(Backup.JSON)).readBytes()) }
             check("\"token\"" !in listed && "\"folder\"" !in listed && "sample" !in Backup.fromJson(listed).values.values.map { it.toString() }) { "the backup holds a sign-in or the save folder" }
@@ -2928,49 +2929,25 @@ class ScreenshotsTest {
             // To Elgiganten Cloud (a stand-in that keeps what it is sent): the file goes up as itself, read where it is,
             // with no copy on the phone; the list goes last and names it. A second backup sends nothing again. Restoring
             // fetches the file straight into the save folder.
-            val cloudHeld = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
-            var pending: String? = null
-            val stand = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
-                val req = chain.request()
-                val sent = req.body?.let { b -> okio.Buffer().also { b.writeTo(it) }.readByteArray() } ?: ByteArray(0)
-                val path = req.url.encodedPath.removePrefix("/jfs/u1/Jotta/Archive/RedGrab").removePrefix("/").let { java.net.URLDecoder.decode(it, "UTF-8") }
-                fun listing(dir: String) = "<folder><files>" + cloudHeld.filterKeys { it.substringBeforeLast('/', "") == dir }.map { (k, v) ->
-                    "<file name=\"${k.substringAfterLast('/')}\"><currentRevision><state>COMPLETED</state><size>${v.size}</size></currentRevision></file>" }.joinToString("") + "</files></folder>"
-                val (code, text) = when {
-                    req.url.encodedPath == "/files/v1/allocate" -> {
-                        val j = org.json.JSONObject(String(sent)); pending = j.getString("path").removePrefix("/jfs/Jotta/Archive/RedGrab/")
-                        200 to """{"state":"INCOMPLETE","upload_url":"https://up.jottacloud.com/u","resume_pos":0}"""
-                    }
-                    req.url.host == "up.jottacloud.com" -> { cloudHeld[pending!!] = sent; 201 to "{}" }
-                    req.url.queryParameter("mkDir") == "true" -> 200 to "<folder/>"
-                    req.url.queryParameter("mode") == "bin" -> cloudHeld[path]?.let { 200 to String(it, Charsets.ISO_8859_1) } ?: (404 to "")
-                    req.method == "GET" -> 200 to listing(path)
-                    else -> 404 to ""
-                }
-                okhttp3.Response.Builder().request(req).protocol(okhttp3.Protocol.HTTP_1_1).code(code).message("x")
-                    .body(okhttp3.ResponseBody.Companion.run { text.toByteArray(Charsets.ISO_8859_1).toResponseBody(null) }).build()
-            }.build()
-            val store = object : CloudStore {
-                override var cloudAccess: String? = "A"; override var cloudAccessExp: Long = System.currentTimeMillis() / 1000 + 3600
-                override var cloudRefresh: String? = "R"; override var cloudTokenUrl: String? = null; override var cloudUser: String? = "u1"
-            }
+            val stand = CloudStand()
+            val cloudHeld = stand.held
             lose(); lib.restoreBackup({ zip.inputStream() }, Backup.Part.entries.toSet()) {}
             val cacheBefore = app.cacheDir.walk().sumOf { it.length() }
-            val up = lib.backupToCloud(ElgigantenCloud(store, stand), "RedGrab backup cloud with files.zip", withFiles = true) {}
+            val up = lib.backupToCloud(stand.cloud(), "RedGrab backup cloud with files.zip", withFiles = true) {}
             val fileName = Quality.HD.fileName(kept.id)
-            check(up.sent == 1 && cloudHeld["files/$fileName"]?.size?.toLong() == bytes) { "the file didn't go up as itself: $up, ${cloudHeld.keys.size} held" }
+            check(up.sent == 1 && up.checked == up.files && up.failed.isEmpty() && cloudHeld["RedGrab/files/$fileName"]?.size?.toLong() == bytes) { "the file didn't go up as itself: $up, ${cloudHeld.keys.size} held" }
             check(app.cacheDir.walk().sumOf { it.length() } - cacheBefore < bytes) { "the backup was copied on the phone first" }
-            val listZip = cloudHeld["RedGrab backup cloud with files.zip"] ?: error("the list didn't go up")
+            val listZip = cloudHeld["RedGrab/RedGrab backup cloud with files.zip"] ?: error("the list didn't go up")
             val inList = java.util.zip.ZipInputStream(listZip.inputStream()).use { z -> generateSequence { z.nextEntry }.map { it.name }.toList() }
             check(inList == listOf(Backup.JSON, Backup.CLOUD_FILES)) { "the list holds $inList" }
-            val again = lib.backupToCloud(ElgigantenCloud(store, stand), "RedGrab backup cloud with files.zip", withFiles = true) {}
+            val again = lib.backupToCloud(stand.cloud(), "RedGrab backup cloud with files.zip", withFiles = true) {}
             check(again.sent == 0 && again.there == 1) { "a second backup sent it again: $again" }
             lose()
             val listFile = java.io.File(app.cacheDir, "cloud-list-test.zip").apply { writeBytes(listZip) }
             val fromCloud = try {
-                lib.restoreBackup({ listFile.inputStream() }, Backup.Part.entries.toSet(), { path, out -> ElgigantenCloud(store, stand).download("files/$path", out) {} }) {}
+                lib.restoreBackup({ listFile.inputStream() }, Backup.Part.entries.toSet(), BackupJob.source(stand.cloud()) {}) {}
             } finally { listFile.delete() }
-            check(fromCloud.files == 1 && file(kept).length() == bytes && kept.id in lib.state.value.qualities) { "the file didn't come back from the cloud: $fromCloud" }
+            check(fromCloud.files == 1 && fromCloud.checked == 1 && fromCloud.failed.isEmpty() && file(kept).length() == bytes && kept.id in lib.state.value.qualities) { "the file didn't come back from the cloud: $fromCloud" }
             Log.i("RedGrabTest", "backup to the cloud: sent ${up.sent} file(s) of ${up.files}, then ${again.sent}; list ${listZip.size / 1024} KB; restored $fromCloud")
 
             // A backup file that was cut short is picked, shown for what it is, and deleted; a file that is no backup is not.
@@ -3014,6 +2991,172 @@ class ScreenshotsTest {
             lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
             zip.delete(); links.delete()
         }
+    }
+
+    /**
+     * Settings → Backup from end to end, with a stand-in for Elgiganten Cloud: a folder is made and chosen, a backup with
+     * files runs as background work and says how it went, one that loses its connection goes on by itself without
+     * sending anything twice, a file that arrives damaged is named, a restore is chosen from the folder and checks what
+     * it fetches, and one that is stopped is let go of.
+     */
+    @Test fun backupsRunByThemselvesAndSayHowTheyWent() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val prefs = lib.prefs
+        val folderBefore = prefs.folderUri; val labelBefore = prefs.folderLabel
+        val clips = listOf(mine[2], mine[3], mine[5])
+        fun file(c: Clip) = File(PrivateDocs.dir(app), Quality.HD.fileName(c.id))
+        fun within(what: () -> String, ms: Long = 60_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what() }
+        fun ended() = prefs.backupJob == null && vm.backupStatus == null
+        fun press(text: String) {
+            within({ "\"$text\" isn't there; on screen: ${onScreen()}" }) { device.hasObject(By.text(text).enabled(true)) }
+            device.findObjects(By.text(text)).last().click()
+            device.waitForIdle()
+        }
+        val stand = CloudStand()
+        val connect = BackupJob.connect
+        try {
+            BackupJob.connect = { _, folder -> stand.cloud(folder) }
+            prefs.folderUri = PrivateDocs.TREE; prefs.folderLabel = "Inside the app"
+            val sample = InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { it.readBytes() }
+            clips.forEachIndexed { i, c -> file(c).writeBytes(sample + ByteArray(i + 1)) }
+            lib.rescan()
+            prefs.cloudRefresh = "R"
+            scenario.onActivity { vm.onResume(); vm.settingsQuery = ""; vm.settingsPage = SettingsGroup.Backup }
+            tab("Settings")
+            await("Last backup"); await("None yet"); await("Archive / RedGrab")
+            shot("v13-backup-page")
+
+            // Where it goes: a folder made there and then.
+            press("Change"); await("Save backups to")
+            press("Up"); press("New folder")
+            within({ "no field for the folder's name; on screen: ${onScreen()}" }) { device.hasObject(By.clazz("android.widget.EditText")) }
+            device.findObject(By.clazz("android.widget.EditText")).text = "Phone"
+            press("Create")
+            await("Archive / Phone")
+            shot("v13-backup-folder")
+            press("Use this folder")
+            within({ "the folder isn't kept: ${prefs.cloudFolder}" }) { prefs.cloudFolder == "Phone" && "Phone" in stand.folders }
+
+            // The question, then a backup that loses its connection after the first file and goes on by itself.
+            press("Start"); await("Back up")
+            press("With files")
+            within({ "what is to be sent isn't said; on screen: ${onScreen()}" }) { device.hasObject(By.textContains("to send")) }
+            check(device.hasObject(By.text("Wi-Fi only"))) { "Wi-Fi only isn't offered; on screen: ${onScreen()}" }
+            shot("v13-backup-question")
+            device.pressBack()
+            stand.offline = { stand.uploads.size >= 1 }
+            scenario.onActivity { vm.cloudBackup(withFiles = true) }
+            within({ "the lost connection isn't waited out: ${vm.backupStatus}, record ${prefs.lastBackupFailed}" }, 120_000) { vm.backupStatus == "No connection. Goes on by itself." }
+            check(prefs.backupJob != null && stand.uploads.size == 1) { "it gave up, or sent more: ${stand.uploads.size}" }
+            stand.offline = { false }
+            within({ "it didn't go on by itself: ${vm.backupStatus}" }, 240_000) { ended() }
+            val r = vm.lastBackup ?: error("no record of the backup: ${prefs.lastBackupFailed}")
+            check(r.outcome == BackupRecord.Outcome.Complete && r.files == clips.size && r.done == clips.size && r.checked == clips.size && r.sent == clips.size) { "the record says $r" }
+            check(stand.uploads.count { it.endsWith(".mp4") } == clips.size) { "something went up twice: ${stand.uploads.size}" }
+            await("Last backup")
+            within({ "the page doesn't say how it went; on screen: ${onScreen()}" }) { device.hasObject(By.textContains("Complete")) }
+            shot("v13-backup-done")
+
+            // One file is damaged on its way and comes back different: a partial backup, with the file named.
+            stand.held.keys.filter { it.endsWith(Quality.HD.fileName(clips[1].id)) }.forEach { stand.held.remove(it) }
+            stand.spoil = { it.endsWith(Quality.HD.fileName(clips[1].id)) }
+            scenario.onActivity { vm.cloudBackup(withFiles = true) }
+            Thread.sleep(500)
+            within({ "the second backup didn't end: ${vm.backupStatus}" }, 120_000) { ended() }
+            val part = vm.lastBackup!!
+            check(part.outcome == BackupRecord.Outcome.Partial && part.done == clips.size - 1 && part.failed.map { it.path } == listOf(Quality.HD.fileName(clips[1].id))) { "the damaged file isn't told: $part" }
+            within({ "the page doesn't say partial; on screen: ${onScreen()}" }) { device.hasObject(By.textContains("Partial")) }
+            press("Details")
+            within({ "the failed file isn't named; on screen: ${onScreen()}" }) { device.hasObject(By.text("Arrived different")) }
+            shot("v13-backup-partial")
+            press("Close")
+            stand.spoil = { false }
+
+            // Restored from the folder: what is missing is fetched and checked. The file the backup couldn't take isn't in it.
+            clips.forEach { file(it).delete() }
+            lib.rescan()
+            press("Choose"); await("Restore from")
+            // The one in the question: the page behind it has a heading of the same name.
+            val under = device.findObject(By.text("Restore from")).visibleBounds
+            device.findObjects(By.text(ElgigantenCloud.NAME)).filter { it.visibleBounds.top > under.top }.minBy { it.visibleBounds.top - under.top }.click()
+            within({ "no backup to choose; on screen: ${onScreen()}" }) { device.hasObject(By.textContains("with files")) && vm.cloudBrowse?.content?.backups?.isNotEmpty() == true }
+            shot("v13-backup-choose")
+            scenario.onActivity { vm.cloudRestore(vm.cloudBrowse!!.content!!.backups.first { "with files" in it.name }) }
+            await("Restore backup?")
+            check(device.hasObject(By.textContains("all there"))) { "whether the files are there isn't said; on screen: ${onScreen()}" }
+            scenario.onActivity { vm.restore(setOf(Backup.Part.Clips)) }
+            Thread.sleep(500)
+            within({ "the restore didn't end: ${vm.backupStatus}" }, 120_000) { ended() }
+            val back = vm.lastRestore ?: error("no record of the restore")
+            check(back.outcome == BackupRecord.Outcome.Complete && back.sent == clips.size - 1 && back.checked == back.sent) { "the restore's record says $back" }
+            check(file(clips[0]).readBytes().contentEquals(sample + ByteArray(1)) && file(clips[2]).exists() && !file(clips[1]).exists()) { "the files didn't come back as they were" }
+
+            // Stopped while it waits: let go of, and said.
+            stand.offline = { it.endsWith(".zip") }
+            scenario.onActivity { vm.cloudBackup(withFiles = false) }
+            within({ "the third backup doesn't wait: ${vm.backupStatus}" }, 120_000) { vm.backupStatus == "No connection. Goes on by itself." }
+            press("Stop")
+            within({ "Stop didn't stop it" }) { ended() && vm.lastBackupFailed?.error == "Stopped" }
+            check(vm.lastBackup?.at == part.at) { "a stopped backup counts as the last one" }
+
+            // Automatic: what is due is what the settings say; turned off, nothing is.
+            scenario.onActivity { vm.changeAutoBackupFiles(false) }
+            check(AutoBackupWorker.due(prefs) == null) { "a backup is due though automatic is off" }
+            prefs.autoBackupDays = 7
+            val due = AutoBackupWorker.due(prefs) ?: error("nothing is due")
+            check(due.auto && due.wifi && !due.withFiles && due.folder == "Phone") { "due: $due" }
+            Log.i("RedGrabTest", "backup by itself: ${r.result()}; ${part.result()}; ${back.result()}")
+        } finally {
+            BackupJob.stop(app)
+            BackupJob.connect = connect
+            prefs.autoBackupDays = 0; prefs.autoBackupFiles = true; AutoBackupWorker.schedule(app)
+            prefs.cloudRefresh = null; prefs.cloudFolder = ElgigantenCloud.FOLDER
+            prefs.lastBackup = null; prefs.lastBackupFailed = null; prefs.lastRestore = null
+            clips.forEach { file(it).delete() }
+            prefs.folderUri = folderBefore; prefs.folderLabel = labelBefore
+            lib.rescan()
+            scenario.onActivity { vm.settingsPage = null; vm.onResume() }
+        }
+    }
+
+    /** A stand-in for Elgiganten Cloud that keeps what it is sent (by path under Archive) and can lose its connection or damage a file. */
+    private class CloudStand {
+        val held = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+        val folders = java.util.concurrent.CopyOnWriteArraySet<String>(listOf("RedGrab"))
+        val uploads = java.util.concurrent.CopyOnWriteArrayList<String>()
+        @Volatile var offline: (String) -> Boolean = { false }
+        @Volatile var spoil: (String) -> Boolean = { false }
+        @Volatile private var pending = ""
+        private val store = object : CloudStore {
+            override var cloudAccess: String? = "A"; override var cloudAccessExp: Long = System.currentTimeMillis() / 1000 + 36000
+            override var cloudRefresh: String? = "R"; override var cloudTokenUrl: String? = null; override var cloudUser: String? = "u1"
+        }
+        private fun parent(p: String) = p.substringBeforeLast('/', "")
+        private fun listing(dir: String) = "<folder><folders>" +
+            (folders + held.keys.map(::parent)).filter { it.isNotEmpty() && parent(it) == dir }.distinct().joinToString("") { "<folder name=\"${it.substringAfterLast('/')}\"/>" } +
+            "</folders><files>" + held.filterKeys { parent(it) == dir }.map { (k, v) ->
+                "<file name=\"${k.substringAfterLast('/')}\"><currentRevision><state>COMPLETED</state><size>${v.size}</size><md5>${ElgigantenCloud.md5(v.inputStream())}</md5></currentRevision></file>" }.joinToString("") + "</files></folder>"
+        private val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val sent = req.body?.let { b -> okio.Buffer().also { b.writeTo(it) }.readByteArray() } ?: ByteArray(0)
+            val path = req.url.pathSegments.drop(4).joinToString("/")
+            if (req.url.encodedPath != "/files/v1/allocate" && offline(path)) throw java.net.SocketException("cut")
+            val (code, bytes) = when {
+                req.url.encodedPath == "/files/v1/allocate" -> {
+                    pending = org.json.JSONObject(String(sent)).getString("path").removePrefix("/jfs/Jotta/Archive/")
+                    if (offline(pending)) throw java.net.SocketException("cut")
+                    200 to """{"state":"INCOMPLETE","upload_url":"https://up.jottacloud.com/u","resume_pos":0}""".toByteArray()
+                }
+                req.url.host == "up.jottacloud.com" -> { uploads += pending; held[pending] = if (spoil(pending)) ByteArray(sent.size) else sent; 201 to "{}".toByteArray() }
+                req.url.queryParameter("mkDir") == "true" -> { folders += path; 200 to "<folder/>".toByteArray() }
+                req.url.queryParameter("mode") == "bin" -> held[path]?.let { 200 to it } ?: (404 to ByteArray(0))
+                req.method == "GET" -> 200 to listing(path).toByteArray()
+                else -> 404 to ByteArray(0)
+            }
+            okhttp3.Response.Builder().request(req).protocol(okhttp3.Protocol.HTTP_1_1).code(code).message("x")
+                .body(okhttp3.ResponseBody.Companion.run { bytes.toResponseBody(null) }).build()
+        }.build()
+        fun cloud(folder: String = ElgigantenCloud.FOLDER) = ElgigantenCloud(store, http, folder)
     }
 
     /**

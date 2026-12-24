@@ -74,12 +74,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         internal set
     /** Settings came back from a backup: they take effect once the app is opened again. */
     var restartAsk by mutableStateOf(false)
-    data class RestoreAsk(val uri: android.net.Uri, val clips: Int, val withFiles: Boolean, val made: Long, val collections: Int, val settings: Boolean)
+    /** [cloud]: the cloud folder it is in, null for a file. Of its [files] in the cloud, [missing] aren't there any more and [newer] were replaced since. */
+    data class RestoreAsk(val uri: android.net.Uri, val clips: Int, val withFiles: Boolean, val made: Long, val collections: Int, val settings: Boolean,
+        val cloud: String? = null, val files: Int = 0, val missing: Int = 0, val newer: Int = 0)
+    /** A backup or restore runs or waits, and can be stopped. */
+    var backupRuns by mutableStateOf(prefs.backupJob != null)
+        internal set
+    /** How the last ones went: the last backup that finished, one after it that didn't, the last restore. */
+    var lastBackup by mutableStateOf(BackupRecord.fromJson(prefs.lastBackup))
+        internal set
+    var lastBackupFailed by mutableStateOf(BackupRecord.fromJson(prefs.lastBackupFailed))
+        internal set
+    var lastRestore by mutableStateOf(BackupRecord.fromJson(prefs.lastRestore))
+        internal set
+    var cloudFolder by mutableStateOf(prefs.cloudFolder)
+        internal set
+    var autoBackupDays by mutableStateOf(prefs.autoBackupDays)
+        internal set
+    var autoBackupFiles by mutableStateOf(prefs.autoBackupFiles)
+        internal set
+    var autoBackupWifi by mutableStateOf(prefs.autoBackupWifi)
+        internal set
+    /** What a backup to the cloud with files would send now, in bytes; null = not known (yet). */
+    var cloudNeed by mutableStateOf<Long?>(null)
+        internal set
     /** Signed in to Elgiganten Cloud on this phone. */
     var cloudSignedIn by mutableStateOf(prefs.cloudRefresh != null)
         internal set
-    /** The backups listed in Elgiganten Cloud, while you pick one to restore; null otherwise. */
-    var cloudFiles by mutableStateOf<List<CloudFile>?>(null)
+    /**
+     * The cloud's folders on screen, to choose where backups go ([restore] = false) or one to restore. [path] is under
+     * Archive; [content] is null while it is read, [error] why it couldn't be.
+     */
+    data class CloudBrowse(val restore: Boolean, val path: String, val content: CloudFolder? = null, val error: String? = null)
+    var cloudBrowse by mutableStateOf<CloudBrowse?>(null)
         internal set
     /** What a backup cut short left on the phone (the app was closed while it ran), in bytes; null when nothing is left. */
     var backupLeftover by mutableStateOf<Long?>(null)
@@ -473,6 +500,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         // Moves and exports run in the background; their progress and outcome are shown here.
         viewModelScope.launch { StorageJob.status.collect { storageStatus = it } }
+        // So do backups and restores.
+        viewModelScope.launch { BackupJob.status.collect { backupStatus = it; backupRuns = prefs.backupJob != null } }
+        viewModelScope.launch { BackupJob.finished.collect { d -> if (d != null) { BackupJob.finished.value = null; backupFinished(d) } } }
         viewModelScope.launch { StorageJob.finished.collect { m -> if (m != null) { StorageJob.finished.value = null; storageFinished(m) } } }
         // No save folder chosen (a new install): clips are kept inside the app from the start.
         if (prefs.folderUri == null) { prefs.folderUri = PrivateDocs.TREE; prefs.folderLabel = "Inside the app"; privateStorage = true; hasFolder = true; folderLabel = prefs.folderLabel }

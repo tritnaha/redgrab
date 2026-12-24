@@ -260,6 +260,7 @@ internal fun MainViewModel.usePrivateStorage() {
 fun MainViewModel.moveIntoApp(from: Uri? = null) {
     if (storageStatus != null || (privateStorage && from == null)) return
     if (DownloadWorker.active || importStatus != null) return say("Wait for the download or import to finish first.")
+    if (prefs.backupJob != null) return say("Wait for the backup or restore to finish first.")
     val source = from ?: prefs.folderUri
     if (source == null) { usePrivateStorage(); rescanFolder(force = true); return }
     if (PrivateDocs.isPrivate(source)) return
@@ -281,6 +282,7 @@ fun MainViewModel.moveOutOfApp(to: Uri) { if (privateStorage) startStorage(Stora
 private fun MainViewModel.startStorage(kind: String, to: Uri) {
     if (storageStatus != null) return
     if (DownloadWorker.active || importStatus != null) return say("Wait for the download or import to finish first.")
+    if (prefs.backupJob != null) return say("Wait for the backup or restore to finish first.")
     val app = getApplication<Application>()
     runCatching { app.contentResolver.takePersistableUriPermission(to, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
     StorageJob.start(app, kind, to, labelFor(to))

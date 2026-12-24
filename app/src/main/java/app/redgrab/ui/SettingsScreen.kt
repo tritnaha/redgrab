@@ -6,9 +6,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.RadioButton
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.foundation.layout.Row
@@ -24,12 +21,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BlurOn
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -93,7 +87,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
-import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.CloudDone
@@ -125,53 +118,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
     val pickImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) vm.importFolder(uri)
     }
-    // A backup: links only, or with every saved file. Which one is noted before the file is picked.
-    var backupWithFiles by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> if (uri != null) vm.makeBackup(uri, backupWithFiles) }
-    val pickRestore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.askRestore(uri) }
-    val pickDelete = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.askDeleteBackup(uri) }
-    vm.deleteAsk?.let { f ->
-        AlertDialog(
-            onDismissRequest = { vm.cancelDeleteBackup() },
-            title = { Text("Delete backup file?") },
-            text = { Text(listOfNotNull(f.name, Format.size(f.bytes), when (f.whole) { true -> "Complete"; false -> "Not complete"; null -> null }).joinToString("\n")) },
-            confirmButton = { TextButton(onClick = { vm.deleteBackup() }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { vm.cancelDeleteBackup() }) { Text("Cancel") } },
-        )
-    }
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    // The restore's question and its "restart" come up wherever Settings is open, not only in the part with Backup.
-    vm.restoreAsk?.let { ask -> RestoreDialog(ask, onRestore = vm::restore, onCancel = vm::cancelRestore) }
-    if (vm.restartAsk) AlertDialog(
-        onDismissRequest = { vm.restartAsk = false },
-        title = { Text("Settings restored") },
-        text = { Text("They take effect when the app restarts.") },
-        confirmButton = { TextButton(onClick = { vm.restartAsk = false; restartApp(ctx) }) { Text("Restart") } },
-        dismissButton = { TextButton(onClick = { vm.restartAsk = false }) { Text("Later") } },
-    )
-    val cloudSignIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { vm.onResume() }
-    // The cloud's backups, to pick one to restore.
-    vm.cloudFiles?.let { files ->
-        AlertDialog(
-            onDismissRequest = { vm.cloudPickDone() },
-            title = { Text("Restore from ${app.redgrab.ElgigantenCloud.NAME}") },
-            text = {
-                androidx.compose.foundation.lazy.LazyColumn {
-                    items(files.size) { i ->
-                        val f = files[i]
-                        ListItem(
-                            modifier = Modifier.clickable { vm.cloudRestore(f) },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            headlineContent = { Text(f.name.removePrefix("RedGrab backup ").removeSuffix(".zip")) },
-                            supportingContent = { Text(Format.size(f.bytes)) },
-                        )
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { vm.cloudPickDone() }) { Text("Cancel") } },
-        )
-    }
     val redditSignIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { vm.onResume() }
     val sexSignIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> if (r.resultCode == android.app.Activity.RESULT_OK) vm.sexAccountCheck() }
 
@@ -325,7 +272,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     vm.endSuggestions, onChange = vm::changeEndSuggestions)
             }
 
-            Section(if (vm.privateStorage) "Storage" else "Save folder", SettingsGroup.Library, find = "storage save folder inside the app visible folder export all bring in import a folder hide from gallery new subfolder backup back up restore cloud elgiganten jottacloud") {
+            Section(if (vm.privateStorage) "Storage" else "Save folder", SettingsGroup.Library, find = "storage save folder inside the app visible folder export all bring in import a folder hide from gallery new subfolder") {
                 var confirmMove by remember { mutableStateOf(false) }
                 if (confirmMove) AlertDialog(
                     onDismissRequest = { confirmMove = false },
@@ -387,51 +334,6 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         OutlinedButton(onClick = { pickImport.launch(null) }, enabled = vm.importStatus == null) {
                             Text(if (vm.importStatus == null) "Choose folder to import" else "Importing")
                         }
-                    }
-                }
-                // Where the backup asked about goes: a file you pick ("file") or Elgiganten Cloud ("cloud"); null = not asked.
-                var backupAsk by remember { mutableStateOf<String?>(null) }
-                if (backupAsk != null) AlertDialog(
-                    onDismissRequest = { backupAsk = null },
-                    title = { Text("Back up") },
-                    text = {
-                        Column {
-                            listOf(false to "Links only", true to "With files").forEach { (files, label) ->
-                                Row(Modifier.fillMaxWidth().clickable { backupWithFiles = files }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected = backupWithFiles == files, onClick = { backupWithFiles = files })
-                                    Column {
-                                        Text(label)
-                                        Text(if (files) "Every saved file. As large as the library." else "Clips, collections, history, settings, follows. Small.",
-                                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        val toCloud = backupAsk == "cloud"
-                        TextButton(onClick = {
-                            backupAsk = null
-                            if (toCloud) vm.cloudBackup(backupWithFiles) else pickBackup.launch(app.redgrab.backupName(backupWithFiles))
-                        }) { Text(if (toCloud) "Upload" else "Save as") }
-                    },
-                    dismissButton = { TextButton(onClick = { backupAsk = null }) { Text("Cancel") } },
-                )
-                Row_(Icons.Default.Backup, "Backup", vm.backupStatus ?: vm.backupLeftover?.let { "A backup cut short left ${app.redgrab.Format.size(it)}." }
-                    ?: "One file. Restore adds what is missing.")
-                androidx.compose.foundation.layout.FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { vm.whenItsYou("Back up") { backupAsk = "file" } }, enabled = vm.backupStatus == null) { Text("Back up") }
-                    OutlinedButton(onClick = { pickRestore.launch(arrayOf("application/zip", "application/octet-stream")) }, enabled = vm.backupStatus == null) { Text("Restore") }
-                    TextButton(onClick = { pickDelete.launch(arrayOf("*/*")) }, enabled = vm.backupStatus == null) { Text("Delete file") }
-                    if (vm.backupLeftover != null && vm.backupStatus == null) TextButton(onClick = { vm.clearBackupLeftovers() }) { Text("Clear") }
-                }
-                Row_(Icons.Default.Cloud, app.redgrab.ElgigantenCloud.NAME, if (vm.cloudSignedIn) "Signed in. Files go up one by one; ones already there are skipped." else "Not signed in.")
-                Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!vm.cloudSignedIn) OutlinedButton(onClick = { cloudSignIn.launch(android.content.Intent(ctx, app.redgrab.CloudLoginActivity::class.java)) }) { Text("Sign in") }
-                    else {
-                        OutlinedButton(onClick = { vm.whenItsYou("Back up") { backupAsk = "cloud" } }, enabled = vm.backupStatus == null) { Text("Back up") }
-                        OutlinedButton(onClick = { vm.cloudPick() }, enabled = vm.backupStatus == null) { Text("Restore") }
-                        TextButton(onClick = { vm.cloudSignOut() }, enabled = vm.backupStatus == null) { Text("Sign out") }
                     }
                 }
             }
@@ -553,6 +455,8 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     }
                 }
             }
+
+            BackupSettings(vm)
 
             Section("Privacy", SettingsGroup.Privacy) {
                 val canLock = remember { AppLock.available(ctx) }
@@ -954,6 +858,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
 enum class SettingsGroup(val title: String, val icon: ImageVector, val more: String = "") {
     Accounts("Accounts", Icons.Default.AccountCircle), Browsing("Browsing", Icons.Default.Public),
     Library("Library", Icons.Default.Folder, "Clean-up, sync history, hidden clips"),
+    Backup("Backup", Icons.Default.Backup, "Delete a backup file"),
     Privacy("Privacy", Icons.Default.Lock), About("About and help", Icons.Default.Info, "Troubleshooting");
 
     /** What is in the group, with its main value where there is one: the line under its name. */
@@ -961,6 +866,7 @@ enum class SettingsGroup(val title: String, val icon: ImageVector, val more: Str
         Accounts -> (if (vm.signedIn) "RedGifs signed in" else "RedGifs not signed in") + " · Reddit, sex.com"
         Browsing -> "${AppThemes.byId(vm.themeId).name} · layout, previews, player"
         Library -> listOfNotNull(vm.folderLabel?.takeIf { it.isNotBlank() }, "saving, sync, storage").joinToString(" · ")
+        Backup -> vm.lastBackup?.let { "Last ${Format.ago(it.at)} · ${it.outcome.name.lowercase()}" } ?: "None yet"
         Privacy -> (if (vm.appLock) "App lock on" else "App lock off") + " · SFW mode, notifications"
         About -> "RedGrab ${BuildConfig.VERSION_NAME} · updates, what's new"
     }
@@ -970,6 +876,7 @@ enum class SettingsGroup(val title: String, val icon: ImageVector, val more: Str
         Accounts -> "RedGifs, Reddit, sex.com"
         Browsing -> "Theme, previews, player"
         Library -> "Saving, sync, storage"
+        Backup -> "Back up, restore, automatic"
         Privacy -> "Lock, SFW mode, alerts"
         About -> "Updates, what's new, log"
     }
@@ -979,6 +886,7 @@ enum class SettingsGroup(val title: String, val icon: ImageVector, val more: Str
         Accounts -> if (vm.signedIn) "Signed in" else "Signed out"
         Browsing -> AppThemes.byId(vm.themeId).name
         Library -> vm.folderLabel?.takeIf { it.isNotBlank() } ?: ""
+        Backup -> if (vm.backupRuns) "Running" else vm.lastBackup?.let { Format.ago(it.at) } ?: "None yet"
         Privacy -> if (vm.appLock) "Lock on" else "Lock off"
         About -> when (update) {
             is Updater.State.Available -> "Update: ${update.release.version}"
@@ -1011,7 +919,7 @@ private fun Counted() {
 
 /** Whether a row with [text] is shown now; counts it when it is. */
 @Composable
-private fun rowShown(text: String): Boolean {
+internal fun rowShown(text: String): Boolean {
     val filter = LocalRowFilter.current
     if (filter != null && !filter(text)) return false
     Counted()
@@ -1023,7 +931,7 @@ private fun rowShown(text: String): Boolean {
  * whole when found. Everything inside is shown with them.
  */
 @Composable
-private fun Find(words: String, content: @Composable () -> Unit) {
+internal fun Find(words: String, content: @Composable () -> Unit) {
     if (!rowShown(words)) return
     androidx.compose.runtime.CompositionLocalProvider(LocalRowFilter provides null, LocalShown provides null, LocalFound provides null) { content() }
 }
@@ -1033,7 +941,7 @@ private fun Find(words: String, content: @Composable () -> Unit) {
  * piece by these words (its rows belong together); otherwise each row is found by itself.
  */
 @Composable
-private fun Section(title: String, group: SettingsGroup, more: Boolean = false, find: String? = null, content: @Composable () -> Unit) {
+internal fun Section(title: String, group: SettingsGroup, more: Boolean = false, find: String? = null, content: @Composable () -> Unit) {
     if (!LocalSettingsShows.current(group, more)) return
     val searching = LocalRowFilter.current != null
     val shown = remember { Shown() }
@@ -1136,7 +1044,7 @@ private fun Row_(icon: ImageVector, title: String, body: String) {
 }
 
 @Composable
-private fun SwitchRow(icon: ImageVector, title: String, body: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(icon: ImageVector, title: String, body: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     if (!rowShown("$title $body")) return
     ListItem(
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -1163,36 +1071,8 @@ fun MobileDataRow(vm: MainViewModel, compact: Boolean = false) {
 }
 
 
-/** What to take from a backup: each part, all ticked. */
-@Composable
-private fun RestoreDialog(ask: app.redgrab.MainViewModel.RestoreAsk, onRestore: (Set<app.redgrab.Backup.Part>) -> Unit, onCancel: () -> Unit) {
-    var parts by remember(ask) { mutableStateOf(app.redgrab.Backup.Part.entries.toSet()) }
-    val made = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(ask.made))
-    AlertDialog(
-        onDismissRequest = onCancel,
-        title = { Text("Restore backup?") },
-        text = {
-            Column {
-                Text("%,d clips · %s · %s".format(ask.clips, made, if (ask.withFiles) "with files" else "links only"),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(8.dp))
-                app.redgrab.Backup.Part.entries.forEach { p ->
-                    Row(Modifier.fillMaxWidth().toggleable(value = p in parts, onValueChange = { on -> parts = if (on) parts + p else parts - p }).padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = p in parts, onCheckedChange = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(p.label)
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { onRestore(parts) }, enabled = parts.isNotEmpty()) { Text("Restore") } },
-        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
-    )
-}
-
 /** Opens the app afresh, so settings that were restored are read again. */
-private fun restartApp(ctx: android.content.Context) {
+internal fun restartApp(ctx: android.content.Context) {
     val start = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return
     start.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
     ctx.startActivity(start)

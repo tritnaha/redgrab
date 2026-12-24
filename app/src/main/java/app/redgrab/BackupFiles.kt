@@ -1,0 +1,236 @@
+package app.redgrab
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+
+// Sending a backup's files, checking what arrived, and the record of how it went. No Android in here, so all of it is tested on the computer.
+
+/** A file a backup or restore couldn't take, and why. */
+data class FileFailed(val path: String, val why: String)
+
+/** A file as a backup names it: where it goes, its size and its MD5 (null in lists written before 13.117). */
+data class BackupFileLine(val path: String, val bytes: Long, val md5: String?)
+
+/** A saved file to back up. [gone]: it is no longer there (deleted since the backup began), so there is nothing to miss. */
+class BackupItem(val path: String, val size: Long, val modified: Long, val gone: () -> Boolean = { false }, val open: () -> InputStream)
+
+/** No connection, or the service is down: the backup goes on later from where it is. */
+class CloudCut(cause: Throwable) : IOException("No connection to ${ElgigantenCloud.NAME}", cause)
+
+/** The MD5 of each saved file, kept with its size and date so that only new and changed files are read again. */
+class Md5Notes(private val file: File) {
+    private class Note(val size: Long, val modified: Long, val md5: String)
+    private val notes = HashMap<String, Note>()
+    private var fresh = 0
+
+    init {
+        runCatching {
+            if (file.exists()) file.forEachLine { l ->
+                val p = l.split('\t')
+                if (p.size == 4) notes[p[0]] = Note(p[1].toLong(), p[2].toLong(), p[3])
+            }
+        }
+    }
+
+    /** [item] as the backup names it, read only when it isn't known as it is now. */
+    fun of(item: BackupItem, progress: (Long) -> Unit = {}): BackupFileLine {
+        notes[item.path]?.takeIf { item.modified > 0 && it.modified == item.modified && it.size == item.size }?.let { return BackupFileLine(item.path, it.size, it.md5) }
+        var size = 0L
+        val md5 = ElgigantenCloud.md5(item.open()) { size = it; progress(it) }
+        notes[item.path] = Note(size, item.modified, md5)
+        // Written now and then, so a backup cut short doesn't read everything again.
+        if (++fresh % 100 == 0) save()
+        return BackupFileLine(item.path, size, md5)
+    }
+
+    /** Writes the notes; with [only], those of files that are still there. */
+    fun save(only: Set<String>? = null) {
+        if (only != null) notes.keys.retainAll(only)
+        val part = File(file.path + ".part")
+        runCatching {
+            part.bufferedWriter().use { w -> notes.forEach { (k, n) -> w.write("$k\t${n.size}\t${n.modified}\t${n.md5}\n") } }
+            part.renameTo(file)
+        }
+    }
+}
+
+/** What was sent. [ok]: the files that are in the cloud as they are on the phone; [checked]: of those, how many the cloud's own checksum confirms. */
+data class FilesSent(val ok: List<BackupFileLine>, val sent: Int, val bytes: Long, val there: Int, val checked: Int, val failed: List<FileFailed>)
+
+/** Reads every file's checksum. Returns the files as a backup names them, and those that can't be read. */
+fun readSums(items: List<BackupItem>, notes: Md5Notes, check: () -> Unit, progress: (String) -> Unit): Pair<List<BackupFileLine>, List<FileFailed>> {
+    val lines = ArrayList<BackupFileLine>(items.size)
+    val failed = ArrayList<FileFailed>()
+    for ((i, item) in items.withIndex()) {
+        check()
+        if (i % 10 == 0) progress("Reading files: %,d of %,d".format(i + 1, items.size))
+        try { lines += notes.of(item) { check() } } catch (e: Exception) {
+            check()
+            if (!item.gone()) failed += FileFailed(item.path, "Couldn't be read")
+        }
+    }
+    notes.save(items.mapTo(HashSet()) { it.path })
+    return lines to failed
+}
+
+/** The cloud side of a backup: what is sent, and whether it arrived. [pause] is how long to wait before another try. */
+class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> Unit = {}, private val pause: (Int) -> Long = { 2000L * it }) {
+
+    /** Waits [ms], unless the work is stopped meanwhile. */
+    fun rest(ms: Long) { var left = ms; while (left > 0) { check(); Thread.sleep(left.coerceAtMost(200)); left -= 200 } }
+
+    /** Does [what], up to three times when the connection drops or the service is busy. An answer (a refusal, a sign-in that ran out) is final. */
+    fun <T> insist(what: () -> T): T {
+        var tries = 0
+        while (true) try { return what() } catch (e: IOException) {
+            check()
+            if (e is CloudRefused || ++tries >= 3) throw e
+            rest(pause(tries))
+        }
+    }
+
+    /** As [insist], where nothing can go on without it: no connection means later. */
+    private fun <T> must(what: () -> T): T = try { insist(what) } catch (e: CloudRefused) { throw e } catch (e: IOException) { throw CloudCut(e) }
+
+    private fun held(paths: Collection<String>): Map<String, CloudFile> = must {
+        val sub = "${Library.IMPORT_DIR}/"
+        cloud.files(ElgigantenCloud.FILES) +
+            (if (paths.any { '/' in it }) cloud.files("${ElgigantenCloud.FILES}/${Library.IMPORT_DIR}").mapKeys { sub + it.key } else emptyMap())
+    }
+
+    /** Whether the cloud has [f] as it is here: the same size and, where the cloud names a checksum, the same checksum. */
+    private fun same(f: BackupFileLine, c: CloudFile?) = c != null && c.bytes == f.bytes && (c.md5 == null || f.md5 == null || c.md5 == f.md5)
+    private fun confirmed(f: BackupFileLine, c: CloudFile?) = same(f, c) && c!!.md5 != null && f.md5 != null
+
+    /**
+     * Sends what the cloud lacks or has differently, then reads the cloud's listing again and compares every file with
+     * it. A file that fails is noted and the rest go on; several in a row mean that the cloud can't be reached
+     * ([CloudCut]) or takes nothing more (its refusal). [need] is told the bytes to send before anything goes up.
+     */
+    fun send(items: List<BackupItem>, lines: List<BackupFileLine>, need: (Long) -> Unit, sent: (Long) -> Unit, progress: (String) -> Unit): FilesSent {
+        if (lines.isEmpty()) return FilesSent(emptyList(), 0, 0, 0, 0, emptyList())
+        progress("Looking in ${ElgigantenCloud.NAME}")
+        var have = held(lines.map { it.path })
+        val byPath = items.associateBy { it.path }
+        val todo = lines.filter { !same(it, have[it.path]) }
+        need(todo.sumOf { it.bytes })
+        val failed = LinkedHashMap<String, String>()
+        val dropped = HashSet<String>()
+        var row = 0
+        var count = 0
+        var bytes = 0L
+        for ((i, f) in todo.withIndex()) {
+            check()
+            val head = "Files: %,d of %,d".format(i + 1, todo.size)
+            progress(head)
+            val item = byPath.getValue(f.path)
+            var shown = -1L
+            try {
+                insist {
+                    cloud.upload("${ElgigantenCloud.FILES}/${f.path}", f.bytes, item.modified, f.md5!!, item.open) { up ->
+                        check()
+                        val pct = if (f.bytes > 0) up * 100 / f.bytes else 100
+                        if (pct != shown && f.bytes >= 4L shl 20) { shown = pct; progress("$head · $pct%") }
+                    }
+                }
+                row = 0; count++; bytes += f.bytes
+                sent(f.bytes)
+            } catch (e: IOException) {
+                check()
+                if (item.gone()) { dropped += f.path; continue }
+                failed[f.path] = if (e is CloudRefused) "Refused (HTTP ${e.code})" else "Not sent"
+                if (++row >= 4) throw if (e is CloudRefused) e else CloudCut(e)
+            } catch (e: SecurityException) {
+                if (item.gone()) dropped += f.path else failed[f.path] = "Couldn't be read"
+            }
+        }
+        // What arrived, as the cloud itself lists it. A listing can lag behind for a moment, so a difference is looked at again.
+        if (count > 0) {
+            val mine = todo.filter { it.path !in failed && it.path !in dropped }
+            for (look in 1..3) {
+                progress("Checking what arrived")
+                have = held(lines.map { it.path })
+                if (mine.all { same(it, have[it.path]) }) break
+                if (look < 3) rest(pause(look))
+            }
+            for (f in mine) if (!same(f, have[f.path])) { failed[f.path] = if (have[f.path] == null) "Not there after sending" else "Arrived different"; count--; bytes -= f.bytes }
+        }
+        val ok = lines.filter { it.path !in failed && it.path !in dropped }
+        return FilesSent(ok, count, bytes, lines.size - todo.size, ok.count { confirmed(it, have[it.path]) }, failed.map { FileFailed(it.key, it.value) })
+    }
+
+    /** Puts a backup's list in place and makes sure that it is the one that was sent. */
+    fun sendList(name: String, list: ByteArray) {
+        val line = BackupFileLine(name, list.size.toLong(), ElgigantenCloud.md5(list.inputStream()))
+        must { cloud.upload(name, line.bytes, System.currentTimeMillis(), line.md5!!, { list.inputStream() }) { check() } }
+        for (look in 1..3) {
+            if (same(line, must { cloud.list() }.firstOrNull { it.name == name })) return
+            if (look < 3) rest(pause(look))
+        }
+        throw IOException("The backup's list didn't arrive as it was sent")
+    }
+
+    /** Of a backup's [lines]: those the cloud no longer has, and those it has a newer copy of (backups share one copy of each file). */
+    fun compare(lines: List<BackupFileLine>): Pair<List<BackupFileLine>, List<BackupFileLine>> {
+        if (lines.isEmpty()) return emptyList<BackupFileLine>() to emptyList()
+        val have = held(lines.map { it.path })
+        val (there, missing) = lines.partition { it.path in have }
+        return missing to there.filter { !same(if (it.bytes < 0) it.copy(bytes = have.getValue(it.path).bytes) else it, have[it.path]) }
+    }
+
+    /** The checksums the cloud names for its files. */
+    fun sums(paths: Collection<String>): Map<String, String> = held(paths).mapNotNull { (k, v) -> v.md5?.let { k to it } }.toMap()
+}
+
+/** How a backup or a restore went, kept for Settings. */
+data class BackupRecord(
+    val at: Long, val restore: Boolean, val cloud: Boolean, val folder: String, val withFiles: Boolean, val auto: Boolean,
+    val clips: Int = 0,
+    /** Files that belong to it, and how many of those are in it (or were put back or there already). */
+    val files: Int = 0, val done: Int = 0,
+    val sent: Int = 0, val bytes: Long = 0,
+    /** Files whose checksum was compared and is right. */
+    val checked: Int = 0,
+    val failed: List<FileFailed> = emptyList(), val failedCount: Int = failed.size,
+    /** Why it didn't finish; null = it did. */
+    val error: String? = null,
+) {
+    enum class Outcome { Complete, Partial, Failed }
+    val outcome get() = when { error != null -> Outcome.Failed; failedCount > 0 -> Outcome.Partial; else -> Outcome.Complete }
+
+    /** Where it is: "Elgiganten Cloud" or "File". */
+    val place get() = if (cloud) ElgigantenCloud.NAME else "File"
+
+    /** "Complete · with files", "Partial · with files", "Not finished · links only" */
+    fun kind() = (if (outcome == Outcome.Failed) "Not finished" else outcome.name) + " · " + if (withFiles) "with files" else "links only"
+
+    /** "1,200 clips · 980 files", "978 of 980 files · 2 failed", or why it didn't finish. */
+    fun result() = when (outcome) {
+        Outcome.Failed -> error!!
+        Outcome.Partial -> "%,d of %,d files · %,d failed".format(done, files, failedCount)
+        Outcome.Complete -> listOfNotNull("%,d clips".format(clips) + if (restore) " added" else "", if (withFiles) "%,d files".format(files) else null).joinToString(" · ")
+    }
+
+    fun toJson(): String = JSONObject().put("at", at).put("restore", restore).put("cloud", cloud).put("folder", folder).put("withFiles", withFiles).put("auto", auto)
+        .put("clips", clips).put("files", files).put("done", done).put("sent", sent).put("bytes", bytes).put("checked", checked).put("failedCount", failedCount)
+        .put("failed", JSONArray().also { a -> failed.take(MAX_FAILED).forEach { a.put(JSONArray().put(it.path).put(it.why)) } })
+        .apply { if (error != null) put("error", error) }.toString()
+
+    companion object {
+        private const val MAX_FAILED = 500
+        fun fromJson(s: String?): BackupRecord? = runCatching {
+            val j = JSONObject(s ?: return null)
+            val f = j.getJSONArray("failed")
+            BackupRecord(j.getLong("at"), j.getBoolean("restore"), j.getBoolean("cloud"), j.getString("folder"), j.getBoolean("withFiles"), j.getBoolean("auto"),
+                j.getInt("clips"), j.getInt("files"), j.getInt("done"), j.getInt("sent"), j.getLong("bytes"), j.getInt("checked"),
+                (0 until f.length()).map { i -> f.getJSONArray(i).let { FileFailed(it.getString(0), it.getString(1)) } }, j.getInt("failedCount"),
+                if (j.has("error")) j.getString("error") else null)
+        }.getOrNull()
+    }
+}
+
+/** From this many bytes on, a backup is proposed for Wi-Fi only. */
+const val BIG_BACKUP = 2_000_000_000L

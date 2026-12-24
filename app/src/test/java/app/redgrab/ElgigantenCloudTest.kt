@@ -156,7 +156,8 @@ class ElgigantenCloudTest {
         assertTrue(ElgigantenCloud.isAppPath("RedGrab backup 2026-12-22 with files.zip"))
         listOf("files/../x.mp4", "files/a/b.mp4", "files/.hidden", "notes.txt", "files/", "../files/x.mp4").forEach { assertFalse(it, ElgigantenCloud.isAppPath(it)) }
         // The list names the backup's files; only places a backup may put back are taken from it.
-        assertEquals(listOf("abc.mp4", "imported/holiday.jpg"), Backup.cloudFiles("abc.mp4\t100\nimported/holiday.jpg\t-1\n../x\t1\nabc.mp4\t100\n\n"))
+        assertEquals(listOf(BackupFileLine("abc.mp4", 100, null), BackupFileLine("imported/holiday.jpg", -1, null)),
+            Backup.fileLines("abc.mp4\t100\nimported/holiday.jpg\t-1\n../x\t1\nabc.mp4\t100\n\n"))
         // Every file in a folder listing, not only backups.
         assertEquals(setOf("RedGrab backup 2026-12-22 with files.zip", "RedGrab backup 2026-12-20 links.zip", "holiday.jpg"), ElgigantenCloud.readFolder(folderXml).map { it.name }.toSet())
 

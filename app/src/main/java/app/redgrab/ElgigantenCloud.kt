@@ -29,8 +29,14 @@ interface CloudStore {
 
 class CloudAuthException(message: String) : Exception(message)
 
-/** One backup in the cloud's RedGrab folder. */
-data class CloudFile(val name: String, val bytes: Long, val modified: String)
+/** The service answered, and said no to this one request. */
+class CloudRefused(val code: Int, message: String) : java.io.IOException(message)
+
+/** One file in a cloud folder. [md5] is the service's own checksum of what it holds; null when it names none. */
+data class CloudFile(val name: String, val bytes: Long, val modified: String, val md5: String? = null)
+
+/** What a cloud folder holds that matters here: the folders in it, and the backups. */
+data class CloudFolder(val folders: List<String>, val backups: List<CloudFile>)
 
 /**
  * Elgiganten Cloud (Sweden), which is Jottacloud under Elgiganten's name. Done as rclone does it (2026-12):
@@ -41,10 +47,14 @@ data class CloudFile(val name: String, val bytes: Long, val modified: String)
  *   a file is read with GET ?mode=bin.
  * - Upload: POST api.jottacloud.com/files/v1/allocate {bytes, md5, created, modified, path: /jfs/Jotta/Archive/RedGrab/name}
  *   → {state, upload_url, resume_pos}; unless state is COMPLETED, the bytes go to upload_url.
+ * - Checksums: a folder's listing names each file's MD5 (currentRevision/md5), so what arrived can be checked.
+ * [folder] is where the backups are kept, under Archive ("RedGrab" unless another was chosen).
  * The token is sent only to these hosts and to the upload address the service names in its reply (as rclone and
  * Duplicati do: it need not be under jottacloud.com), always over https.
  */
-class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpClient) {
+class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpClient, val folder: String = FOLDER) {
+
+    init { require(isFolder(folder) || folder.isEmpty()) { "not a folder" } }
 
     companion object {
         const val NAME = "Elgiganten Cloud"
@@ -83,7 +93,17 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
             .addQueryParameter("code_challenge_method", "S256").build().toString()
 
         /** The upload's path as the allocate call wants it. */
-        fun allocatePath(path: String) = "/jfs/$DEVICE/$MOUNT/$FOLDER/$path"
+        fun allocatePath(path: String, folder: String = FOLDER) = "/jfs/$DEVICE/$MOUNT/" + (if (folder.isEmpty()) "" else "$folder/") + path
+
+        /** A folder under Archive, as "Backups/Phone": every part a name, none that leads elsewhere. */
+        fun isFolder(path: String) = path.length in 1..300 && path.split('/').all { it.isNotBlank() && it != "." && it != ".." && '\\' !in it }
+
+        /** A name a new folder may have. */
+        fun isFolderName(name: String) = name.length in 1..80 && name == name.trim() && !name.startsWith(".") && !name.endsWith(".") &&
+            name.none { it in "/\\:*?\"<>|" || it < ' ' }
+
+        /** The folder as it is shown: "Archive / RedGrab". */
+        fun shown(folder: String) = (listOf(MOUNT) + folder.split('/').filter { it.isNotEmpty() }).joinToString(" / ")
 
         /** Where a backup's files go in the RedGrab folder, each as itself; one copy of each, shared by every backup. */
         const val FILES = "files"
@@ -104,8 +124,8 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
         fun rfc3339(ms: Long): String = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.ROOT)
             .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date(ms))
 
-        fun allocateRequest(path: String, bytes: Long, md5: String, modifiedMs: Long): JSONObject = JSONObject()
-            .put("bytes", bytes).put("md5", md5).put("path", allocatePath(path))
+        fun allocateRequest(path: String, bytes: Long, md5: String, modifiedMs: Long, folder: String = FOLDER): JSONObject = JSONObject()
+            .put("bytes", bytes).put("md5", md5).put("path", allocatePath(path, folder))
             .put("created", rfc3339(modifiedMs)).put("modified", rfc3339(modifiedMs))
 
         /**
@@ -114,27 +134,29 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
          */
         fun parseFolder(xml: String): List<CloudFile> = readFolder(xml).filter { isBackupName(it.name) }.sortedByDescending { it.name }
 
+        private fun rootOf(xml: String): org.w3c.dom.Element? = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = false; isExpandEntityReferences = false
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+        }.newDocumentBuilder().parse(xml.byteInputStream()).documentElement
+
+        /** The [item]s in the listing's own [group] (not in one further down), without those that were deleted. */
+        private fun entries(xml: String, group: String, item: String): List<org.w3c.dom.Element> {
+            fun kids(e: org.w3c.dom.Element) = (0 until e.childNodes.length).mapNotNull { e.childNodes.item(it) as? org.w3c.dom.Element }
+            return kids(rootOf(xml) ?: return emptyList()).filter { it.tagName == group }.flatMap(::kids)
+                .filter { it.tagName == item && !it.hasAttribute("deleted") && it.getAttribute("name").isNotEmpty() }
+        }
+
+        /** The folders in a folder listing, by name. */
+        fun readFolders(xml: String): List<String> = entries(xml, "folders", "folder").map { it.getAttribute("name") }
+            .filter(::isFolder).sortedWith(String.CASE_INSENSITIVE_ORDER)
+
         /** Every complete, not deleted file in a folder listing. */
-        fun readFolder(xml: String): List<CloudFile> {
-            val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply {
-                isNamespaceAware = false; isExpandEntityReferences = false
-                runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
-            }.newDocumentBuilder().parse(xml.byteInputStream())
-            val root = doc.documentElement ?: return emptyList()
-            val files = root.getElementsByTagName("files").let { if (it.length == 0) return emptyList() else it.item(0) as org.w3c.dom.Element }
-            val out = ArrayList<CloudFile>()
-            val kids = files.childNodes
-            for (i in 0 until kids.length) {
-                val f = kids.item(i) as? org.w3c.dom.Element ?: continue
-                if (f.tagName != "file" || f.hasAttribute("deleted")) continue
-                val name = f.getAttribute("name")
-                fun child(tag: String) = f.getElementsByTagName(tag).item(0)?.textContent?.trim().orEmpty()
-                val state = child("state")
-                if (state.isNotEmpty() && state != "COMPLETED") continue
-                if (name.isEmpty()) continue
-                out += CloudFile(name, child("size").toLongOrNull() ?: 0, child("modified"))
-            }
-            return out
+        fun readFolder(xml: String): List<CloudFile> = entries(xml, "files", "file").mapNotNull { f ->
+            fun child(tag: String) = f.getElementsByTagName(tag).item(0)?.textContent?.trim().orEmpty()
+            val state = child("state")
+            if (state.isNotEmpty() && state != "COMPLETED") null
+            else CloudFile(f.getAttribute("name"), child("size").toLongOrNull() ?: 0, child("modified"),
+                child("md5").lowercase().takeIf { m -> m.length == 32 && m.all { it in "0123456789abcdef" } })
         }
 
         /** A name the app gives a backup: no folders, no dots in front, a zip. */
@@ -216,7 +238,9 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
             ?: runCatching { JSONObject(body).text("message").take(120) }.getOrNull()?.ifEmpty { null }
         AppLog.w("$NAME: $what failed: HTTP $code${msg?.let { " ($it)" } ?: ""}")
         if (code == 401) throw CloudAuthException("Sign in to $NAME again.")
-        throw java.io.IOException("$NAME: $what failed (HTTP $code)")
+        // Busy or broken for the moment: worth another try. Anything else is an answer.
+        if (code == 408 || code == 429 || (code in 500..599 && code != 507)) throw java.io.IOException("$NAME: $what failed (HTTP $code)")
+        throw CloudRefused(code, "$NAME: $what failed (HTTP $code)")
     }
 
     private fun customer(): String {
@@ -230,22 +254,31 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
 
     private fun user() = store.cloudUser ?: customer().also { store.cloudUser = it }
 
-    /** A place in the RedGrab folder: [path] is empty for the folder itself, else names one under it ("files/imported"). */
-    private fun folderUrl(path: String = ""): HttpUrl = JFS.toHttpUrl().newBuilder()
-        .addPathSegment(user()).addPathSegment(DEVICE).addPathSegment(MOUNT).addPathSegment(FOLDER)
-        .apply { path.split('/').filter { it.isNotEmpty() }.forEach { addPathSegment(it) } }.build()
+    /** A place under Archive: [dir] is a folder there, [path] what is in it ("files/imported"); either may be empty. */
+    private fun placeUrl(dir: String, path: String = ""): HttpUrl = JFS.toHttpUrl().newBuilder()
+        .addPathSegment(user()).addPathSegment(DEVICE).addPathSegment(MOUNT)
+        .apply { (dir.split('/') + path.split('/')).filter { it.isNotEmpty() }.forEach { addPathSegment(it) } }.build()
 
-    /** The backups in the cloud's RedGrab folder; none when the folder isn't there yet. */
-    fun list(): List<CloudFile> = listing("")?.let(::parseFolder).orEmpty()
+    /** The backups in the backup folder; none when the folder isn't there yet. */
+    fun list(): List<CloudFile> = listing(placeUrl(folder))?.let(::parseFolder).orEmpty()
 
     /** The files already in [dir] ("files" or "files/imported"), by name; none when it isn't there yet. */
     fun files(dir: String): Map<String, CloudFile> {
         require(dir == FILES || dir == "$FILES/${Library.IMPORT_DIR}")
-        return listing(dir)?.let(::readFolder).orEmpty().associateBy { it.name }
+        return listing(placeUrl(folder, dir))?.let(::readFolder).orEmpty().associateBy { it.name }
     }
 
-    private fun listing(dir: String): String? {
-        http.newCall(authed(folderUrl(dir)).build()).execute().use { r ->
+    /** What is in [dir] under Archive (empty = Archive itself), to choose a folder or a backup; null when it isn't there. */
+    fun browse(dir: String): CloudFolder? {
+        require(dir.isEmpty() || isFolder(dir))
+        val xml = listing(placeUrl(dir)) ?: return null
+        val backups = parseFolder(xml)
+        // Next to backups, "files" is where theirs are: not a folder to go into.
+        return CloudFolder(readFolders(xml).filter { backups.isEmpty() || it != FILES }, backups)
+    }
+
+    private fun listing(url: HttpUrl): String? {
+        http.newCall(authed(url).build()).execute().use { r ->
             val body = r.body?.string().orEmpty()
             if (r.code == 404) return null
             if (!r.isSuccessful) fail("listing", r.code, body)
@@ -253,14 +286,20 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
         }
     }
 
-    private fun makeFolder() {
-        val url = folderUrl().newBuilder().addQueryParameter("mkDir", "true").build()
+    /** Makes [dir] under Archive; one that is there already stays as it is. */
+    fun makeFolder(dir: String = folder) {
+        if (dir.isEmpty()) return
+        require(isFolder(dir))
+        val url = placeUrl(dir).newBuilder().addQueryParameter("mkDir", "true").build()
         http.newCall(authed(url).post(ByteArray(0).toRequestBody()).build()).execute().use { r ->
             if (!r.isSuccessful) fail("making the folder", r.code, r.body?.string().orEmpty())
         }
     }
 
-    /** Puts [file] in the cloud's RedGrab folder at [path]. [progress] gets the bytes sent so far. */
+    /** Ends whatever is being sent or fetched right now. */
+    fun cancelAll() = http.dispatcher.cancelAll()
+
+    /** Puts [file] in the backup folder at [path]. [progress] gets the bytes sent so far. */
     fun upload(file: File, path: String, progress: (Long) -> Unit) =
         upload(path, file.length(), file.lastModified(), md5(file.inputStream()), { file.inputStream() }, progress)
 
@@ -268,7 +307,7 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
     private var hostNoted = false
 
     /**
-     * Puts [bytes] bytes read from [open] in the cloud's RedGrab folder at [path], straight from where they are: nothing
+     * Puts [bytes] bytes read from [open] in the backup folder at [path], straight from where they are: nothing
      * is copied on the phone. [md5] is theirs. What the cloud already holds is not sent again, and an upload cut short
      * goes on from where it stopped. [progress] gets the bytes sent so far.
      */
@@ -276,7 +315,7 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
         require(isAppPath(path))
         if (!folderMade) { makeFolder(); folderMade = true }
         val alloc = authed((API + "files/v1/allocate").toHttpUrl())
-            .post(allocateRequest(path, bytes, md5, modified).toString().toRequestBody("application/json".toMediaType())).build()
+            .post(allocateRequest(path, bytes, md5, modified, folder).toString().toRequestBody("application/json".toMediaType())).build()
         val (state, address, resume) = http.newCall(alloc).execute().use { r ->
             val body = r.body?.string().orEmpty()
             if (!r.isSuccessful) fail("starting the upload", r.code, body)
@@ -308,10 +347,10 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
             .newCall(req).execute().use { r -> if (!r.isSuccessful) fail("uploading", r.code, r.body?.string().orEmpty()) }
     }
 
-    /** Writes [path] in the cloud's RedGrab folder (a backup's list, or a file under "files") to [out]. [progress] gets the bytes read so far. */
+    /** Writes [path] in the backup folder (a backup's list, or a file under "files") to [out]. [progress] gets the bytes read so far. */
     fun download(path: String, out: OutputStream, progress: (Long) -> Unit) {
         require(isAppPath(path))
-        val url = folderUrl(path).newBuilder().addQueryParameter("mode", "bin").build()
+        val url = placeUrl(folder, path).newBuilder().addQueryParameter("mode", "bin").build()
         http.newCall(authed(url).build()).execute().use { r ->
             if (!r.isSuccessful) fail("downloading", r.code, r.body?.string().orEmpty())
             r.body!!.byteStream().use { input ->

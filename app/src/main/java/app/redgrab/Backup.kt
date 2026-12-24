@@ -16,7 +16,7 @@ object Backup {
     const val JSON = "backup.json"
     const val FILES = "files/"
     /**
-     * In a backup kept in Elgiganten Cloud: the files that belong to it, one "path<tab>size" a line. The files
+     * In a backup kept in Elgiganten Cloud: the files that belong to it, one "path<tab>size<tab>md5" a line. The files
      * themselves are in the cloud's own "files" folder, one copy each, shared by every backup.
      */
     const val CLOUD_FILES = "cloud-files.txt"
@@ -24,9 +24,16 @@ object Backup {
     /** Whether a zip that ends in [tail] (its last 22 bytes) was written to its end: a backup cut short lacks the closing record. */
     fun closed(tail: ByteArray): Boolean = tail.size == 22 && tail[0] == 0x50.toByte() && tail[1] == 0x4b.toByte() && tail[2] == 5.toByte() && tail[3] == 6.toByte()
 
-    /** The paths [CLOUD_FILES] names, each one a backup may put back. */
-    fun cloudFiles(text: String): List<String> = text.lineSequence().map { it.substringBefore('\t') }
-        .filter { it.isNotEmpty() && target(FILES + it) != null }.distinct().toList()
+    /** In a backup with files in one zip (since 13.117): the files it holds, as [CLOUD_FILES] lists them. Second in the zip, before the files. */
+    const val FILE_LIST = "files.txt"
+
+    /** The files such a list names, each one a backup may put back: "path<tab>size<tab>md5" a line, the md5 since 13.117. */
+    fun fileLines(text: String): List<BackupFileLine> = text.lineSequence().map { it.split('\t') }
+        .filter { it[0].isNotEmpty() && target(FILES + it[0]) != null }
+        .map { BackupFileLine(it[0], it.getOrNull(1)?.toLongOrNull() ?: -1, it.getOrNull(2)?.takeIf { m -> m.length == 32 }) }
+        .distinctBy { it.path }.toList()
+
+    fun fileLines(files: List<BackupFileLine>): String = files.joinToString("") { "${it.path}\t${it.bytes}\t${it.md5.orEmpty()}\n" }
 
     enum class Part(val key: String, val label: String) {
         Clips("clips", "Clips"),

@@ -11,11 +11,15 @@ import java.util.zip.ZipOutputStream
 
 // Backups: the library in one zip file, and back again. What is in one is described in Backup.
 
-/** What a backup held: clips listed, files put in and their bytes. */
-data class BackupMade(val clips: Int, val files: Int, val bytes: Long)
+/** What a backup to a file held: clips listed, files that belong to it, those that are in it and their bytes, and what couldn't be read. */
+data class BackupMade(val clips: Int, val files: Int, val done: Int, val bytes: Long, val failed: List<FileFailed>)
 
-/** What a restore did. */
-data class Restored(val clips: Int, val keptOnline: Int, val files: Int, val filesThere: Int, val collections: Int, val left: Int)
+/**
+ * What a restore did. [files] were put back and [filesThere] were there already; [expected] is how many the backup names,
+ * [checked] how many of those put back have the checksum the backup names.
+ */
+data class Restored(val clips: Int, val keptOnline: Int, val files: Int, val filesThere: Int, val collections: Int, val left: Int,
+    val expected: Int = 0, val checked: Int = 0, val failed: List<FileFailed> = emptyList())
 
 /** Everything a backup holds, read from the library and the settings. */
 internal fun Library.backupData(withFiles: Boolean): Backup.Data = synchronized(lock) {
@@ -32,90 +36,127 @@ internal fun Library.backupData(withFiles: Boolean): Backup.Data = synchronized(
 }
 
 /** The files a backup with files takes: each clip and picture at the top of the save folder and in its imported folder. */
-private fun Library.backupFiles(): List<Pair<String, Library.Doc>> {
+private fun Library.backupFiles(): List<BackupItem> {
     val tree = prefs.folderUri ?: return emptyList()
     val root = folder() ?: return emptyList()
-    val out = ArrayList<Pair<String, Library.Doc>>()
+    val resolver = ctx.contentResolver
+    val out = ArrayList<BackupItem>()
+    fun add(path: String, d: Library.Doc) {
+        out += BackupItem(path, d.size, d.modified, { !exists(d.uri) }) { resolver.openInputStream(d.uri) ?: throw java.io.IOException("${AppLog.name(d.name)} couldn't be read") }
+    }
     for (d in children(tree, DocumentsContract.getDocumentId(root.uri), strict = true)) {
         if (d.isDir) {
             if (d.name == Library.IMPORT_DIR) children(tree, DocumentsContract.getDocumentId(d.uri), strict = true)
                 .filter { !it.isDir && Backup.target(Backup.FILES + "${Library.IMPORT_DIR}/${it.name}") != null }
-                .forEach { out += "${Library.IMPORT_DIR}/${it.name}" to it }
-        } else if (Backup.target(Backup.FILES + d.name) != null) out += d.name to d
+                .forEach { add("${Library.IMPORT_DIR}/${it.name}", it) }
+        } else if (Backup.target(Backup.FILES + d.name) != null) add(d.name, d)
     }
     return out
 }
 
+/** The checksums of the saved files, noted from one backup to the next. */
+private fun Library.md5Notes() = Md5Notes(java.io.File(ctx.filesDir, "backup-md5.tsv"))
+
 /**
- * Writes a backup to [out]: the list first, then (with [withFiles]) each saved file as it is. A file that can't be read
- * stops the backup, so one that is written is whole.
+ * Writes a backup to [out]: the list, the names and checksums of its files, then (with [withFiles]) each saved file as it
+ * is. A file that can't be read is left out and noted. [check] is called often and throws when the work is to stop.
  */
-fun Library.writeBackup(out: OutputStream, withFiles: Boolean, progress: (String) -> Unit): BackupMade {
+fun Library.writeBackup(out: OutputStream, withFiles: Boolean, check: () -> Unit = {}, progress: (String) -> Unit): BackupMade {
     progress("Reading the library")
     val data = backupData(withFiles)
-    val files = if (withFiles) backupFiles() else emptyList()
+    val items = if (withFiles) backupFiles() else emptyList()
+    val (lines, unread) = readSums(items, md5Notes(), check, progress)
+    val byPath = items.associateBy { it.path }
+    val failed = ArrayList(unread)
     var bytes = 0L
+    var total = lines.size + unread.size
     ZipOutputStream(out.buffered(1 shl 16)).use { zip ->
         zip.setLevel(Deflater.DEFAULT_COMPRESSION)
         zip.putNextEntry(ZipEntry(Backup.JSON))
         zip.write(Backup.toJson(data).toByteArray())
         zip.closeEntry()
+        if (withFiles) {
+            zip.putNextEntry(ZipEntry(Backup.FILE_LIST))
+            zip.write(Backup.fileLines(lines).toByteArray())
+            zip.closeEntry()
+        }
         // Clips and pictures are packed already: stored as they are, which is quick.
         zip.setLevel(Deflater.NO_COMPRESSION)
-        val resolver = ctx.contentResolver
-        for ((i, f) in files.withIndex()) {
-            if (i % 5 == 0) progress("Files: %,d of %,d".format(i, files.size))
-            val (path, doc) = f
-            (resolver.openInputStream(doc.uri) ?: throw java.io.IOException("${AppLog.name(doc.name)} couldn't be read")).use { input ->
-                zip.putNextEntry(ZipEntry(Backup.FILES + path).apply { time = doc.modified })
-                bytes += input.copyTo(zip, 1 shl 16)
+        val buf = ByteArray(1 shl 16)
+        for ((i, line) in lines.withIndex()) {
+            check()
+            if (i % 5 == 0) progress("Files: %,d of %,d".format(i + 1, lines.size))
+            val item = byPath.getValue(line.path)
+            val input = try { item.open() } catch (e: Exception) {
+                if (item.gone()) total-- else failed += FileFailed(line.path, "Couldn't be read")
+                continue
+            }
+            input.use {
+                zip.putNextEntry(ZipEntry(Backup.FILES + line.path).apply { time = item.modified })
+                val md = java.security.MessageDigest.getInstance("MD5")
+                while (true) {
+                    check()
+                    // Only a file that can't be read is left out; a backup that can't be written stops.
+                    val n = try { it.read(buf) } catch (e: java.io.IOException) { -1 }
+                    if (n < 0) break
+                    zip.write(buf, 0, n); md.update(buf, 0, n); bytes += n
+                }
                 zip.closeEntry()
+                if (md.hex() != line.md5) failed += FileFailed(line.path, "Couldn't be read whole")
             }
         }
     }
-    AppLog.i("Backup: %,d clips, %,d file(s), %s".format(data.clips.size, files.size, Format.size(bytes)))
-    return BackupMade(data.clips.size, files.size, bytes)
+    AppLog.i("Backup: %,d clips, %,d of %,d file(s), %s".format(data.clips.size, total - failed.size, total, Format.size(bytes)))
+    return BackupMade(data.clips.size, total, total - failed.size, bytes, failed)
 }
 
-/** What a backup to the cloud did: clips listed, files in it, of those how many were sent (and their bytes) and how many were there already. */
-data class CloudBackupMade(val clips: Int, val files: Int, val sent: Int, val sentBytes: Long, val there: Int)
+internal fun java.security.MessageDigest.hex() = digest().joinToString("") { "%02x".format(it) }
+
+/**
+ * Reads a backup that was just written from its first byte to its last: every file against its checksum. Returns those
+ * that are missing or differ. A zip that can't be read to its end is no backup, and throws.
+ */
+fun checkBackup(input: InputStream, check: () -> Unit = {}, progress: (String) -> Unit): List<FileFailed> = ZipInputStream(input.buffered(1 shl 16)).use { zip ->
+    readList(zip)
+    var lines = emptyMap<String, BackupFileLine>()
+    val good = HashSet<String>()
+    val buf = ByteArray(1 shl 16)
+    var i = 0
+    while (true) {
+        val e = zip.nextEntry ?: break
+        check()
+        if (e.name == Backup.FILE_LIST) { lines = Backup.fileLines(String(zip.readNBytes(64 shl 20))).associateBy { it.path }; continue }
+        val path = Backup.target(e.name) ?: continue
+        if (i++ % 5 == 0) progress("Checking: %,d of %,d".format(i, lines.size))
+        val md = java.security.MessageDigest.getInstance("MD5")
+        while (true) { check(); val n = zip.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+        if (md.hex() == lines[path]?.md5) good += path
+    }
+    lines.keys.filter { it !in good }.map { FileFailed(it, "Not whole in the backup") }
+}
+
+/**
+ * What a backup to the cloud did: clips listed, files that belong to it, those that are in the cloud, of those how many
+ * were sent (and their bytes), were there already, and are confirmed by the cloud's own checksum.
+ */
+data class CloudBackupMade(val clips: Int, val files: Int, val done: Int, val sent: Int, val sentBytes: Long, val there: Int, val checked: Int, val failed: List<FileFailed>)
 
 /**
  * Backs up to Elgiganten Cloud, straight from where things are: nothing is copied on the phone. With [withFiles] each
- * saved file goes up as itself into the cloud's "files" folder, unless one of that name and size is there already; then
- * the list goes up as [name], last, so a backup shows in the cloud only once everything in it is there. A backup cut
- * short goes on from where it stopped the next time.
+ * saved file goes up as itself into the cloud's "files" folder, unless the same one is there already; the cloud's
+ * checksums are compared with the phone's; then the list goes up as [name], last, so a backup shows in the cloud only
+ * once what it names is there. A backup cut short goes on from where it stopped. [need] is told the bytes to send
+ * before any go up, [sent] each file's bytes once it is there; [check] throws when the work is to stop.
  */
-fun Library.backupToCloud(cloud: ElgigantenCloud, name: String, withFiles: Boolean, progress: (String) -> Unit): CloudBackupMade {
+fun Library.backupToCloud(cloud: ElgigantenCloud, name: String, withFiles: Boolean, check: () -> Unit = {}, need: (Long) -> Unit = {},
+                          sent: (Long) -> Unit = {}, progress: (String) -> Unit): CloudBackupMade {
     progress("Reading the library")
     val data = backupData(withFiles)
-    val files = if (withFiles) backupFiles() else emptyList()
-    val resolver = ctx.contentResolver
-    var sent = 0
-    var there = 0
-    var bytes = 0L
-    if (files.isNotEmpty()) {
-        progress("Looking in ${ElgigantenCloud.NAME}")
-        val imported = "${ElgigantenCloud.FILES}/${Library.IMPORT_DIR}"
-        val have = cloud.files(ElgigantenCloud.FILES) +
-            (if (files.any { '/' in it.first }) cloud.files(imported).mapKeys { "${Library.IMPORT_DIR}/${it.key}" } else emptyMap())
-        for ((i, f) in files.withIndex()) {
-            val (path, doc) = f
-            if (doc.size >= 0 && have[path]?.bytes == doc.size) { there++; continue }
-            val head = "Files: %,d of %,d".format(i + 1, files.size)
-            progress(head)
-            fun open() = resolver.openInputStream(doc.uri) ?: throw java.io.IOException("${AppLog.name(doc.name)} couldn't be read")
-            var size = 0L
-            val md5 = ElgigantenCloud.md5(open()) { size = it }
-            var shown = -1L
-            cloud.upload("${ElgigantenCloud.FILES}/$path", size, doc.modified, md5, ::open) { up ->
-                val pct = if (size > 0) up * 100 / size else 100
-                if (pct != shown && size >= 4L shl 20) { shown = pct; progress("$head · $pct%") }
-            }
-            sent++
-            bytes += size
-        }
-    }
+    val items = if (withFiles) backupFiles() else emptyList()
+    val (lines, unread) = readSums(items, md5Notes(), check, progress)
+    val sender = CloudSender(cloud, check)
+    val r = sender.send(items, lines, need, sent, progress)
+    val failed = unread + r.failed
     progress("Uploading the list")
     val list = java.io.ByteArrayOutputStream()
     ZipOutputStream(list).use { zip ->
@@ -124,15 +165,28 @@ fun Library.backupToCloud(cloud: ElgigantenCloud, name: String, withFiles: Boole
         zip.closeEntry()
         if (withFiles) {
             zip.putNextEntry(ZipEntry(Backup.CLOUD_FILES))
-            zip.write(files.joinToString("") { (path, doc) -> "$path\t${doc.size}\n" }.toByteArray())
+            zip.write(Backup.fileLines(r.ok).toByteArray())
             zip.closeEntry()
         }
     }
-    val arr = list.toByteArray()
-    cloud.upload(name, arr.size.toLong(), System.currentTimeMillis(), ElgigantenCloud.md5(arr.inputStream()), { arr.inputStream() }) {}
-    AppLog.i("Backup to ${ElgigantenCloud.NAME}: %,d clips, %,d file(s): %,d sent (%s), %,d there already; list %s".format(
-        data.clips.size, files.size, sent, Format.size(bytes), there, Format.size(arr.size.toLong())))
-    return CloudBackupMade(data.clips.size, files.size, sent, bytes, there)
+    sender.sendList(name, list.toByteArray())
+    AppLog.i("Backup to ${ElgigantenCloud.NAME}: %,d clips, %,d file(s): %,d sent (%s), %,d there already, %,d confirmed by checksum, %,d failed; list %s".format(
+        data.clips.size, r.ok.size + failed.size, r.sent, Format.size(r.bytes), r.there, r.checked, failed.size, Format.size(list.size().toLong())))
+    return CloudBackupMade(data.clips.size, r.ok.size + failed.size, r.ok.size, r.sent, r.bytes, r.there, r.checked, failed)
+}
+
+/** The bytes a backup with files would send to [cloud] now: by name and size only, so nothing is read for it. */
+fun Library.cloudNeed(cloud: ElgigantenCloud): Long {
+    val items = backupFiles()
+    val have = cloud.files(ElgigantenCloud.FILES) + cloud.files("${ElgigantenCloud.FILES}/${Library.IMPORT_DIR}").mapKeys { "${Library.IMPORT_DIR}/${it.key}" }
+    return items.filter { have[it.path]?.bytes != it.size }.sumOf { it.size.coerceAtLeast(0) }
+}
+
+/** The files a backup kept in the cloud names, read from its list; none for one with links only or with the files in it. */
+fun cloudFilesOf(input: InputStream): List<BackupFileLine> = ZipInputStream(input.buffered()).use { zip ->
+    readList(zip)
+    val e = zip.nextEntry
+    if (e?.name == Backup.CLOUD_FILES) Backup.fileLines(String(zip.readNBytes(64 shl 20))) else emptyList()
 }
 
 /** Reads the list of a backup without restoring anything: for what to ask before a restore. */
@@ -146,14 +200,24 @@ private fun readList(zip: ZipInputStream): Backup.Data {
     return Backup.fromJson(String(bytes))
 }
 
+/** Files of a backup that are kept elsewhere: [fetch] writes one (its path) to a stream, [sums] names the checksums of what is there now. */
+class FileSource(val sums: (List<String>) -> Map<String, String> = { emptyMap() }, val rest: (Long) -> Unit = {}, val fetch: (String, OutputStream) -> Unit)
+
+/** The save folder can't take any more: a restore stops there. */
+private class SaveFolderFailed(message: String) : java.io.IOException(message)
+
 /**
  * Restores a backup: [parts] says what is taken from it. Files come back with the clips, each one only where the save
- * folder has no file of that name. Nothing that is there is replaced or removed. A backup kept in Elgiganten Cloud
- * names its files instead of holding them: [fetch] writes one of those (its path) straight into the save folder.
+ * folder has no file of that name, and only if it is whole: its checksum has to be the one the backup names. One that
+ * isn't, or can't be read, is noted and the rest go on. Nothing that is there is replaced or removed. A backup kept in
+ * Elgiganten Cloud names its files instead of holding them: [from] fetches those, straight into the save folder.
  */
-fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, fetch: ((String, java.io.OutputStream) -> Unit)? = null, progress: (String) -> Unit): Restored {
+fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from: FileSource? = null, check: () -> Unit = {}, progress: (String) -> Unit): Restored {
     var written = 0
     var there = 0
+    var checked = 0
+    var expected = 0
+    val failed = ArrayList<FileFailed>()
     val data: Backup.Data
     open().use { raw ->
         ZipInputStream(raw.buffered(1 shl 16)).use { zip ->
@@ -163,35 +227,95 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, fetc
                 val folder = folder() ?: error("Choose a save folder first")
                 val resolver = ctx.contentResolver
                 // Written as name.part and renamed once whole, so a file cut short is never taken for a clip.
-                fun putBack(path: String, write: (java.io.OutputStream) -> Unit) {
-                    val dir = if ('/' in path) importedDir(create = true) ?: error("The save folder can't be written to") else folder
+                fun putBack(path: String, md5: Set<String>, write: (OutputStream) -> Unit) {
+                    val dir = if ('/' in path) importedDir(create = true) ?: throw SaveFolderFailed("The save folder can't be written to") else folder
                     val name = path.substringAfterLast('/')
-                    val part = dir.createFile("application/octet-stream", "$name.part")?.uri ?: error("The save folder can't be written to")
+                    val part = dir.createFile("application/octet-stream", "$name.part")?.uri ?: throw SaveFolderFailed("The save folder can't be written to")
                     try {
-                        (resolver.openOutputStream(part, "wt") ?: error("The save folder can't be written to")).use(write)
+                        val md = java.security.MessageDigest.getInstance("MD5")
+                        val target = resolver.openOutputStream(part, "wt") ?: throw SaveFolderFailed("The save folder can't be written to")
+                        target.use { t ->
+                            write(object : OutputStream() {
+                                override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+                                override fun write(b: ByteArray, off: Int, len: Int) {
+                                    check()
+                                    md.update(b, off, len)
+                                    try { t.write(b, off, len) } catch (e: java.io.IOException) { throw SaveFolderFailed("The save folder can't be written to: ${e.message}") }
+                                }
+                            })
+                        }
+                        if (md5.isNotEmpty()) { if (md.hex() !in md5) throw java.io.IOException(DIFFERS); checked++ }
                         DocumentsContract.renameDocument(resolver, part, name) ?: error("Could not rename ${AppLog.name(name)}")
-                    } catch (x: Exception) {
+                    } catch (x: Throwable) {
                         runCatching { DocumentsContract.deleteDocument(resolver, part) }
                         throw x
                     }
                 }
-                var inCloud = emptyList<String>()
-                while (true) {
-                    val e = zip.nextEntry ?: break
-                    if (e.name == Backup.CLOUD_FILES) { inCloud = Backup.cloudFiles(String(zip.readNBytes(64 shl 20))); continue }
-                    val path = Backup.target(e.name) ?: continue
-                    if (fileUri(path)?.let(::exists) == true) { there++; continue }
-                    putBack(path) { zip.copyTo(it, 1 shl 16) }
-                    written++
-                    if (written % 5 == 0) progress("Files: %,d put back".format(written))
+                fun onPhone(path: String) = fileUri(path)?.let(::exists) == true
+                var inCloud = emptyList<BackupFileLine>()
+                var listed = emptyMap<String, BackupFileLine>()
+                val met = HashSet<String>()
+                try {
+                    while (true) {
+                        val e = zip.nextEntry ?: break
+                        check()
+                        if (e.name == Backup.CLOUD_FILES) { inCloud = Backup.fileLines(String(zip.readNBytes(64 shl 20))); continue }
+                        if (e.name == Backup.FILE_LIST) { listed = Backup.fileLines(String(zip.readNBytes(64 shl 20))).associateBy { it.path }; continue }
+                        val path = Backup.target(e.name) ?: continue
+                        met += path
+                        if (onPhone(path)) { there++; continue }
+                        try {
+                            putBack(path, setOfNotNull(listed[path]?.md5)) { zip.copyTo(it, 1 shl 16) }
+                            written++
+                        } catch (x: java.util.zip.ZipException) { met -= path; throw x } catch (x: java.io.EOFException) { met -= path; throw x } catch (x: java.io.IOException) {
+                            check()
+                            if (x.message != DIFFERS) throw x
+                            failed += FileFailed(path, DIFFERS)
+                        }
+                        progress(if (listed.isEmpty()) "Files: %,d put back".format(written) else "Files: %,d of %,d".format(met.size, listed.size))
+                    }
+                } catch (x: java.io.IOException) {
+                    // The file is damaged from here on: what came before it is kept, the rest is named.
+                    check()
+                    if (x is SaveFolderFailed) throw x
+                    AppLog.w("Restore: the backup can't be read any further: ${x.javaClass.simpleName}")
+                    if (listed.isEmpty()) failed += FileFailed("The rest of the backup", "Couldn't be read")
                 }
+                listed.keys.filter { it !in met }.forEach { failed += FileFailed(it, "Not whole in the backup") }
+                expected = if (listed.isNotEmpty()) listed.size else written + there + failed.size
                 if (inCloud.isNotEmpty()) {
-                    if (fetch == null) AppLog.w("Restore: %,d file(s) are in ${ElgigantenCloud.NAME}, not in this file".format(inCloud.size))
-                    else for ((i, path) in inCloud.withIndex()) {
-                        if (fileUri(path)?.let(::exists) == true) { there++; continue }
-                        progress("Files: %,d of %,d from ${ElgigantenCloud.NAME}".format(i + 1, inCloud.size))
-                        putBack(path) { fetch(path, it) }
-                        written++
+                    expected = inCloud.size
+                    if (from == null) {
+                        AppLog.w("Restore: %,d file(s) are in ${ElgigantenCloud.NAME}, not in this file".format(inCloud.size))
+                        inCloud.filter { !onPhone(it.path) }.forEach { failed += FileFailed(it.path, "In ${ElgigantenCloud.NAME}") }
+                    } else {
+                        // Backups share one copy of each file, so one may have been replaced since by a newer one (a clip made
+                        // smaller): whole is what the backup names or what the cloud itself says it holds now.
+                        progress("Looking in ${ElgigantenCloud.NAME}")
+                        val now = from.sums(inCloud.map { it.path })
+                        var row = 0
+                        for ((i, f) in inCloud.withIndex()) {
+                            check()
+                            if (onPhone(f.path)) { there++; continue }
+                            progress("Files: %,d of %,d".format(i + 1, inCloud.size))
+                            try {
+                                val md5 = setOfNotNull(f.md5, now[f.path])
+                                // One that is cut short or arrives different is fetched again, twice at most.
+                                var tries = 0
+                                while (true) try { putBack(f.path, md5) { from.fetch(f.path, it) }; break } catch (x: java.io.IOException) {
+                                    check()
+                                    if (x is SaveFolderFailed || x is CloudRefused || ++tries >= 3) throw x
+                                    from.rest(2000L * tries)
+                                }
+                                written++; row = 0
+                            } catch (x: java.io.IOException) {
+                                check()
+                                if (x is SaveFolderFailed) throw x
+                                failed += FileFailed(f.path, if (x is CloudRefused) (if (x.code == 404) "Not in the cloud" else "Refused (HTTP ${x.code})") else if (x.message == DIFFERS) DIFFERS else "Not fetched")
+                                // A few in a row that never arrived: no connection. It goes on later; what is back stays.
+                                if (x is CloudRefused || x.message == DIFFERS) row = 0 else if (++row >= 4 || i == inCloud.lastIndex) throw CloudCut(x)
+                            }
+                        }
                     }
                 }
             }
@@ -245,9 +369,11 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, fetc
     if (Backup.Part.History in parts) seen.prune()
     prefs.restoreValues(data.values, settings = Backup.Part.Settings in parts, follows = Backup.Part.Follows in parts)
     adoptImported()
-    AppLog.i("Restore: %,d clips added (%,d kept online), %,d file(s) put back, %,d already there, %,d collection(s)".format(added, online, written, there, cols))
-    return Restored(added, online, written, there, cols, left)
+    AppLog.i("Restore: %,d clips added (%,d kept online), %,d file(s) put back, %,d already there, %,d checked, %,d failed, %,d collection(s)".format(added, online, written, there, checked, failed.size, cols))
+    return Restored(added, online, written, there, cols, left, expected, checked, failed)
 }
+
+private const val DIFFERS = "Checksum differs"
 
 /** After a restore: the library's lists read again from the database. (Likes and collections are left: a restore adds none.) */
 internal fun Library.reloadAfterRestore() {

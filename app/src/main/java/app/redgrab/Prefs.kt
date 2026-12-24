@@ -335,6 +335,21 @@ class Prefs(context: Context) : RedditStore, CloudStore {
     override var cloudUser: String? by secret("cloudUser")
     /** The file a backup is being written to; still set after the app was closed mid-backup, so what it left can be removed. */
     var backupWriting: String? by text("backupWriting")
+    /** The backup or restore that is running or waiting to go on ([BackupJob.Job]); null = none. */
+    var backupJob: String? by text("backupJob")
+    /** How backups went ([BackupRecord]): the last that finished (whole or in part), the last that didn't, and the last restore. */
+    var lastBackup: String? by text("lastBackup")
+    var lastBackupFailed: String? by text("lastBackupFailed")
+    var lastRestore: String? by text("lastRestore")
+    /** Where in Elgiganten Cloud backups go, under Archive. */
+    private var cloudFolderSet: String? by text("cloudFolder")
+    var cloudFolder: String
+        get() = cloudFolderSet?.takeIf(ElgigantenCloud::isFolder) ?: ElgigantenCloud.FOLDER
+        set(v) { cloudFolderSet = v }
+    /** Automatic backups to Elgiganten Cloud: every so many days (0 = off), with files or links only, and over Wi-Fi only. This phone's own choice: not in a backup. */
+    var autoBackupDays: Int by int("autoBackupDays", 0)
+    var autoBackupFiles: Boolean by bool("autoBackupFiles", true)
+    var autoBackupWifi: Boolean by bool("autoBackupWifi", true)
 
     // ---- updates through GitHub ----
 
