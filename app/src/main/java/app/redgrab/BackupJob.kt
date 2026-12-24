@@ -9,13 +9,11 @@ import android.net.Uri
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
-import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
-import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
@@ -49,10 +47,12 @@ object BackupJob {
         /** A list fetched from the cloud for this restore: deleted with the job. */
         val temp: String? = null,
         val sent: Int = 0, val sentBytes: Long = 0, val idle: Int = 0,
+        /** To the cloud: false = only the files that aren't there yet, without a list ([AutoUpload]). */
+        val list: Boolean = true,
     ) {
         fun toJson(): String = JSONObject().put("id", id).put("kind", kind.name).put("withFiles", withFiles).put("uri", uri).put("name", name)
             .apply { if (folder != null) put("folder", folder); if (temp != null) put("temp", temp) }
-            .put("wifi", wifi).put("auto", auto).put("parts", parts.joinToString(",") { it.key }).put("sent", sent).put("sentBytes", sentBytes).put("idle", idle).toString()
+            .put("wifi", wifi).put("auto", auto).put("parts", parts.joinToString(",") { it.key }).put("sent", sent).put("sentBytes", sentBytes).put("idle", idle).put("list", list).toString()
 
         companion object {
             fun fromJson(s: String?): Job? = runCatching {
@@ -61,7 +61,7 @@ object BackupJob {
                 Job(j.getLong("id"), Kind.valueOf(j.getString("kind")), j.getBoolean("withFiles"), j.getString("uri"), j.getString("name"),
                     if (j.has("folder")) j.getString("folder") else null, j.getBoolean("wifi"), j.getBoolean("auto"),
                     Backup.Part.entries.filter { it.key in parts }.toSet(), if (j.has("temp")) j.getString("temp") else null,
-                    j.getInt("sent"), j.getLong("sentBytes"), j.getInt("idle"))
+                    j.getInt("sent"), j.getLong("sentBytes"), j.getInt("idle"), j.optBoolean("list", true))
             }.getOrNull()
         }
     }
@@ -83,11 +83,11 @@ object BackupJob {
 
     fun current(prefs: Prefs): Job? = Job.fromJson(prefs.backupJob)
 
-    /** Starts [job]; false when one is running or waiting already. */
+    /** Starts [job]; false when one is running or waiting already. An automatic one makes way for one you started: it comes back by itself. */
     @Synchronized
     fun start(ctx: Context, job: Job): Boolean {
         val prefs = ctx.library.prefs
-        if (current(prefs) != null) return false
+        current(prefs)?.let { if (!it.auto || job.auto) return false }
         prefs.backupJob = job.toJson()
         enqueue(ctx, job, ExistingWorkPolicy.REPLACE)
         return true
@@ -108,6 +108,16 @@ object BackupJob {
         WorkManager.getInstance(ctx).enqueueUniqueWork(NAME, policy, req)
     }
 
+    /** Ends an automatic backup that runs or waits, without a word: the settings it was started with changed. */
+    @Synchronized
+    fun dropAuto(ctx: Context) {
+        val prefs = ctx.library.prefs
+        if (current(prefs)?.auto != true) return
+        prefs.backupJob = null
+        WorkManager.getInstance(ctx).cancelUniqueWork(NAME)
+        status.value = null
+    }
+
     internal fun waiting(job: Job) = if (job.wifi) "Waiting for Wi-Fi" else "Waiting for a connection"
 
     /** Stop, pressed in Settings. What was sent or put back stays; a file that was being written is removed. */
@@ -118,10 +128,12 @@ object BackupJob {
         prefs.backupJob = null
         WorkManager.getInstance(ctx).cancelUniqueWork(NAME)
         status.value = null
-        keep(prefs, record(job).copy(sent = job.sent, bytes = job.sentBytes, error = "Stopped"))
+        if (job.auto) AutoUpload.note(prefs) { it.gaveUp(System.currentTimeMillis()) }
+        if (job.list) keep(prefs, record(job).copy(sent = job.sent, bytes = job.sentBytes, error = "Stopped"))
         cleanUp(ctx, job, whole = false)
         AppLog.i("${if (job.kind == Kind.Restore) "Restore" else "Backup"} stopped by user")
         finished.value = Done("Stopped")
+        AutoUpload.changed(ctx)
     }
 
     internal fun record(job: Job) = BackupRecord(System.currentTimeMillis(), job.kind == Kind.Restore, job.folder != null, job.folder.orEmpty(), job.withFiles, job.auto)
@@ -154,6 +166,16 @@ object BackupJob {
         runCatching { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, uri) }
             .onFailure { AppLog.w("A backup file couldn't be deleted: ${it.javaClass.simpleName}") }.getOrDefault(false)
 
+    internal fun openApp(ctx: Context): PendingIntent = PendingIntent.getActivity(ctx, 9,
+        Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+
+    internal fun notify(ctx: Context, text: String) = runCatching {
+        if (!ctx.library.prefs.notifyDone || RedGrabApp.inFront) return@runCatching
+        val n = Notices.builder(ctx, RedGrabApp.CH_DONE).setContentTitle("RedGrab").setContentText(text)
+            .setContentIntent(openApp(ctx)).setAutoCancel(true).build()
+        ctx.getSystemService(NotificationManager::class.java).notify(11, n)
+    }
+
     /** Files a cloud restore goes by: each one's bytes, and the checksums the cloud names. */
     internal fun source(cloud: ElgigantenCloud, check: () -> Unit): FileSource {
         val sender = CloudSender(cloud, check)
@@ -168,23 +190,16 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     private val lib get() = applicationContext.library
     private val prefs get() = lib.prefs
 
-    private fun openApp() = PendingIntent.getActivity(applicationContext, 9,
-        Intent(applicationContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
 
     private fun info(job: BackupJob.Job, text: String): ForegroundInfo {
         // Counts only, as with every notification (see Notices).
         val n = Notices.builder(applicationContext, RedGrabApp.CH_PROGRESS)
             .setContentTitle(if (job.kind == BackupJob.Kind.Restore) Notices.RESTORING else Notices.BACKING_UP).setContentText(text.replace("\n", " · "))
-            .setContentIntent(openApp()).setOngoing(true).setOnlyAlertOnce(true).setSilent(true).build()
+            .setContentIntent(BackupJob.openApp(applicationContext)).setOngoing(true).setOnlyAlertOnce(true).setSilent(true).build()
         return ForegroundInfo(10, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }
 
-    private fun notify(text: String) = runCatching {
-        if (!prefs.notifyDone || RedGrabApp.inFront) return@runCatching
-        val n = Notices.builder(applicationContext, RedGrabApp.CH_DONE).setContentTitle("RedGrab").setContentText(text)
-            .setContentIntent(openApp()).setAutoCancel(true).build()
-        applicationContext.getSystemService(NotificationManager::class.java).notify(11, n)
-    }
+    private fun notify(text: String) = BackupJob.notify(applicationContext, text)
 
     // One at a time: a run that was replaced finishes stopping before the next begins.
     override suspend fun doWork(): Result = one.withLock { work() }
@@ -236,7 +251,11 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             }
             if (signIn) cloud?.signOut()
             AppLog.e("${if (job.kind == BackupJob.Kind.Restore) "Restore" else "Backup"} failed", e.takeUnless { it is CloudAuthException })
-            if (job.auto) notify(if (signIn) Notices.BACKUP_SIGN_IN else Notices.BACKUP_FAILED)
+            if (job.auto) {
+                // Tried again after a while, longer each time; said once.
+                if (signIn || AutoUpload.state(prefs).fails == 0) notify(if (signIn) Notices.BACKUP_SIGN_IN else Notices.BACKUP_FAILED)
+                AutoUpload.note(prefs) { it.gaveUp(System.currentTimeMillis()) }
+            }
             val now = BackupJob.current(prefs)
             val what = if (job.kind == BackupJob.Kind.Restore) "Restore" else "Backup"
             end(job, BackupJob.record(job).copy(sent = now?.sent ?: sent, bytes = now?.sentBytes ?: bytes, error = e.message ?: e.javaClass.simpleName),
@@ -249,19 +268,22 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         BackupJob.current(prefs)?.takeIf { it.id == job.id }?.let { prefs.backupJob = change(it).toJson() }
     }
 
-    private fun end(job: BackupJob.Job, record: BackupRecord, message: String, restart: Boolean): Result = synchronized(BackupJob) {
+    /** [record]: null for files that went up as you saved them; the whole backup that follows has one. */
+    private fun end(job: BackupJob.Job, record: BackupRecord?, message: String, restart: Boolean): Result = synchronized(BackupJob) {
         // Stop was pressed as it finished: that has been recorded already.
         if (BackupJob.current(prefs)?.id != job.id) return Result.success()
-        BackupJob.keep(prefs, record)
+        if (record != null) BackupJob.keep(prefs, record)
         prefs.backupJob = null
-        BackupJob.cleanUp(applicationContext, job, whole = record.outcome != BackupRecord.Outcome.Failed)
+        BackupJob.cleanUp(applicationContext, job, whole = record?.outcome != BackupRecord.Outcome.Failed)
         BackupJob.status.value = null
-        BackupJob.finished.value = BackupJob.Done(message, restart)
-        if (!job.auto && record.outcome != BackupRecord.Outcome.Failed) notify(if (job.kind == BackupJob.Kind.Restore) "Restored." else "Backed up.")
+        // An automatic one that went well says nothing.
+        BackupJob.finished.value = BackupJob.Done(if (job.auto && record?.outcome != BackupRecord.Outcome.Failed) "" else message, restart)
+        AutoUpload.changed(applicationContext)
+        if (!job.auto && record?.outcome != BackupRecord.Outcome.Failed) notify(if (job.kind == BackupJob.Kind.Restore) "Restored." else "Backed up.")
         Result.success()
     }
 
-    private data class Outcome(val record: BackupRecord, val message: String, val restart: Boolean)
+    private data class Outcome(val record: BackupRecord?, val message: String, val restart: Boolean)
 
     private fun run(job: BackupJob.Job, cloud: ElgigantenCloud?, check: () -> Unit, progress: (String) -> Unit, sent: (Long) -> Unit): Outcome {
         val resolver = applicationContext.contentResolver
@@ -276,8 +298,14 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 val r = base.copy(clips = b.clips, files = b.files, done = b.files - failed.size, sent = b.files - failed.size, bytes = b.bytes, checked = b.files - failed.size, failed = failed)
                 Outcome(r, "Backup ${r.outcome.name.lowercase()} · ${r.result()}", false)
             }
-            BackupJob.Kind.Cloud -> {
+            BackupJob.Kind.Cloud -> if (!job.list) {
+                val failed = lib.uploadNew(cloud!!, check, sent, progress)
+                AutoUpload.note(prefs) { it.filesDone(System.currentTimeMillis(), failed.mapTo(HashSet()) { f -> f.path }) }
+                Outcome(null, "", false)
+            } else {
+                val mark = lib.listMark(job.withFiles)
                 val b = lib.backupToCloud(cloud!!, job.name, job.withFiles, check, sent = sent, progress = progress)
+                if (job.withFiles == prefs.autoBackupFiles && job.folder == prefs.cloudFolder) AutoUpload.note(prefs) { it.listDone(System.currentTimeMillis(), mark, b.failed.mapTo(HashSet()) { f -> f.path }) }
                 // What went up before it was cut short counts too; what arrived damaged doesn't.
                 val r = base.copy(clips = b.clips, files = b.files, done = b.done, sent = job.sent + b.sent, bytes = job.sentBytes + b.sentBytes, checked = b.checked, failed = b.failed)
                 Outcome(r, "Backup ${r.outcome.name.lowercase()} · ${r.result()}", false)
@@ -306,35 +334,5 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         /** So many times in a row without getting anywhere, and it is given up (they are up to some minutes apart). */
         const val MAX_IDLE = 10
         val one = Mutex()
-    }
-}
-
-/** Automatic backups to Elgiganten Cloud: hands over to [BackupJob], which goes on by itself however long it takes. */
-class AutoBackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
-    companion object {
-        private const val NAME = "auto-backup"
-
-        /** Applies the current settings: schedules, reschedules or cancels. */
-        fun schedule(ctx: Context) {
-            val prefs = ctx.library.prefs
-            val wm = WorkManager.getInstance(ctx)
-            if (prefs.autoBackupDays <= 0) { wm.cancelUniqueWork(NAME); return }
-            val req = PeriodicWorkRequestBuilder<AutoBackupWorker>(prefs.autoBackupDays.toLong(), TimeUnit.DAYS)
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(if (prefs.autoBackupWifi) NetworkType.UNMETERED else NetworkType.CONNECTED)
-                    .setRequiresBatteryNotLow(true).build()).build()
-            wm.enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
-        }
-
-        /** The backup that is due, as the settings have it; null when it can't be made. */
-        internal fun due(prefs: Prefs): BackupJob.Job? = if (prefs.autoBackupDays <= 0 || prefs.cloudRefresh == null) null else
-            BackupJob.Job(System.currentTimeMillis(), BackupJob.Kind.Cloud, prefs.autoBackupFiles, name = backupName(prefs.autoBackupFiles),
-                folder = prefs.cloudFolder, wifi = prefs.autoBackupWifi, auto = true)
-    }
-
-    override suspend fun doWork(): Result {
-        val job = due(applicationContext.library.prefs)
-        if (job == null) AppLog.w("Automatic backup: not signed in to ${ElgigantenCloud.NAME}")
-        else if (BackupJob.start(applicationContext, job)) AppLog.i("Automatic backup started")
-        return Result.success()
     }
 }

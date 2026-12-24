@@ -36,7 +36,7 @@ internal fun Library.backupData(withFiles: Boolean): Backup.Data = synchronized(
 }
 
 /** The files a backup with files takes: each clip and picture at the top of the save folder and in its imported folder, folders in there too. */
-private fun Library.backupFiles(): List<BackupItem> {
+internal fun Library.backupFiles(): List<BackupItem> {
     val tree = prefs.folderUri ?: return emptyList()
     val root = folder() ?: return emptyList()
     val resolver = ctx.contentResolver
@@ -50,7 +50,7 @@ private fun Library.backupFiles(): List<BackupItem> {
 }
 
 /** The checksums of the saved files, noted from one backup to the next. */
-private fun Library.md5Notes() = Md5Notes(java.io.File(ctx.filesDir, "backup-md5.tsv"))
+internal fun Library.md5Notes() = Md5Notes(java.io.File(ctx.filesDir, "backup-md5.tsv"))
 
 /**
  * Writes a backup to [out]: the list, the names and checksums of its files, then (with [withFiles]) each saved file as it
@@ -60,7 +60,7 @@ fun Library.writeBackup(out: OutputStream, withFiles: Boolean, check: () -> Unit
     progress("Reading the library")
     val data = backupData(withFiles)
     val items = if (withFiles) backupFiles() else emptyList()
-    val (lines, unread) = readSums(items, md5Notes(), check, progress)
+    val (lines, unread) = readSums(items, md5Notes(), check, progress = progress)
     val byPath = items.associateBy { it.path }
     val failed = ArrayList(unread)
     var bytes = 0L
@@ -149,9 +149,10 @@ fun Library.backupToCloud(cloud: ElgigantenCloud, name: String, withFiles: Boole
     progress("Reading the library")
     val data = backupData(withFiles)
     val items = if (withFiles) backupFiles() else emptyList()
-    val (lines, unread) = readSums(items, md5Notes(), check, progress)
+    val (lines, unread) = readSums(items, md5Notes(), check, progress = progress)
     val sender = CloudSender(cloud, check)
     val r = sender.send(items, lines, need, sent, progress)
+    if (withFiles) noteInCloud(cloud, items, r.ok.map { it.path }, all = true)
     val failed = unread + r.failed
     progress("Uploading the list")
     val list = java.io.ByteArrayOutputStream()
@@ -175,7 +176,8 @@ fun Library.backupToCloud(cloud: ElgigantenCloud, name: String, withFiles: Boole
 fun Library.cloudNeed(cloud: ElgigantenCloud): Long {
     val items = backupFiles()
     val have = cloud.held(items.map { it.path })
-    return items.filter { have[it.path]?.bytes != it.size }.sumOf { it.size.coerceAtLeast(0) }
+    val sizes = have.entries.groupBy({ BackupFileLine.plain(it.key) }) { it.value.bytes }
+    return items.filter { have[it.path]?.bytes != it.size && it.size !in sizes[it.path].orEmpty() }.sumOf { it.size.coerceAtLeast(0) }
 }
 
 /** The files a backup kept in the cloud names, read from its list; none for one with links only or with the files in it. */
@@ -291,17 +293,17 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                         // Backups share one copy of each file, so one may have been replaced since by a newer one (a clip made
                         // smaller): whole is what the backup names or what the cloud itself says it holds now.
                         progress("Looking in ${ElgigantenCloud.NAME}")
-                        val now = from.sums(inCloud.map { it.path })
+                        val now = from.sums(inCloud.map { it.place })
                         var row = 0
                         for ((i, f) in inCloud.withIndex()) {
                             check()
                             if (onPhone(f.path)) { there++; continue }
                             progress(stepText("Restoring files", i + 1, inCloud.size))
                             try {
-                                val md5 = setOfNotNull(f.md5, now[f.path])
+                                val md5 = setOfNotNull(f.md5, now[f.place])
                                 // One that is cut short or arrives different is fetched again, twice at most.
                                 var tries = 0
-                                while (true) try { putBack(f.path, md5) { from.fetch(f.path, it) }; break } catch (x: java.io.IOException) {
+                                while (true) try { putBack(f.path, md5) { from.fetch(f.place, it) }; break } catch (x: java.io.IOException) {
                                     check()
                                     if (x is SaveFolderFailed || x is CloudRefused || ++tries >= 3) throw x
                                     from.rest(2000L * tries)

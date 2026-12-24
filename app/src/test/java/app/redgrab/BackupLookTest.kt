@@ -51,7 +51,7 @@ class BackupLookTest {
         }
         draw("list") {}
         draw("first") { vm.lastBackup = null; vm.settingsPage = SettingsGroup.Backup }
-        draw("page") { vm.cloudSignedIn = true; vm.lastBackup = cloud; vm.autoBackupDays = 7 }
+        draw("page") { vm.cloudSignedIn = true; vm.lastBackup = cloud; vm.autoBackup = true }
         draw("trouble") {
             vm.lastBackup = partial; vm.lastBackupFailed = cloud.copy(at = now - 600_000, error = "No connection to Elgiganten Cloud")
             vm.lastRestore = cloud.copy(restore = true, sent = 12, checked = 12); vm.backupRuns = true; vm.backupStatus = stepText("Reading files", 2134, 4742)

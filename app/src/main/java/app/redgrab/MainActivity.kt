@@ -312,6 +312,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart(); RedGrabApp.inFront = true; ReopenReceiver.clearNotice(this)
+        AutoUpload.changed(this)
         vm.subtracktThere = SubtracktShare.there(this)
         // "Start in SFW mode" also applies when the app was only left, not closed.
         val p = vm.library.prefs
@@ -321,6 +322,8 @@ class MainActivity : ComponentActivity() {
         RedGrabApp.inFront = false
         // When the app was left: "start in SFW mode" applies only after a real absence.
         vm.library.prefs.lastLeftAt = System.currentTimeMillis()
+        // Settings may have changed.
+        AutoUpload.changed(this)
         super.onStop()
     }
 }

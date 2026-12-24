@@ -62,8 +62,10 @@ data class AdvFilters(
     val minBytes: Long = 0,
     /** Only saved clips that could, couldn't or might be had again. */
     val reach: Reach = Reach.Any,
+    /** Only saved clips that are in the cloud (true) or not yet (false); null = both. */
+    val cloud: Boolean? = null,
 ) {
-    val activeCount get() = listOf(length != Length.Any, vertical != null, sound != null, sexuality != null, video != null, minBytes > 0, reach != Reach.Any).count { it }
+    val activeCount get() = listOf(length != Length.Any, vertical != null, sound != null, sexuality != null, video != null, minBytes > 0, reach != Reach.Any, cloud != null).count { it }
 
     companion object {
         /** As [sexuality]: the clips RedGifs gave no audience at all. */
@@ -111,6 +113,7 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
             (adv.video == null || c.isImage != adv.video) &&
             (adv.minBytes <= 0 || (s.sizes[c.id] ?: 0L) >= adv.minBytes) &&
             (adv.reach == Reach.Any || (c.id in s.saved && s.reach(c) == when (adv.reach) { Reach.Online -> true; Reach.Here -> false; else -> null })) &&
+            (adv.cloud == null || s.cloudWaiting == null || (c.id in s.saved && (c.id !in s.cloudWaiting) == adv.cloud)) &&
             (!adv.verifiedOnly || c.verified) &&
             (adv.sexuality == null || (if (adv.sexuality == AdvFilters.NO_LABEL) c.sexuality.isEmpty() else c.sexuality.any { it.equals(adv.sexuality, true) })) &&
             words.all { c.searchText.contains(it) }

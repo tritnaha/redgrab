@@ -691,7 +691,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 // Where it's playing from and which qualities are saved (tap a missing one to save it). Part of the details.
                 val have = s.qualities[clip.id] ?: emptySet()
                 // What its files take on the phone, once the save folder has been measured.
-                val onPhone = s.sizes[clip.id]?.let(Format::size)
+                val inCloud = s.cloudWaiting?.takeIf { clip.id in s.saved }?.let { if (clip.id in it) "Not in the cloud yet" else "In the cloud" }
+                val onPhone = listOfNotNull(s.sizes[clip.id]?.let(Format::size), inCloud).joinToString(" · ").ifEmpty { null }
                 // Deleted on its site since it was saved: this file is the only one there is.
                 val onlyHere = "Only on this phone".takeIf { clip.id in s.saved && !clip.isCopy && !app.redgrab.StillOnline.ownFile(clip) && s.reach(clip) == false }
                 if (info) Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

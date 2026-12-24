@@ -21,6 +21,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -39,9 +42,6 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -72,7 +73,7 @@ import app.redgrab.askRestore
 import app.redgrab.backupName
 import app.redgrab.cancelDeleteBackup
 import app.redgrab.cancelRestore
-import app.redgrab.changeAutoBackupDays
+import app.redgrab.changeAutoBackup
 import app.redgrab.changeAutoBackupFiles
 import app.redgrab.changeAutoBackupWifi
 import app.redgrab.clearBackupLeftovers
@@ -123,7 +124,9 @@ fun BackupSettings(vm: MainViewModel) {
     var choosing by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf<BackupRecord?>(null) }
     var trying by remember { mutableStateOf(false) }
-    val idle = vm.backupStatus == null
+    // An automatic one makes way for what you start.
+    val idle = vm.backupStatus == null || vm.backupAuto
+    val lib by vm.state.collectAsStateWithLifecycle()
 
     Section("Backup", SettingsGroup.Backup) {
         val last = vm.lastBackup
@@ -146,18 +149,19 @@ fun BackupSettings(vm: MainViewModel) {
     }
 
     Section("Automatic", SettingsGroup.Backup) {
-        Find("automatic backup daily weekly monthly background elgiganten cloud") {
-            Text("Back up in the background", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                val options = listOf(0 to "Off", 1 to "Daily", 7 to "Weekly", 30 to "Monthly")
-                options.forEachIndexed { i, (d, label) ->
-                    SegmentedButton(vm.autoBackupDays == d, { vm.changeAutoBackupDays(d) }, SegmentedButtonDefaults.itemShape(i, options.size), enabled = vm.cloudSignedIn || d == 0) { Text(label, maxLines = 1) }
-                }
+        SwitchRow(Icons.Default.CloudUpload, "Back up as you save", when {
+            !vm.cloudSignedIn -> "Sign in to ${ElgigantenCloud.NAME} first."
+            vm.autoBackup -> "Clips at once, collections and settings minutes after a change."
+            else -> "Off"
+        }, vm.autoBackup && vm.cloudSignedIn, enabled = vm.cloudSignedIn, onChange = vm::changeAutoBackup)
+        if (vm.autoBackup && vm.cloudSignedIn) {
+            if (vm.autoBackupFiles) lib.cloudWaiting?.size.let { n ->
+                ActionRow(if (n == 0) Icons.Default.CloudDone else Icons.Default.CloudQueue, "Saved clips", when (n) {
+                    null -> "Not looked at yet."
+                    0 -> "All in the cloud."
+                    else -> counted(n, "clip") + " not in the cloud yet." + if (vm.backupAuto) "\n" + vm.backupStatus.orEmpty().lineSequence().first() else ""
+                }, null, "automatic backup uploaded waiting elgiganten cloud")
             }
-            Text(if (!vm.cloudSignedIn) "Sign in to ${ElgigantenCloud.NAME} first." else if (vm.autoBackupDays == 0) "Off" else "To ${ElgigantenCloud.shown(vm.cloudFolder)}. Only what is new is sent.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp))
-        }
-        if (vm.autoBackupDays > 0) {
             SwitchRow(Icons.Default.SdStorage, "Include files", if (vm.autoBackupFiles) "Every saved file." else "Off: links only.", vm.autoBackupFiles, onChange = vm::changeAutoBackupFiles)
             SwitchRow(Icons.Default.Wifi, "Back up over Wi-Fi only", if (vm.autoBackupWifi) "Waits for Wi-Fi." else "Off: uses mobile data too.", vm.autoBackupWifi, onChange = vm::changeAutoBackupWifi)
         }

@@ -67,6 +67,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var importStatus by mutableStateOf<String?>(null)
         internal set
     /** Progress text while a backup is written or restored; null when idle. */
+    /** What runs or waits is an automatic backup: it makes way for one you start. */
+    var backupAuto by mutableStateOf(false)
     var backupStatus by mutableStateOf<String?>(null)
         internal set
     /** A backup that was picked, read and not restored yet: what is asked before it is. */
@@ -89,7 +91,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         internal set
     var cloudFolder by mutableStateOf(prefs.cloudFolder)
         internal set
-    var autoBackupDays by mutableStateOf(prefs.autoBackupDays)
+    var autoBackup by mutableStateOf(prefs.autoBackupDays > 0)
         internal set
     var autoBackupFiles by mutableStateOf(prefs.autoBackupFiles)
         internal set
@@ -501,7 +503,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Moves and exports run in the background; their progress and outcome are shown here.
         viewModelScope.launch { StorageJob.status.collect { storageStatus = it } }
         // So do backups and restores.
-        viewModelScope.launch { BackupJob.status.collect { backupStatus = it; backupRuns = prefs.backupJob != null } }
+        viewModelScope.launch { BackupJob.status.collect { backupStatus = it; readRunning() } }
         viewModelScope.launch { BackupJob.finished.collect { d -> if (d != null) { BackupJob.finished.value = null; backupFinished(d) } } }
         viewModelScope.launch { StorageJob.finished.collect { m -> if (m != null) { StorageJob.finished.value = null; storageFinished(m) } } }
         // No save folder chosen (a new install): clips are kept inside the app from the start.

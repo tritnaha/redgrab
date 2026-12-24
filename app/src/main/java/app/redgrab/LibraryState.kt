@@ -139,6 +139,8 @@ data class LibraryState(
     val online: Map<String, Boolean> = emptyMap(),
     /** Clips kept online only: listed and played from their site, and left out of everything that downloads by itself. */
     val onlineOnly: Set<String> = emptySet(),
+    /** With backing up as you save on: clips with a saved file that isn't known to be in the cloud yet. null = off, or not looked at. */
+    val cloudWaiting: Set<String>? = null,
 ) {    /** Every collection, the app's own first. */
     val shelves: List<Shelf> by lazy { Shelf.all(localCollections, collections) }
 

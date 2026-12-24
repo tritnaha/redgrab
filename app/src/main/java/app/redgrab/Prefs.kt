@@ -346,10 +346,12 @@ class Prefs(context: Context) : RedditStore, CloudStore {
     var cloudFolder: String
         get() = cloudFolderSet?.takeIf(ElgigantenCloud::isFolder) ?: ElgigantenCloud.FOLDER
         set(v) { cloudFolderSet = v }
-    /** Automatic backups to Elgiganten Cloud: every so many days (0 = off), with files or links only, and over Wi-Fi only. This phone's own choice: not in a backup. */
+    /** Backing up to Elgiganten Cloud as you save ([AutoUpload]): on when above 0 (up to 13.118 the days between backups), with files or links only, and over Wi-Fi only. This phone's own choice: not in a backup. */
     var autoBackupDays: Int by int("autoBackupDays", 0)
     var autoBackupFiles: Boolean by bool("autoBackupFiles", true)
     var autoBackupWifi: Boolean by bool("autoBackupWifi", true)
+    /** Where that has got to ([AutoState]). */
+    var autoState: String? by text("autoState")
 
     // ---- updates through GitHub ----
 

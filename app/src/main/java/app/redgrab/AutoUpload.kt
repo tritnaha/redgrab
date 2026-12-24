@@ -1,0 +1,269 @@
+package app.redgrab
+
+import android.content.Context
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+// Backing up as you save: a clip goes up as soon as it is on the phone, the list (collections, settings) once changes have come to rest.
+
+/**
+ * The saved files that are known to be in the cloud as they are on the phone: noted only once the cloud's own listing has
+ * been compared. [place] is the account and folder they are in ([CloudHas.place]); notes of another one count for nothing.
+ */
+class CloudHas(private val file: File, private val place: String) {
+    private class Note(val size: Long, val modified: Long)
+    private val notes = HashMap<String, Note>()
+
+    init {
+        runCatching {
+            val lines = if (file.exists()) file.readLines() else emptyList()
+            if (lines.firstOrNull() == "#$place") for (l in lines.drop(1)) {
+                val p = l.split('\t')
+                if (p.size == 3) notes[p[0]] = Note(p[1].toLong(), p[2].toLong())
+            }
+        }
+    }
+
+    /** Whether [i] is there as it is now: a file that was changed since is not. */
+    fun has(i: BackupItem) = notes[i.path]?.let { it.size == i.size && it.modified == i.modified } == true
+
+    /** Notes that [there] of [items] are in the cloud. [all]: nothing else is known any more. */
+    fun note(items: List<BackupItem>, there: Collection<String>, all: Boolean) {
+        if (all) notes.clear()
+        val ok = there.toHashSet()
+        for (i in items) if (i.path in ok) notes[i.path] = Note(i.size, i.modified)
+        val part = File(file.path + ".part")
+        runCatching {
+            part.bufferedWriter().use { w -> w.write("#$place\n"); notes.forEach { (k, n) -> w.write("$k\t${n.size}\t${n.modified}\n") } }
+            part.renameTo(file)
+        }
+    }
+
+    companion object {
+        /** An account and folder as a mark that doesn't tell what they are; "" when the account isn't known yet. */
+        fun place(user: String?, folder: String): String = if (user.isNullOrEmpty()) "" else ElgigantenCloud.md5("$user/$folder".byteInputStream())
+    }
+}
+
+/** Where backing up as you save has got to; kept from one look to the next. Times in epoch millis, 0 = none. */
+data class AutoState(
+    /** The list as it was last sent, and as it was at the last look, since when it is so and since when it differs from the sent one. */
+    val sent: String = "", val seen: String = "", val seenAt: Long = 0, val since: Long = 0,
+    /** When the whole was last compared with the cloud. */
+    val checkedAt: Long = 0,
+    /** Since when files have been waiting without a break, and whether you were told. */
+    val waitingSince: Long = 0, val told: Boolean = false,
+    /** Files that failed, tried again from [retryAt]. [holdUntil]: nothing at all is tried before. [fails]: times in a row. */
+    val failing: Set<String> = emptySet(), val retryAt: Long = 0, val holdUntil: Long = 0, val fails: Int = 0,
+) {
+    enum class Step { Files, List, Wait, Nothing }
+
+    /** What to do now, and for [Step.Wait] when to look again (in millis). */
+    data class Next(val state: AutoState, val step: Step, val wait: Long = 0)
+
+    /** Decides from what is not in the cloud yet ([waiting], by path) and what the list looks like now ([list]). */
+    fun next(now: Long, waiting: Set<String>, list: String): Next {
+        val s = copy(
+            waitingSince = if (waiting.isEmpty()) 0 else if (waitingSince == 0L) now else waitingSince, told = told && waiting.isNotEmpty(),
+            seen = list, seenAt = if (list != seen || seenAt > now) now else seenAt, since = if (list == sent) 0 else if (since == 0L || since > now) now else since,
+        )
+        // (A hold further off than any that is given comes from a clock that was wrong.)
+        if (now < holdUntil && holdUntil - now <= MAX_PAUSE) return Next(s, Step.Wait, holdUntil - now)
+        val later = now < retryAt && retryAt - now <= MAX_PAUSE
+        if ((if (later) waiting - failing else waiting).isNotEmpty()) return Next(s, Step.Files)
+        val retry = if (later && waiting.isNotEmpty()) retryAt - now else Long.MAX_VALUE
+        if (list != sent) {
+            val quiet = minOf(quiet - (now - s.seenAt), LONGEST - (now - s.since))
+            return if (quiet <= 0) Next(s, Step.List) else Next(s, Step.Wait, minOf(quiet, retry))
+        }
+        if (now - checkedAt >= CHECK || checkedAt > now) return Next(s, Step.List)
+        return if (retry == Long.MAX_VALUE) Next(s, Step.Nothing) else Next(s, Step.Wait, retry)
+    }
+
+    /** Whether you should be told that files have been waiting for long. */
+    fun stuck(now: Long) = !told && waitingSince > 0 && now - waitingSince >= STUCK
+
+    /** After files went up; [failed] are those that didn't. */
+    fun filesDone(now: Long, failed: Set<String>) = if (failed.isEmpty()) copy(failing = emptySet(), retryAt = 0, holdUntil = 0, fails = 0) else
+        copy(failing = failed, fails = fails + 1, retryAt = now + pause(fails + 1), holdUntil = 0)
+
+    /** After a whole backup with the list [list]. */
+    fun listDone(now: Long, list: String, failed: Set<String>) = filesDone(now, failed).copy(sent = list, since = 0, checkedAt = now)
+
+    /** After one that didn't finish. */
+    fun gaveUp(now: Long) = copy(fails = fails + 1, holdUntil = now + pause(fails + 1))
+
+    fun toJson(): String = JSONObject().put("sent", sent).put("seen", seen).put("seenAt", seenAt).put("since", since).put("checkedAt", checkedAt)
+        .put("waitingSince", waitingSince).put("told", told).put("failing", JSONArray(failing)).put("retryAt", retryAt).put("holdUntil", holdUntil).put("fails", fails).toString()
+
+    companion object {
+        /** The list goes up once nothing has changed for so long, or after so long of changes without a break. */
+        const val QUIET = 3 * 60_000L
+        /** [QUIET]; the emulator test shortens it. */
+        @Volatile internal var quiet = QUIET
+        const val LONGEST = 60 * 60_000L
+        /** The whole is compared with the cloud at least this often. */
+        const val CHECK = 7 * 24 * 3_600_000L
+        const val STUCK = 2 * 24 * 3_600_000L
+        const val MAX_PAUSE = 6 * 3_600_000L
+
+        /** 15 minutes after a failure, then twice as long each time, six hours at most. */
+        fun pause(fails: Int): Long = (15 * 60_000L shl (fails - 1).coerceIn(0, 10)).coerceAtMost(MAX_PAUSE)
+
+        fun fromJson(s: String?): AutoState = runCatching {
+            val j = JSONObject(s!!)
+            val f = j.getJSONArray("failing")
+            AutoState(j.getString("sent"), j.getString("seen"), j.getLong("seenAt"), j.getLong("since"), j.getLong("checkedAt"), j.getLong("waitingSince"), j.getBoolean("told"),
+                (0 until f.length()).mapTo(HashSet()) { f.getString(it) }, j.getLong("retryAt"), j.getLong("holdUntil"), j.getInt("fails"))
+        }.getOrDefault(AutoState())
+    }
+}
+
+/** Notices what changed and hands what is to be sent to [BackupJob], which waits for the connection you allow and goes on by itself. */
+object AutoUpload {
+    private const val NOW = "auto-upload"
+    private const val LATER = "auto-upload-later"
+    private const val DAILY = "auto-backup"
+    @Volatile internal var dirty = false
+    internal val one = Mutex()
+
+    fun on(prefs: Prefs) = prefs.autoBackupDays > 0 && prefs.cloudRefresh != null
+
+    /** Watches the library for as long as the app's process lives; downloads run in it too. */
+    fun install(ctx: Context) {
+        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+            ctx.library.state.distinctUntilChanged { a, b ->
+                a.clips === b.clips && a.qualities === b.qualities && a.sizes === b.sizes && a.localCollections === b.localCollections &&
+                    a.hidden === b.hidden && a.onlineOnly === b.onlineOnly && a.watched === b.watched
+            }.drop(1).collect { changed(ctx) }
+        }
+    }
+
+    /** Something may have changed: looked at in a few seconds. Called as often as you like. */
+    fun changed(ctx: Context, delayMs: Long = 5_000) {
+        if (!on(ctx.library.prefs)) return
+        dirty = true
+        enqueue(ctx, NOW, delayMs, ExistingWorkPolicy.KEEP)
+    }
+
+    internal fun enqueue(ctx: Context, name: String, delayMs: Long, policy: ExistingWorkPolicy) {
+        WorkManager.getInstance(ctx).enqueueUniqueWork(name, policy,
+            OneTimeWorkRequestBuilder<AutoBackupWorker>().setInitialDelay(delayMs, TimeUnit.MILLISECONDS).build())
+    }
+
+    internal fun again(ctx: Context) = enqueue(ctx, NOW, 5_000, ExistingWorkPolicy.APPEND_OR_REPLACE)
+    internal fun later(ctx: Context, ms: Long) = enqueue(ctx, LATER, ms, ExistingWorkPolicy.REPLACE)
+
+    /** Applies the settings: a look now and one a day, in case a change went unnoticed; or none at all. */
+    fun schedule(ctx: Context) {
+        val wm = WorkManager.getInstance(ctx)
+        if (ctx.library.prefs.autoBackupDays <= 0) {
+            listOf(NOW, LATER, DAILY).forEach { wm.cancelUniqueWork(it) }
+            return
+        }
+        wm.enqueueUniquePeriodicWork(DAILY, ExistingPeriodicWorkPolicy.UPDATE, PeriodicWorkRequestBuilder<AutoBackupWorker>(1, TimeUnit.DAYS).build())
+    }
+
+    internal fun state(prefs: Prefs) = AutoState.fromJson(prefs.autoState)
+
+    @Synchronized
+    internal fun note(prefs: Prefs, change: (AutoState) -> AutoState) { prefs.autoState = change(state(prefs)).toJson() }
+
+    /** The whole backup that is due, as the settings have it; null when it can't be made. */
+    internal fun due(prefs: Prefs, list: Boolean = true): BackupJob.Job? = if (!on(prefs)) null else
+        BackupJob.Job(System.currentTimeMillis(), BackupJob.Kind.Cloud, prefs.autoBackupFiles, name = backupName(prefs.autoBackupFiles),
+            folder = prefs.cloudFolder, wifi = prefs.autoBackupWifi, auto = true, list = list)
+}
+
+/** Looks at what is not in the cloud yet and starts what is due. Needs no connection itself: [BackupJob] waits for that. */
+class AutoBackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result = AutoUpload.one.withLock {
+        withContext(Dispatchers.IO) {
+            val ctx = applicationContext
+            AutoUpload.dirty = false
+            runCatching { look(ctx) }.onFailure { AppLog.w("Backing up as you save: ${it.message}"); AutoUpload.later(ctx, AutoState.pause(1)) }
+            if (AutoUpload.dirty) AutoUpload.again(ctx)
+            Result.success()
+        }
+    }
+
+    private fun look(ctx: Context) {
+        val lib = ctx.library
+        val prefs = lib.prefs
+        val now = System.currentTimeMillis()
+        val files = lib.lookAtCloud()
+        if (!AutoUpload.on(prefs)) return
+        // Never while clips are being moved.
+        if (StorageJob.status.value != null) return AutoUpload.later(ctx, 10 * 60_000L)
+        val list = lib.listMark(prefs.autoBackupFiles)
+        var next: AutoState.Next? = null
+        AutoUpload.note(prefs) { s -> s.next(now, files, list).also { next = it }.state }
+        val n = next!!
+        if (n.state.stuck(now)) { BackupJob.notify(ctx, Notices.BACKUP_WAITING); AutoUpload.note(prefs) { it.copy(told = true) } }
+        // One that runs or waits takes along what is new by then; when it ends, this is looked at again.
+        if (BackupJob.current(prefs) != null) return
+        when (n.step) {
+            AutoState.Step.Files -> BackupJob.start(ctx, AutoUpload.due(prefs, list = false)!!)
+            AutoState.Step.List -> BackupJob.start(ctx, AutoUpload.due(prefs)!!)
+            AutoState.Step.Wait -> AutoUpload.later(ctx, n.wait)
+            AutoState.Step.Nothing -> {}
+        }
+    }
+}
+
+private fun Library.cloudHas(place: String = CloudHas.place(prefs.cloudUser, prefs.cloudFolder)) = CloudHas(File(ctx.filesDir, "cloud-has.tsv"), place)
+
+/** Works out which saved files aren't in the cloud yet and shows it by clip ([LibraryState.cloudWaiting]). Returns their paths. */
+internal fun Library.lookAtCloud(): Set<String> {
+    if (!AutoUpload.on(prefs) || !prefs.autoBackupFiles) { _state.update { it.copy(cloudWaiting = null) }; return emptySet() }
+    val has = cloudHas()
+    val paths = backupFiles().filterNot(has::has).mapTo(HashSet()) { it.path }
+    _state.update { s -> val owners = if (paths.isEmpty()) emptyMap() else ExportPlan.fileOwners(s); s.copy(cloudWaiting = paths.mapNotNullTo(HashSet()) { owners[it]?.id }) }
+    return paths
+}
+
+/** Notes what a backup found or put in the cloud. */
+internal fun Library.noteInCloud(cloud: ElgigantenCloud, items: List<BackupItem>, there: Collection<String>, all: Boolean) = cloudHas(cloud.place()).note(items, there, all)
+
+/** Sends the saved files that aren't known to be in the cloud, without a list. */
+internal fun Library.uploadNew(cloud: ElgigantenCloud, check: () -> Unit, sent: (Long) -> Unit, progress: (String) -> Unit): List<FileFailed> {
+    val has = cloudHas(cloud.place())
+    val items = backupFiles().filterNot(has::has)
+    val (lines, unread) = readSums(items, md5Notes(), check, whole = false, progress = progress)
+    val r = CloudSender(cloud, check).send(items, lines, {}, sent, progress)
+    noteInCloud(cloud, items, r.ok.map { it.path }, all = false)
+    AppLog.i("Backing up as you save: %,d new, %,d sent (%s), %,d there already, %,d confirmed by checksum, %,d failed".format(
+        items.size, r.sent, Format.size(r.bytes), r.there, r.checked, unread.size + r.failed.size))
+    return unread + r.failed
+}
+
+/**
+ * A mark of what a backup's list would say now: another one when a clip, a collection, a setting or a saved file is another.
+ * What changes with every look at the app (history, counts, searches) doesn't count; it goes along with the next list.
+ */
+internal fun Library.listMark(withFiles: Boolean): String {
+    val d = backupData(withFiles)
+    val values = d.values.filterKeys { k -> k != "history" && !k.startsWith("recent.") && !k.startsWith("creatorSeen.") }.toSortedMap()
+    val list = Backup.toJson(d.copy(made = 0, build = 0, shown = emptyList(), events = emptyList(), syncs = emptyList(), values = values))
+    val files = if (withFiles) backupFiles().map { "${it.path}\t${it.size}\t${it.modified}" }.sorted().joinToString("\n") else ""
+    return ElgigantenCloud.md5((list + "\n" + files).byteInputStream())
+}

@@ -30,10 +30,10 @@ object Backup {
     /** The files such a list names, each one a backup may put back: "path<tab>size<tab>md5" a line, the md5 since 13.117. */
     fun fileLines(text: String): List<BackupFileLine> = text.lineSequence().map { it.split('\t') }
         .filter { it[0].isNotEmpty() && target(FILES + it[0]) != null }
-        .map { BackupFileLine(it[0], it.getOrNull(1)?.toLongOrNull() ?: -1, it.getOrNull(2)?.takeIf { m -> m.length == 32 }) }
+        .map { BackupFileLine(it[0], it.getOrNull(1)?.toLongOrNull() ?: -1, it.getOrNull(2)?.takeIf { m -> m.length == 32 }, it.getOrNull(3)?.takeIf { p -> target(FILES + p) != null } ?: it[0]) }
         .distinctBy { it.path }.toList()
 
-    fun fileLines(files: List<BackupFileLine>): String = files.joinToString("") { "${it.path}\t${it.bytes}\t${it.md5.orEmpty()}\n" }
+    fun fileLines(files: List<BackupFileLine>): String = files.joinToString("") { "${it.path}\t${it.bytes}\t${it.md5.orEmpty()}${if (it.place != it.path) "\t${it.place}" else ""}\n" }
 
     enum class Part(val key: String, val label: String) {
         Clips("clips", "Clips"),

@@ -2871,6 +2871,81 @@ class ScreenshotsTest {
      * a saved file, a collection, a setting and a follow come back after they were lost, and nothing that is there is
      * replaced; links only, the clip comes back without a file and is kept online, to download when you choose.
      */
+    /** With "Back up as you save" on, a clip that lands on the phone goes up by itself and the list follows; nothing in the cloud is replaced. */
+    @Test fun clipsGoUpAsTheyAreSaved() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val prefs = lib.prefs
+        val folderBefore = prefs.folderUri; val labelBefore = prefs.folderLabel
+        val connect = BackupJob.connect
+        val stand = CloudStand()
+        val clips = listOf(mine[2], mine[3], mine[5])
+        fun file(c: Clip) = File(PrivateDocs.dir(app), Quality.HD.fileName(c.id))
+        fun place(c: Clip) = "RedGrab/files/" + Quality.HD.fileName(c.id)
+        val sample = InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { it.readBytes() }
+        fun save(c: Clip, end: Int) { file(c).writeBytes(sample + ByteArray(end)); lib.rescan() }
+        fun within(what: () -> String, ms: Long = 120_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what() }
+        fun lists() = stand.held.keys.count { it.endsWith(".zip") }
+        fun how() = "state ${prefs.autoState}, job ${prefs.backupJob}, status ${vm.backupStatus}, held ${stand.held.keys}, waiting ${lib.state.value.cloudWaiting}"
+        try {
+            BackupJob.connect = { _, folder -> stand.cloud(folder) }
+            AutoState.quiet = 4_000
+            prefs.folderUri = PrivateDocs.TREE; prefs.folderLabel = "Inside the app"
+            prefs.cloudRefresh = "R"; prefs.cloudUser = "u1"; prefs.autoState = null; prefs.autoBackupWifi = false; prefs.autoBackupFiles = true
+            File(app.filesDir, "cloud-has.tsv").delete()
+            save(clips[0], 1)
+            tab("Settings")
+            scenario.onActivity { vm.readBackups(); vm.autoBackupWifi = false; vm.autoBackupFiles = true; vm.settingsPage = SettingsGroup.Backup; vm.changeAutoBackup(true) }
+
+            // Turned on: what is there goes up, then the list.
+            within({ "the saved clip didn't go up: ${how()}" }) { stand.held.containsKey(place(clips[0])) }
+            within({ "the list didn't follow: ${how()}" }) { lists() == 1 && prefs.backupJob == null }
+            within({ "it isn't shown as being there: ${how()}" }) { lib.state.value.cloudWaiting?.isEmpty() == true }
+
+            // Saved after that: by itself, and another list beside the first.
+            save(clips[1], 2)
+            within({ "a clip saved later didn't go up: ${how()}" }) { stand.held.containsKey(place(clips[1])) }
+            within({ "no list with it: ${how()}" }) { lists() == 2 && prefs.backupJob == null }
+
+            // Changed on the phone: the one in the cloud stays, the new one is beside it.
+            save(clips[1], 7)
+            val beside = "RedGrab/files/" + BackupFileLine.beside(Quality.HD.fileName(clips[1].id), ElgigantenCloud.md5(file(clips[1]).inputStream()))
+            within({ "the changed clip didn't go up: ${how()}" }) { stand.held.containsKey(beside) }
+            check(stand.held[place(clips[1])]?.size == sample.size + 2 && stand.held[beside]?.size == sample.size + 7) { "the first version was touched: ${how()}" }
+            within({ "it didn't come to rest: ${how()}" }) { lists() == 3 && prefs.backupJob == null }
+
+            // No connection: said on the page, and it doesn't stand in the way of a backup you start.
+            stand.offline = { true }
+            save(clips[2], 3)
+            within({ "the waiting clip isn't counted: ${how()}" }) { lib.state.value.cloudWaiting == setOf(clips[2].id) && vm.backupAuto && vm.backupStatus != null }
+            await("Back up as you save")
+            shot("v13-upload-waiting")
+            stand.offline = { false }
+            scenario.onActivity { vm.cloudBackup(false) }
+            within({ "the backup that was started didn't run: ${how()}" }) { stand.held.keys.any { it.endsWith(" links.zip") } }
+            within({ "the clip that waited didn't go up: ${how()}" }) { stand.held.containsKey(place(clips[2])) }
+            within({ "it is still said to wait: ${how()}" }) { lib.state.value.cloudWaiting?.isEmpty() == true && prefs.backupJob == null }
+
+            // Off: nothing more goes up.
+            scenario.onActivity { vm.changeAutoBackup(false) }
+            within({ "it still looks: ${how()}" }) { lib.state.value.cloudWaiting == null }
+            val n = stand.uploads.size
+            save(clips[2], 9); Thread.sleep(12_000)
+            check(stand.uploads.size == n) { "it went up though it is off: ${how()}" }
+            Log.i("RedGrabTest", "as you save: ${stand.uploads.size} uploads, ${lists()} lists")
+        } finally {
+            scenario.onActivity { vm.changeAutoBackup(false) }
+            BackupJob.stop(app)
+            BackupJob.connect = connect
+            AutoState.quiet = AutoState.QUIET
+            prefs.cloudRefresh = null; prefs.cloudUser = null; prefs.autoState = null; prefs.autoBackupWifi = true
+            prefs.lastBackup = null; prefs.lastBackupFailed = null
+            clips.forEach { file(it).delete() }
+            prefs.folderUri = folderBefore; prefs.folderLabel = labelBefore
+            lib.rescan()
+            scenario.onActivity { vm.settingsPage = null; vm.onResume() }
+        }
+    }
+
     /** Clips from a folder you imported have no link to fetch them by: a backup with files brings them back, one with links only can't. */
     @Test fun importedClipsComeBackFromABackup() = withApp { _, _, _ ->
         val lib = app.library
@@ -3275,18 +3350,18 @@ class ScreenshotsTest {
 
             // Automatic: what is due is what the settings say; turned off, nothing is.
             scenario.onActivity { vm.changeAutoBackupFiles(false) }
-            check(AutoBackupWorker.due(prefs) == null) { "a backup is due though automatic is off" }
+            check(AutoUpload.due(prefs) == null) { "a backup is due though automatic is off" }
             prefs.autoBackupDays = 7
-            val due = AutoBackupWorker.due(prefs) ?: error("nothing is due")
+            val due = AutoUpload.due(prefs) ?: error("nothing is due")
             check(due.auto && due.wifi && !due.withFiles && due.folder == "Phone") { "due: $due" }
             // With "Wi-Fi only" off it doesn't wait for Wi-Fi, however much there is.
             prefs.autoBackupWifi = false
-            check(AutoBackupWorker.due(prefs)?.wifi == false) { "it still waits for Wi-Fi" }
+            check(AutoUpload.due(prefs)?.wifi == false) { "it still waits for Wi-Fi" }
             Log.i("RedGrabTest", "backup by itself: ${r.result()}; ${part.result()}; ${back.result()}")
         } finally {
             BackupJob.stop(app)
             BackupJob.connect = connect
-            prefs.autoBackupDays = 0; prefs.autoBackupFiles = true; prefs.autoBackupWifi = true; AutoBackupWorker.schedule(app)
+            prefs.autoBackupDays = 0; prefs.autoBackupFiles = true; prefs.autoBackupWifi = true; AutoUpload.schedule(app)
             prefs.cloudRefresh = null; prefs.cloudFolder = ElgigantenCloud.FOLDER
             prefs.lastBackup = null; prefs.lastBackupFailed = null; prefs.lastRestore = null
             clips.forEach { file(it).delete() }

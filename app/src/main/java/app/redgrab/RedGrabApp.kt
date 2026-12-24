@@ -40,9 +40,9 @@ class RedGrabApp : Application(), SingletonImageLoader.Factory {
         runCatching { UpdateWorker.schedule(this) }
         // A move or export that was cut short carries on.
         runCatching { StorageJob.resume(this) }
-        // So does a backup or restore; automatic backups keep their schedule.
+        // So does a backup or restore; with backing up as you save on, changes are watched for.
         runCatching { BackupJob.resume(this) }
-        runCatching { AutoBackupWorker.schedule(this) }
+        runCatching { AutoUpload.schedule(this); AutoUpload.install(this) }
         // Remove leftover WhatsApp share copies from earlier sessions.
         Thread { runCatching { WhatsAppShare.cleanUp(this) } }.start()
         getSystemService(NotificationManager::class.java).apply {

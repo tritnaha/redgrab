@@ -123,10 +123,35 @@ class BackupFilesTest {
         val again = s.back(items) { need = it }
         assertEquals(0L, need); assertEquals(listOf(0, 3, 3), listOf(again.sent, again.there, again.checked))
         assertEquals(3, s.uploads.size)
-        // One that is damaged in the cloud, at the same size: seen by its checksum and sent again.
+        // One that is another in the cloud, at the same size: seen by its checksum and sent again, beside the one there.
         s.held["RedGrab/files/a.mp4"] = "xxxx".toByteArray()
         assertEquals(1, s.back(items).sent)
-        assertEquals("aaaa", String(s.held.getValue("RedGrab/files/a.mp4")))
+        assertEquals("xxxx", String(s.held.getValue("RedGrab/files/a.mp4")))
+        assertEquals("aaaa", String(s.held.getValue("RedGrab/files/" + BackupFileLine.beside("a.mp4", ElgigantenCloud.md5("aaaa".byteInputStream())))))
+    }
+
+    @Test fun aFileChangedOnThePhoneNeverTakesThePlaceOfTheOneInTheCloud() {
+        val s = Stand()
+        fun back(text: String) = s.back(listOf(item("imported/Trip/My clip.v2.mp4", text, modified = text.hashCode().toLong()))).ok.single()
+        val first = back("the original")
+        assertEquals(first.path, first.place)
+        val second = back("smaller")
+        assertEquals("the original", String(s.held.getValue("RedGrab/files/${first.place}")))
+        assertEquals("smaller", String(s.held.getValue("RedGrab/files/${second.place}")))
+        assertEquals(first.path, second.path); assertTrue(second.place, Regex("imported/Trip/My clip\\.v2~[0-9a-f]{12}\\.mp4").matches(second.place))
+        assertEquals(second.path, BackupFileLine.plain(second.place)); assertEquals("a.mp4", BackupFileLine.plain("a.mp4"))
+        // Neither is sent again, the list says where each one is, and a third version has a place of its own too.
+        val n = s.uploads.size
+        assertEquals(second, back("smaller")); assertEquals(first, back("the original")); assertEquals(n, s.uploads.size)
+        assertEquals(3, setOf(first.place, second.place, back("smaller still").place).size)
+        assertEquals(listOf(second, first.copy(path = "b.mp4", place = "b.mp4")), Backup.fileLines(Backup.fileLines(listOf(second, first.copy(path = "b.mp4", place = "b.mp4")))))
+        assertEquals("imported/x.mp4", Backup.fileLines("imported/x.mp4\t1\t\t../out.mp4\n").single().place)
+        // The longest name a backup takes still gets one.
+        val long = "x".repeat(196) + ".mp4"
+        assertEquals(200, BackupFileLine.beside(long, "0123456789abcdef0123456789abcdef").length)
+        // Compared with a list: each version by its own place.
+        assertEquals(0 to 0, CloudSender(s.cloud, none).compare(listOf(first)).let { it.first.size to it.second.size })
+        assertEquals(0 to 0, CloudSender(s.cloud, none).compare(listOf(second)).let { it.first.size to it.second.size })
     }
 
     @Test fun aFileThatArrivesDifferentOrIsRefusedIsNamedAndTheOthersGoOn() {
@@ -139,7 +164,7 @@ class BackupFilesTest {
         // Next time only those two are sent.
         s.spoil = { false }; s.refuse = { false }; s.uploads.clear()
         assertEquals(4, s.back(items).ok.size)
-        assertEquals(listOf("RedGrab/files/b.mp4", "RedGrab/files/c.mp4"), s.uploads)
+        assertEquals(listOf("RedGrab/files/" + BackupFileLine.beside("b.mp4", ElgigantenCloud.md5("bbbbb".byteInputStream())), "RedGrab/files/c.mp4"), s.uploads)
     }
 
     @Test fun withoutChecksumsFromTheCloudSizeDecidesAndThatIsSaid() {

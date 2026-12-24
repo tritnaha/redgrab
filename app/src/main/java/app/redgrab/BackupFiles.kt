@@ -11,8 +11,28 @@ import java.io.InputStream
 /** A file a backup or restore couldn't take, and why. */
 data class FileFailed(val path: String, val why: String)
 
-/** A file as a backup names it: where it goes, its size and its MD5 (null in lists written before 13.117). */
-data class BackupFileLine(val path: String, val bytes: Long, val md5: String?)
+/**
+ * A file as a backup names it: where it goes, its size and its MD5 (null in lists written before 13.117). [place]: where the
+ * cloud has it, below "files": its path, or beside that when another file was there already ([beside]).
+ */
+data class BackupFileLine(val path: String, val bytes: Long, val md5: String?, val place: String = path) {
+    companion object {
+        private const val PIECE = 12
+        private val BESIDE = Regex("~[0-9a-f]{$PIECE}(?=\\.[^./]+$)")
+
+        /** "a.mp4" → "a~1f0c….mp4": a name of its own for a changed file, so that it never takes the place of the one before. */
+        fun beside(path: String, md5: String): String {
+            val dot = path.lastIndexOf('.')
+            val name = path.substring(path.lastIndexOf('/') + 1)
+            // The name stays within what a backup takes.
+            val over = (name.length + PIECE + 1 - 200).coerceAtLeast(0)
+            return path.substring(0, dot - over) + "~" + md5.take(PIECE) + path.substring(dot)
+        }
+
+        /** The path a [place] was made from; itself for one that is no [beside]. */
+        fun plain(place: String): String = place.replace(BESIDE, "")
+    }
+}
 
 /** A saved file to back up. [gone]: it is no longer there (deleted since the backup began), so there is nothing to miss. */
 class BackupItem(val path: String, val size: Long, val modified: Long, val gone: () -> Boolean = { false }, val open: () -> InputStream)
@@ -69,8 +89,8 @@ fun stepText(what: String, n: Int, of: Int, done: Long = 0, total: Long = 0): St
     return "$what · ${pct.coerceIn(0, 100)}%\n" + "%,d of %,d".format(n, of) + if (total > 0) "\n${Format.size(done.coerceAtMost(total))} of ${Format.size(total)}" else ""
 }
 
-/** Reads every file's checksum. Returns the files as a backup names them, and those that can't be read. */
-fun readSums(items: List<BackupItem>, notes: Md5Notes, check: () -> Unit, progress: (String) -> Unit): Pair<List<BackupFileLine>, List<FileFailed>> {
+/** Reads every file's checksum. Returns the files as a backup names them, and those that can't be read. [whole]: [items] are all there are. */
+fun readSums(items: List<BackupItem>, notes: Md5Notes, check: () -> Unit, whole: Boolean = true, progress: (String) -> Unit): Pair<List<BackupFileLine>, List<FileFailed>> {
     val lines = ArrayList<BackupFileLine>(items.size)
     val failed = ArrayList<FileFailed>()
     for ((i, item) in items.withIndex()) {
@@ -81,7 +101,7 @@ fun readSums(items: List<BackupItem>, notes: Md5Notes, check: () -> Unit, progre
             if (!item.gone()) failed += FileFailed(item.path, "Couldn't be read")
         }
     }
-    notes.save(items.mapTo(HashSet()) { it.path })
+    notes.save(if (whole) items.mapTo(HashSet()) { it.path } else null)
     return lines to failed
 }
 
@@ -111,16 +131,20 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
     private fun confirmed(f: BackupFileLine, c: CloudFile?) = same(f, c) && c!!.md5 != null && f.md5 != null
 
     /**
-     * Sends what the cloud lacks or has differently, then reads the cloud's listing again and compares every file with
+     * Sends what the cloud lacks. A file it has differently is put beside the one there, which stays as it is. Then it reads the cloud's listing again and compares every file with
      * it. A file that fails is noted and the rest go on; several in a row mean that the cloud can't be reached
      * ([CloudCut]) or takes nothing more (its refusal). [need] is told the bytes to send before anything goes up.
      */
-    fun send(items: List<BackupItem>, lines: List<BackupFileLine>, need: (Long) -> Unit, sent: (Long) -> Unit, progress: (String) -> Unit): FilesSent {
-        if (lines.isEmpty()) return FilesSent(emptyList(), 0, 0, 0, 0, emptyList())
+    fun send(items: List<BackupItem>, all: List<BackupFileLine>, need: (Long) -> Unit, sent: (Long) -> Unit, progress: (String) -> Unit): FilesSent {
+        if (all.isEmpty()) return FilesSent(emptyList(), 0, 0, 0, 0, emptyList())
         progress("Looking in ${ElgigantenCloud.NAME}")
-        var have = held(lines.map { it.path })
+        var have = held(all.map { it.path })
+        val lines = all.map { f ->
+            val beside = f.md5?.let { f.copy(place = BackupFileLine.beside(f.path, it)) } ?: f
+            if (same(f, have[f.path]) || (have[f.path] == null && !same(beside, have[beside.place]))) f else beside
+        }
         val byPath = items.associateBy { it.path }
-        val todo = lines.filter { !same(it, have[it.path]) }
+        val todo = lines.filter { !same(it, have[it.place]) }
         val total = todo.sumOf { it.bytes }
         need(total)
         var before = 0L // the bytes of the files before this one, sent or not
@@ -137,7 +161,7 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
             val item = byPath.getValue(f.path)
             try {
                 insist {
-                    cloud.upload("${ElgigantenCloud.FILES}/${f.path}", f.bytes, item.modified, f.md5!!, item.open) { up ->
+                    cloud.upload("${ElgigantenCloud.FILES}/${f.place}", f.bytes, item.modified, f.md5!!, item.open) { up ->
                         check()
                         if (f.bytes >= 4L shl 20) told(up).let { if (it != shown) { shown = it; progress(it) } }
                     }
@@ -159,13 +183,13 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
             for (look in 1..3) {
                 progress("Checking what arrived")
                 have = held(lines.map { it.path })
-                if (mine.all { same(it, have[it.path]) }) break
+                if (mine.all { same(it, have[it.place]) }) break
                 if (look < 3) rest(pause(look))
             }
-            for (f in mine) if (!same(f, have[f.path])) { failed[f.path] = if (have[f.path] == null) "Not there after sending" else "Arrived different"; count--; bytes -= f.bytes }
+            for (f in mine) if (!same(f, have[f.place])) { failed[f.path] = if (have[f.place] == null) "Not there after sending" else "Arrived different"; count--; bytes -= f.bytes }
         }
         val ok = lines.filter { it.path !in failed && it.path !in dropped }
-        return FilesSent(ok, count, bytes, lines.size - todo.size, ok.count { confirmed(it, have[it.path]) }, failed.map { FileFailed(it.key, it.value) })
+        return FilesSent(ok, count, bytes, lines.size - todo.size, ok.count { confirmed(it, have[it.place]) }, failed.map { FileFailed(it.key, it.value) })
     }
 
     /** Puts a backup's list in place and makes sure that it is the one that was sent. */
@@ -183,8 +207,8 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
     fun compare(lines: List<BackupFileLine>): Pair<List<BackupFileLine>, List<BackupFileLine>> {
         if (lines.isEmpty()) return emptyList<BackupFileLine>() to emptyList()
         val have = held(lines.map { it.path })
-        val (there, missing) = lines.partition { it.path in have }
-        return missing to there.filter { !same(if (it.bytes < 0) it.copy(bytes = have.getValue(it.path).bytes) else it, have[it.path]) }
+        val (there, missing) = lines.partition { it.place in have }
+        return missing to there.filter { !same(if (it.bytes < 0) it.copy(bytes = have.getValue(it.place).bytes) else it, have[it.place]) }
     }
 
     /** The checksums the cloud names for its files. */

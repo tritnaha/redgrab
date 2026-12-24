@@ -15,16 +15,18 @@ fun backupName(withFiles: Boolean, at: Long = System.currentTimeMillis()): Strin
     "RedGrab backup " + java.text.SimpleDateFormat("yyyy-MM-dd HHmmss", java.util.Locale.ROOT).format(java.util.Date(at)) + (if (withFiles) " with files" else " links") + ".zip"
 
 private fun MainViewModel.busy(): Boolean = when {
-    backupStatus != null -> true
+    backupStatus != null && !backupAuto -> true
     storageStatus != null -> { say("Wait for the move or export to finish."); true }
     importStatus != null -> { say("Wait for the import to finish."); true }
     else -> false
 }
 
+internal fun MainViewModel.readRunning() { BackupJob.current(prefs).let { backupRuns = it != null; backupAuto = it?.auto == true } }
+
 /** What is stored about backups, read again for the screen. */
 internal fun MainViewModel.readBackups() {
     cloudSignedIn = prefs.cloudRefresh != null
-    backupRuns = prefs.backupJob != null
+    readRunning()
     lastBackup = BackupRecord.fromJson(prefs.lastBackup)
     lastBackupFailed = BackupRecord.fromJson(prefs.lastBackupFailed)
     lastRestore = BackupRecord.fromJson(prefs.lastRestore)
@@ -33,14 +35,14 @@ internal fun MainViewModel.readBackups() {
 internal fun MainViewModel.backupFinished(d: BackupJob.Done) {
     readBackups()
     findBackupLeftovers()
-    say(d.message)
+    if (d.message.isNotEmpty()) say(d.message)
     if (d.restart) restartAsk = true
 }
 
 private fun MainViewModel.startJob(job: BackupJob.Job) {
     if (!BackupJob.start(getApplication(), job)) return say("A backup or restore is running.")
     backupStatus = BackupJob.status.value
-    backupRuns = prefs.backupJob != null
+    readRunning()
 }
 
 /** Stops the backup or restore that runs or waits. */
@@ -174,9 +176,19 @@ fun MainViewModel.measureCloudNeed() {
     }
 }
 
-fun MainViewModel.changeAutoBackupDays(days: Int) { prefs.autoBackupDays = days; autoBackupDays = days; AutoBackupWorker.schedule(getApplication()) }
-fun MainViewModel.changeAutoBackupFiles(v: Boolean) { prefs.autoBackupFiles = v; autoBackupFiles = v }
-fun MainViewModel.changeAutoBackupWifi(v: Boolean) { prefs.autoBackupWifi = v; autoBackupWifi = v; AutoBackupWorker.schedule(getApplication()) }
+/** What runs with the settings as they were ends; what is due with the new ones starts, at once and not after an earlier failure's pause. */
+private fun MainViewModel.autoChanged() {
+    val app = getApplication<Application>()
+    BackupJob.dropAuto(app)
+    AutoUpload.note(prefs) { it.copy(retryAt = 0, holdUntil = 0, fails = 0) }
+    AutoUpload.schedule(app)
+    AutoUpload.changed(app, 0)
+    if (!AutoUpload.on(prefs) || !prefs.autoBackupFiles) viewModelScope.launch(Dispatchers.IO) { library.lookAtCloud() }
+}
+
+fun MainViewModel.changeAutoBackup(v: Boolean) { prefs.autoBackupDays = if (v) 1 else 0; autoBackup = v; autoChanged() }
+fun MainViewModel.changeAutoBackupFiles(v: Boolean) { prefs.autoBackupFiles = v; autoBackupFiles = v; autoChanged() }
+fun MainViewModel.changeAutoBackupWifi(v: Boolean) { prefs.autoBackupWifi = v; autoBackupWifi = v; autoChanged() }
 
 // ---- What a backup cut short left on the phone ----
 
@@ -254,6 +266,7 @@ fun MainViewModel.cloudUseFolder() {
     prefs.cloudFolder = at.path
     cloudFolder = at.path
     cloudBrowse = null
+    autoChanged()
 }
 
 /** Fetches [file] from the cloud and asks what to restore from it, as for a file on the phone. */
@@ -286,5 +299,6 @@ fun MainViewModel.cloudRestore(file: CloudFile) {
 fun MainViewModel.cloudSignOut(quiet: Boolean = false) {
     cloud().signOut()
     cloudSignedIn = false
+    autoChanged()
     if (!quiet) AppLog.i("Signed out of ${ElgigantenCloud.NAME}")
 }

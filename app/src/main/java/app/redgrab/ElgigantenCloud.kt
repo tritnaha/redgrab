@@ -372,5 +372,8 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
     }
 
     /** Forgets the sign-in on this phone. */
+    /** The account and folder this speaks to, as [CloudHas] marks them. */
+    fun place(): String = CloudHas.place(user(), folder)
+
     fun signOut() { store.cloudAccess = null; store.cloudRefresh = null; store.cloudAccessExp = 0; store.cloudTokenUrl = null; store.cloudUser = null }
 }
