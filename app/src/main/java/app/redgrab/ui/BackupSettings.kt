@@ -146,7 +146,7 @@ fun BackupSettings(vm: MainViewModel) {
         if (vm.cloudSignedIn) {
             ActionRow(Icons.Default.Cloud, "Account", "Signed in", "Sign out", "elgiganten jottacloud", enabled = idle) { vm.cloudSignOut() }
             ActionRow(Icons.Default.Folder, "Save to", ElgigantenCloud.shown(vm.cloudFolder), "Change", "elgiganten cloud folder where", enabled = idle) { vm.cloudOpen(restore = false) }
-            SwitchRow(Icons.Default.ContentCut, "Upload edited files too", if (vm.uploadEdits) "Edits as files, beside their original." else "Off: the original and the edit's settings.", vm.uploadEdits, enabled = idle, onChange = vm::changeUploadEdits)
+            SwitchRow(Icons.Default.ContentCut, "Upload edited files too", if (vm.uploadEdits) "As files, beside the original." else "Off: only their settings.", vm.uploadEdits, enabled = idle, onChange = vm::changeUploadEdits)
             ActionRow(Icons.Default.PlayCircle, "Play from the cloud", "Measures starts and jumps.", "Try", "elgiganten cloud stream speed", enabled = idle) { vm.whenItsYou("Play from the cloud") { trying = true } }
         } else ActionRow(Icons.Default.Cloud, "Account", "Not signed in", "Sign in", "elgiganten jottacloud") { signIn.launch(Intent(ctx, CloudLoginActivity::class.java)) }
     }
