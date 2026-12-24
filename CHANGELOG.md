@@ -6,6 +6,20 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.118 (build 131) · 2026-12-24
+
+### Added
+- Settings → Backup → Play from the cloud: plays a few backed-up clips straight from Elgiganten Cloud and measures it.
+- Clip view: faint arrows at the sides show where a tap goes back or on, and fade after two seconds.
+
+### Changed
+- Clip view: the sound button lasts for every clip until the app is locked or restarted, not just until you close the clip.
+- Automatic backups with "Wi-Fi only" off use mobile data whatever the size. Before, 2 GB or more waited for Wi-Fi.
+- Backup and restore progress shows a percentage, with the count and the size on lines of their own.
+
+### Fixed
+- A second backup on the same day no longer replaces the first one: the time is part of its name.
+
 ## 13.117 (build 130) · 2026-12-24
 
 ### Added
@@ -20,6 +34,8 @@ and a link to the code that made it.
 ### Changed
 - Backups and restores go on with the screen locked or the app closed, and pick up where they were after a lost connection.
 - A file that can't be read, sent or restored no longer stops the rest: it is named, and the next backup tries it again.
+
+[Details](https://github.com/tritnaha/redgrab/commit/dbc2500)
 
 ## 13.116 (build 129) · 2026-12-22
 
