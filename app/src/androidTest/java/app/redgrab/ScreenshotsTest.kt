@@ -2216,6 +2216,57 @@ class ScreenshotsTest {
         }
     }
 
+    /** A saved edit notes the file it was made from and its settings; one more edit of it still leads back to that file. */
+    @Test fun anEditRemembersWhatItWasMadeFrom() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        lib.prefs.folderUri = PrivateDocs.TREE; lib.prefs.folderLabel = "Inside the app"
+        val clip = mine[0]
+        val name = Quality.HD.fileName(clip.id)
+        val video = File(PrivateDocs.dir(app), name)
+        val copyId = "${clip.id}-edit-1"
+        /** Opens [c] in the editor, picks [look] and presses [save]; done when the editor has closed. */
+        fun edit(c: Clip, look: Look, vararg save: String) {
+            scenario.onActivity { vm.editing = c }
+            await("Edit clip")
+            device.wait(Until.findObject(By.descStartsWith("Trim: ")), 60_000) ?: error("the editor didn't open; on screen: ${onScreen()}")
+            for (t in listOf(look.label) + save) {
+                val o = (0 until 12).firstNotNullOfOrNull {
+                    device.findObjects(By.text(t).enabled(true)).lastOrNull() ?: run { device.swipe(device.displayWidth / 20, device.displayHeight * 3 / 4, device.displayWidth / 20, device.displayHeight / 2, 20); Thread.sleep(500); null }
+                } ?: error("\"$t\" isn't there; on screen: ${onScreen()}")
+                o.click(); device.waitForIdle(); Thread.sleep(500)
+            }
+            check((1..720).any { vm.editing == null || run { Thread.sleep(500); false } }) { "the edit wasn't saved; on screen: ${onScreen()}" }
+        }
+        try {
+            InstrumentationRegistry.getInstrumentation().context.assets.open("ramp.mp4").use { input -> video.outputStream().use { input.copyTo(it) } }
+            lib.rescan()
+            val bytes = video.length(); val md5 = ElgigantenCloud.md5(video.inputStream())
+            edit(clip, Look.Mono, "Save as copy")
+            val copy = lib.state.value.clips.firstOrNull { it.id == copyId } ?: error("no copy was saved")
+            val file = File(PrivateDocs.dir(app), copy.copyFile!!)
+            val r = lib.recipeOf(copy.copyFile!!, file.length()) ?: error("the copy doesn't say how it was made")
+            check(r.clip == clip.id && r.file == name && r.bytes == bytes && r.md5 == md5 && r.steps.map { it.adjust.look } == listOf(Look.Mono)) { "the copy says $r" }
+            check(lib.recipeOf(name, bytes) == null) { "the original is taken for an edit" }
+
+            // The copy edited in its turn, in its own place: both edits, from the original.
+            edit(copy, Look.Warm, "Overwrite this copy", "Overwrite")
+            val again = lib.recipeOf(copy.copyFile!!, file.length()) ?: error("the copy edited again doesn't say how it was made")
+            check(again.md5 == md5 && again.clip == clip.id && again.steps.map { it.adjust.look } == listOf(Look.Mono, Look.Warm)) { "edited again, the copy says $again" }
+
+            // The original replaced: what it was is noted.
+            edit(clip, Look.Noir, "Overwrite original", "Overwrite")
+            val own = lib.recipeOf(name, video.length()) ?: error("the replaced original doesn't say what it was")
+            check(own.md5 == md5 && own.bytes == bytes && own.steps.single().adjust.look == Look.Noir) { "the replaced original says $own" }
+        } finally {
+            scenario.onActivity { vm.closeEditor() }
+            lib.delete(emptyList(), listOf(copyId), hide = false)
+            video.delete()
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+            lib.rescan()
+        }
+    }
+
     /**
      * The editor's trim strip. The picture follows the end that is dragged and the play position between the ends, a
      * handle that is held moves finely, and the arrows move an end by one picture of the video. Run on a video whose
