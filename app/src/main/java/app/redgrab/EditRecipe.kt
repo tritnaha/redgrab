@@ -45,7 +45,11 @@ data class EditRecipe(val clip: String, val file: String, val bytes: Long, val m
 /** The recipe of the saved file [name], as long as it is still the file it was written for. */
 fun Library.recipeOf(name: String, bytes: Long): EditRecipe? = store.edit(name)?.takeIf { it.bytes == bytes }?.let { EditRecipe.fromJson(it.recipe) }
 
-internal fun Library.noteEdit(name: String, bytes: Long, recipe: EditRecipe) = store.putEdits(listOf(EditRow(name, bytes, recipe.toJson())))
+internal fun Library.noteEdit(name: String, bytes: Long, recipe: EditRecipe) {
+    store.putEdits(listOf(EditRow(name, bytes, recipe.toJson())))
+    // An edit that takes its original's place changes nothing that is listed: said here.
+    AutoUpload.changed(ctx)
+}
 
 /**
  * How the file of [clip] comes to be once [p] is applied to it (null: it is only made smaller). Reads the file as it is
