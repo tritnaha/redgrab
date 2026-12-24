@@ -90,9 +90,29 @@ fun Library.makeImageThumb(id: String, image: Uri): Pair<Int, Int>? = runCatchin
     bounds.outWidth to bounds.outHeight
 }.getOrNull()
 
-internal fun Library.importedDir(create: Boolean): DocumentFile? {
-    val root = folder() ?: return null
-    return root.findFile(Library.IMPORT_DIR)?.takeIf { it.isDirectory } ?: if (create) root.createDirectory(Library.IMPORT_DIR) else null
+/** The folder of imported files, or [sub] ("Holiday/Beach") in it. */
+internal fun Library.importedDir(create: Boolean, sub: String = ""): DocumentFile? {
+    var dir = folder() ?: return null
+    for (name in listOf(Library.IMPORT_DIR) + sub.split('/').filter { it.isNotEmpty() })
+        dir = dir.findFile(name)?.takeIf { it.isDirectory } ?: (if (create) dir.createDirectory(name) else null) ?: return null
+    return dir
+}
+
+/** The clips and pictures in the folder of imported files and the folders in it, each with its path below the save folder. */
+internal fun Library.importedFiles(strict: Boolean = false): List<Pair<Library.Doc, String>> {
+    val tree = prefs.folderUri ?: return emptyList()
+    val root = folder() ?: return emptyList()
+    val top = children(tree, DocumentsContract.getDocumentId(root.uri), strict).firstOrNull { it.isDir && it.name == Library.IMPORT_DIR } ?: return emptyList()
+    val out = ArrayList<Pair<Library.Doc, String>>()
+    val todo = ArrayDeque(listOf(top to "${Library.IMPORT_DIR}/"))
+    while (todo.isNotEmpty()) {
+        val (dir, path) = todo.removeFirst()
+        for (d in children(tree, DocumentsContract.getDocumentId(dir.uri), strict)) {
+            if (d.isDir) { if (path.count { it == '/' } <= ImportFolders.DEPTH) todo += d to "$path${d.name}/" }
+            else if (Backup.target(Backup.FILES + path + d.name) != null) out += d to path + d.name
+        }
+    }
+    return out
 }
 
 internal fun Library.children(tree: Uri, parentDocId: String, strict: Boolean = false): List<Library.Doc> {
@@ -124,7 +144,8 @@ internal fun folderDocId(uri: Uri): String = uri.pathSegments.let { p ->
 
 /**
  * Moves every GIF, WebP and video in [source] (a folder you picked, subfolders included) into
- * the save folder's "imported" subfolder, then lists them in the library. Returns how many
+ * a folder of the same name in the save folder's "imported" (its subfolders in there too), then
+ * lists them in the library, in a collection for each folder. Returns how many
  * files were moved and how many couldn't be. Safe to run again: it carries on with what's left.
  */
 fun Library.importFolder(source: Uri, progress: (String) -> Unit): Pair<Int, Int> {
@@ -132,30 +153,34 @@ fun Library.importFolder(source: Uri, progress: (String) -> Unit): Pair<Int, Int
     val resolver = ctx.contentResolver
     val wanted = setOf("gif", "webp") + Clip.VIDEO_EXT
     // Collect the files first (so the count is known), folder by folder.
-    val found = ArrayList<Pair<Library.Doc, Uri>>() // file, its parent folder
-    val todo = ArrayDeque(listOf(DocumentsContract.buildDocumentUriUsingTree(source, DocumentsContract.getTreeDocumentId(source))))
+    class Found(val doc: Library.Doc, val parent: Uri, val folder: String)
+    val found = ArrayList<Found>()
+    val top = DocumentFile.fromTreeUri(ctx, source)?.name.orEmpty().ifBlank { "Folder" }
+    val todo = ArrayDeque(listOf(DocumentsContract.buildDocumentUriUsingTree(source, DocumentsContract.getTreeDocumentId(source)) to listOf(top)))
     val destId = DocumentsContract.getDocumentId(dest.uri)
     // The save folder is not something to import: its files are the library's clips already.
     val saveId = prefs.folderUri?.takeIf { it.authority == source.authority }?.let { runCatching { folderDocId(it) }.getOrNull() }
     if (saveId != null && DocumentsContract.getTreeDocumentId(source) == saveId) error("That is the save folder itself")
     while (todo.isNotEmpty() && found.size < 50_000) {
-        val dir = todo.removeFirst()
+        val (dir, names) = todo.removeFirst()
         if (DocumentsContract.getDocumentId(dir).let { it == destId || it == saveId }) continue // never import from our own folder
         for (d in children(source, DocumentsContract.getDocumentId(dir))) {
-            if (d.isDir) todo += d.uri
-            else if (d.name.substringAfterLast('.', "").lowercase() in wanted) found += d to dir
+            if (d.isDir) todo += d.uri to names + d.name
+            else if (d.name.substringAfterLast('.', "").lowercase() in wanted) found += Found(d, dir, ImportFolders.place(names))
         }
     }
     var moved = 0
     var failed = 0
-    for ((i, pair) in found.withIndex()) {
-        val (doc, parent) = pair
+    val dirs = HashMap<String, DocumentFile>()
+    for ((i, f) in found.withIndex()) {
+        val doc = f.doc
         if (i % 10 == 0) progress("Moving files: %,d of %,d".format(i, found.size))
         val ok = runCatching {
+            val into = dirs.getOrPut(f.folder) { importedDir(create = true, f.folder) ?: error("The folder could not be created") }
             // Same storage: a quick move. Otherwise copy, then remove the original.
-            runCatching { DocumentsContract.moveDocument(resolver, doc.uri, parent, dest.uri) }.getOrNull() != null || run {
+            runCatching { DocumentsContract.moveDocument(resolver, doc.uri, f.parent, into.uri) }.getOrNull() != null || run {
                 val mime = if (doc.name.endsWith(".gif", true)) "image/gif" else "application/octet-stream"
-                val copy = dest.createFile(mime, doc.name) ?: error("Could not create ${doc.name}")
+                val copy = into.createFile(mime, doc.name) ?: error("Could not create ${doc.name}")
                 // A copy that was cut short is not left behind: it would be listed as a clip.
                 try { resolver.openInputStream(doc.uri)!!.use { input -> resolver.openOutputStream(copy.uri, "wt")!!.use { input.copyTo(it) } } }
                 catch (e: Exception) { runCatching { copy.delete() }; throw e }
@@ -172,29 +197,24 @@ fun Library.importFolder(source: Uri, progress: (String) -> Unit): Pair<Int, Int
 
 /**
  * Lists every file in the "imported" subfolder that the library doesn't know yet (after an
- * import, or files you put there yourself). Returns how many were added.
+ * import, or files you put there yourself). Those in a folder of their own in there go into a
+ * collection with its name. Returns how many were added.
  */
 fun Library.adoptImported(progress: (String) -> Unit = {}): Int = synchronized(importLock) { adoptNewFiles(progress) }
 
 internal fun Library.adoptNewFiles(progress: (String) -> Unit): Int {
-    val dir = importedDir(create = false) ?: return 0
-    val tree = prefs.folderUri ?: return 0
     val known = synchronized(lock) { imports.mapNotNullTo(HashSet()) { it.copyFile } }
-    val fresh = children(tree, DocumentsContract.getDocumentId(dir.uri))
-        .filter { !it.isDir && "${Library.IMPORT_DIR}/${it.name}" !in known }
-        .filter { it.name.substringAfterLast('.', "").lowercase() in Clip.IMAGE_EXT + Clip.VIDEO_EXT }
-        .sortedBy { it.name.lowercase() }
+    val fresh = importedFiles().filter { (_, path) -> path !in known }.sortedBy { (_, path) -> path.lowercase() }
     if (fresh.isEmpty()) return 0
     val taken = synchronized(lock) { (raw + extras + imports).mapTo(HashSet()) { it.id } }
     var added = 0
     for (batch in fresh.chunked(40)) {
         progress("Adding to the library: %,d of %,d".format(added, fresh.size))
-        val clips = batch.map { d ->
+        val clips = batch.map { (d, file) ->
             val stem = d.name.substringBeforeLast('.').lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(40).ifEmpty { "file" }
             var id = "imp-$stem"
             var n = 2
             while (!taken.add(id)) id = "imp-$stem-${n++}"
-            val file = "${Library.IMPORT_DIR}/${d.name}"
             val isImage = d.name.substringAfterLast('.', "").lowercase() in Clip.IMAGE_EXT
             var w = 0; var h = 0; var dur = 0.0; var audio = false
             if (isImage) makeImageThumb(id, d.uri)?.let { w = it.first; h = it.second }
@@ -218,6 +238,9 @@ internal fun Library.adoptNewFiles(progress: (String) -> Unit): Int {
             store.putClips(clips.mapIndexed { i, c -> ClipRow.of(c, ClipRow.IMPORTED, start + i) })
             val all = compose()
             _state.update { it.copy(clips = all) }
+        }
+        clips.groupBy { ImportFolders.of(it.copyFile!!) }.forEach { (folder, of) ->
+            if (folder != null) setLocalMembers(of.map { it.id }, add = setOf(localCollection(ImportFolders.collection(folder)).id), remove = emptySet())
         }
         added += clips.size
     }
@@ -470,7 +493,7 @@ suspend fun Library.moveIntoApp(onProgress: (String) -> Unit): Pair<Int, Int> {
  * Where a file of a folder that is brought in goes (path below the save folder), wherever in that
  * folder it is: an export's Site/Collection folders hold the same files as a save folder does.
  * A file of a clip the library knows goes back under that clip; any other picture or video goes to
- * "imported", where it is listed as a clip of its own. null = not a clip file: it is left where it is.
+ * "imported" (in the folder it had there), where it is listed as a clip of its own. null = not a clip file: it is left where it is.
  */
 object BringIn {
     fun place(path: String, knownIds: Set<String>, knownCopies: Set<String>): String? {
@@ -482,7 +505,8 @@ object BringIn {
             base.endsWith("-hd") || base.endsWith("-sd") -> base.dropLast(3)
             else -> base
         }
-        return if (name in knownCopies || (id != null && id in knownIds)) name else "${Library.IMPORT_DIR}/$name"
+        if (name in knownCopies || (id != null && id in knownIds)) return name
+        return path.takeIf { ImportFolders.of(it) != null && Backup.target(Backup.FILES + it) != null } ?: "${Library.IMPORT_DIR}/$name"
     }
 }
 
@@ -543,9 +567,13 @@ internal suspend fun Library.tidyMovedFolder(from: Uri): Boolean = withContext(D
     runCatching {
         if (walk(from).any { (d, _) -> d.name != ".nomedia" }) return@runCatching false
         val resolver = ctx.contentResolver
+        // A sub-folder goes only when listing it worked and showed nothing but the marker and folders that went.
+        fun drop(d: Library.Doc): Boolean {
+            val left = children(from, DocumentsContract.getDocumentId(d.uri), strict = true).filter { it.name != ".nomedia" }
+            return left.all { it.isDir && drop(it) } && runCatching { DocumentsContract.deleteDocument(resolver, d.uri) }.getOrDefault(false)
+        }
         for (d in children(from, folderDocId(from), strict = true)) {
-            // A sub-folder goes only when listing it worked and showed nothing but the marker.
-            if (d.isDir && children(from, DocumentsContract.getDocumentId(d.uri), strict = true).all { it.name == ".nomedia" }) runCatching { DocumentsContract.deleteDocument(resolver, d.uri) }
+            if (d.isDir) drop(d)
             else if (!d.isDir && d.name == ".nomedia") runCatching { DocumentsContract.deleteDocument(resolver, d.uri) }
         }
         true
@@ -557,7 +585,7 @@ object ExportPlan {
     private val BAD = Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]")
 
     /** A collection's name as a folder name. */
-    fun folder(name: String): String = name.replace(BAD, "_").trim().trim('.').take(60).trim().ifEmpty { "Collection" }
+    fun folder(name: String): String = name.replace(" / ", " - ").replace(BAD, "_").trim().trim('.').take(60).trim().ifEmpty { "Collection" }
 
     /**
      * The folders (below the export folder) a file goes into: "Site/Collection" for every collection

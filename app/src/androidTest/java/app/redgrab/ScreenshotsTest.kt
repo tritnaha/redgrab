@@ -2912,6 +2912,68 @@ class ScreenshotsTest {
         }
     }
 
+    /** A folder that is imported keeps its name and its sub-folders, each with a collection, also through a backup to the cloud and back. */
+    @Test fun anImportedFolderKeepsItsName() = withApp { _, _, _ ->
+        val lib = app.library
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        val inApp = PrivateDocs.dir(app)
+        // A folder of its own to pick, as another app's would be: its files leave it.
+        val source = File(inApp, "Trip")
+        val tree = android.provider.DocumentsContract.buildTreeDocumentUri(PrivateDocs.AUTHORITY, "${PrivateDocs.ROOT_ID}/Trip")
+        val list = File(app.cacheDir, "imported-folders-list.zip")
+        val clip = InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { it.readBytes() }
+        fun put(path: String, end: Int) = File(source, path).run { parentFile!!.mkdirs(); writeBytes(clip + ByteArray(end)) }
+        val paths = listOf("imported/Trip/a.mp4", "imported/Trip/Beach/a.mp4")
+        fun mine() = lib.state.value.clips.filter { it.copyFile?.startsWith("imported/Trip/") == true }
+        fun inCollection(name: String): Set<String?> {
+            val col = lib.state.value.localCollections.firstOrNull { it.name == name } ?: return emptySet()
+            return lib.state.value.clips.filter { col.id in it.cols }.mapTo(HashSet()) { it.copyFile }
+        }
+        fun right(whenIs: String) {
+            check(mine().map { it.copyFile }.toSet() == paths.toSet()) { "$whenIs: listed ${mine().map { it.copyFile }}" }
+            check(inCollection("Trip") == setOf(paths[0]) && inCollection("Trip / Beach") == setOf(paths[1])) { "$whenIs: Trip holds ${inCollection("Trip")}, Trip / Beach ${inCollection("Trip / Beach")}" }
+            paths.forEachIndexed { i, p -> check(File(inApp, p).length() == clip.size + i + 1L) { "$whenIs: $p isn't the right file" } }
+            check(mine().all { lib.localFile(it) != null }) { "$whenIs: a clip's file isn't found" }
+        }
+        fun clear() {
+            lib.delete(mine().map { it.id }, emptyList(), hide = false)
+            lib.state.value.localCollections.filter { it.name.startsWith("Trip") }.forEach { lib.deleteLocalCollection(it.id) }
+            File(inApp, "imported/Trip").deleteRecursively()
+        }
+        try {
+            lib.prefs.folderUri = PrivateDocs.TREE; lib.prefs.folderLabel = "Inside the app"
+            lib.rescan()
+            put("a.mp4", 1); put("Beach/a.mp4", 2); File(source, "notes.txt").writeText("x")
+            val made = lib.importFolder(tree) {}
+            check(made == 2 to 0) { "imported $made" }
+            right("imported")
+            check(!File(source, "a.mp4").exists() && File(source, "notes.txt").exists()) { "the folder that was picked isn't as it should be" }
+            lib.measure()
+            check(mine().all { (lib.state.value.sizes[it.id] ?: 0L) > clip.size }) { "the sizes aren't known" }
+
+            // The same folder again, with a new clip in it: beside the others, in the same collection.
+            put("b.mp4", 3)
+            check(lib.importFolder(tree) {} == 1 to 0 && inCollection("Trip") == setOf(paths[0], "imported/Trip/b.mp4")) { "a second import went to ${inCollection("Trip")}" }
+            lib.delete(mine().filter { it.copyFile == "imported/Trip/b.mp4" }.map { it.id }, emptyList(), hide = false)
+
+            val stand = CloudStand()
+            val up = lib.backupToCloud(stand.cloud(), "RedGrab backup folders with files.zip", withFiles = true) {}
+            check(up.failed.isEmpty() && paths.all { stand.held.containsKey("RedGrab/files/$it") }) { "the folders didn't go up: $up" }
+            check(lib.cloudNeed(stand.cloud()) == 0L) { "it would send ${lib.cloudNeed(stand.cloud())} B again" }
+            list.writeBytes(stand.held["RedGrab/RedGrab backup folders with files.zip"] ?: error("the list didn't go up"))
+            clear()
+            check(mine().isEmpty() && inCollection("Trip").isEmpty()) { "the loss didn't happen" }
+            val back = lib.restoreBackup({ list.inputStream() }, setOf(Backup.Part.Clips, Backup.Part.Collections), BackupJob.source(stand.cloud()) {}) {}
+            check(back.failed.isEmpty()) { "restored $back" }
+            right("restored")
+        } finally {
+            clear()
+            source.deleteRecursively(); list.delete()
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+            lib.rescan()
+        }
+    }
+
     @Test fun aBackupBringsBackWhatWasLost() = withApp { scenario, vm, mine ->
         val lib = app.library
         val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel

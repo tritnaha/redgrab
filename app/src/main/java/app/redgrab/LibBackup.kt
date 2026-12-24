@@ -35,7 +35,7 @@ internal fun Library.backupData(withFiles: Boolean): Backup.Data = synchronized(
     )
 }
 
-/** The files a backup with files takes: each clip and picture at the top of the save folder and in its imported folder. */
+/** The files a backup with files takes: each clip and picture at the top of the save folder and in its imported folder, folders in there too. */
 private fun Library.backupFiles(): List<BackupItem> {
     val tree = prefs.folderUri ?: return emptyList()
     val root = folder() ?: return emptyList()
@@ -44,13 +44,8 @@ private fun Library.backupFiles(): List<BackupItem> {
     fun add(path: String, d: Library.Doc) {
         out += BackupItem(path, d.size, d.modified, { !exists(d.uri) }) { resolver.openInputStream(d.uri) ?: throw java.io.IOException("${AppLog.name(d.name)} couldn't be read") }
     }
-    for (d in children(tree, DocumentsContract.getDocumentId(root.uri), strict = true)) {
-        if (d.isDir) {
-            if (d.name == Library.IMPORT_DIR) children(tree, DocumentsContract.getDocumentId(d.uri), strict = true)
-                .filter { !it.isDir && Backup.target(Backup.FILES + "${Library.IMPORT_DIR}/${it.name}") != null }
-                .forEach { add("${Library.IMPORT_DIR}/${it.name}", it) }
-        } else if (Backup.target(Backup.FILES + d.name) != null) add(d.name, d)
-    }
+    for (d in children(tree, DocumentsContract.getDocumentId(root.uri), strict = true)) if (!d.isDir && Backup.target(Backup.FILES + d.name) != null) add(d.name, d)
+    importedFiles(strict = true).forEach { (d, path) -> add(path, d) }
     return out
 }
 
@@ -179,7 +174,7 @@ fun Library.backupToCloud(cloud: ElgigantenCloud, name: String, withFiles: Boole
 /** The bytes a backup with files would send to [cloud] now: by name and size only, so nothing is read for it. */
 fun Library.cloudNeed(cloud: ElgigantenCloud): Long {
     val items = backupFiles()
-    val have = cloud.files(ElgigantenCloud.FILES) + cloud.files("${ElgigantenCloud.FILES}/${Library.IMPORT_DIR}").mapKeys { "${Library.IMPORT_DIR}/${it.key}" }
+    val have = cloud.held(items.map { it.path })
     return items.filter { have[it.path]?.bytes != it.size }.sumOf { it.size.coerceAtLeast(0) }
 }
 
@@ -227,9 +222,12 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
             if (Backup.Part.Clips in parts && data.withFiles) {
                 val folder = folder() ?: error("Choose a save folder first")
                 val resolver = ctx.contentResolver
+                val dirs = HashMap<String, androidx.documentfile.provider.DocumentFile>()
                 // Written as name.part and renamed once whole, so a file cut short is never taken for a clip.
                 fun putBack(path: String, md5: Set<String>, write: (OutputStream) -> Unit) {
-                    val dir = if ('/' in path) importedDir(create = true) ?: throw SaveFolderFailed("The save folder can't be written to") else folder
+                    val dir = if ('/' !in path) folder else dirs.getOrPut(ImportFolders.of(path).orEmpty()) {
+                        importedDir(create = true, ImportFolders.of(path).orEmpty()) ?: throw SaveFolderFailed("The save folder can't be written to")
+                    }
                     val name = path.substringAfterLast('/')
                     val part = dir.createFile("application/octet-stream", "$name.part")?.uri ?: throw SaveFolderFailed("The save folder can't be written to")
                     try {

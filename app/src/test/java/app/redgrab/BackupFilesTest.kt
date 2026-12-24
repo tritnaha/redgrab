@@ -43,10 +43,10 @@ class BackupFilesTest {
 
         private fun listing(dir: String): String {
             val files = held.filterKeys { it.substringBeforeLast('/', "") == dir }.map { (k, v) ->
-                "<file name=\"${k.substringAfterLast('/')}\"><currentRevision><state>COMPLETED</state><size>${v.size}</size>" +
+                "<file name=\"${k.substringAfterLast('/').replace("&", "&amp;")}\"><currentRevision><state>COMPLETED</state><size>${v.size}</size>" +
                     (if (md5s) "<md5>${ElgigantenCloud.md5(v.inputStream())}</md5>" else "") + "</currentRevision></file>" }
             val sub = (folders + held.keys.map { it.substringBeforeLast('/', "") }).filter { it.isNotEmpty() && it.substringBeforeLast('/', "") == dir }.distinct()
-            return "<folder><folders>" + sub.joinToString("") { "<folder name=\"${it.substringAfterLast('/')}\"/>" } +
+            return "<folder><folders>" + sub.joinToString("") { "<folder name=\"${it.substringAfterLast('/').replace("&", "&amp;")}\"/>" } +
                 "<folder name=\"gone\" deleted=\"x\"/></folders><files>" + files.joinToString("") + "</files></folder>"
         }
 
@@ -74,6 +74,16 @@ class BackupFilesTest {
     private fun notes() = Md5Notes(File(dir.root, "md5.tsv"))
     private fun Stand.back(items: List<BackupItem>, check: () -> Unit = none, need: (Long) -> Unit = {}) =
         CloudSender(cloud, check) { 1 }.send(items, readSums(items, notes(), check) {}.first, need, {}, {})
+
+    @Test fun filesOfTheSameNameInTwoImportedFoldersStayApart() {
+        val s = Stand()
+        val items = listOf(item("a.mp4", "top"), item("imported/a.mp4", "loose"), item("imported/Holiday/a.mp4", "first"), item("imported/Holiday/Beach & Sun/a.mp4", "second"))
+        val r = s.back(items)
+        assertEquals(listOf(4, 4, 0), listOf(r.sent, r.checked, r.failed.size))
+        assertEquals("second", String(s.held.getValue("RedGrab/files/imported/Holiday/Beach & Sun/a.mp4")))
+        val again = s.back(items)
+        assertEquals(listOf(0, 4), listOf(again.sent, again.there))
+    }
 
     @Test fun aBackupNeverTakesTheNameOfAnother() {
         val now = System.currentTimeMillis()

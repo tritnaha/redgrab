@@ -329,7 +329,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
                 if (vm.hasFolder) {
                     Row_(Icons.Default.Folder, "Import a folder",
-                        vm.importStatus ?: "Moves another folder's clips into RedGrab.")
+                        vm.importStatus ?: "Moves another folder's clips into RedGrab, as a collection.")
                     Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
                         OutlinedButton(onClick = { pickImport.launch(null) }, enabled = vm.importStatus == null) {
                             Text(if (vm.importStatus == null) "Choose folder to import" else "Importing")

@@ -262,9 +262,13 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
     /** The backups in the backup folder; none when the folder isn't there yet. */
     fun list(): List<CloudFile> = listing(placeUrl(folder))?.let(::parseFolder).orEmpty()
 
-    /** The files already in [dir] ("files" or "files/imported"), by name; none when it isn't there yet. */
+    /** What the cloud has in the folders that [paths] (below "files") are in, by path. One listing per folder. */
+    fun held(paths: Collection<String>): Map<String, CloudFile> = (paths.mapTo(sortedSetOf("")) { it.substringBeforeLast('/', "") })
+        .flatMap { dir -> files(if (dir.isEmpty()) FILES else "$FILES/$dir").map { (name, f) -> (if (dir.isEmpty()) name else "$dir/$name") to f } }.toMap()
+
+    /** The files already in [dir] ("files", "files/imported" or a folder in there), by name; none when it isn't there yet. */
     fun files(dir: String): Map<String, CloudFile> {
-        require(dir == FILES || dir == "$FILES/${Library.IMPORT_DIR}")
+        require(dir == FILES || Backup.target("$dir/a.mp4") != null)
         return listing(placeUrl(folder, dir))?.let(::readFolder).orEmpty().associateBy { it.name }
     }
 

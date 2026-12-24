@@ -29,18 +29,17 @@ object Sizes {
 }
 
 /**
- * Looks at the save folder (and the folder of files kept as they came) and notes what each clip takes. Two provider
- * queries, whatever the number of files. Unfinished downloads and files in the middle of being replaced don't count.
+ * Looks at the save folder (and the folder of files kept as they came) and notes what each clip takes. One provider
+ * query per folder, whatever the number of files. Unfinished downloads and files in the middle of being replaced don't count.
  * Reads storage: not for the main thread.
  */
 fun Library.measure() {
     val files = HashMap<String, Long>()
-    var kept: String? = null
     for (e in listEntries()) {
-        if (e.name == Library.IMPORT_DIR) { kept = e.docId; continue }
+        if (e.name == Library.IMPORT_DIR) continue
         if (e.name.endsWith(".part") || e.name.endsWith(".new") || e.name.endsWith(".old")) continue
         files[e.name.lowercase()] = e.size
     }
-    kept?.let { dir -> listEntries(dir).forEach { files["${Library.IMPORT_DIR}/${it.name}".lowercase()] = it.size } }
+    runCatching { importedFiles() }.getOrDefault(emptyList()).forEach { (d, path) -> files[path.lowercase()] = d.size }
     _state.update { it.copy(sizes = Sizes.perClip(it.clips, files)) }
 }

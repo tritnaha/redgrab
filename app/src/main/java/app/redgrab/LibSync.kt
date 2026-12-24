@@ -351,7 +351,7 @@ fun Library.folder(): DocumentFile? {
 
 /** Content URI for a file in the save folder, built without listing the folder (fast). */
 fun Library.fileUri(name: String): Uri? {
-    // Names stay inside the save folder ("imported/<file>" is the only subfolder used).
+    // Names stay inside the save folder (only "imported", and folders in there, are used).
     if (name.isEmpty() || name.startsWith("/") || '\\' in name || name.split('/').any { it == ".." || it == "." }) return null
     val folder = prefs.folderUri ?: return null
     return runCatching {

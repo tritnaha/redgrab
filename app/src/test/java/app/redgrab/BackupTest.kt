@@ -46,10 +46,31 @@ class BackupTest {
         assertEquals("abc.mp4", Backup.target("files/abc.mp4"))
         assertEquals("abc-edit-2.mp4", Backup.target("files/abc-edit-2.mp4"))
         assertEquals("imported/holiday.gif", Backup.target("files/imported/holiday.gif"))
-        for (bad in listOf("abc.mp4", "files/../abc.mp4", "files/other/abc.mp4", "files/imported/../../x.mp4", "files/a/b/c.mp4",
+        assertEquals("imported/Holiday/Beach/a.mp4", Backup.target("files/imported/Holiday/Beach/a.mp4"))
+        for (bad in listOf("abc.mp4", "files/../abc.mp4", "files/other/abc.mp4", "files/imported/../../x.mp4", "files/a/b/c.mp4", "files/imported//x.mp4", "files/imported/./x.mp4",
+            "files/imported/a/../x.mp4", "files/imported/.a/x.mp4", "files/imported/a\\b/x.mp4", "files/imported/" + "a/".repeat(ImportFolders.DEPTH + 1) + "x.mp4",
             "files/.hidden.mp4", "files/abc.mp4.part", "files/notes.txt", "files/", "files/imported/", "backup.json")) {
             assertNull(bad, Backup.target(bad))
         }
+    }
+
+    @Test fun anImportedFolderKeepsItsNameAndGetsACollection() {
+        assertEquals("Holiday", ImportFolders.place(listOf("Holiday")))
+        assertEquals("Holiday/Beach", ImportFolders.place(listOf("Holiday", "Beach")))
+        // Whatever the folders are called and however deep they lie, a backup takes what is in them.
+        for (names in listOf(listOf("..", ".hidden", "a:b"), List(20) { "d$it" }, listOf("x".repeat(200), " "))) {
+            val path = "imported/${ImportFolders.place(names)}/a.mp4"
+            assertEquals(path, Backup.target("files/$path"))
+            assertEquals(ImportFolders.place(names), ImportFolders.of(path))
+        }
+        assertNull(ImportFolders.of("imported/a.mp4")); assertNull(ImportFolders.of("a.mp4"))
+        assertEquals("Holiday / Beach", ImportFolders.collection("Holiday/Beach"))
+        val long = ImportFolders.collection("Holiday/" + "x".repeat(60) + "/Beach")
+        assertTrue(long, long.length <= 60 && long.endsWith("/ Beach"))
+        assertEquals("Holiday - Beach", ExportPlan.folder("Holiday / Beach"))
+        val ids = setOf("brightwave")
+        assertEquals("imported/Holiday/Beach/a.mp4", BringIn.place("imported/Holiday/Beach/a.mp4", ids, emptySet()))
+        assertEquals("brightwave.mp4", BringIn.place("imported/Holiday/brightwave.mp4", ids, emptySet()))
     }
 
     @Test fun aRestoreAddsOnlyWhatIsMissingAndKeepsOnlineWhatHasNoFile() {

@@ -160,14 +160,16 @@ object Backup {
 
     /**
      * Where a file of a backup goes in the save folder, or null if it may not be written: a clip or picture at the top,
-     * or one in the folder of imported files. Never a folder of its own, a path that leads out, or a file half-written.
+     * or one in the folder of imported files or a folder in there. Never another folder, a path that leads out, or a file half-written.
      */
     fun target(entry: String): String? {
         if (!entry.startsWith(FILES)) return null
         val path = entry.removePrefix(FILES)
         val parts = path.split('/')
         val name = parts.last()
-        if (parts.size > 2 || (parts.size == 2 && parts[0] != Library.IMPORT_DIR)) return null
+        if (parts.size > 1 && parts[0] != Library.IMPORT_DIR) return null
+        val folders = parts.drop(1).dropLast(1)
+        if (folders.size > ImportFolders.DEPTH || folders.any { it.isEmpty() || it.startsWith('.') || '\\' in it || it.any { c -> c < ' ' } || it.length > 100 }) return null
         if (name.isEmpty() || name.startsWith('.') || '\\' in name || '\u0000' in name || name.length > 200) return null
         val ext = name.substringAfterLast('.', "").lowercase()
         if (ext !in Clip.VIDEO_EXT + Clip.IMAGE_EXT) return null

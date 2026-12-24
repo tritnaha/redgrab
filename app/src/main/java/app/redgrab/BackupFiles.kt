@@ -104,11 +104,7 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
     /** As [insist], where nothing can go on without it: no connection means later. */
     private fun <T> must(what: () -> T): T = try { insist(what) } catch (e: CloudRefused) { throw e } catch (e: IOException) { throw CloudCut(e) }
 
-    private fun held(paths: Collection<String>): Map<String, CloudFile> = must {
-        val sub = "${Library.IMPORT_DIR}/"
-        cloud.files(ElgigantenCloud.FILES) +
-            (if (paths.any { '/' in it }) cloud.files("${ElgigantenCloud.FILES}/${Library.IMPORT_DIR}").mapKeys { sub + it.key } else emptyMap())
-    }
+    private fun held(paths: Collection<String>): Map<String, CloudFile> = must { cloud.held(paths) }
 
     /** Whether the cloud has [f] as it is here: the same size and, where the cloud names a checksum, the same checksum. */
     private fun same(f: BackupFileLine, c: CloudFile?) = c != null && c.bytes == f.bytes && (c.md5 == null || f.md5 == null || c.md5 == f.md5)
