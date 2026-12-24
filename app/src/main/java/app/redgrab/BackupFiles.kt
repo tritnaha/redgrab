@@ -194,11 +194,13 @@ data class BackupRecord(
     val sent: Int = 0, val bytes: Long = 0,
     /** Files whose checksum was compared and is right. */
     val checked: Int = 0,
-    val failed: List<FileFailed> = emptyList(), val failedCount: Int = failed.size,
+    /** Files that failed; of a great many, only the first are named and [unnamed] counts the rest. */
+    val failed: List<FileFailed> = emptyList(), val unnamed: Int = 0,
     /** Why it didn't finish; null = it did. */
     val error: String? = null,
 ) {
     enum class Outcome { Complete, Partial, Failed }
+    val failedCount get() = failed.size + unnamed
     val outcome get() = when { error != null -> Outcome.Failed; failedCount > 0 -> Outcome.Partial; else -> Outcome.Complete }
 
     /** Where it is: "Elgiganten Cloud" or "File". */
@@ -226,7 +228,7 @@ data class BackupRecord(
             val f = j.getJSONArray("failed")
             BackupRecord(j.getLong("at"), j.getBoolean("restore"), j.getBoolean("cloud"), j.getString("folder"), j.getBoolean("withFiles"), j.getBoolean("auto"),
                 j.getInt("clips"), j.getInt("files"), j.getInt("done"), j.getInt("sent"), j.getLong("bytes"), j.getInt("checked"),
-                (0 until f.length()).map { i -> f.getJSONArray(i).let { FileFailed(it.getString(0), it.getString(1)) } }, j.getInt("failedCount"),
+                (0 until f.length()).map { i -> f.getJSONArray(i).let { FileFailed(it.getString(0), it.getString(1)) } }, j.getInt("failedCount") - f.length(),
                 if (j.has("error")) j.getString("error") else null)
         }.getOrNull()
     }

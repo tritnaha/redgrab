@@ -217,7 +217,7 @@ class BackupFilesTest {
         assertEquals(BackupRecord.Outcome.Complete, base.outcome)
         assertEquals("1,200 clips · 980 files", base.result().replace('.', ',').replace('\u00a0', ','))
         assertEquals("Elgiganten Cloud", base.place); assertEquals("Complete · with files", base.kind())
-        val part = base.copy(done = 978, failed = listOf(FileFailed("a.mp4", "Not sent"), FileFailed("b.mp4", "Arrived different")), failedCount = 2)
+        val part = base.copy(done = 978, failed = listOf(FileFailed("a.mp4", "Not sent"), FileFailed("b.mp4", "Arrived different")))
         assertEquals(BackupRecord.Outcome.Partial, part.outcome)
         assertEquals("Partial · with files", part.kind()); assertEquals("978 of 980 files · 2 failed", part.result())
         assertEquals(part, BackupRecord.fromJson(part.toJson()))
@@ -225,7 +225,7 @@ class BackupFilesTest {
         assertEquals("links only", base.copy(cloud = false, withFiles = false).kind().substringAfter("· "))
         assertNull(BackupRecord.fromJson("nonsense")); assertNull(BackupRecord.fromJson(null))
         // A great many failures: some are named, all are counted.
-        val many = base.copy(failed = (1..900).map { FileFailed("$it", "x") }, failedCount = 900)
+        val many = base.copy(failed = (1..900).map { FileFailed("$it", "x") })
         assertEquals(500 to 900, BackupRecord.fromJson(many.toJson())!!.let { it.failed.size to it.failedCount })
     }
 

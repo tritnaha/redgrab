@@ -289,8 +289,8 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     if (job.auto && !job.wifi && n >= BIG_BACKUP && !DownloadWorker.networkOk(applicationContext, wifiOnly = true)) throw WaitForWifi(n)
                 }
                 val b = lib.backupToCloud(cloud!!, job.name, job.withFiles, check, need, sent, progress)
-                val now = BackupJob.current(prefs)
-                val r = base.copy(clips = b.clips, files = b.files, done = b.done, sent = now?.sent ?: b.sent, bytes = now?.sentBytes ?: b.sentBytes, checked = b.checked, failed = b.failed)
+                // What went up before it was cut short counts too; what arrived damaged doesn't.
+                val r = base.copy(clips = b.clips, files = b.files, done = b.done, sent = job.sent + b.sent, bytes = job.sentBytes + b.sentBytes, checked = b.checked, failed = b.failed)
                 Outcome(r, "Backup ${r.outcome.name.lowercase()} · ${r.result()}", false)
             }
             BackupJob.Kind.Restore -> {

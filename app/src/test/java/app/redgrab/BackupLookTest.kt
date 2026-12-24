@@ -38,7 +38,7 @@ class BackupLookTest {
         val now = System.currentTimeMillis()
         val cloud = BackupRecord(now - 2 * 3_600_000, restore = false, cloud = true, folder = "RedGrab", withFiles = true, auto = false,
             clips = 1240, files = 980, done = 980, sent = 42, bytes = 512_000_000, checked = 980)
-        val partial = cloud.copy(done = 978, checked = 978, failed = listOf(FileFailed("abc.mp4", "Not sent"), FileFailed("imported/holiday.jpg", "Arrived different")), failedCount = 2)
+        val partial = cloud.copy(done = 978, checked = 978, failed = listOf(FileFailed("abc.mp4", "Not sent"), FileFailed("imported/holiday.jpg", "Arrived different")))
         // The question opens on the kind made last.
         vm.lastBackup = cloud
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
