@@ -2230,7 +2230,7 @@ class ScreenshotsTest {
         val listFile = File(app.cacheDir, "edits-list.zip")
         fun within(what: () -> String, ms: Long = 120_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what() }
         fun files() = stand.held.keys.filter { it.startsWith("RedGrab/files/") }.toSet()
-        /** Opens [c] in the editor, picks [look] and presses [save]; done when the editor has closed. */
+        /** Opens [c] in the editor, picks [look] (one of the first, which are in view without a swipe) and presses [save]; done when the editor has closed. */
         fun edit(c: Clip, look: Look, vararg save: String) {
             scenario.onActivity { vm.editing = c }
             await("Edit clip")
@@ -2258,14 +2258,14 @@ class ScreenshotsTest {
             check(lib.recipeOf(name, bytes) == null) { "the original is taken for an edit" }
 
             // The copy edited in its turn, in its own place: both edits, from the original.
-            edit(copy, Look.Warm, "Overwrite this copy", "Overwrite")
+            edit(copy, Look.Noir, "Overwrite this copy", "Overwrite")
             val again = lib.recipeOf(copy.copyFile!!, file.length()) ?: error("the copy edited again doesn't say how it was made")
-            check(again.md5 == md5 && again.clip == clip.id && again.steps.map { it.adjust.look } == listOf(Look.Mono, Look.Warm)) { "edited again, the copy says $again" }
+            check(again.md5 == md5 && again.clip == clip.id && again.steps.map { it.adjust.look } == listOf(Look.Mono, Look.Noir)) { "edited again, the copy says $again" }
 
             // The original replaced: what it was is noted.
-            edit(clip, Look.Noir, "Overwrite original", "Overwrite")
+            edit(clip, Look.Mono, "Overwrite original", "Overwrite")
             val own = lib.recipeOf(name, video.length()) ?: error("the replaced original doesn't say what it was")
-            check(own.md5 == md5 && own.bytes == bytes && own.steps.single().adjust.look == Look.Noir) { "the replaced original says $own" }
+            check(own.md5 == md5 && own.bytes == bytes && own.steps.single().adjust.look == Look.Mono) { "the replaced original says $own" }
 
             // Backed up: neither edit goes up as a file, both are named with the original they are remade from.
             val up = lib.backupToCloud(stand.cloud(), "RedGrab backup 2 with files.zip", withFiles = true) {}
