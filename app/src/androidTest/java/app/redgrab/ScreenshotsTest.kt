@@ -1108,6 +1108,8 @@ class ScreenshotsTest {
         val back = device.wait(Until.findObject(backward), 5_000)?.visibleCenter ?: error("no arrow back")
         device.click(back.x, back.y)
         check((1..20).any { Thread.sleep(100); vm.player?.index == 1 }) { "a tap on the arrow didn't go back: ${vm.player?.index}" }
+        // Once both are gone, or the one that is still fading would be taken for a new one.
+        check(device.wait(Until.gone(forward), 10_000) && device.wait(Until.gone(backward), 10_000)) { "the arrows don't fade after a tap" }
         scenario.onActivity { vm.movePlayer(-1) }
         check(device.wait(Until.hasObject(forward), 5_000) && !device.hasObject(backward)) { "an arrow back before the first clip, or none on" }
         // From the clip to one of its tags, then Back: the clip again on the list it was opened from, not that list alone.
