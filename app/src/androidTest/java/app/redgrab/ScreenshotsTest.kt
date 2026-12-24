@@ -2303,10 +2303,25 @@ class ScreenshotsTest {
             lib.prefs.uploadEdits = true
             val asFiles = lib.backupToCloud(stand.cloud(), "RedGrab backup 3 with files.zip", withFiles = true) {}
             check(asFiles.sent == 2 && (files() - before).size == 2) { "the edits didn't go up as files: $asFiles, ${files() - before}" }
+
+            // With a password: the same from encrypted copies.
+            lib.prefs.uploadEdits = false
+            lib.prefs.setCloudKeys(CloudCrypt.keys("correct horse"))
+            val sealed = lib.backupToCloud(BackupJob.cloud(lib.prefs), "", withFiles = true) {}
+            check(sealed.failed.isEmpty() && sealed.sent < sealed.files) { "encrypted, the edits went up as files: $sealed" }
+            listFile.outputStream().use { o -> BackupJob.cloud(lib.prefs).let { c -> c.download(c.list().first().name, o) {} } }
+            lib.delete(listOf(clip.id), listOf(copyId), hide = true); lib.rescan()
+            check(!video.exists() && !file.exists()) { "the files are still there" }
+            val opened = lib.restoreBackup({ listFile.inputStream() }, setOf(Backup.Part.Clips), BackupJob.source(app, BackupJob.cloud(lib.prefs)) {}) {}
+            check(opened.failed.isEmpty() && ElgigantenCloud.md5(video.inputStream()) == md5 && file.length() > 1000) { "not all came back from the encrypted copies: $opened" }
+            lib.delete(listOf(clip.id), emptyList(), hide = true)
+            original(copy)
+            check(ElgigantenCloud.md5(video.inputStream()) == md5) { "the original isn't back from its encrypted copy" }
             Log.i("RedGrabTest", "edits: remade ${lengths.joinToString()} s, ${video.length()} bytes back, then ${asFiles.sent} as files")
         } finally {
             scenario.onActivity { vm.closeEditor() }
             BackupJob.connect = connect
+            forgetPassword()
             lib.prefs.cloudRefresh = null; lib.prefs.cloudUser = null; lib.prefs.uploadEdits = false
             listFile.delete()
             lib.delete(emptyList(), lib.copiesOf(listOf(clip.id)).map { it.id }, hide = false)
@@ -2992,7 +3007,7 @@ class ScreenshotsTest {
             AutoState.quiet = 4_000
             prefs.folderUri = PrivateDocs.TREE; prefs.folderLabel = "Inside the app"
             prefs.cloudRefresh = "R"; prefs.cloudUser = "u1"; prefs.autoState = null; prefs.autoBackupWifi = false; prefs.autoBackupFiles = true
-            File(app.filesDir, "cloud-has.tsv").delete()
+            forgetPassword()
             save(clips[0], 1)
             tab("Settings")
             scenario.onActivity { vm.readBackups(); vm.autoBackupWifi = false; vm.autoBackupFiles = true; vm.settingsPage = SettingsGroup.Backup; vm.changeAutoBackup(true) }
@@ -3472,6 +3487,142 @@ class ScreenshotsTest {
         }
     }
 
+    private fun forgetPassword() {
+        app.library.prefs.run { setCloudKeys(null); cloudPlain = 0; cloudEncrypting = false; cloudClips = 0; cloudHeld = false }
+        app.library.showHeld(false)
+        listOf("cloud-has.tsv", "cloud-has-sealed.tsv", "cloud-seals.tsv").forEach { File(app.filesDir, it).delete() }
+    }
+
+    /**
+     * A password set in Settings: what was in the cloud unencrypted is replaced, also what is no longer on the phone, and
+     * nothing readable is left; what is saved from then on goes up encrypted. A library that looks emptied sends nothing
+     * until you say so. On a phone without the password nothing goes up beside it, a wrong one isn't taken, and with the
+     * right one everything comes back as it was. The clips play from their encrypted copies.
+     */
+    @Test fun theCloudIsEncryptedWithAPassword() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val prefs = lib.prefs
+        val folderBefore = prefs.folderUri; val labelBefore = prefs.folderLabel
+        val connect = BackupJob.connect
+        val stand = CloudStand()
+        val word = "correct horse battery"
+        val crypt = CloudCrypt.of(CloudCrypt.keys(word))
+        val clips = listOf(mine[2], mine[3], mine[5], mine[7])
+        fun file(c: Clip) = File(PrivateDocs.dir(app), Quality.HD.fileName(c.id))
+        val sample = InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { it.readBytes() }
+        fun bytes(c: Clip) = sample + ByteArray(clips.indexOf(c) + 1)
+        fun save(c: Clip) { file(c).writeBytes(bytes(c)); lib.rescan() }
+        fun within(what: () -> String, ms: Long = 120_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what() }
+        fun plain() = stand.held.keys.filter { !it.startsWith("RedGrab/encrypted/") }
+        fun opened() = stand.held.filterKeys { it.startsWith("RedGrab/encrypted/") }.map { (k, v) -> crypt.openPath(k.removePrefix("RedGrab/encrypted/")) to v }.toMap()
+        fun there(c: Clip) = opened().any { (k, v) -> k != null && k.startsWith("clips/" + Quality.HD.fileName(c.id).removeSuffix(".mp4") + "~") && crypt.opening(v.inputStream()).readBytes().contentEquals(bytes(c)) }
+        fun lists() = opened().keys.count { it!!.startsWith("snapshots/") }
+        fun ended() = prefs.backupJob == null && vm.backupStatus == null
+        fun how() = "job ${prefs.backupJob}, status ${vm.backupStatus}, unencrypted ${plain()}, encrypted ${opened().keys}, left ${prefs.cloudPlain}, going ${prefs.cloudEncrypting}, state ${prefs.autoState}, failed ${prefs.lastBackupFailed}"
+        fun press(text: String) {
+            within({ "\"$text\" isn't there; on screen: ${onScreen()}" }, 60_000) { device.hasObject(By.text(text).enabled(true)) }
+            device.findObjects(By.text(text)).last().click(); device.waitForIdle()
+        }
+        fun type(vararg texts: String) {
+            within({ "no field for the password; on screen: ${onScreen()}" }, 60_000) { device.findObjects(By.clazz("android.widget.EditText")).size == texts.size }
+            texts.forEachIndexed { i, t -> device.findObjects(By.clazz("android.widget.EditText")).sortedBy { it.visibleBounds.top }[i].text = t }
+            device.waitForIdle()
+        }
+        try {
+            BackupJob.connect = { _, folder -> stand.cloud(folder) }
+            AutoState.quiet = 4_000; AutoUpload.encryptWifi = false
+            forgetPassword()
+            prefs.folderUri = PrivateDocs.TREE; prefs.folderLabel = "Inside the app"
+            prefs.cloudRefresh = "R"; prefs.cloudUser = "u1"; prefs.autoState = null; prefs.autoBackupWifi = false; prefs.autoBackupFiles = true; prefs.autoBackupDays = 0
+            prefs.lastBackup = null; prefs.lastBackupFailed = null
+            clips.take(3).forEach(::save)
+            scenario.onActivity { vm.onResume(); vm.settingsQuery = ""; vm.settingsPage = SettingsGroup.Backup; vm.cloudBackup(withFiles = true) }
+            Thread.sleep(500)
+            within({ "the unencrypted backup didn't end: ${how()}" }) { ended() && plain().size == 4 }
+            // One of them is only in the cloud from here on.
+            file(clips[2]).delete(); lib.rescan()
+
+            tab("Settings")
+            within({ "Encryption isn't on the page; on screen: ${onScreen()}" }) { device.hasObject(By.text("Set password")) || run { device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4, device.displayWidth / 2, device.displayHeight / 2, 20); false } }
+            press("Set password"); await("Set a password")
+            check(device.hasObject(By.textContains("4 files and lists"))) { "what is there isn't counted; on screen: ${onScreen()}" }
+            type("too short", "too short"); await("At least 10 characters.")
+            type(word, word + "x"); await("Not the same.")
+            type(word, word)
+            shot("v13-encrypt-password")
+            press("Set")
+            within({ "what was unencrypted wasn't replaced: ${how()}" }, 180_000) { prefs.crypt != null && plain().isEmpty() && ended() && !prefs.cloudEncrypting }
+            check(clips.take(3).all(::there) && lists() == 2 && prefs.cloudPlain == 0) { "not everything has an encrypted copy: ${how()}" }
+            check(stand.folders.none { it.startsWith("RedGrab/files") }) { "the emptied folder is still there: ${stand.folders}" }
+            within({ "the page doesn't say that it is on; on screen: ${onScreen()}" }) { device.hasObject(By.text("On: files and their names.")) }
+            shot("v13-encrypt-on")
+
+            // Saved from now on: encrypted, and so is the list.
+            scenario.onActivity { vm.changeAutoBackup(true) }
+            save(clips[3])
+            within({ "a clip saved later didn't go up encrypted: ${how()}" }) { there(clips[3]) && lists() >= 3 && ended() && lib.state.value.cloudWaiting?.isEmpty() == true }
+            check(plain().isEmpty()) { "something went up unencrypted: ${how()}" }
+
+            // A library that looks emptied sends nothing.
+            prefs.cloudClips = lib.listed() * 3
+            val n = stand.uploads.size
+            clips[3].let { file(it).writeBytes(bytes(it) + 1); lib.rescan() }
+            within({ "it isn't held: ${how()}" }) { lib.state.value.cloudHeld }
+            Thread.sleep(6_000)
+            check(stand.uploads.size == n) { "it went up though the library looks emptied: ${how()}" }
+            scenario.onActivity { vm.backUpAnyway() }
+            within({ "it doesn't carry on: ${how()}" }) { stand.uploads.size > n && ended() && !lib.state.value.cloudHeld }
+            scenario.onActivity { vm.changeAutoBackup(false) }
+
+            // Played from the encrypted copies.
+            CloudTrial.look(app)
+            within({ "no clips to play" }) { !CloudTrial.state.value.looking }
+            check(CloudTrial.state.value.files.isNotEmpty()) { "no encrypted clips to play: ${CloudTrial.state.value.message}" }
+            scenario.onActivity { CloudTrial.start(app) }
+            within({ "the trial doesn't end: ${CloudTrial.state.value}" }, 240_000) { !CloudTrial.state.value.running && CloudTrial.state.value.lines.isNotEmpty() }
+            check(CloudTrial.state.value.lines.all { (it.seconds > 0) && it.note == null }) { "encrypted clips don't play: ${CloudTrial.state.value.lines}" }
+
+            // A phone without the password: nothing goes up unencrypted beside it.
+            val keep = stand.held.keys.toSet()
+            forgetPassword()
+            scenario.onActivity { vm.readBackups(); vm.cloudBackup(withFiles = true) }
+            Thread.sleep(500)
+            within({ "the refused backup didn't end: ${how()}" }) { ended() && vm.lastBackupFailed?.error?.contains("encrypted") == true }
+            check(stand.held.keys.toSet() == keep) { "something went up without the password: ${stand.held.keys - keep}" }
+            clips.forEach { file(it).delete() }; lib.rescan()
+            scenario.onActivity { vm.cloudOpen(restore = true) }
+            press("Encrypted backups"); await("Type the password")
+            type("not the right one"); press("Use"); await("Not this folder's password.")
+            check(prefs.crypt == null) { "a wrong password was taken" }
+            type(word); press("Use")
+            within({ "the backups can't be chosen; on screen: ${onScreen()}" }) { vm.cloudBrowse?.content?.backups?.isNotEmpty() == true && vm.cloudLock == null }
+            shot("v13-encrypt-choose")
+            // The oldest: the one made before there was a password.
+            scenario.onActivity { vm.cloudRestore(vm.cloudBrowse!!.content!!.backups.last()) }
+            await("Restore backup?")
+            check(device.hasObject(By.textContains("all there"))) { "whether the files are there isn't said; on screen: ${onScreen()}" }
+            scenario.onActivity { vm.restore(setOf(Backup.Part.Clips)) }
+            Thread.sleep(500)
+            within({ "the restore didn't end: ${how()}" }) { ended() }
+            val back = vm.lastRestore ?: error("no record of the restore")
+            check(back.outcome == BackupRecord.Outcome.Complete && back.checked == 3 && clips.take(3).all { file(it).exists() && file(it).readBytes().contentEquals(bytes(it)) }) { "the files didn't come back as they were: $back" }
+            Log.i("RedGrabTest", "encrypted: ${opened().size} files, ${lists()} lists; played ${CloudTrial.state.value.lines.size}; ${back.result()}")
+        } finally {
+            CloudTrial.stop()
+            scenario.onActivity { vm.changeAutoBackup(false); vm.closeCloudPassword(); vm.cloudClose(); vm.cancelRestore() }
+            BackupJob.stop(app)
+            BackupJob.connect = connect
+            AutoState.quiet = AutoState.QUIET; AutoUpload.encryptWifi = true
+            forgetPassword()
+            prefs.cloudRefresh = null; prefs.cloudUser = null; prefs.autoState = null; prefs.autoBackupWifi = true
+            prefs.lastBackup = null; prefs.lastBackupFailed = null; prefs.lastRestore = null
+            clips.forEach { file(it).delete() }
+            prefs.folderUri = folderBefore; prefs.folderLabel = labelBefore
+            lib.rescan()
+            scenario.onActivity { vm.settingsPage = null; vm.onResume() }
+        }
+    }
+
     /** A stand-in for Elgiganten Cloud that keeps what it is sent (by path under Archive) and can lose its connection or damage a file. */
     private class CloudStand {
         val held = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
@@ -3490,7 +3641,7 @@ class ScreenshotsTest {
         }
         private fun parent(p: String) = p.substringBeforeLast('/', "")
         private fun listing(dir: String) = "<folder><folders>" +
-            (folders + held.keys.map(::parent)).filter { it.isNotEmpty() && parent(it) == dir }.distinct().joinToString("") { "<folder name=\"${it.substringAfterLast('/')}\"/>" } +
+            (folders + held.keys).flatMap { p -> generateSequence(if (p in folders) p else parent(p), ::parent).takeWhile { it.isNotEmpty() } }.filter { it.isNotEmpty() && parent(it) == dir }.distinct().joinToString("") { "<folder name=\"${it.substringAfterLast('/')}\"/>" } +
             "</folders><files>" + held.filterKeys { parent(it) == dir }.map { (k, v) ->
                 "<file name=\"${k.substringAfterLast('/')}\"><currentRevision><state>COMPLETED</state><size>${v.size}</size><md5>${ElgigantenCloud.md5(v.inputStream())}</md5></currentRevision></file>" }.joinToString("") + "</files></folder>"
         private val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
@@ -3506,6 +3657,8 @@ class ScreenshotsTest {
                 }
                 req.url.host == "up.jottacloud.com" -> { uploads += pending; held[pending] = if (spoil(pending)) ByteArray(sent.size) else sent; 201 to "{}".toByteArray() }
                 req.url.queryParameter("mkDir") == "true" -> { folders += path; 200 to "<folder/>".toByteArray() }
+                req.url.queryParameter("dl") == "true" -> (if (held.remove(path) != null) 200 else 404) to ByteArray(0)
+                req.url.queryParameter("dlDir") == "true" -> { folders.removeIf { it == path || it.startsWith("$path/") }; held.keys.removeIf { it.startsWith("$path/") }; 200 to ByteArray(0) }
                 req.url.queryParameter("mode") == "bin" -> {
                     val from = req.header("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
                     val all = held[path].takeIf { !refuse(path) && req.header("Authorization") == "Bearer A" }

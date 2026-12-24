@@ -49,6 +49,9 @@ internal fun Library.backupFiles(): List<BackupItem> {
     return out
 }
 
+/** Where the encrypted copies of files are in [cloud]. */
+internal fun Library.seals(cloud: ElgigantenCloud): Seals? = if (cloud.crypt == null) null else Seals(java.io.File(ctx.filesDir, "cloud-seals.tsv"), cloud.place())
+
 /** The checksums of the saved files, noted from one backup to the next. */
 internal fun Library.md5Notes() = Md5Notes(java.io.File(ctx.filesDir, "backup-md5.tsv"))
 
@@ -144,10 +147,11 @@ internal data class SentAll(val sent: FilesSent, val unread: List<FileFailed>, v
  * Sends [items] to the cloud. An edited file goes up only when it can't be made again: its settings aren't known, the
  * file it was made from isn't confirmed to be there, or you want edits uploaded too. [keep]: as for [readSums].
  */
-internal fun Library.sendFiles(sender: CloudSender, items: List<BackupItem>, keep: Set<String>?, check: () -> Unit, need: (Long) -> Unit, sent: (Long) -> Unit, progress: (String) -> Unit): SentAll {
+internal fun Library.sendFiles(cloud: ElgigantenCloud, items: List<BackupItem>, keep: Set<String>?, check: () -> Unit, need: (Long) -> Unit, sent: (Long) -> Unit, progress: (String) -> Unit): SentAll {
+    val sender = CloudSender(cloud, check, seals(cloud))
     val notes = editNotes(items)
     fun send(part: List<BackupItem>): Pair<FilesSent, List<FileFailed>> {
-        val (lines, unread) = readSums(part, md5Notes(), check, keep, progress)
+        val (lines, unread) = readSums(part, md5Notes(), check, keep, cloud.crypt, progress)
         return sender.send(part, lines, need, sent, progress) to unread
     }
     // The others first: an original may be among them.
@@ -171,8 +175,7 @@ fun Library.backupToCloud(cloud: ElgigantenCloud, name: String, withFiles: Boole
     progress("Reading the library")
     val data = backupData(withFiles)
     val items = if (withFiles) backupFiles() else emptyList()
-    val sender = CloudSender(cloud, check)
-    val (r, unread, edits) = sendFiles(sender, items, items.mapTo(HashSet()) { it.path }, check, need, sent, progress)
+    val (r, unread, edits) = sendFiles(cloud, items, items.mapTo(HashSet()) { it.path }, check, need, sent, progress)
     if (withFiles) noteInCloud(cloud, items, r.ok.map { it.path }, all = true, edits = edits.map { it.path })
     val failed = unread + r.failed
     progress("Uploading the list")
@@ -192,7 +195,11 @@ fun Library.backupToCloud(cloud: ElgigantenCloud, name: String, withFiles: Boole
             }
         }
     }
-    sender.sendList(name, list.toByteArray())
+    val sender = CloudSender(cloud, check)
+    val snapshot = cloud.crypt?.let { CloudLayout.Snapshot(prefs.cloudPhone, System.currentTimeMillis() / 1000 * 1000) }
+    sender.sendList(snapshot?.place ?: name, list.toByteArray())
+    prefs.cloudClips = data.clips.size; prefs.cloudHeld = false
+    if (snapshot != null) sender.prune(snapshot)
     if (edits.isNotEmpty()) noteInCloud(cloud, items, emptyList(), all = false, edits = edits.map { it.path }, listed = true)
     AppLog.i("Backup to ${ElgigantenCloud.NAME}: %,d clips, %,d file(s): %,d sent (%s), %,d there already, %,d confirmed by checksum, %,d as settings, %,d failed; list %s".format(
         data.clips.size, r.ok.size + edits.size + failed.size, r.sent, Format.size(r.bytes), r.there, r.checked, edits.size, failed.size, Format.size(list.size().toLong())))
@@ -203,7 +210,7 @@ fun Library.backupToCloud(cloud: ElgigantenCloud, name: String, withFiles: Boole
 /** The bytes a backup with files would send to [cloud] now: by name and size only, so nothing is read for it. */
 fun Library.cloudNeed(cloud: ElgigantenCloud): Long {
     val all = backupFiles()
-    val edits = CloudSender(cloud).covered(editNotes(all)).mapTo(HashSet()) { it.path }
+    val edits = CloudSender(cloud, seals = seals(cloud)).covered(editNotes(all)).mapTo(HashSet()) { it.path }
     val items = all.filter { it.path !in edits }
     val have = cloud.held(items.map { it.path })
     val sizes = have.entries.groupBy({ BackupFileLine.plain(it.key) }) { it.value.bytes }
@@ -219,7 +226,7 @@ fun cloudFilesOf(input: InputStream): List<BackupFileLine> = ZipInputStream(inpu
 /** Reads the list of a backup without restoring anything: for what to ask before a restore. */
 fun Library.peekBackup(input: InputStream): Backup.Data = ZipInputStream(input.buffered()).use { zip -> readList(zip) }
 
-private fun readList(zip: ZipInputStream): Backup.Data {
+internal fun readList(zip: ZipInputStream): Backup.Data {
     val first = zip.nextEntry ?: throw IllegalArgumentException("Not a RedGrab backup")
     require(first.name == Backup.JSON) { "Not a RedGrab backup" }
     // A list of more than 256 MB is not one this app wrote.
@@ -229,9 +236,9 @@ private fun readList(zip: ZipInputStream): Backup.Data {
 
 /**
  * Files of a backup that are kept elsewhere: [fetch] writes one (its path) to a stream, [sums] names the checksums of what
- * is there now. [remake] makes an edited file again from the one it was made from, in a file of its own.
+ * is there now, [came] is told of each file that arrived whole. [remake] makes an edited file again from the one it was made from, in a file of its own.
  */
-class FileSource(val sums: (List<String>) -> Map<String, String> = { emptyMap() }, val rest: (Long) -> Unit = {},
+class FileSource(val sums: (List<String>) -> Map<String, String> = { emptyMap() }, val rest: (Long) -> Unit = {}, val came: (BackupFileLine) -> Unit = {},
                  val remake: (java.io.File, EditRecipe) -> java.io.File = { _, _ -> error("Edits can't be remade here") }, val fetch: (String, OutputStream) -> Unit)
 
 /** The save folder can't take any more: a restore stops there. */
@@ -331,7 +338,7 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                         // Backups share one copy of each file, so one may have been replaced since by a newer one (a clip made
                         // smaller): whole is what the backup names or what the cloud itself says it holds now.
                         progress("Looking in ${ElgigantenCloud.NAME}")
-                        val now = from.sums(inCloud.map { it.place })
+                        val now = from.sums((inCloud + edits).map { it.place })
                         var row = 0
                         for ((i, f) in inCloud.withIndex()) {
                             check()
@@ -346,6 +353,7 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                                     if (x is SaveFolderFailed || x is CloudRefused || ++tries >= 3) throw x
                                     from.rest(2000L * tries)
                                 }
+                                from.came(f)
                                 written++; row = 0
                             } catch (x: java.io.IOException) {
                                 check()
@@ -368,7 +376,7 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                                 val r = EditRecipe.fromJson(recipes[f.path]?.recipe)?.takeIf { it.md5 == f.md5 }
                                 if (r == null) { failed += FileFailed(f.path, "Its settings can't be read"); continue }
                                 try {
-                                    if (held != r.md5) { held = null; getOriginal(r, f.place, from, base, check); held = r.md5; row = 0 }
+                                    if (held != r.md5) { held = null; getOriginal(r, f.place, from, base, check); from.came(f); held = r.md5; row = 0 }
                                 } catch (x: java.io.IOException) {
                                     check()
                                     failed += FileFailed(f.path, if (x is CloudRefused) (if (x.code == 404) "Its original isn't in the cloud" else "Refused (HTTP ${x.code})") else if (x.message == DIFFERS) DIFFERS else "Not fetched")

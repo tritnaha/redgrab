@@ -36,6 +36,7 @@ class BackupFilesTest {
         val held = LinkedHashMap<String, ByteArray>()
         val folders = LinkedHashSet<String>()
         val uploads = ArrayList<String>()
+        val deleted = ArrayList<String>()
         var spoil: (String) -> Boolean = { false }
         var refuse: (String) -> Boolean = { false }
         var offline: (String) -> Boolean = { false }
@@ -45,7 +46,7 @@ class BackupFilesTest {
             val files = held.filterKeys { it.substringBeforeLast('/', "") == dir }.map { (k, v) ->
                 "<file name=\"${k.substringAfterLast('/').replace("&", "&amp;")}\"><currentRevision><state>COMPLETED</state><size>${v.size}</size>" +
                     (if (md5s) "<md5>${ElgigantenCloud.md5(v.inputStream())}</md5>" else "") + "</currentRevision></file>" }
-            val sub = (folders + held.keys.map { it.substringBeforeLast('/', "") }).filter { it.isNotEmpty() && it.substringBeforeLast('/', "") == dir }.distinct()
+            val sub = (folders + held.keys).flatMap { p -> generateSequence(if (p in folders) p else p.substringBeforeLast('/', "")) { it.substringBeforeLast('/', "") }.takeWhile { it.isNotEmpty() } }.filter { it.isNotEmpty() && it.substringBeforeLast('/', "") == dir }.distinct()
             return "<folder><folders>" + sub.joinToString("") { "<folder name=\"${it.substringAfterLast('/').replace("&", "&amp;")}\"/>" } +
                 "<folder name=\"gone\" deleted=\"x\"/></folders><files>" + files.joinToString("") + "</files></folder>"
         }
@@ -62,6 +63,12 @@ class BackupFilesTest {
                 }
                 req.url.host == "up.example.net" -> { uploads += pending; held[pending] = if (spoil(pending)) ByteArray(sent.size) else sent; 201 to "{}" }
                 req.url.queryParameter("mkDir") == "true" -> { folders += path; 200 to "<folder/>" }
+                req.url.queryParameter("dl") == "true" -> { check(req.method == "POST"); deleted += path; (if (held.remove(path) != null) 200 else 404) to "<file/>" }
+                req.url.queryParameter("dlDir") == "true" -> { deleted += path; folders.removeIf { it == path || it.startsWith("$path/") }; held.keys.removeIf { it.startsWith("$path/") }; 200 to "<folder/>" }
+                req.url.queryParameter("mode") == "bin" -> {
+                    if (offline(path)) throw java.net.SocketException("cut")
+                    return@addInterceptor Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(if (path in held) 200 else 404).message("x").body((held[path] ?: ByteArray(0)).toResponseBody(null)).build()
+                }
                 else -> 200 to listing(path)
             }
             Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(code).message("x").body(text.toResponseBody(null)).build()
@@ -320,5 +327,170 @@ class BackupFilesTest {
         val file = BackupJob.Job(8, BackupJob.Kind.File, false, uri = "content://y")
         assertEquals(file, BackupJob.Job.fromJson(file.toJson()))
         assertNull(BackupJob.Job.fromJson("{}"))
+    }
+
+    // ---- Encrypted ----
+
+    private val crypt = CloudCrypt.of(CloudCrypt.keys("test password"))
+    private fun Stand.lock(c: CloudCrypt = crypt) = cloud.with(c)
+    private fun Stand.seals() = Seals(File(dir.root, "seals.tsv"), lock().place())
+    /** What is encrypted, by the names and contents rclone would show. */
+    private fun Stand.opened(c: CloudCrypt = crypt) = held.filterKeys { it.startsWith("$folder/encrypted/") }.map { (k, v) -> c.openPath(k.removePrefix("$folder/encrypted/"))!! to String(c.opening(v.inputStream()).readBytes()) }.toMap()
+    private fun Stand.plain() = held.keys.filter { !it.startsWith("$folder/encrypted/") }
+    private fun zip(vararg parts: Pair<String, String>) = ByteArrayOutputStream().also { o -> ZipOutputStream(o).use { z -> parts.forEach { (n, t) -> z.putNextEntry(ZipEntry(n)); z.write(t.toByteArray()); z.closeEntry() } } }.toByteArray()
+    private fun list(made: Long) = Backup.toJson(Backup.Data(made, 1, true, emptyList()))
+    private fun entries(b: ByteArray) = java.util.zip.ZipInputStream(b.inputStream()).use { z -> generateSequence { z.nextEntry }.associate { it.name to String(z.readBytes()) } }
+
+    @Test fun whatIsEncryptedShowsNothingAndIsCheckedAllTheSame() {
+        val s = Stand()
+        val items = listOf(item("abc.mp4", "aaaa"), item("imported/Holiday/b.jpg", "bbbbbb"))
+        fun back(i: List<BackupItem>) = CloudSender(s.lock(), none, s.seals()) { 1 }.send(i, readSums(i, notes(), none, crypt = crypt) {}.first, {}, {}, {})
+        val r = back(items)
+        assertEquals(listOf(2, 2, 0), listOf(r.sent, r.checked, r.failed.size))
+        assertTrue(s.held.toString(), s.held.keys.all { k -> listOf("abc", "mp4", "Holiday", "imported", "files", "clips").none { it in k.removePrefix("RedGrab/encrypted/") } })
+        assertEquals(setOf("aaaa", "bbbbbb"), s.opened().values.toSet())
+        assertEquals(setOf("abc.mp4", "imported/Holiday/b.jpg"), s.opened().keys.map { CloudLayout.clipAt(it)!!.first }.toSet())
+        // Sent once; a changed one goes beside the first.
+        assertEquals(0, back(items).sent)
+        assertEquals(1, back(listOf(item("abc.mp4", "changed", 2000))).sent)
+        assertEquals(3, s.held.size)
+        // The original of an edit is found by its own checksum, though the phone no longer has it.
+        val of = { t: String -> EditRecipe("abc", "abc.mp4", t.length.toLong(), ElgigantenCloud.md5(t.byteInputStream()), emptyList()) }
+        val sender = CloudSender(s.lock(), seals = s.seals())
+        assertEquals(listOf("e1", "e2"), sender.covered(mapOf("e1" to of("aaaa"), "e2" to of("changed"), "e3" to of("other"))).map { it.path })
+        for (t in listOf("aaaa", "changed")) assertEquals(t, ByteArrayOutputStream().also { o -> s.lock().download("files/" + sender.find(of(t))!!, o) {} }.toString())
+        // On a phone that never sent it, by name and size.
+        assertEquals(sender.find(of("aaaa")), CloudSender(s.lock()).find(of("aaaa")))
+        // Notes about another account or password count for nothing.
+        assertNull(Seals(File(dir.root, "seals.tsv"), "elsewhere")[of("aaaa").md5])
+        // Damaged on the way: noticed.
+        s.spoil = { true }
+        assertEquals(listOf("Arrived different"), back(listOf(item("d.mp4", "dddd"))).failed.map { it.why })
+    }
+
+    @Test fun aFolderTellsWhetherThePasswordIsItsOwn() {
+        val s = Stand()
+        assertNull(s.cloud.opens()); assertNull(s.lock().opens())
+        CloudSender(s.lock(), none) { 1 }.sendList(CloudLayout.Snapshot("0123456789", 1_700_000_000_000).place, "list".toByteArray())
+        assertEquals(true, s.lock().opens()); assertEquals(false, s.cloud.opens()); assertEquals(false, s.lock(CloudCrypt.of(CloudCrypt.keys("another one"))).opens())
+        // Shown as backups with the password, as locked without.
+        assertEquals(listOf("snapshots/0123456789/2023-11-14 221320.zip"), s.lock().browse("RedGrab")!!.backups.map { it.name })
+        s.cloud.browse("RedGrab")!!.let { assertTrue(it.locked); assertEquals(emptyList<Any>(), it.backups + it.folders) }
+    }
+
+    @Test fun oldListsGoOnlyAfterTheNewOneIsThere() {
+        val s = Stand()
+        val day = 86_400_000L
+        val all = (0 until 60).map { CloudLayout.Snapshot("0123456789", 1_700_000_000_000 + it * day) } + CloudLayout.Snapshot("ffffffffff", 1_600_000_000_000)
+        val sender = CloudSender(s.lock(), none) { 1 }
+        all.forEach { x -> s.held["RedGrab/encrypted/" + crypt.sealPath(x.place)] = crypt.sealing("x".byteInputStream(), ByteArray(24)).readBytes() }
+        sender.prune(CloudLayout.Snapshot("0123456789", 1_700_000_000_000 + 90 * day))
+        assertEquals("one that isn't there lets nothing go", 61, s.held.size)
+        sender.prune(all[59])
+        val left = s.lock().list().map { CloudLayout.snapshotAt(it.name)!! }
+        assertTrue(all[59] in left && all[60] in left && all.subList(30, 60).all { it in left } && left.size < 40)
+        assertEquals(61 - left.size, s.deleted.size)
+    }
+
+    /** What an earlier version left unencrypted: files of several kinds, and lists that name them. */
+    private fun old(s: Stand): List<BackupItem> {
+        val here = listOf(item("a.mp4", "here"), item("imported/Trip/b.jpg", "trip"))
+        s.back(here); s.back(listOf(item("gone.mp4", "only there"))); s.back(listOf(item("gone.mp4", "its second", 2000)))
+        val lines = here.map { BackupFileLine(it.path, it.size, ElgigantenCloud.md5(it.open())) } + BackupFileLine("gone.mp4", 10, ElgigantenCloud.md5("its second".byteInputStream()), BackupFileLine.beside("gone.mp4", ElgigantenCloud.md5("its second".byteInputStream())))
+        s.held["RedGrab/RedGrab backup 2026-12-20 101010 with files.zip"] = zip(Backup.JSON to list(1_766_000_000_123), Backup.CLOUD_FILES to Backup.fileLines(lines),
+            Backup.CLOUD_EDITS to Backup.fileLines(listOf(BackupFileLine("edit.mp4", 10, ElgigantenCloud.md5("only there".byteInputStream()), "gone.mp4"))))
+        // Written before checksums were kept, and one with links only; both made in the same second.
+        s.held["RedGrab/RedGrab backup 2026-12-19 101010 with files.zip"] = zip(Backup.JSON to list(1_765_000_000_000), Backup.CLOUD_FILES to "a.mp4\t4\nlost.mp4\t4\n")
+        s.held["RedGrab/RedGrab backup 2026-12-19 101010 links.zip"] = zip(Backup.JSON to list(1_765_000_000_500))
+        return here
+    }
+    private fun Stand.encrypt(here: List<BackupItem>, check: () -> Unit = none): Int {
+        val e = CloudEncrypt(cloud, lock(), seals(), File(dir.root, "work").apply { deleteRecursively(); mkdirs() }, check, pause = { 1 })
+        val there = e.files()
+        e.copy(there, here, readSums(here, notes(), none, crypt = crypt) {}.first)
+        return e.lists("0123456789", there).let { if (it > 0) it + there.size else e.remove(there) }
+    }
+    private fun replaced(s: Stand) {
+        assertEquals(emptyList<String>(), s.plain())
+        val now = s.opened()
+        assertEquals(setOf("here", "trip", "only there", "its second"), now.filterKeys { it.startsWith("clips/") }.values.toSet())
+        val lists = s.lock().list().map { f -> f.name to entries(ByteArrayOutputStream().also { o -> s.lock().download(f.name, o) {} }.toByteArray()) }
+        assertEquals(3, lists.size); assertEquals(3, lists.map { it.first }.toSet().size)
+        // Every file a list names is where it says, whole.
+        val (first, second) = lists.filter { Backup.CLOUD_FILES in it.second }.map { it.second }
+        fun at(l: BackupFileLine) = now["clips/" + l.place]
+        assertEquals(listOf("here", "trip", "its second"), Backup.fileLines(first.getValue(Backup.CLOUD_FILES)).map(::at))
+        assertEquals(listOf("only there"), Backup.fileLines(first.getValue(Backup.CLOUD_EDITS)).map(::at))
+        assertEquals(listOf("here", null), Backup.fileLines(second.getValue(Backup.CLOUD_FILES)).map(::at))
+        for (l in (first.getValue(Backup.CLOUD_FILES) + second.getValue(Backup.CLOUD_FILES)).let(Backup::fileLines)) at(l)?.let { assertEquals(l.md5, ElgigantenCloud.md5(it.byteInputStream())) }
+    }
+
+    @Test fun whatWasUnencryptedIsReplacedByEncryptedCopies() {
+        val s = Stand(); val here = old(s)
+        assertEquals(0, s.encrypt(here))
+        replaced(s)
+        assertFalse("the empty folder goes too", s.folders.any { it.startsWith("RedGrab/files") })
+        val n = s.uploads.size
+        assertEquals(0, s.encrypt(here)); assertEquals(n, s.uploads.size)
+    }
+
+    /** With RCLONE naming an empty folder: the folder as the app leaves it, opened by the installed rclone with the same password. */
+    @Test fun rcloneOpensWhatTheAppPutThere() {
+        val at = System.getenv("RCLONE")?.let { File(it, "layout") }; org.junit.Assume.assumeTrue(at != null)
+        val s = Stand(); assertEquals(0, s.encrypt(old(s)))
+        s.held.forEach { (k, v) -> File(at, k).apply { parentFile!!.mkdirs() }.writeBytes(v) }
+        fun rclone(vararg a: String) = ProcessBuilder("rclone", "--config", "/dev/null", *a).start().let { p -> p.inputStream.bufferedReader().readText().trim().also { assertEquals(0, p.waitFor()) } }
+        val pass = rclone("obscure", "test password")
+        rclone("copy", ":crypt,remote='${at!!.path}/RedGrab/encrypted',password='$pass':", "${at.path}/out")
+        val out = File(at, "out").walk().filter { it.isFile }.associate { it.relativeTo(File(at, "out")).path to String(it.readBytes()) }
+        assertEquals(s.opened(), out); assertEquals(7, out.size)
+    }
+
+    @Test fun cutShortAnywhereNothingIsLostAndItGoesOn() {
+        var at = 1
+        while (true) {
+            dir.root.listFiles()!!.forEach { it.deleteRecursively() }
+            val s = Stand(); val here = old(s)
+            val texts = s.held.filterKeys { "/files/" in it }.values.map { String(it) }.toSet()
+            val lists = s.plain().count { it.endsWith(".zip") }
+            var calls = 0
+            val cut = runCatching { s.encrypt(here) { if (++calls >= at) throw kotlinx.coroutines.CancellationException("stopped") } }.isFailure
+            // At every point each file and each list is there in one form or the other, and no unencrypted list has lost a file.
+            assertTrue("after $at", (s.opened().values + s.plain().map { String(s.held.getValue(it)) }).containsAll(texts))
+            assertTrue("after $at", s.plain().count { it.endsWith(".zip") } + s.lock().list().size >= lists)
+            if (s.plain().any { it.endsWith(".zip") }) assertEquals("after $at", texts, s.plain().filter { "/files/" in it }.map { String(s.held.getValue(it)) }.toSet())
+            assertEquals("after $at", 0, s.encrypt(here)); replaced(s)
+            if (!cut) break
+            at += 1
+        }
+        assertTrue("stopped at $at places only", at > 40)
+    }
+
+    @Test fun whatCantBeCheckedStaysAsItIs() {
+        // Encrypted copies that arrive damaged: nothing unencrypted goes.
+        val s = Stand(); val here = old(s); val before = s.plain().toSet()
+        s.spoil = { "/encrypted/" in it }
+        assertTrue(s.encrypt(here) > 0); assertEquals(before, s.plain().toSet()); assertTrue(s.deleted.all { "/encrypted/" in it })
+        s.spoil = { false }
+        assertEquals(0, s.encrypt(here)); replaced(s)
+        // A cloud that names no checksums confirms nothing.
+        val quiet = Stand(md5s = false, folder = "Quiet"); val items = old(quiet.also { q -> q.held.clear() }).also { quiet.held.keys.toList().forEach { k -> quiet.held[k.replace("RedGrab/", "Quiet/").replace("Quiet/Quiet backup", "Quiet/RedGrab backup")] = quiet.held.getValue(k) } }
+        val files = quiet.held.keys.filter { "Quiet/files/" in it }.toSet()
+        assertTrue(quiet.encrypt(items) > 0); assertTrue(quiet.held.keys.containsAll(files)); assertTrue(quiet.deleted.none { "/files" in it })
+        // A file that isn't the app's is left alone, and so is its folder.
+        val other = Stand(folder = "Other"); other.held["Other/files/notes.txt"] = "mine".toByteArray(); other.back(listOf(item("a.mp4", "here")))
+        assertEquals(0, other.encrypt(listOf(item("a.mp4", "here")))); assertEquals(listOf("Other/files/notes.txt"), other.plain())
+    }
+
+    @Test fun namesTooLongToBeStoredEncryptedAreCutAndFoundAgain() {
+        val s = Stand()
+        val folder = "æ".repeat(100); val path = "imported/$folder/${"n".repeat(190)}.mp4"
+        val items = listOf(item(path, "long"))
+        val r = CloudSender(s.lock(), none, s.seals()) { 1 }.send(items, readSums(items, notes(), none, crypt = crypt) {}.first, {}, {}, {})
+        assertEquals(listOf(1, 1), listOf(r.sent, r.checked))
+        assertTrue(s.held.keys.flatMap { it.split('/') }.maxOf { it.length } <= 255)
+        assertEquals("the list has its own name", path, Backup.fileLines(Backup.fileLines(r.ok)).single().path)
+        assertEquals("long", ByteArrayOutputStream().also { o -> s.lock().download("files/" + Backup.fileLines(Backup.fileLines(r.ok)).single().place, o) {} }.toString())
+        assertEquals(0, CloudSender(s.lock(), none, s.seals()) { 1 }.send(items, readSums(items, notes(), none, crypt = crypt) {}.first, {}, {}, {}).sent)
     }
 }

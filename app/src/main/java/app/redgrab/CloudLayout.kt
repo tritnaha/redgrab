@@ -18,12 +18,30 @@ object CloudLayout {
     private const val PIECE = 12
     private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HHmmss", java.util.Locale.ROOT).withZone(ZoneOffset.UTC)
 
-    /** "abc.mp4" with its SHA-256 → "clips/abc~1f0c….mp4"; "imported/x.jpg" keeps its folder. */
+    /** Encrypted, a name of so many bytes is as long as the service takes (255 characters). */
+    private const val LONGEST = 143
+
+    /** [s] cut to [bytes] bytes, never within a character. */
+    private fun cut(s: String, bytes: Int): String {
+        var n = 0; var i = 0
+        while (i < s.length) { val c = s.codePointAt(i); n += String(Character.toChars(c)).toByteArray().size; if (n > bytes) break; i += Character.charCount(c) }
+        return s.substring(0, i)
+    }
+
+    private fun folder(name: String): String = if (name.toByteArray().size <= LONGEST) name else cut(name, LONGEST - PIECE - 1).trimEnd() + MARK +
+        java.security.MessageDigest.getInstance("SHA-256").digest(name.toByteArray()).joinToString("") { "%02x".format(it) }.take(PIECE)
+
+    /** A saved file's folders ("imported/Holiday") as they are called in the cloud. */
+    fun folders(dir: String): String = if (dir.isEmpty()) "" else dir.split('/').joinToString("/") { folder(it) }
+
+    /** "abc.mp4" with its SHA-256 → "clips/abc~1f0c….mp4"; "imported/x.jpg" keeps its folder. A name too long to be stored encrypted is cut: the list has it whole. */
     fun clip(path: String, sha256: String): String {
         require(Backup.target(Backup.FILES + path) != null) { "not a saved file" }
         require(sha256.length == 64 && sha256.all { it in "0123456789abcdef" })
-        val dot = path.lastIndexOf('.')
-        return "$CLIPS/${path.substring(0, dot)}$MARK${sha256.take(PIECE)}${path.substring(dot)}"
+        val dot = path.lastIndexOf('.'); val slash = path.lastIndexOf('/')
+        val end = MARK + sha256.take(PIECE) + path.substring(dot)
+        val folders = if (slash < 0) "" else folders(path.substring(0, slash)) + "/"
+        return "$CLIPS/$folders${cut(path.substring(slash + 1, dot), LONGEST - end.length)}$end"
     }
 
     /** The saved file a clip's place in the cloud stands for, and the piece of its checksum; null when it isn't one. */

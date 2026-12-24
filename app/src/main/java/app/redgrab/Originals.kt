@@ -69,18 +69,20 @@ internal fun Library.editToCopy(c: Clip, o: Original): Clip {
  * becomes a copy first; a file that was only made smaller is replaced.
  */
 internal fun Library.originalFromCloud(c: Clip, o: Original, cloud: ElgigantenCloud): Boolean {
-    val sender = CloudSender(cloud)
+    val seals = seals(cloud)
+    val sender = CloudSender(cloud, seals = seals)
     val r = o.recipe
     // Without its settings the original is known by its name only: what the cloud has under that is taken, by the cloud's own checksum.
-    val place: String; val md5: String
+    val place: String; val md5: String?
     if (r != null) { place = sender.find(r) ?: return false; md5 = r.md5 }
+    else if (cloud.crypt != null) { place = sender.versions(o.file).firstOrNull()?.first ?: return false; md5 = null } // Encrypted, a damaged one doesn't open.
     else { place = o.file; md5 = sender.sums(listOf(o.file))[o.file] ?: return false }
     val work = File(ctx.cacheDir, "original").apply { deleteRecursively(); mkdirs() }
     try {
         val f = File(work, "original.mp4")
         sender.insist {
             f.outputStream().use { cloud.download("${ElgigantenCloud.FILES}/$place", it) {} }
-            if (ElgigantenCloud.md5(f.inputStream()) != md5) throw java.io.IOException("It arrived different")
+            if (md5 != null && ElgigantenCloud.md5(f.inputStream()) != md5) throw java.io.IOException("It arrived different")
         }
         if (o.inPlace) {
             if (r!!.steps.isNotEmpty() && !c.isCopy) editToCopy(c, o)
@@ -108,7 +110,9 @@ fun MainViewModel.getOriginal(c: Clip) {
             suspend fun find(id: String) = if (OnlineSource.of(id) != OnlineSource.RedGifs || StillOnline.ownFile(c)) null else runCatching { withRedGifs(getApplication<Application>()) { it.clip(id) } }.getOrNull()
             fun listed() = library.state.value.clips.firstOrNull { it.id == o.clip }
             fun list(from: Clip?) { if (o.clip in library.state.value.hidden) library.unhide(listOf(o.clip)); if (listed() == null && from != null && '/' !in o.file) library.addExtra(from) }
-            val cloud = if (prefs.cloudRefresh == null) false else runCatching { library.originalFromCloud(c, o, BackupJob.connect(prefs, prefs.cloudFolder)) }
+            val cloud = if (prefs.cloudRefresh == null) false else runCatching {
+                library.originalFromCloud(c, o, BackupJob.cloud(prefs)) || (prefs.crypt != null && prefs.cloudPlain > 0 && library.originalFromCloud(c, o, BackupJob.cloud(prefs, encrypted = false)))
+            }
                 .onFailure { AppLog.w("The original couldn't be fetched from ${ElgigantenCloud.NAME}: ${it.message}") }.getOrDefault(false)
             if (cloud) {
                 if (!o.inPlace) {

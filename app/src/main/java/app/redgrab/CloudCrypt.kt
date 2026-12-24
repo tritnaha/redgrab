@@ -174,6 +174,9 @@ class CloudCrypt private constructor(private val dataKey: ByteArray, nameKey: By
     private val key = IntArray(8) { le(dataKey, it * 4) }
     private val nameAes = SecretKeySpec(nameKey, "AES")
 
+    /** Tells one password's keys from another's, and nothing about them. */
+    val id: String = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(dataKey, "HmacSHA256")) }.doFinal("RedGrab key id".toByteArray()).copyOf(6).joinToString("") { "%02x".format(it) }
+
     /** The nonce of a file whose contents have this SHA-256: the same for the same file, and telling nothing without the key. */
     fun nonceFor(sha256: ByteArray): ByteArray = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(dataKey, "HmacSHA256")); update("RedGrab file nonce".toByteArray()) }
         .doFinal(sha256).copyOf(24)

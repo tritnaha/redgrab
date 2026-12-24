@@ -60,7 +60,12 @@ class BackupLookTest {
         draw("choose") { vm.backupStatus = null; vm.cloudBrowse = MainViewModel.CloudBrowse(true, "RedGrab", CloudFolder(listOf("Old"), listOf(CloudFile("RedGrab backup 2026-12-24 with files.zip", 96000, ""), CloudFile("RedGrab backup 2026-12-20 links.zip", 91000, "")))) }
         draw("folder") { vm.cloudBrowse = MainViewModel.CloudBrowse(false, "Backups", CloudFolder(listOf("Phone", "RedGrab"), emptyList())) }
         draw("restore") { vm.cloudBrowse = null; vm.restoreAsk = MainViewModel.RestoreAsk(android.net.Uri.EMPTY, 1240, true, now, 4, true, "RedGrab", 980, 3, 12) }
-        draw("closed") { vm.restoreAsk = null }
+        draw("lock-new") { vm.restoreAsk = null; vm.cloudLock = CloudLock("RedGrab", CloudLock.Step.New, 4742, 40_100_000_000) }
+        draw("lock-type") { vm.cloudLock = CloudLock("RedGrab", CloudLock.Step.Type, error = "Not this folder's password.") }
+        draw("lock-replacing") { vm.cloudLock = null; vm.cloudEncrypted = true; vm.cloudPlain = 4742; vm.cloudEncrypting = true }
+        draw("lock-choose") { vm.cloudBrowse = MainViewModel.CloudBrowse(true, "RedGrab", CloudFolder(emptyList(), listOf(CloudFile("snapshots/0123456789/2026-12-24 101010.zip", 96000, ""), CloudFile("RedGrab backup 2026-12-20 101010 links.zip", 91000, "")))) }
+        draw("lock-locked") { vm.cloudEncrypted = false; vm.cloudBrowse = MainViewModel.CloudBrowse(true, "RedGrab", CloudFolder(emptyList(), emptyList(), locked = true)) }
+        draw("closed") { vm.cloudBrowse = null; vm.cloudPlain = 0; vm.cloudEncrypting = false }
         // Playing from the cloud, drawn by itself.
         fun lines(n: Int) = listOf(CloudTrial.Line(2_100_000, 8.0, 640, 410, kbps = 48_000, ranged = true), CloudTrial.Line(9_400_000, 21.0, 720, 380, true, 0, 52_000),
             CloudTrial.Line(31_000_000, 40.0, 1310, 900, stops = 1, kbps = 21_000, ranged = true), CloudTrial.Line(88_000_000, note = "Failed: HTTP 404")).take(n)

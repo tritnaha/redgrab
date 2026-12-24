@@ -341,6 +341,22 @@ class Prefs(context: Context) : RedditStore, CloudStore {
     var lastBackup: String? by text("lastBackup")
     var lastBackupFailed: String? by text("lastBackupFailed")
     var lastRestore: String? by text("lastRestore")
+    /** The keys what goes to the cloud is encrypted with ([CloudCrypt.keys]), in hex; null = it isn't. The password itself is kept nowhere. */
+    private var cloudKeys: String? by secret("cloudKeys")
+    @Volatile private var cryptMade: CloudCrypt? = null
+    var crypt: CloudCrypt?
+        get() = cryptMade ?: cloudKeys?.let { k -> CloudCrypt.of(k.chunked(2).map { it.toInt(16).toByte() }.toByteArray()) }?.also { cryptMade = it }
+        private set(v) { cryptMade = v }
+    fun setCloudKeys(keys: ByteArray?) { cloudKeys = keys?.joinToString("") { "%02x".format(it) }; crypt = null }
+    /** This phone's own name in the encrypted folder. */
+    private var cloudPhoneSet: String? by text("cloudPhone")
+    val cloudPhone: String get() = cloudPhoneSet ?: CloudLayout.newPhone().also { cloudPhoneSet = it }
+    /** How many files and lists the cloud folder holds unencrypted beside [crypt], and whether they are being replaced ([encryptCloud]). */
+    var cloudPlain: Int by int("cloudPlain", 0)
+    var cloudEncrypting: Boolean by bool("cloudEncrypting", false)
+    /** How many clips the last list in the cloud had, and whether lists wait because the library looks emptied since ([CloudLayout.looksEmptied]). */
+    var cloudClips: Int by int("cloudClips", 0)
+    var cloudHeld: Boolean by bool("cloudHeld", false)
     /** Where in Elgiganten Cloud backups go, under Archive. */
     private var cloudFolderSet: String? by text("cloudFolder")
     var cloudFolder: String

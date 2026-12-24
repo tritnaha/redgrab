@@ -21,6 +21,7 @@ object Notices {
     const val RESTORING = "Restoring"
     const val BACKUP_SIGN_IN = "Sign in again to keep backing up."
     const val BACKUP_FAILED = "Backup failed. Tap to see why."
+    const val BACKUP_HELD = "Backing up is paused. Tap to see why."
     const val BACKUP_WAITING = "Some files aren't backed up yet. Tap to see why."
     const val FULL = "Paused. Storage is full."
 

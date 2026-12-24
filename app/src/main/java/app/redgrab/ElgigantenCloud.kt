@@ -35,8 +35,11 @@ class CloudRefused(val code: Int, message: String) : java.io.IOException(message
 /** One file in a cloud folder. [md5] is the service's own checksum of what it holds; null when it names none. */
 data class CloudFile(val name: String, val bytes: Long, val modified: String, val md5: String? = null)
 
-/** What a cloud folder holds that matters here: the folders in it, and the backups. */
-data class CloudFolder(val folders: List<String>, val backups: List<CloudFile>)
+/**
+ * What a cloud folder holds that matters here: the folders in it, and the backups, encrypted ones first. [locked]: it has
+ * encrypted ones that the password on this phone doesn't open, or there is none.
+ */
+data class CloudFolder(val folders: List<String>, val backups: List<CloudFile>, val locked: Boolean = false)
 
 /**
  * Elgiganten Cloud (Sweden), which is Jottacloud under Elgiganten's name. Done as rclone does it (2026-12):
@@ -48,11 +51,14 @@ data class CloudFolder(val folders: List<String>, val backups: List<CloudFile>)
  * - Upload: POST api.jottacloud.com/files/v1/allocate {bytes, md5, created, modified, path: /jfs/Jotta/Archive/RedGrab/name}
  *   → {state, upload_url, resume_pos}; unless state is COMPLETED, the bytes go to upload_url.
  * - Checksums: a folder's listing names each file's MD5 (currentRevision/md5), so what arrived can be checked.
+ * - Delete: POST ?dl=true (a folder: ?dlDir=true) moves to the account's own trash.
  * [folder] is where the backups are kept, under Archive ("RedGrab" unless another was chosen).
+ * With [crypt], everything is kept encrypted in that folder's "encrypted" ([ROOT]), names included, as [CloudLayout] has
+ * it; what goes in and comes out here is plain. rclone opens the same folder with the same password.
  * The token is sent only to these hosts and to the upload address the service names in its reply (as rclone and
  * Duplicati do: it need not be under jottacloud.com), always over https.
  */
-class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpClient, val folder: String = FOLDER) {
+class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpClient, val folder: String = FOLDER, val crypt: CloudCrypt? = null) {
 
     init { require(isFolder(folder) || folder.isEmpty()) { "not a folder" } }
 
@@ -104,6 +110,9 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
 
         /** The folder as it is shown: "Archive / RedGrab". */
         fun shown(folder: String) = (listOf(MOUNT) + folder.split('/').filter { it.isNotEmpty() }).joinToString(" / ")
+
+        /** The folder in the backup folder that holds what is encrypted. */
+        const val ROOT = "encrypted"
 
         /** Where a backup's files go in the RedGrab folder, each as itself; one copy of each, shared by every backup. */
         const val FILES = "files"
@@ -171,6 +180,20 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
     }
 
     val signedIn get() = store.cloudRefresh != null
+
+    /** The same account and folder, as [crypt] has it; null = what is there unencrypted. */
+    fun with(crypt: CloudCrypt?) = ElgigantenCloud(store, http, folder, crypt)
+
+    /** Whether the app reads or writes [path]. */
+    private fun mine(path: String) = if (crypt == null) isAppPath(path) else (path.startsWith("$FILES/") && Backup.target(path) != null) || CloudLayout.snapshotAt(path) != null
+
+    /** What [path] is called in the backup folder. */
+    private fun stored(path: String): String = if (crypt == null) path else
+        "$ROOT/" + crypt.sealPath(if (path == FILES || path.startsWith("$FILES/")) CloudLayout.CLIPS + path.removePrefix(FILES) else path)
+
+    /** Files of an encrypted folder by their own names and sizes; what this password doesn't open is left out. */
+    private fun open(files: List<CloudFile>): List<CloudFile> = if (crypt == null) files else
+        files.mapNotNull { f -> crypt.openName(f.name)?.let { n -> CloudCrypt.openSize(f.bytes)?.let { f.copy(name = n, bytes = it) } } }
 
     /** The sign-in's addresses, from the service's own configuration: (where you sign in, where tokens are asked for). */
     fun discover(): Pair<String, String> {
@@ -260,16 +283,40 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
         .apply { (dir.split('/') + path.split('/')).filter { it.isNotEmpty() }.forEach { addPathSegment(it) } }.build()
 
     /** The backups in the backup folder; none when the folder isn't there yet. */
-    fun list(): List<CloudFile> = listing(placeUrl(folder))?.let(::parseFolder).orEmpty()
+    fun list(): List<CloudFile> = if (crypt == null) listing(placeUrl(folder))?.let(::parseFolder).orEmpty() else {
+        val dir = stored(CloudLayout.SNAPSHOTS)
+        listing(placeUrl(folder, dir))?.let(::readFolders).orEmpty().flatMap { sealed ->
+            val phone = crypt.openName(sealed) ?: return@flatMap emptyList()
+            open(listing(placeUrl(folder, "$dir/$sealed"))?.let(::readFolder).orEmpty()).map { it.copy(name = "${CloudLayout.SNAPSHOTS}/$phone/${it.name}") }
+        }.filter { CloudLayout.snapshotAt(it.name) != null }.sortedByDescending { CloudLayout.snapshotAt(it.name)!!.at }
+    }
+
+    /** Whether [folder] holds encrypted files: null = none yet, true = this password's, false = another's (or there is none here). */
+    fun opens(): Boolean? {
+        val names = listing(placeUrl(folder, ROOT))?.let { x -> readFolders(x) + readFolder(x).map { it.name } }.orEmpty()
+        return if (names.isEmpty()) null else crypt != null && names.any { crypt.openName(it) in setOf(CloudLayout.CLIPS, CloudLayout.SNAPSHOTS, CloudLayout.DELETED) }
+    }
+
+    /** Every file below "files", unencrypted, by its path there: the app's own and any other. */
+    fun tree(): List<Pair<String, CloudFile>> {
+        val out = ArrayList<Pair<String, CloudFile>>()
+        fun walk(dir: String) {
+            val xml = listing(placeUrl(folder, "$FILES/$dir")) ?: return
+            readFolder(xml).forEach { out += dir + it.name to it }
+            readFolders(xml).forEach { walk("$dir$it/") }
+        }
+        walk("")
+        return out
+    }
 
     /** What the cloud has in the folders that [paths] (below "files") are in, by path. One listing per folder. */
-    fun held(paths: Collection<String>): Map<String, CloudFile> = (paths.mapTo(sortedSetOf("")) { it.substringBeforeLast('/', "") })
+    fun held(paths: Collection<String>): Map<String, CloudFile> = (paths.mapTo(sortedSetOf("")) { p -> p.substringBeforeLast('/', "").let { if (crypt == null) it else CloudLayout.folders(it) } })
         .flatMap { dir -> files(if (dir.isEmpty()) FILES else "$FILES/$dir").map { (name, f) -> (if (dir.isEmpty()) name else "$dir/$name") to f } }.toMap()
 
     /** The files already in [dir] ("files", "files/imported" or a folder in there), by name; none when it isn't there yet. */
     fun files(dir: String): Map<String, CloudFile> {
         require(dir == FILES || Backup.target("$dir/a.mp4") != null)
-        return listing(placeUrl(folder, dir))?.let(::readFolder).orEmpty().associateBy { it.name }
+        return open(listing(placeUrl(folder, stored(dir)))?.let(::readFolder).orEmpty()).associateBy { it.name }
     }
 
     /** What is in [dir] under Archive (empty = Archive itself), to choose a folder or a backup; null when it isn't there. */
@@ -277,8 +324,12 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
         require(dir.isEmpty() || isFolder(dir))
         val xml = listing(placeUrl(dir)) ?: return null
         val backups = parseFolder(xml)
-        // Next to backups, "files" is where theirs are: not a folder to go into.
-        return CloudFolder(readFolders(xml).filter { backups.isEmpty() || it != FILES }, backups)
+        val folders = readFolders(xml)
+        val here = if (ROOT in folders && isFolder(dir)) ElgigantenCloud(store, http, dir, crypt) else null
+        val opens = here?.opens()
+        // Next to backups, "files" is where theirs are: not a folder to go into. Nor is what is encrypted.
+        return CloudFolder(folders.filter { !(it == FILES && (backups.isNotEmpty() || opens != null)) && !(it == ROOT && opens != null) },
+            (if (opens == true) here.list() else emptyList()) + backups, locked = opens == false)
     }
 
     private fun listing(url: HttpUrl): String? {
@@ -316,7 +367,45 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
      * goes on from where it stopped. [progress] gets the bytes sent so far.
      */
     fun upload(path: String, bytes: Long, modified: Long, md5: String, open: () -> InputStream, progress: (Long) -> Unit) {
-        require(isAppPath(path))
+        require(mine(path))
+        send(stored(path), bytes, modified, md5, open, progress)
+    }
+
+    /** Puts the saved file [f] at its place, encrypted where this is. */
+    fun put(f: BackupFileLine, modified: Long, open: () -> InputStream, progress: (Long) -> Unit) = put("$FILES/${f.place}", f, modified, open, progress)
+
+    /** A list of the library as [putList] takes it. */
+    fun lineOf(list: BackupItem): BackupFileLine = Md5Notes(File("")).of(list, crypt)
+
+    fun putList(f: BackupFileLine, list: BackupItem, progress: (Long) -> Unit) = put(f.path, f, list.modified, list.open, progress)
+
+    private fun put(path: String, f: BackupFileLine, modified: Long, open: () -> InputStream, progress: (Long) -> Unit) {
+        val c = crypt ?: return upload(path, f.bytes, modified, f.md5!!, open, progress)
+        val nonce = c.nonceFor(f.seal!!.sha256.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
+        upload(path, CloudCrypt.sealedSize(f.bytes), modified, f.seal.md5, { c.sealing(open(), nonce) }, progress)
+    }
+
+    /** Moves [path] to the account's trash; one that is gone already is fine. */
+    fun delete(path: String) {
+        require(mine(path))
+        remove(stored(path), "dl")
+    }
+
+    /** Moves the folder of unencrypted files to the trash, with the names of the folders in it. Only an empty one. */
+    fun deleteFiles() {
+        require(crypt == null)
+        if (tree().isEmpty() && listing(placeUrl(folder, FILES)) != null) remove(FILES, "dlDir")
+    }
+
+    private fun remove(stored: String, how: String) {
+        require(stored.isNotEmpty() && isFolder(folder))
+        val url = placeUrl(folder, stored).newBuilder().addQueryParameter(how, "true").build()
+        http.newCall(authed(url).post(ByteArray(0).toRequestBody()).build()).execute().use { r ->
+            if (!r.isSuccessful && r.code != 404) fail("deleting", r.code, r.body?.string().orEmpty())
+        }
+    }
+
+    private fun send(path: String, bytes: Long, modified: Long, md5: String, open: () -> InputStream, progress: (Long) -> Unit) {
         if (!folderMade) { makeFolder(); folderMade = true }
         val alloc = authed((API + "files/v1/allocate").toHttpUrl())
             .post(allocateRequest(path, bytes, md5, modified, folder).toString().toRequestBody("application/json".toMediaType())).build()
@@ -353,8 +442,8 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
 
     /** The request that reads [path] in the backup folder, signed in; the player adds from where on. */
     fun reading(path: String): Request {
-        require(isAppPath(path))
-        return authed(placeUrl(folder, path).newBuilder().addQueryParameter("mode", "bin").build()).build()
+        require(mine(path))
+        return authed(placeUrl(folder, stored(path)).newBuilder().addQueryParameter("mode", "bin").build()).build()
     }
 
     /** What makes the requests, for the player ([CloudSource]). */
@@ -364,16 +453,16 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
     fun download(path: String, out: OutputStream, progress: (Long) -> Unit) {
         http.newCall(reading(path)).execute().use { r ->
             if (!r.isSuccessful) fail("downloading", r.code, r.body?.string().orEmpty())
-            r.body!!.byteStream().use { input ->
+            (r.body!!.byteStream().let { crypt?.opening(it) ?: it }).use { input ->
                 val buf = ByteArray(1 shl 16); var got = 0L
                 while (true) { val n = input.read(buf); if (n < 0) break; out.write(buf, 0, n); got += n; progress(got) }
             }
         }
     }
 
-    /** Forgets the sign-in on this phone. */
-    /** The account and folder this speaks to, as [CloudHas] marks them. */
-    fun place(): String = CloudHas.place(user(), folder)
+    /** The account, folder and password this speaks to, as [CloudHas] marks them. */
+    fun place(): String = CloudHas.place(user(), folder, crypt)
 
+    /** Forgets the sign-in on this phone. */
     fun signOut() { store.cloudAccess = null; store.cloudRefresh = null; store.cloudAccessExp = 0; store.cloudTokenUrl = null; store.cloudUser = null }
 }

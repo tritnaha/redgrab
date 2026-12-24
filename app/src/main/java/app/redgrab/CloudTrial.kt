@@ -108,14 +108,16 @@ object CloudTrial {
         val app = ctx.applicationContext
         _state.value = State(looking = true)
         job = scope.launch {
-            val r = runCatching { withContext(Dispatchers.IO) { pick(cloud(app).files(ElgigantenCloud.FILES).values) } }
+            val r = runCatching { withContext(Dispatchers.IO) { cloud(app).let { c -> pick(c.files(ElgigantenCloud.FILES).values).also { used = c } }.ifEmpty { BackupJob.cloud(app.library.prefs, encrypted = false).let { c -> pick(c.files(ElgigantenCloud.FILES).values).also { used = c } } } } }
             (r.exceptionOrNull() as? CancellationException)?.let { throw it }
             _state.value = State(files = r.getOrDefault(emptyList()), wifi = wifi(app),
                 message = r.exceptionOrNull()?.let(::why) ?: "No videos in the backup folder. Back up with files first.".takeIf { r.getOrNull().isNullOrEmpty() })
         }
     }
 
-    private fun cloud(app: Context) = app.library.prefs.let { BackupJob.connect(it, it.cloudFolder) }
+    private fun cloud(app: Context) = BackupJob.cloud(app.library.prefs)
+    /** Where the clips were found. */
+    private var used: ElgigantenCloud? = null
 
     private fun why(e: Throwable): String {
         val all = generateSequence(e) { it.cause }.take(6).toList()
@@ -173,7 +175,7 @@ object CloudTrial {
         }
         // Whether a request for the rest of a file was answered with the rest (206) or with all of it again.
         var ranged: Boolean? = null
-        val cloud = cloud(app)
+        val cloud = used ?: cloud(app)
         val calls = cloud.calls.newBuilder().apply {
             interceptors().add(0, okhttp3.Interceptor { chain ->
                 val r = chain.proceed(chain.request())

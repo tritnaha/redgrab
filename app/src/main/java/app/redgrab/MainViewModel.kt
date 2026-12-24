@@ -78,7 +78,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var restartAsk by mutableStateOf(false)
     /** [cloud]: the cloud folder it is in, null for a file. Of its [files] in the cloud, [missing] aren't there any more and [newer] were replaced since. */
     data class RestoreAsk(val uri: android.net.Uri, val clips: Int, val withFiles: Boolean, val made: Long, val collections: Int, val settings: Boolean,
-        val cloud: String? = null, val files: Int = 0, val missing: Int = 0, val newer: Int = 0)
+        val cloud: String? = null, val files: Int = 0, val missing: Int = 0, val newer: Int = 0, val sealed: Boolean = false)
     /** A backup or restore runs or waits, and can be stopped. */
     var backupRuns by mutableStateOf(prefs.backupJob != null)
         internal set
@@ -90,6 +90,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var lastRestore by mutableStateOf(BackupRecord.fromJson(prefs.lastRestore))
         internal set
     var cloudFolder by mutableStateOf(prefs.cloudFolder)
+        internal set
+    /** What goes to the cloud is encrypted; how much is still there that isn't, and whether that is being replaced. */
+    var cloudEncrypted by mutableStateOf(prefs.crypt != null)
+        internal set
+    var cloudPlain by mutableStateOf(prefs.cloudPlain)
+        internal set
+    var cloudEncrypting by mutableStateOf(prefs.cloudEncrypting)
+        internal set
+    /** The question about the cloud's password on screen. */
+    var cloudLock by mutableStateOf<CloudLock?>(null)
         internal set
     var autoBackup by mutableStateOf(prefs.autoBackupDays > 0)
         internal set

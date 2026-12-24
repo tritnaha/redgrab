@@ -69,8 +69,9 @@ class CloudHas(private val file: File, private val place: String) {
     }
 
     companion object {
-        /** An account and folder as a mark that doesn't tell what they are; "" when the account isn't known yet. */
-        fun place(user: String?, folder: String): String = if (user.isNullOrEmpty()) "" else ElgigantenCloud.md5("$user/$folder".byteInputStream())
+        /** An account and folder (and the password, where it is encrypted) as a mark that doesn't tell what they are; "" when the account isn't known yet. */
+        fun place(user: String?, folder: String, crypt: CloudCrypt? = null): String =
+            if (user.isNullOrEmpty()) "" else ElgigantenCloud.md5(("$user/$folder" + crypt?.let { "/${it.id}" }.orEmpty()).byteInputStream())
     }
 }
 
@@ -155,8 +156,13 @@ object AutoUpload {
     private const val DAILY = "auto-backup"
     @Volatile internal var dirty = false
     internal val one = Mutex()
+    /** What is there unencrypted is replaced over Wi-Fi only; the emulator test has none to wait for. */
+    @Volatile internal var encryptWifi = true
 
     fun on(prefs: Prefs) = prefs.autoBackupDays > 0 && prefs.cloudRefresh != null
+
+    /** What is in the cloud unencrypted is to be replaced. */
+    internal fun encrypting(prefs: Prefs) = prefs.cloudEncrypting && prefs.crypt != null && prefs.cloudRefresh != null
 
     /** Watches the library for as long as the app's process lives; downloads run in it too. */
     fun install(ctx: Context) {
@@ -170,7 +176,8 @@ object AutoUpload {
 
     /** Something may have changed: looked at in a few seconds. Called as often as you like. */
     fun changed(ctx: Context, delayMs: Long = 5_000) {
-        if (!on(ctx.library.prefs)) return
+        val prefs = ctx.library.prefs
+        if (!on(prefs) && !encrypting(prefs)) return
         dirty = true
         enqueue(ctx, NOW, delayMs, ExistingWorkPolicy.KEEP)
     }
@@ -216,57 +223,82 @@ class AutoBackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         }
     }
 
+    /** Goes on replacing what is unencrypted, when nothing else runs; always over Wi-Fi. */
+    private fun encrypt(ctx: Context, prefs: Prefs) {
+        if (!AutoUpload.encrypting(prefs) || BackupJob.current(prefs) != null) return
+        val wait = AutoUpload.state(prefs).holdUntil - System.currentTimeMillis()
+        if (wait in 1..AutoState.MAX_PAUSE) return AutoUpload.later(ctx, wait)
+        BackupJob.start(ctx, BackupJob.Job(System.currentTimeMillis(), BackupJob.Kind.Encrypt, true, folder = prefs.cloudFolder, wifi = AutoUpload.encryptWifi, auto = true))
+    }
+
     private fun look(ctx: Context) {
         val lib = ctx.library
         val prefs = lib.prefs
         val now = System.currentTimeMillis()
         val files = lib.lookAtCloud()
-        if (!AutoUpload.on(prefs)) return
         // Never while clips are being moved.
         if (StorageJob.status.value != null) return AutoUpload.later(ctx, 10 * 60_000L)
+        if (!AutoUpload.on(prefs)) return encrypt(ctx, prefs)
+        // Nothing goes up from a library that looks emptied until you have said so (or it is filled again).
+        val held = CloudLayout.looksEmptied(prefs.cloudClips, lib.listed())
+        if (held && !prefs.cloudHeld) BackupJob.notify(ctx, Notices.BACKUP_HELD)
+        prefs.cloudHeld = held
+        lib.showHeld(held)
+        if (held) return
         val list = lib.listMark(prefs.autoBackupFiles)
         var next: AutoState.Next? = null
         AutoUpload.note(prefs) { s -> s.next(now, files, list).also { next = it }.state }
         val n = next!!
         if (n.state.stuck(now)) { BackupJob.notify(ctx, Notices.BACKUP_WAITING); AutoUpload.note(prefs) { it.copy(told = true) } }
         // One that runs or waits takes along what is new by then; when it ends, this is looked at again.
-        if (BackupJob.current(prefs) != null) return
+        BackupJob.current(prefs)?.let { if (it.kind != BackupJob.Kind.Encrypt) return }
         when (n.step) {
             AutoState.Step.Files -> BackupJob.start(ctx, AutoUpload.due(prefs, list = false)!!)
-            AutoState.Step.List -> BackupJob.start(ctx, AutoUpload.due(prefs)!!)
+            // While there is something unencrypted, the list waits: it would send everything, over any connection.
+            AutoState.Step.List -> if (prefs.crypt == null || prefs.cloudPlain == 0) BackupJob.start(ctx, AutoUpload.due(prefs)!!)
             AutoState.Step.Wait -> AutoUpload.later(ctx, n.wait)
             AutoState.Step.Nothing -> {}
         }
+        encrypt(ctx, prefs)
     }
 }
 
-private fun Library.cloudHas(place: String = CloudHas.place(prefs.cloudUser, prefs.cloudFolder)) = CloudHas(File(ctx.filesDir, "cloud-has.tsv"), place)
+/** How many clips a list would name now. */
+internal fun Library.listed(): Int = synchronized(lock) { raw.size + extras.size + imports.size }
+
+internal fun Library.showHeld(held: Boolean) = _state.update { it.copy(cloudHeld = held) }
+
+private fun Library.cloudHas(crypt: CloudCrypt? = prefs.crypt, place: String = CloudHas.place(prefs.cloudUser, prefs.cloudFolder, crypt)) =
+    CloudHas(File(ctx.filesDir, if (crypt == null) "cloud-has.tsv" else "cloud-has-sealed.tsv"), place)
+
+/** What is there unencrypted and not replaced yet: in the cloud all the same. */
+private fun Library.cloudHasPlain(): CloudHas? = if (prefs.crypt != null && prefs.cloudPlain > 0) cloudHas(null) else null
 
 /** Works out which saved files aren't in the cloud yet and shows it by clip ([LibraryState.cloudWaiting]). Returns their paths. */
 internal fun Library.lookAtCloud(): Set<String> {
     if (!AutoUpload.on(prefs) || !prefs.autoBackupFiles) { _state.update { it.copy(cloudWaiting = null) }; return emptySet() }
-    val has = cloudHas()
+    val has = cloudHas(); val old = cloudHasPlain()
     val items = backupFiles()
     val notes = !prefs.uploadEdits
-    val waiting = items.filterNot { has.safe(it, notes) }
-    val asNotes = if (notes) items.filter(has::asNote) else emptyList()
+    val waiting = items.filterNot { has.safe(it, notes) || old?.safe(it, notes) == true }
+    val asNotes = if (notes) items.filter { has.asNote(it) || old?.asNote(it) == true } else emptyList()
     _state.update { s ->
         val owners = if (waiting.isEmpty() && asNotes.isEmpty()) emptyMap() else ExportPlan.fileOwners(s)
         fun ids(l: List<BackupItem>) = l.mapNotNullTo(HashSet()) { owners[it.path]?.id }
         s.copy(cloudWaiting = ids(waiting), cloudNotes = ids(asNotes))
     }
-    return waiting.filterNot { has.has(it, notes) }.mapTo(HashSet()) { it.path }
+    return waiting.filterNot { has.has(it, notes) || old?.has(it, notes) == true }.mapTo(HashSet()) { it.path }
 }
 
 /** Notes what a backup found or put in the cloud. */
 internal fun Library.noteInCloud(cloud: ElgigantenCloud, items: List<BackupItem>, there: Collection<String>, all: Boolean, edits: Collection<String> = emptyList(), listed: Boolean = false) =
-    cloudHas(cloud.place()).note(items, there, all, edits, listed)
+    cloudHas(cloud.crypt, cloud.place()).note(items, there, all, edits, listed)
 
 /** Sends the saved files that aren't known to be in the cloud, without a list. */
 internal fun Library.uploadNew(cloud: ElgigantenCloud, check: () -> Unit, sent: (Long) -> Unit, progress: (String) -> Unit): List<FileFailed> {
-    val has = cloudHas(cloud.place())
-    val items = backupFiles().filterNot { has.has(it, notes = !prefs.uploadEdits) }
-    val (r, unread, edits) = sendFiles(CloudSender(cloud, check), items, null, check, {}, sent, progress)
+    val has = cloudHas(cloud.crypt, cloud.place()); val old = cloudHasPlain(); val notes = !prefs.uploadEdits
+    val items = backupFiles().filterNot { has.has(it, notes) || old?.has(it, notes) == true }
+    val (r, unread, edits) = sendFiles(cloud, items, null, check, {}, sent, progress)
     noteInCloud(cloud, items, r.ok.map { it.path }, all = false, edits = edits.map { it.path })
     AppLog.i("Backing up as you save: %,d new, %,d sent (%s), %,d there already, %,d confirmed by checksum, %,d as settings, %,d failed".format(
         items.size, r.sent, Format.size(r.bytes), r.there, r.checked, edits.size, unread.size + r.failed.size))
@@ -282,5 +314,5 @@ internal fun Library.listMark(withFiles: Boolean): String {
     val values = d.values.filterKeys { k -> k != "history" && !k.startsWith("recent.") && !k.startsWith("creatorSeen.") }.toSortedMap()
     val list = Backup.toJson(d.copy(made = 0, build = 0, shown = emptyList(), events = emptyList(), syncs = emptyList(), values = values))
     val files = if (withFiles) backupFiles().map { "${it.path}\t${it.size}\t${it.modified}" }.sorted().joinToString("\n") else ""
-    return ElgigantenCloud.md5((list + "\n" + files + "\n" + prefs.uploadEdits).byteInputStream())
+    return ElgigantenCloud.md5((list + "\n" + files + "\n" + prefs.uploadEdits + prefs.crypt?.id.orEmpty()).byteInputStream())
 }

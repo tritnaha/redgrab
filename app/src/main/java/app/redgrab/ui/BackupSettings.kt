@@ -30,6 +30,9 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.SettingsBackupRestore
 import androidx.compose.material.icons.filled.SdStorage
@@ -70,7 +73,9 @@ import app.redgrab.ElgigantenCloud
 import app.redgrab.Format
 import app.redgrab.MainViewModel
 import app.redgrab.askDeleteBackup
+import app.redgrab.askCloudPassword
 import app.redgrab.askRestore
+import app.redgrab.backUpAnyway
 import app.redgrab.backupName
 import app.redgrab.cancelDeleteBackup
 import app.redgrab.cancelRestore
@@ -88,10 +93,12 @@ import app.redgrab.cloudSignOut
 import app.redgrab.cloudUseFolder
 import app.redgrab.counted
 import app.redgrab.deleteBackup
+import app.redgrab.encryptPlain
 import app.redgrab.makeBackup
 import app.redgrab.measureCloudNeed
 import app.redgrab.onResume
 import app.redgrab.restore
+import app.redgrab.shownBackup
 import app.redgrab.stopBackup
 import app.redgrab.whenItsYou
 
@@ -146,6 +153,10 @@ fun BackupSettings(vm: MainViewModel) {
         if (vm.cloudSignedIn) {
             ActionRow(Icons.Default.Cloud, "Account", "Signed in", "Sign out", "elgiganten jottacloud", enabled = idle) { vm.cloudSignOut() }
             ActionRow(Icons.Default.Folder, "Save to", ElgigantenCloud.shown(vm.cloudFolder), "Change", "elgiganten cloud folder where", enabled = idle) { vm.cloudOpen(restore = false) }
+            ActionRow(if (vm.cloudEncrypted) Icons.Default.Lock else Icons.Default.LockOpen, "Encryption", if (vm.cloudEncrypted) "On: files and their names." else "Off",
+                if (vm.cloudEncrypted) "Check" else "Set password", "elgiganten cloud password encrypt private", enabled = idle) { vm.askCloudPassword() }
+            if (vm.cloudEncrypted && vm.cloudPlain > 0) ActionRow(Icons.Default.LockOpen, "Not encrypted yet", "%,d files and lists".format(vm.cloudPlain) + if (vm.cloudEncrypting) " · being replaced, over Wi-Fi" else "",
+                if (vm.cloudEncrypting) null else "Encrypt", "elgiganten cloud password", enabled = idle) { vm.encryptPlain() }
             SwitchRow(Icons.Default.ContentCut, "Upload edited files too", if (vm.uploadEdits) "As files, beside the original." else "Off: only their settings.", vm.uploadEdits, enabled = idle, onChange = vm::changeUploadEdits)
             ActionRow(Icons.Default.PlayCircle, "Play from the cloud", "Measures starts and jumps.", "Try", "elgiganten cloud stream speed", enabled = idle) { vm.whenItsYou("Play from the cloud") { trying = true } }
         } else ActionRow(Icons.Default.Cloud, "Account", "Not signed in", "Sign in", "elgiganten jottacloud") { signIn.launch(Intent(ctx, CloudLoginActivity::class.java)) }
@@ -158,6 +169,7 @@ fun BackupSettings(vm: MainViewModel) {
             else -> "Off"
         }, vm.autoBackup && vm.cloudSignedIn, enabled = vm.cloudSignedIn, onChange = vm::changeAutoBackup)
         if (vm.autoBackup && vm.cloudSignedIn) {
+            if (lib.cloudHeld) ActionRow(Icons.Default.PauseCircle, "Paused", "Far fewer clips here than in the last backup.", "Carry on", "automatic backup held emptied", error = true) { vm.backUpAnyway() }
             if (vm.autoBackupFiles) lib.cloudWaiting?.size.let { n ->
                 ActionRow(if (n == 0) Icons.Default.CloudDone else Icons.Default.CloudQueue, "Saved clips", when (n) {
                     null -> "Not looked at yet."
@@ -191,6 +203,7 @@ fun BackupSettings(vm: MainViewModel) {
         dismissButton = { TextButton(onClick = { choosing = false }) { Text("Cancel") } },
     )
     vm.cloudBrowse?.let { CloudDialog(vm, it) }
+    vm.cloudLock?.let { CloudLockDialog(vm, it) }
     if (trying) CloudTrialDialog(vm.sfw) { trying = false }
     details?.let { RecordDialog(it) { details = null } }
     vm.restoreAsk?.let { ask -> RestoreDialog(ask, onRestore = vm::restore, onCancel = vm::cancelRestore) }
@@ -287,12 +300,13 @@ private fun CloudDialog(vm: MainViewModel, at: MainViewModel.CloudBrowse) {
                     if (at.path.isNotEmpty()) item { PlaceRow(Icons.AutoMirrored.Filled.ArrowBack, "Up", null) { vm.cloudOpen(at.restore, at.path.substringBeforeLast('/', "")) } }
                     if (c != null) {
                         items(c.folders) { f -> PlaceRow(Icons.Default.Folder, f, null) { vm.cloudOpen(at.restore, if (at.path.isEmpty()) f else "${at.path}/$f") } }
-                        if (at.restore) items(c.backups) { b -> PlaceRow(Icons.Default.Backup, b.name.removePrefix("RedGrab backup ").removeSuffix(".zip"), Format.size(b.bytes)) { vm.cloudRestore(b) } }
+                        if (at.restore && c.locked) item { PlaceRow(Icons.Default.Lock, "Encrypted backups", if (vm.cloudEncrypted) "Another password: choose this folder under Save to first" else "Type the password") { if (!vm.cloudEncrypted) vm.askCloudPassword(at.path) } }
+                        if (at.restore) items(c.backups) { b -> vm.shownBackup(b).let { (title, more) -> PlaceRow(Icons.Default.Backup, title, more) { vm.cloudRestore(b) } } }
                         else {
                             if (c.backups.isNotEmpty()) item { Text("%,d backups here".format(c.backups.size), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp)) }
                             item { PlaceRow(Icons.Default.CreateNewFolder, "New folder", null) { naming = "" } }
                         }
-                        if (at.restore && c.backups.isEmpty()) item { Text("No backups here.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp)) }
+                        if (at.restore && c.backups.isEmpty() && !c.locked) item { Text("No backups here.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp)) }
                     }
                 }
             }

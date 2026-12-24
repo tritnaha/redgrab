@@ -27,6 +27,9 @@ object CloudSource {
 
     /** [calls]: what makes the requests, [cloud]'s own unless something is measured on the way. */
     fun factory(cloud: ElgigantenCloud, calls: Call.Factory = cloud.calls, listener: TransferListener? = null): DataSource.Factory =
+        sent(cloud, calls, listener).let { f -> cloud.crypt?.let { CryptSource.Factory(f, it) } ?: f }
+
+    private fun sent(cloud: ElgigantenCloud, calls: Call.Factory, listener: TransferListener?): DataSource.Factory =
         ResolvingDataSource.Factory(OkHttpDataSource.Factory(calls).setTransferListener(listener)) { spec ->
             val path = path(spec.uri) ?: throw IOException("Not a file in the cloud")
             // The player takes an IOException as a failed load; anything else would count as a fault of its own.

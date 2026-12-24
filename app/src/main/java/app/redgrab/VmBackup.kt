@@ -26,6 +26,7 @@ internal fun MainViewModel.readRunning() { BackupJob.current(prefs).let { backup
 /** What is stored about backups, read again for the screen. */
 internal fun MainViewModel.readBackups() {
     cloudSignedIn = prefs.cloudRefresh != null
+    cloudEncrypted = prefs.crypt != null; cloudPlain = prefs.cloudPlain; cloudEncrypting = prefs.cloudEncrypting
     readRunning()
     lastBackup = BackupRecord.fromJson(prefs.lastBackup)
     lastBackupFailed = BackupRecord.fromJson(prefs.lastBackupFailed)
@@ -106,8 +107,8 @@ fun MainViewModel.deleteBackup() {
     }
 }
 
-/** Reads the backup at [uri] and asks what to restore from it. [cloudIn]: the cloud folder it came from. */
-fun MainViewModel.askRestore(uri: Uri, cloudIn: String? = null) {
+/** Reads the backup at [uri] and asks what to restore from it. [cloudIn]: the cloud folder it came from, [sealed]: encrypted there. */
+fun MainViewModel.askRestore(uri: Uri, cloudIn: String? = null, sealed: Boolean = false) {
     if (busy()) return
     backupStatus = "Reading the backup"
     viewModelScope.launch(Dispatchers.IO) {
@@ -117,9 +118,9 @@ fun MainViewModel.askRestore(uri: Uri, cloudIn: String? = null) {
             val d = open().use { library.peekBackup(it) }
             // Of a backup in the cloud, whether its files are still there.
             val lines = if (cloudIn != null && d.withFiles) open().use { cloudFilesOf(it) } else emptyList()
-            val (missing, newer) = if (cloudIn == null) emptyList<BackupFileLine>() to emptyList() else CloudSender(cloud(cloudIn)).compare(lines)
+            val (missing, newer) = if (cloudIn == null) emptyList<BackupFileLine>() to emptyList() else CloudSender(cloud(cloudIn, sealed)).compare(lines)
             MainViewModel.RestoreAsk(uri, d.clips.size, d.withFiles, d.made, d.localCols.size, d.values.keys.any { it in Backup.SETTINGS },
-                cloudIn, lines.size, missing.size, newer.size)
+                cloudIn, lines.size, missing.size, newer.size, sealed)
         }
         backupStatus = null
         r.onSuccess { restoreAsk = it }.onFailure { dropCloudTemp(); AppLog.w("Not restored: ${it.message}"); say("Not restored: ${it.message}") }
@@ -141,12 +142,12 @@ fun MainViewModel.restore(parts: Set<Backup.Part>) {
     if (temp == null) runCatching { getApplication<Application>().contentResolver.takePersistableUriPermission(ask.uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     cloudTemp = null
     startJob(BackupJob.Job(System.currentTimeMillis(), BackupJob.Kind.Restore, ask.withFiles, uri = if (temp == null) ask.uri.toString() else "",
-        folder = ask.cloud, parts = parts, temp = temp?.path))
+        folder = ask.cloud, parts = parts, temp = temp?.path, sealed = ask.sealed))
 }
 
 // ---- Elgiganten Cloud: the same backup, kept there ----
 
-private fun MainViewModel.cloud(folder: String = prefs.cloudFolder) = BackupJob.connect(prefs, folder)
+private fun MainViewModel.cloud(folder: String = prefs.cloudFolder, encrypted: Boolean = true) = BackupJob.cloud(prefs, folder, encrypted)
 
 /** A sign-in that ran out is forgotten, so Settings offers to sign in. */
 private fun MainViewModel.signedOut(e: Throwable) { if (e is CloudAuthException && e.message?.contains("again") == true) cloudSignOut(quiet = true) }
@@ -177,7 +178,7 @@ fun MainViewModel.measureCloudNeed() {
 }
 
 /** What runs with the settings as they were ends; what is due with the new ones starts, at once and not after an earlier failure's pause. */
-private fun MainViewModel.autoChanged() {
+internal fun MainViewModel.autoChanged() {
     val app = getApplication<Application>()
     BackupJob.dropAuto(app)
     AutoUpload.note(prefs) { it.copy(retryAt = 0, holdUntil = 0, fails = 0) }
@@ -264,8 +265,23 @@ fun MainViewModel.cloudNewFolder(name: String) {
 fun MainViewModel.cloudUseFolder() {
     val at = cloudBrowse ?: return
     if (!ElgigantenCloud.isFolder(at.path)) return
-    prefs.cloudFolder = at.path
-    cloudFolder = at.path
+    if (prefs.crypt == null) return useFolder(at.path, 0)
+    cloudBrowse = at.copy(content = null)
+    viewModelScope.launch(Dispatchers.IO) {
+        runCatching { if (cloud(at.path).opens() == false) null else cloud(at.path, encrypted = false).let { c -> c.tree().count { Backup.target(Backup.FILES + it.first) != null } + c.list().size } }
+            .onSuccess { n -> if (cloudBrowse?.path == at.path) { if (n == null) { cloudBrowse = null; askCloudPassword(at.path, use = true) } else useFolder(at.path, n) } }
+            .onFailure { cloudBrowse = at; cloudFailed("Choosing the folder", it) }
+    }
+}
+
+/** [plain]: what is there unencrypted, when a password is set. It is replaced only when you say so. */
+internal fun MainViewModel.useFolder(path: String, plain: Int) {
+    prefs.cloudFolder = path
+    prefs.cloudPlain = plain; prefs.cloudEncrypting = false
+    // Another folder's last backup says nothing about this one.
+    prefs.cloudClips = 0
+    readBackups()
+    cloudFolder = path
     cloudBrowse = null
     autoChanged()
 }
@@ -273,6 +289,7 @@ fun MainViewModel.cloudUseFolder() {
 /** Fetches [file] from the cloud and asks what to restore from it, as for a file on the phone. */
 fun MainViewModel.cloudRestore(file: CloudFile) {
     val from = cloudBrowse?.path ?: prefs.cloudFolder
+    val sealed = CloudLayout.snapshotAt(file.name) != null
     cloudBrowse = null
     if (busy()) return
     backupStatus = "Downloading"
@@ -283,15 +300,16 @@ fun MainViewModel.cloudRestore(file: CloudFile) {
         val r = runCatching {
             var shown = -1L
             temp.outputStream().use { out ->
-                cloud(from).download(file.name, out) { got ->
+                cloud(from, sealed).download(file.name, out) { got ->
                     val pct = if (file.bytes > 0) got * 100 / file.bytes else -1
                     if (pct != shown) { shown = pct; backupStatus = if (pct >= 0) "Downloading $pct%" else "Downloading ${Format.size(got)}" }
                 }
             }
-            if (file.md5 != null && temp.inputStream().use { ElgigantenCloud.md5(it) } != file.md5) throw java.io.IOException("it didn't arrive whole")
+            // (Encrypted, a damaged one doesn't open.)
+            if (!sealed && file.md5 != null && temp.inputStream().use { ElgigantenCloud.md5(it) } != file.md5) throw java.io.IOException("it didn't arrive whole")
         }
         backupStatus = null
-        r.onSuccess { cloudTemp = temp; askRestore(android.net.Uri.fromFile(temp), from) }
+        r.onSuccess { cloudTemp = temp; askRestore(android.net.Uri.fromFile(temp), from, sealed) }
             .onFailure { temp.delete(); cloudFailed("Download", it) }
     }
 }

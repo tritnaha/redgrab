@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit
  * already are not sent or fetched again. (Only a backup into one file has to be written from its beginning.)
  */
 object BackupJob {
-    enum class Kind { File, Cloud, Restore }
+    enum class Kind { File, Cloud, Restore, /** What is in the cloud unencrypted is replaced ([encryptCloud]); makes way for everything else. */ Encrypt }
 
     /** What was asked for, kept until it is done. [sent] and [sentBytes] count over every time it went on; [idle]: times in a row it got nowhere. */
     data class Job(
@@ -49,10 +49,12 @@ object BackupJob {
         val sent: Int = 0, val sentBytes: Long = 0, val idle: Int = 0,
         /** To the cloud: false = only the files that aren't there yet, without a list ([AutoUpload]). */
         val list: Boolean = true,
+        /** A restore from the cloud: its files are encrypted there. */
+        val sealed: Boolean = false,
     ) {
         fun toJson(): String = JSONObject().put("id", id).put("kind", kind.name).put("withFiles", withFiles).put("uri", uri).put("name", name)
             .apply { if (folder != null) put("folder", folder); if (temp != null) put("temp", temp) }
-            .put("wifi", wifi).put("auto", auto).put("parts", parts.joinToString(",") { it.key }).put("sent", sent).put("sentBytes", sentBytes).put("idle", idle).put("list", list).toString()
+            .put("wifi", wifi).put("auto", auto).put("parts", parts.joinToString(",") { it.key }).put("sent", sent).put("sentBytes", sentBytes).put("idle", idle).put("list", list).put("sealed", sealed).toString()
 
         companion object {
             fun fromJson(s: String?): Job? = runCatching {
@@ -61,7 +63,7 @@ object BackupJob {
                 Job(j.getLong("id"), Kind.valueOf(j.getString("kind")), j.getBoolean("withFiles"), j.getString("uri"), j.getString("name"),
                     if (j.has("folder")) j.getString("folder") else null, j.getBoolean("wifi"), j.getBoolean("auto"),
                     Backup.Part.entries.filter { it.key in parts }.toSet(), if (j.has("temp")) j.getString("temp") else null,
-                    j.getInt("sent"), j.getLong("sentBytes"), j.getInt("idle"), j.optBoolean("list", true))
+                    j.getInt("sent"), j.getLong("sentBytes"), j.getInt("idle"), j.optBoolean("list", true), j.optBoolean("sealed"))
             }.getOrNull()
         }
     }
@@ -81,13 +83,17 @@ object BackupJob {
         ElgigantenCloud(prefs, RedGifsApi.clientFor("RedGrab/${BuildConfig.VERSION_NAME}").newBuilder().dispatcher(okhttp3.Dispatcher()).build(), folder)
     }
 
+    /** The cloud as backups are kept there: encrypted once a password is set, unless what is there without is meant. */
+    internal fun cloud(prefs: Prefs, folder: String = prefs.cloudFolder, encrypted: Boolean = true): ElgigantenCloud =
+        connect(prefs, folder).let { c -> if (encrypted && prefs.crypt != null) c.with(prefs.crypt) else c }
+
     fun current(prefs: Prefs): Job? = Job.fromJson(prefs.backupJob)
 
     /** Starts [job]; false when one is running or waiting already. An automatic one makes way for one you started: it comes back by itself. */
     @Synchronized
     fun start(ctx: Context, job: Job): Boolean {
         val prefs = ctx.library.prefs
-        current(prefs)?.let { if (!it.auto || job.auto) return false }
+        current(prefs)?.let { if (it.kind == Kind.Encrypt) { if (job.kind == Kind.Encrypt) return false } else if (!it.auto || job.auto) return false }
         prefs.backupJob = job.toJson()
         enqueue(ctx, job, ExistingWorkPolicy.REPLACE)
         return true
@@ -128,8 +134,9 @@ object BackupJob {
         prefs.backupJob = null
         WorkManager.getInstance(ctx).cancelUniqueWork(NAME)
         status.value = null
-        if (job.auto) AutoUpload.note(prefs) { it.gaveUp(System.currentTimeMillis()) }
-        if (job.list) keep(prefs, record(job).copy(sent = job.sent, bytes = job.sentBytes, error = "Stopped"))
+        if (job.kind == Kind.Encrypt) prefs.cloudEncrypting = false
+        else if (job.auto) AutoUpload.note(prefs) { it.gaveUp(System.currentTimeMillis()) }
+        if (job.list && job.kind != Kind.Encrypt) keep(prefs, record(job).copy(sent = job.sent, bytes = job.sentBytes, error = "Stopped"))
         cleanUp(ctx, job, whole = false)
         AppLog.i("${if (job.kind == Kind.Restore) "Restore" else "Backup"} stopped by user")
         finished.value = Done("Stopped")
@@ -151,7 +158,7 @@ object BackupJob {
     /** Lets go of what the job held. A backup file that isn't [whole] is no backup: it is deleted. */
     internal fun cleanUp(ctx: Context, job: Job, whole: Boolean) {
         job.temp?.let { java.io.File(it).delete() }
-        if (job.kind == Kind.Cloud || job.uri.isEmpty()) return
+        if (job.kind == Kind.Cloud || job.kind == Kind.Encrypt || job.uri.isEmpty()) return
         val uri = Uri.parse(job.uri)
         val prefs = ctx.library.prefs
         if (job.kind == Kind.File) {
@@ -178,7 +185,9 @@ object BackupJob {
 
     /** Files a cloud restore goes by: each one's bytes, and the checksums the cloud names. */
     internal fun source(ctx: Context, cloud: ElgigantenCloud, check: () -> Unit): FileSource {
-        val sender = CloudSender(cloud, check)
+        val seals = ctx.library.seals(cloud)
+        val sender = CloudSender(cloud, check, seals)
+        var have = emptyMap<String, CloudFile>()
         val remake = { base: java.io.File, r: EditRecipe ->
             kotlinx.coroutines.runBlocking {
                 val all = this
@@ -187,7 +196,9 @@ object BackupJob {
                 try { ClipExporter.remake(ctx, base, r) {} } finally { watch.cancel() }
             }
         }
-        return FileSource({ sender.sums(it) }, sender::rest, remake) { path, out ->
+        return FileSource({ paths -> if (seals != null) have = sender.held(paths); sender.sums(paths) }, sender::rest,
+            // Known from now on: an edit made from it needs no upload.
+            { f -> have[f.place]?.let { c -> if (f.md5 != null && c.md5 != null && c.bytes == f.bytes) seals?.note(mapOf(f.md5 to Seals.At(c.bytes, f.place, c.md5))) } }, remake) { path, out ->
             cloud.download("${ElgigantenCloud.FILES}/$path", out) { check() }
         }
     }
@@ -228,7 +239,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         }
         var sent = 0
         var bytes = 0L
-        val cloud = job.folder?.let { BackupJob.connect(prefs, it) }
+        val cloud = job.folder?.let { BackupJob.cloud(prefs, it, encrypted = job.kind != BackupJob.Kind.Restore || job.sealed) }
         return try {
             val (record, message, restart) = withContext(Dispatchers.IO) {
                 coroutineScope {
@@ -285,7 +296,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         BackupJob.cleanUp(applicationContext, job, whole = record?.outcome != BackupRecord.Outcome.Failed)
         BackupJob.status.value = null
         // An automatic one that went well says nothing.
-        BackupJob.finished.value = BackupJob.Done(if (job.auto && record?.outcome != BackupRecord.Outcome.Failed) "" else message, restart)
+        BackupJob.finished.value = BackupJob.Done(if (job.auto && job.kind != BackupJob.Kind.Encrypt && record?.outcome != BackupRecord.Outcome.Failed) "" else message, restart)
         AutoUpload.changed(applicationContext)
         if (!job.auto && record?.outcome != BackupRecord.Outcome.Failed) notify(if (job.kind == BackupJob.Kind.Restore) "Restored." else "Backed up.")
         Result.success()
@@ -296,7 +307,18 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     private fun run(job: BackupJob.Job, cloud: ElgigantenCloud?, check: () -> Unit, progress: (String) -> Unit, sent: (Long) -> Unit): Outcome {
         val resolver = applicationContext.contentResolver
         val base = BackupJob.record(job)
+        // What is there under a password never gets unencrypted files beside it, or ones under another.
+        if ((job.kind == BackupJob.Kind.Cloud || job.kind == BackupJob.Kind.Encrypt) && CloudSender(cloud!!, check).must { cloud.opens() } == false)
+            throw IllegalStateException(if (cloud.crypt == null) "The cloud folder is encrypted. Type its password first." else "The cloud folder has another password.")
         return when (job.kind) {
+            BackupJob.Kind.Encrypt -> {
+                val e = lib.encryptCloud(cloud!!.with(null), cloud, check, sent, progress)
+                val b = e.made
+                prefs.cloudPlain = e.left; prefs.cloudEncrypting = false
+                if (e.left == 0 && b.failed.isEmpty()) AutoUpload.note(prefs) { it.filesDone(System.currentTimeMillis(), emptySet()) }
+                val r = base.copy(withFiles = b.files > 0, auto = false, clips = b.clips, files = b.files, done = b.done, sent = job.sent + b.sent, bytes = job.sentBytes + b.sentBytes, checked = b.checked, failed = b.failed)
+                Outcome(r, if (e.left == 0) "Encrypted. Nothing is left unencrypted." else "Encrypted, but %,d left as they were.".format(e.left), false)
+            }
             BackupJob.Kind.File -> {
                 val uri = Uri.parse(job.uri)
                 val b = (resolver.openOutputStream(uri, "wt") ?: error("The file can't be written")).use { lib.writeBackup(it, job.withFiles, check, progress) }

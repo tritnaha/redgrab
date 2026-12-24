@@ -143,6 +143,8 @@ data class LibraryState(
     val cloudWaiting: Set<String>? = null,
     /** Of those that are: edited ones the cloud has as their original and their settings. */
     val cloudNotes: Set<String> = emptySet(),
+    /** Backing up as you save is paused: far fewer clips here than in the last backup. */
+    val cloudHeld: Boolean = false,
 ) {    /** Every collection, the app's own first. */
     val shelves: List<Shelf> by lazy { Shelf.all(localCollections, collections) }
 

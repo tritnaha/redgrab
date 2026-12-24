@@ -13,9 +13,13 @@ data class FileFailed(val path: String, val why: String)
 
 /**
  * A file as a backup names it: where it goes, its size and its MD5 (null in lists written before 13.117). [place]: where the
- * cloud has it, below "files": its path, or beside that when another file was there already ([beside]).
+ * cloud has it, below "files": its path, or beside that when another file was there already ([beside]). [seal]: what
+ * it is once encrypted, where the cloud is; not part of a list.
  */
-data class BackupFileLine(val path: String, val bytes: Long, val md5: String?, val place: String = path) {
+data class BackupFileLine(val path: String, val bytes: Long, val md5: String?, val place: String = path, val seal: Seal? = null) {
+    /** The SHA-256 of a file, which its encryption starts from, and the MD5 of what comes out: the one the cloud will name. */
+    data class Seal(val sha256: String, val md5: String)
+
     companion object {
         private const val PIECE = 12
         private val BESIDE = Regex("~[0-9a-f]{$PIECE}(?=\\.[^./]+$)")
@@ -42,7 +46,8 @@ class CloudCut(cause: Throwable) : IOException("No connection to ${ElgigantenClo
 
 /** The MD5 of each saved file, kept with its size and date so that only new and changed files are read again. */
 class Md5Notes(private val file: File) {
-    private class Note(val size: Long, val modified: Long, val md5: String)
+    /** [seal] belongs to the password whose [CloudCrypt.id] is [key]. */
+    private class Note(val size: Long, val modified: Long, val md5: String, val key: String? = null, val seal: BackupFileLine.Seal? = null)
     private val notes = HashMap<String, Note>()
     private var fresh = 0
 
@@ -51,19 +56,23 @@ class Md5Notes(private val file: File) {
             if (file.exists()) file.forEachLine { l ->
                 val p = l.split('\t')
                 if (p.size == 4) notes[p[0]] = Note(p[1].toLong(), p[2].toLong(), p[3])
+                if (p.size == 7) notes[p[0]] = Note(p[1].toLong(), p[2].toLong(), p[3], p[4], BackupFileLine.Seal(p[5], p[6]))
             }
         }
     }
 
-    /** [item] as the backup names it, read only when it isn't known as it is now. */
-    fun of(item: BackupItem, progress: (Long) -> Unit = {}): BackupFileLine {
-        notes[item.path]?.takeIf { item.modified > 0 && it.modified == item.modified && it.size == item.size }?.let { return BackupFileLine(item.path, it.size, it.md5) }
+    /** [item] as the backup names it, read only when it isn't known as it is now. With [crypt], also what it is once encrypted: read twice for that. */
+    fun of(item: BackupItem, crypt: CloudCrypt? = null, progress: (Long) -> Unit = {}): BackupFileLine {
+        notes[item.path]?.takeIf { item.modified > 0 && it.modified == item.modified && it.size == item.size && (crypt == null || it.key == crypt.id) }
+            ?.let { return BackupFileLine(item.path, it.size, it.md5, seal = if (crypt == null) null else it.seal) }
         var size = 0L
-        val md5 = ElgigantenCloud.md5(item.open()) { size = it; progress(it) }
-        notes[item.path] = Note(size, item.modified, md5)
+        val sha = java.security.MessageDigest.getInstance("SHA-256")
+        val md5 = ElgigantenCloud.md5(if (crypt == null) item.open() else java.security.DigestInputStream(item.open(), sha)) { size = it; progress(it) }
+        val seal = crypt?.let { c -> sha.digest().let { BackupFileLine.Seal(it.joinToString("") { b -> "%02x".format(b) }, ElgigantenCloud.md5(c.sealing(item.open(), c.nonceFor(it)), progress)) } }
+        notes[item.path] = Note(size, item.modified, md5, crypt?.id, seal)
         // Written now and then, so a backup cut short doesn't read everything again.
         if (++fresh % 100 == 0) save()
-        return BackupFileLine(item.path, size, md5)
+        return BackupFileLine(item.path, size, md5, seal = seal)
     }
 
     /** Writes the notes; with [only], those of files that are still there. */
@@ -71,8 +80,39 @@ class Md5Notes(private val file: File) {
         if (only != null) notes.keys.retainAll(only)
         val part = File(file.path + ".part")
         runCatching {
-            part.bufferedWriter().use { w -> notes.forEach { (k, n) -> w.write("$k\t${n.size}\t${n.modified}\t${n.md5}\n") } }
+            part.bufferedWriter().use { w -> notes.forEach { (k, n) -> w.write("$k\t${n.size}\t${n.modified}\t${n.md5}${n.seal?.let { "\t${n.key}\t${it.sha256}\t${it.md5}" }.orEmpty()}\n") } }
             part.renameTo(file)
+        }
+    }
+}
+
+/**
+ * Where the encrypted copy of a file is and what checksum the cloud names for it, by the file's own MD5. Noted as files go
+ * up or come down, for what is asked when the file itself is no longer on the phone: whether the original of an edit is
+ * in the cloud. [place]: the account, folder and password it is about ([ElgigantenCloud.place]).
+ */
+class Seals(private val file: File, private val place: String) {
+    data class At(val bytes: Long, val place: String, val md5: String)
+    private val notes = LinkedHashMap<String, At>()
+
+    init {
+        runCatching {
+            val lines = if (file.exists()) file.readLines() else emptyList()
+            if (lines.firstOrNull() == "#$place") for (l in lines.drop(1)) { val p = l.split('\t'); if (p.size == 4 && p[3].length == 32) notes[p[0]] = At(p[1].toLong(), p[2], p[3]) }
+        }
+    }
+
+    operator fun get(md5: String): At? = notes[md5]
+    fun places(): List<String> = notes.values.map { it.place }
+
+    fun note(more: Map<String, At>) {
+        val new = more.filter { (k, v) -> notes[k] != v }
+        if (new.isEmpty()) return
+        notes += new
+        // Added at the end, a later line counting over an earlier one; begun anew where the notes are about another place.
+        runCatching {
+            val mine = file.exists() && file.bufferedReader().use { it.readLine() } == "#$place"
+            java.io.FileOutputStream(file, mine).bufferedWriter().use { w -> if (!mine) w.write("#$place\n"); new.forEach { (k, a) -> w.write("$k\t${a.bytes}\t${a.place}\t${a.md5}\n") } }
         }
     }
 }
@@ -90,13 +130,13 @@ fun stepText(what: String, n: Int, of: Int, done: Long = 0, total: Long = 0): St
 }
 
 /** Reads every file's checksum. Returns the files as a backup names them, and those that can't be read. [keep]: the files there are; notes of others are dropped (null: none are). */
-fun readSums(items: List<BackupItem>, notes: Md5Notes, check: () -> Unit, keep: Set<String>? = items.mapTo(HashSet()) { it.path }, progress: (String) -> Unit): Pair<List<BackupFileLine>, List<FileFailed>> {
+fun readSums(items: List<BackupItem>, notes: Md5Notes, check: () -> Unit, keep: Set<String>? = items.mapTo(HashSet()) { it.path }, crypt: CloudCrypt? = null, progress: (String) -> Unit): Pair<List<BackupFileLine>, List<FileFailed>> {
     val lines = ArrayList<BackupFileLine>(items.size)
     val failed = ArrayList<FileFailed>()
     for ((i, item) in items.withIndex()) {
         check()
         if (i % 10 == 0) progress(stepText("Reading files", i + 1, items.size))
-        try { lines += notes.of(item) { check() } } catch (e: Exception) {
+        try { lines += notes.of(item, crypt) { check() } } catch (e: Exception) {
             check()
             if (!item.gone()) failed += FileFailed(item.path, "Couldn't be read")
         }
@@ -106,7 +146,7 @@ fun readSums(items: List<BackupItem>, notes: Md5Notes, check: () -> Unit, keep: 
 }
 
 /** The cloud side of a backup: what is sent, and whether it arrived. [pause] is how long to wait before another try. */
-class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> Unit = {}, private val pause: (Int) -> Long = { 2000L * it }) {
+class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> Unit = {}, private val seals: Seals? = null, private val pause: (Int) -> Long = { 2000L * it }) {
 
     /** Waits [ms], unless the work is stopped meanwhile. */
     fun rest(ms: Long) { var left = ms; while (left > 0) { check(); Thread.sleep(left.coerceAtMost(200)); left -= 200 } }
@@ -122,13 +162,16 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
     }
 
     /** As [insist], where nothing can go on without it: no connection means later. */
-    private fun <T> must(what: () -> T): T = try { insist(what) } catch (e: CloudRefused) { throw e } catch (e: IOException) { throw CloudCut(e) }
+    fun <T> must(what: () -> T): T = try { insist(what) } catch (e: CloudRefused) { throw e } catch (e: IOException) { throw CloudCut(e) }
 
-    private fun held(paths: Collection<String>): Map<String, CloudFile> = must { cloud.held(paths) }
+    /** What the cloud has in the folders [paths] are in. */
+    fun held(paths: Collection<String>): Map<String, CloudFile> = must { cloud.held(paths) }
 
     /** Whether the cloud has [f] as it is here: the same size and, where the cloud names a checksum, the same checksum. */
-    private fun same(f: BackupFileLine, c: CloudFile?) = c != null && c.bytes == f.bytes && (c.md5 == null || f.md5 == null || c.md5 == f.md5)
-    private fun confirmed(f: BackupFileLine, c: CloudFile?) = same(f, c) && c!!.md5 != null && f.md5 != null
+    private fun same(f: BackupFileLine, c: CloudFile?) = c != null && c.bytes == f.bytes && (c.md5 == null || mine(f) == null || c.md5 == mine(f))
+    fun confirmed(f: BackupFileLine, c: CloudFile?) = same(f, c) && c!!.md5 != null && mine(f) != null
+    /** The checksum the cloud should name for [f]. */
+    private fun mine(f: BackupFileLine) = if (cloud.crypt == null) f.md5 else f.seal?.md5
 
     /**
      * Sends what the cloud lacks. A file it has differently is put beside the one there, which stays as it is. Then it reads the cloud's listing again and compares every file with
@@ -138,8 +181,10 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
     fun send(items: List<BackupItem>, all: List<BackupFileLine>, need: (Long) -> Unit, sent: (Long) -> Unit, progress: (String) -> Unit): FilesSent {
         if (all.isEmpty()) return FilesSent(emptyList(), 0, 0, 0, 0, emptyList())
         progress("Looking in ${ElgigantenCloud.NAME}")
-        var have = held(all.map { it.path })
-        val lines = all.map { f ->
+        // Encrypted, a file's place carries a piece of its checksum: another file never has the same.
+        val placed = if (cloud.crypt == null) null else all.map { it.copy(place = CloudLayout.clip(it.path, it.seal!!.sha256).removePrefix("${CloudLayout.CLIPS}/")) }
+        var have = held((placed ?: all).map { it.place })
+        val lines = placed ?: all.map { f ->
             val beside = f.md5?.let { f.copy(place = BackupFileLine.beside(f.path, it)) } ?: f
             if (same(f, have[f.path]) || (have[f.path] == null && !same(beside, have[beside.place]))) f else beside
         }
@@ -161,7 +206,7 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
             val item = byPath.getValue(f.path)
             try {
                 insist {
-                    cloud.upload("${ElgigantenCloud.FILES}/${f.place}", f.bytes, item.modified, f.md5!!, item.open) { up ->
+                    cloud.put(f, item.modified, item.open) { up ->
                         check()
                         if (f.bytes >= 4L shl 20) told(up).let { if (it != shown) { shown = it; progress(it) } }
                     }
@@ -182,24 +227,30 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
             val mine = todo.filter { it.path !in failed && it.path !in dropped }
             for (look in 1..3) {
                 progress("Checking what arrived")
-                have = held(lines.map { it.path })
+                have = held(lines.map { it.place })
                 if (mine.all { same(it, have[it.place]) }) break
                 if (look < 3) rest(pause(look))
             }
             for (f in mine) if (!same(f, have[f.place])) { failed[f.path] = if (have[f.place] == null) "Not there after sending" else "Arrived different"; count--; bytes -= f.bytes }
         }
         val ok = lines.filter { it.path !in failed && it.path !in dropped }
+        if (cloud.crypt != null) seals?.note(ok.filter { confirmed(it, have[it.place]) }.associate { it.md5!! to Seals.At(it.bytes, it.place, it.seal!!.md5) })
         return FilesSent(ok, count, bytes, lines.size - todo.size, ok.count { confirmed(it, have[it.place]) }, failed.map { FileFailed(it.key, it.value) })
     }
 
     /** Puts a backup's list in place and makes sure that it is the one that was sent. */
-    fun sendList(name: String, list: ByteArray) {
-        val line = BackupFileLine(name, list.size.toLong(), ElgigantenCloud.md5(list.inputStream()))
-        must { cloud.upload(name, line.bytes, System.currentTimeMillis(), line.md5!!, { list.inputStream() }) { check() } }
+    fun sendList(name: String, list: ByteArray) = sendList(BackupItem(name, list.size.toLong(), System.currentTimeMillis()) { list.inputStream() })
+
+    fun sendList(list: BackupItem) {
+        val name = list.path
+        val line = cloud.lineOf(list)
+        must { cloud.putList(line, list) { check() } }
         for (look in 1..3) {
             if (same(line, must { cloud.list() }.firstOrNull { it.name == name })) return
             if (look < 3) rest(pause(look))
         }
+        // Encrypted, it had a place of its own: a damaged one isn't left among the others.
+        if (cloud.crypt != null) runCatching { cloud.delete(name) }
         throw IOException("The backup's list didn't arrive as it was sent")
     }
 
@@ -209,15 +260,33 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
      */
     fun covered(edits: Map<String, EditRecipe>): List<BackupFileLine> {
         if (edits.isEmpty()) return emptyList()
-        val have = held(edits.values.map { it.file })
+        val have = held(edits.values.mapNotNull { if (cloud.crypt == null) it.file else seals?.get(it.md5)?.place })
         return edits.mapNotNull { (path, r) -> source(r, have)?.let { BackupFileLine(path, r.bytes, r.md5, it) } }
     }
 
-    /** Where the cloud has the file [r] starts from; null when it hasn't. */
-    fun find(r: EditRecipe): String? = source(r, held(listOf(r.file)))
+    /** Where the cloud has the file [r] starts from; null when it hasn't. Encrypted and never noted, it is the first of that name and size: to be checked once it is here. */
+    fun find(r: EditRecipe): String? {
+        seals?.get(r.md5)?.takeIf { cloud.crypt != null }?.let { at -> source(r, held(listOf(at.place)))?.let { return it } }
+        val have = held(listOf(r.file))
+        return if (cloud.crypt == null) source(r, have) else versions(r.file, have).firstOrNull { it.second.bytes == r.bytes }?.first
+    }
 
-    private fun source(r: EditRecipe, have: Map<String, CloudFile>) =
-        listOf(r.file, BackupFileLine.beside(r.file, r.md5)).firstOrNull { p -> have[p]?.let { it.bytes == r.bytes && it.md5 == r.md5 } == true }
+    /** Every version the cloud has of the saved file [path], the earliest first. Encrypted only. */
+    fun versions(path: String): List<Pair<String, CloudFile>> = versions(path, held(listOf(path)))
+    private fun versions(path: String, have: Map<String, CloudFile>) =
+        have.toList().filter { (p, _) -> CloudLayout.clipAt("${CloudLayout.CLIPS}/$p")?.first == path }.sortedBy { it.second.modified }
+
+    private fun source(r: EditRecipe, have: Map<String, CloudFile>) = if (cloud.crypt != null)
+        seals?.get(r.md5)?.takeIf { at -> at.bytes == r.bytes && have[at.place].let { it != null && it.bytes == at.bytes && it.md5 == at.md5 } }?.place
+        else listOf(r.file, BackupFileLine.beside(r.file, r.md5)).firstOrNull { p -> have[p]?.let { it.bytes == r.bytes && it.md5 == r.md5 } == true }
+
+    /** Now that the list [made] is in place and was checked: removes this phone's older ones that needn't be kept ([CloudLayout.mayGo]). */
+    fun prune(made: CloudLayout.Snapshot) {
+        val go = CloudLayout.mayGo(must { cloud.list() }.mapNotNull { CloudLayout.snapshotAt(it.name) }, made)
+        // Not worth failing a backup for: the next one tries again.
+        for (s in go) { check(); try { cloud.delete(s.place) } catch (e: IOException) { AppLog.w("An old list couldn't be removed: ${e.message}"); return } }
+        if (go.isNotEmpty()) AppLog.i("${ElgigantenCloud.NAME}: ${go.size} old list(s) removed")
+    }
 
     /** Of a backup's [lines]: those the cloud no longer has, and those it has a newer copy of (backups share one copy of each file). */
     fun compare(lines: List<BackupFileLine>): Pair<List<BackupFileLine>, List<BackupFileLine>> {
@@ -227,8 +296,8 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
         return missing to there.filter { !same(if (it.bytes < 0) it.copy(bytes = have.getValue(it.place).bytes) else it, have[it.place]) }
     }
 
-    /** The checksums the cloud names for its files. */
-    fun sums(paths: Collection<String>): Map<String, String> = held(paths).mapNotNull { (k, v) -> v.md5?.let { k to it } }.toMap()
+    /** The checksums the cloud names for its files; none of encrypted ones, which are not the files' own. */
+    fun sums(paths: Collection<String>): Map<String, String> = if (cloud.crypt != null) emptyMap() else held(paths).mapNotNull { (k, v) -> v.md5?.let { k to it } }.toMap()
 }
 
 /** "1 clip", "1,200 clips" */
