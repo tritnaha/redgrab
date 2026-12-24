@@ -75,6 +75,15 @@ class BackupFilesTest {
     private fun Stand.back(items: List<BackupItem>, check: () -> Unit = none, need: (Long) -> Unit = {}) =
         CloudSender(cloud, check) { 1 }.send(items, readSums(items, notes(), check) {}.first, need, {}, {})
 
+    @Test fun aBackupNeverTakesTheNameOfAnother() {
+        val now = System.currentTimeMillis()
+        val names = listOf(0L, 1_000, 60_000, 3_600_000).flatMap { listOf(backupName(true, now + it), backupName(false, now + it)) }
+        assertEquals(names.size, names.toSet().size)
+        for (n in names) assertTrue(n, ElgigantenCloud.isBackupName(n))
+        // Newest first, as the list of backups is sorted.
+        assertTrue(backupName(true, now + 3_600_000) > backupName(true, now))
+    }
+
     @Test fun everyFileIsSentOnceAndConfirmedByTheCloudsChecksum() {
         val s = Stand()
         val items = listOf(item("a.mp4", "aaaa"), item("b.mp4", "bbbbbb"), item("imported/c.jpg", "cc"))

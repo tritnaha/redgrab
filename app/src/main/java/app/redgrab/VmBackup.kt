@@ -10,9 +10,9 @@ import kotlinx.coroutines.launch
 
 // Backups from Settings: what is asked and shown. The work itself runs in the background (BackupJob). Part of MainViewModel, kept in a file of its own.
 
-/** The name a new backup is offered under. */
-fun backupName(withFiles: Boolean): String =
-    "RedGrab backup " + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date()) + (if (withFiles) " with files" else " links") + ".zip"
+/** The name a new backup gets: with the time to the second, so that one never takes the place of another. */
+fun backupName(withFiles: Boolean, at: Long = System.currentTimeMillis()): String =
+    "RedGrab backup " + java.text.SimpleDateFormat("yyyy-MM-dd HHmmss", java.util.Locale.ROOT).format(java.util.Date(at)) + (if (withFiles) " with files" else " links") + ".zip"
 
 private fun MainViewModel.busy(): Boolean = when {
     backupStatus != null -> true
