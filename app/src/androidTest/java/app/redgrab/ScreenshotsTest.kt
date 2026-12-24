@@ -2871,6 +2871,47 @@ class ScreenshotsTest {
      * a saved file, a collection, a setting and a follow come back after they were lost, and nothing that is there is
      * replaced; links only, the clip comes back without a file and is kept online, to download when you choose.
      */
+    /** Clips from a folder you imported have no link to fetch them by: a backup with files brings them back, one with links only can't. */
+    @Test fun importedClipsComeBackFromABackup() = withApp { _, _, _ ->
+        val lib = app.library
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel
+        val zip = File(app.cacheDir, "backup-imported.zip"); val links = File(app.cacheDir, "backup-imported-links.zip"); val list = File(app.cacheDir, "backup-imported-list.zip")
+        val name = "holiday video.mp4"
+        val path = "${Library.IMPORT_DIR}/$name"
+        val f = File(PrivateDocs.dir(app), path)
+        fun mine() = lib.state.value.clips.filter { it.copyFile == path }
+        fun lose() { lib.delete(mine().map { it.id }, emptyList(), hide = false); f.delete(); check(mine().isEmpty() && !f.exists()) { "the loss didn't happen" } }
+        try {
+            lib.prefs.folderUri = PrivateDocs.TREE; lib.prefs.folderLabel = "Inside the app"
+            f.parentFile!!.mkdirs()
+            InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { input -> f.outputStream().use { input.copyTo(it) } }
+            val bytes = f.readBytes()
+            lib.rescan(); lib.adoptImported()
+            val clip = mine().singleOrNull() ?: error("the imported file isn't listed: ${mine().size}")
+            zip.outputStream().use { lib.writeBackup(it, withFiles = true) {} }
+            links.outputStream().use { lib.writeBackup(it, withFiles = false) {} }
+            val stand = CloudStand()
+            val up = lib.backupToCloud(stand.cloud(), "RedGrab backup imported with files.zip", withFiles = true) {}
+            check(up.failed.isEmpty() && stand.held["RedGrab/files/$path"]?.contentEquals(bytes) == true) { "the imported file didn't go up: $up" }
+            list.writeBytes(stand.held["RedGrab/RedGrab backup imported with files.zip"] ?: error("the list didn't go up"))
+
+            lose()
+            val none = lib.restoreBackup({ links.inputStream() }, setOf(Backup.Part.Clips)) {}
+            check(mine().isEmpty() && none.files == 0) { "a links-only backup brought back an imported clip without its file: $none" }
+            lib.restoreBackup({ zip.inputStream() }, setOf(Backup.Part.Clips)) {}
+            check(f.readBytes().contentEquals(bytes) && mine().singleOrNull()?.id == clip.id) { "it didn't come back from the file: ${mine().size}" }
+            lose()
+            val back = lib.restoreBackup({ list.inputStream() }, setOf(Backup.Part.Clips), BackupJob.source(stand.cloud()) {}) {}
+            check(back.failed.isEmpty() && f.readBytes().contentEquals(bytes) && mine().singleOrNull()?.id == clip.id) { "it didn't come back from the cloud: $back, ${mine().size}" }
+            Log.i("RedGrabTest", "imported: from the file and from the cloud, links only left out ${none.left}")
+        } finally {
+            lib.delete(mine().map { it.id }, emptyList(), hide = false); f.delete()
+            zip.delete(); links.delete(); list.delete()
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+            lib.rescan()
+        }
+    }
+
     @Test fun aBackupBringsBackWhatWasLost() = withApp { scenario, vm, mine ->
         val lib = app.library
         val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel

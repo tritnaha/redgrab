@@ -84,6 +84,23 @@ class BackupFilesTest {
         assertTrue(backupName(true, now + 3_600_000) > backupName(true, now))
     }
 
+    @Test fun theProgressSaysHowFarItIsWithTheCountOnItsOwnLine() {
+        assertEquals(listOf("Reading files · 44%", "%,d of %,d".format(2134, 4742)), stepText("Reading files", 2134, 4742).lines())
+        assertTrue(stepText("Reading files", 1, 3).startsWith("Reading files · 0%"))
+        // Never 100% while the last file is still on its way.
+        assertTrue(stepText("Reading files", 4742, 4742).startsWith("Reading files · 99%"))
+        assertTrue(stepText("Reading files", 1, 0).startsWith("Reading files · 0%"))
+        // By bytes where they are known: one big file among small ones counts for what it is. What is there already isn't counted.
+        val s = Stand()
+        s.back(listOf(item("there.mp4", "t".repeat(50))))
+        val said = ArrayList<String>()
+        val items = listOf(item("there.mp4", "t".repeat(50)), item("a.mp4", "a".repeat(90)), item("b.mp4", "b".repeat(10)))
+        CloudSender(s.cloud, none) { 1 }.send(items, readSums(items, notes(), none) {}.first, {}, {}) { said += it }
+        val up = said.filter { it.startsWith("Uploading") }.map { it.lines() }
+        assertEquals(listOf("Uploading files · 0%", "Uploading files · 90%"), up.map { it[0] })
+        assertEquals("2 of 2", up[1][1]); assertTrue(up.all { it.size == 3 })
+    }
+
     @Test fun everyFileIsSentOnceAndConfirmedByTheCloudsChecksum() {
         val s = Stand()
         val items = listOf(item("a.mp4", "aaaa"), item("b.mp4", "bbbbbb"), item("imported/c.jpg", "cc"))

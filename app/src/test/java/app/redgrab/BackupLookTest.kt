@@ -54,8 +54,9 @@ class BackupLookTest {
         draw("page") { vm.cloudSignedIn = true; vm.lastBackup = cloud; vm.autoBackupDays = 7 }
         draw("trouble") {
             vm.lastBackup = partial; vm.lastBackupFailed = cloud.copy(at = now - 600_000, error = "No connection to Elgiganten Cloud")
-            vm.lastRestore = cloud.copy(restore = true, sent = 12, checked = 12); vm.backupRuns = true; vm.backupStatus = "Files: 12 of 340 · 45%"
+            vm.lastRestore = cloud.copy(restore = true, sent = 12, checked = 12); vm.backupRuns = true; vm.backupStatus = stepText("Reading files", 2134, 4742)
         }
+        draw("uploading") { vm.backupStatus = stepText("Uploading files", 2134, 4742, 18_400_000_000, 40_100_000_000) }
         draw("choose") { vm.backupStatus = null; vm.cloudBrowse = MainViewModel.CloudBrowse(true, "RedGrab", CloudFolder(listOf("Old"), listOf(CloudFile("RedGrab backup 2026-12-24 with files.zip", 96000, ""), CloudFile("RedGrab backup 2026-12-20 links.zip", 91000, "")))) }
         draw("folder") { vm.cloudBrowse = MainViewModel.CloudBrowse(false, "Backups", CloudFolder(listOf("Phone", "RedGrab"), emptyList())) }
         draw("restore") { vm.cloudBrowse = null; vm.restoreAsk = MainViewModel.RestoreAsk(android.net.Uri.EMPTY, 1240, true, now, 4, true, "RedGrab", 980, 3, 12) }

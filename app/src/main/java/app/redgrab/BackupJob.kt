@@ -174,7 +174,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     private fun info(job: BackupJob.Job, text: String): ForegroundInfo {
         // Counts only, as with every notification (see Notices).
         val n = Notices.builder(applicationContext, RedGrabApp.CH_PROGRESS)
-            .setContentTitle(if (job.kind == BackupJob.Kind.Restore) Notices.RESTORING else Notices.BACKING_UP).setContentText(text)
+            .setContentTitle(if (job.kind == BackupJob.Kind.Restore) Notices.RESTORING else Notices.BACKING_UP).setContentText(text.replace("\n", " · "))
             .setContentIntent(openApp()).setOngoing(true).setOnlyAlertOnce(true).setSilent(true).build()
         return ForegroundInfo(10, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }

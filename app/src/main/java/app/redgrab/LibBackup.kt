@@ -69,6 +69,7 @@ fun Library.writeBackup(out: OutputStream, withFiles: Boolean, check: () -> Unit
     val byPath = items.associateBy { it.path }
     val failed = ArrayList(unread)
     var bytes = 0L
+    val all = lines.sumOf { it.bytes }
     var total = lines.size + unread.size
     ZipOutputStream(out.buffered(1 shl 16)).use { zip ->
         zip.setLevel(Deflater.DEFAULT_COMPRESSION)
@@ -85,7 +86,7 @@ fun Library.writeBackup(out: OutputStream, withFiles: Boolean, check: () -> Unit
         val buf = ByteArray(1 shl 16)
         for ((i, line) in lines.withIndex()) {
             check()
-            if (i % 5 == 0) progress("Files: %,d of %,d".format(i + 1, lines.size))
+            if (i % 5 == 0) progress(stepText("Writing files", i + 1, lines.size, bytes, all))
             val item = byPath.getValue(line.path)
             val input = try { item.open() } catch (e: Exception) {
                 if (item.gone()) total-- else failed += FileFailed(line.path, "Couldn't be read")
@@ -127,7 +128,7 @@ fun checkBackup(input: InputStream, check: () -> Unit = {}, progress: (String) -
         check()
         if (e.name == Backup.FILE_LIST) { lines = Backup.fileLines(String(zip.readNBytes(64 shl 20))).associateBy { it.path }; continue }
         val path = Backup.target(e.name) ?: continue
-        if (i++ % 5 == 0) progress("Checking: %,d of %,d".format(i, lines.size))
+        if (i++ % 5 == 0) progress(stepText("Checking files", i, lines.size))
         val md = java.security.MessageDigest.getInstance("MD5")
         while (true) { check(); val n = zip.read(buf); if (n < 0) break; md.update(buf, 0, n) }
         if (md.hex() == lines[path]?.md5) good += path
@@ -272,7 +273,7 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                             if (x.message != DIFFERS) throw x
                             failed += FileFailed(path, DIFFERS)
                         }
-                        progress(if (listed.isEmpty()) "Files: %,d put back".format(written) else "Files: %,d of %,d".format(met.size, listed.size))
+                        progress(if (listed.isEmpty()) "Restoring files\n%,d put back".format(written) else stepText("Restoring files", met.size, listed.size))
                     }
                 } catch (x: java.io.IOException) {
                     // The file is damaged from here on: what came before it is kept, the rest is named.
@@ -297,7 +298,7 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                         for ((i, f) in inCloud.withIndex()) {
                             check()
                             if (onPhone(f.path)) { there++; continue }
-                            progress("Files: %,d of %,d".format(i + 1, inCloud.size))
+                            progress(stepText("Restoring files", i + 1, inCloud.size))
                             try {
                                 val md5 = setOfNotNull(f.md5, now[f.path])
                                 // One that is cut short or arrives different is fetched again, twice at most.

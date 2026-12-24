@@ -60,13 +60,22 @@ class Md5Notes(private val file: File) {
 /** What was sent. [ok]: the files that are in the cloud as they are on the phone; [checked]: of those, how many the cloud's own checksum confirms. */
 data class FilesSent(val ok: List<BackupFileLine>, val sent: Int, val bytes: Long, val there: Int, val checked: Int, val failed: List<FileFailed>)
 
+/**
+ * How far a backup or restore is: what it is doing and the percentage, and on lines of their own the count and, where known, the size. The percentage
+ * goes by bytes where they are known ([done] of [total]), or else by files; 100% is only shown once everything is through.
+ */
+fun stepText(what: String, n: Int, of: Int, done: Long = 0, total: Long = 0): String {
+    val pct = if (total > 0) done * 100 / total else if (of > 0) (n - 1L) * 100 / of else 0
+    return "$what · ${pct.coerceIn(0, 100)}%\n" + "%,d of %,d".format(n, of) + if (total > 0) "\n${Format.size(done.coerceAtMost(total))} of ${Format.size(total)}" else ""
+}
+
 /** Reads every file's checksum. Returns the files as a backup names them, and those that can't be read. */
 fun readSums(items: List<BackupItem>, notes: Md5Notes, check: () -> Unit, progress: (String) -> Unit): Pair<List<BackupFileLine>, List<FileFailed>> {
     val lines = ArrayList<BackupFileLine>(items.size)
     val failed = ArrayList<FileFailed>()
     for ((i, item) in items.withIndex()) {
         check()
-        if (i % 10 == 0) progress("Reading files: %,d of %,d".format(i + 1, items.size))
+        if (i % 10 == 0) progress(stepText("Reading files", i + 1, items.size))
         try { lines += notes.of(item) { check() } } catch (e: Exception) {
             check()
             if (!item.gone()) failed += FileFailed(item.path, "Couldn't be read")
@@ -116,7 +125,9 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
         var have = held(lines.map { it.path })
         val byPath = items.associateBy { it.path }
         val todo = lines.filter { !same(it, have[it.path]) }
-        need(todo.sumOf { it.bytes })
+        val total = todo.sumOf { it.bytes }
+        need(total)
+        var before = 0L // the bytes of the files before this one, sent or not
         val failed = LinkedHashMap<String, String>()
         val dropped = HashSet<String>()
         var row = 0
@@ -124,16 +135,15 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
         var bytes = 0L
         for ((i, f) in todo.withIndex()) {
             check()
-            val head = "Files: %,d of %,d".format(i + 1, todo.size)
-            progress(head)
+            fun told(up: Long) = stepText("Uploading files", i + 1, todo.size, before + up, total)
+            var shown = told(0)
+            progress(shown)
             val item = byPath.getValue(f.path)
-            var shown = -1L
             try {
                 insist {
                     cloud.upload("${ElgigantenCloud.FILES}/${f.path}", f.bytes, item.modified, f.md5!!, item.open) { up ->
                         check()
-                        val pct = if (f.bytes > 0) up * 100 / f.bytes else 100
-                        if (pct != shown && f.bytes >= 4L shl 20) { shown = pct; progress("$head · $pct%") }
+                        if (f.bytes >= 4L shl 20) told(up).let { if (it != shown) { shown = it; progress(it) } }
                     }
                 }
                 row = 0; count++; bytes += f.bytes
@@ -145,7 +155,7 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
                 if (++row >= 4) throw if (e is CloudRefused) e else CloudCut(e)
             } catch (e: SecurityException) {
                 if (item.gone()) dropped += f.path else failed[f.path] = "Couldn't be read"
-            }
+            } finally { before += f.bytes }
         }
         // What arrived, as the cloud itself lists it. A listing can lag behind for a moment, so a difference is looked at again.
         if (count > 0) {
