@@ -6,11 +6,28 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.117 (build 130) · 2026-12-24
+
+### Added
+- Settings → Backup: a page of its own with the last backup, back up, restore, Elgiganten Cloud and automatic backups.
+- Last backup and last restore: complete or partial, with files or links only, how many files, and which ones failed and why.
+- Checksums: every file is compared with Elgiganten Cloud's own after a backup, and checked again when it is restored.
+- Backups to a file are read back after writing, and every file in them is checked.
+- Choose the folder in Elgiganten Cloud that backups are saved to, and the folder and backup to restore from.
+- Automatic backups to Elgiganten Cloud: daily, weekly or monthly, with files or links only, over Wi-Fi only if you like.
+- Wi-Fi only is proposed when 2 GB or more is to be sent; automatic backups that large always wait for it.
+
+### Changed
+- Backups and restores go on with the screen locked or the app closed, and pick up where they were after a lost connection.
+- A file that can't be read, sent or restored no longer stops the rest: it is named, and the next backup tries it again.
+
 ## 13.116 (build 129) · 2026-12-22
 
 ### Fixed
 - Editor: the picture no longer freezes while you trim. The player isn't put through effects when there is no look.
 - Editor: a player that stops with an error starts again where it was, with or without a look.
+
+[Details](https://github.com/tritnaha/redgrab/commit/ba94e12)
 
 ## 13.115 (build 128) · 2026-12-22
 
