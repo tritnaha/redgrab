@@ -234,6 +234,7 @@ class MainActivity : ComponentActivity() {
                 // window of its own, which also covers open dialogs but takes a moment to appear.)
                 if (AppLock.locked) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
                     .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } })
+                LaunchedEffect(AppLock.locked) { if (AppLock.locked) vm.forgetSound() }
                 LaunchedEffect(vm.facet) { if (vm.facet != null) goTo(0) }
                 LaunchedEffect(vm.discoverRequests) { if (vm.discoverRequests > 0) goTo(4) }
 

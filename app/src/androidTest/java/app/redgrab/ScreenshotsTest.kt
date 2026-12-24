@@ -1083,15 +1083,33 @@ class ScreenshotsTest {
         check(device.wait(Until.hasObject(By.textContains("views")), 20_000) && vm.playerInfo) { "the details didn't open" }
         shot("v13-clip-details")
         scenario.onActivity { vm.changePlayerInfo(false) }
-        // Sound: the button is for the view that is open, kept from clip to clip in it. The next view opened starts as the setting says.
+        // Sound: the button holds for every clip from then on, also in a view opened later, until the app is locked or started again.
         val startMuted = vm.startMuted
         device.findObject(By.desc(if (startMuted) "Unmute" else "Mute")).click()
         check((1..20).any { Thread.sleep(250); vm.playMuted != startMuted }) { "the sound button did nothing" }
         scenario.onActivity { vm.movePlayer(1) }
         check(vm.playMuted != startMuted && vm.library.prefs.playMuted == startMuted && vm.startMuted == startMuted) { "the sound button changed the setting, or the next clip lost it" }
         scenario.onActivity { vm.closePlayer(); vm.openOnlinePlayer(feed, 0) }
-        check(vm.playMuted == startMuted) { "a clip opened later kept the sound of the last view" }
+        check(vm.playMuted != startMuted) { "a clip opened later lost the sound" }
         await("WhatsApp")
+        check(device.hasObject(By.desc(if (startMuted) "Mute" else "Unmute"))) { "the button of the new view says something else" }
+        scenario.onActivity { vm.forgetSound() }
+        check(vm.playMuted == startMuted) { "after a lock the sound isn't as the setting says" }
+        // The arrows at the sides: there for a moment after a tap or a new clip, over the part that takes the tap; none before the first clip.
+        val forward = By.desc("Tap here for the next clip"); val backward = By.desc("Tap here for the previous clip")
+        check(device.wait(Until.gone(forward), 10_000)) { "the arrows stay" }
+        scenario.onActivity { vm.movePlayer(1) }
+        val on = device.wait(Until.findObject(forward), 5_000)?.visibleCenter ?: error("no arrow when a clip opens")
+        shot("v13-clip-arrows")
+        check(on.x > device.displayWidth * 0.75) { "the arrow lies where a tap doesn't go on: ${on.x} of ${device.displayWidth}" }
+        check(device.wait(Until.gone(forward), 10_000)) { "the arrows don't fade" }
+        device.click(on.x, on.y)
+        check((1..20).any { Thread.sleep(100); vm.player?.index == 2 }) { "a tap where the arrow was didn't go on: ${vm.player?.index}" }
+        val back = device.wait(Until.findObject(backward), 5_000)?.visibleCenter ?: error("no arrow back")
+        device.click(back.x, back.y)
+        check((1..20).any { Thread.sleep(100); vm.player?.index == 1 }) { "a tap on the arrow didn't go back: ${vm.player?.index}" }
+        scenario.onActivity { vm.movePlayer(-1) }
+        check(device.wait(Until.hasObject(forward), 5_000) && !device.hasObject(backward)) { "an arrow back before the first clip, or none on" }
         // From the clip to one of its tags, then Back: the clip again on the list it was opened from, not that list alone.
         val clipBefore = vm.player!!; val feedBefore = vm.discover.feed; val listBefore = vm.discover.items.map { it.id }
         scenario.onActivity { vm.fromPlayer { vm.searchOnline("sunset", OnlineSource.RedGifs) } }

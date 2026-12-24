@@ -912,17 +912,18 @@ fun MainViewModel.backToClip(): Int? {
     discoverJob?.cancel()
     discover = r.discover.copy(loading = false)
     facet = r.facet; query = r.query; filter = r.filter; origin = r.origin; collection = r.collection
-    playMuted = prefs.playMuted
     player = r.player
     return r.tab
 }
 
 fun MainViewModel.changeRedGifsPictures(v: Boolean) { if (v == redGifsPictures) return; prefs.redGifsPictures = v; redGifsPictures = v; openFeed(discover.feed) }
 
-/** The setting: whether a clip view starts without sound. */
+/** The setting: whether clips start without sound. */
 fun MainViewModel.changePlayMuted(v: Boolean) { prefs.playMuted = v; startMuted = v; playMuted = v }
-/** The sound button of the clip view: for the clips of that view only; the next view opened starts as the setting says. */
-fun MainViewModel.muteThisView(v: Boolean) { playMuted = v }
+/** The sound button of the clip view: for every clip from then on, until the app is locked or started again ([forgetSound]). */
+fun MainViewModel.muteForNow(v: Boolean) { playMuted = v }
+/** The app was locked: clips start as the setting says again. */
+fun MainViewModel.forgetSound() { playMuted = prefs.playMuted }
 
 fun MainViewModel.changePlayerFill(v: Boolean) { prefs.playerFill = v; playerFill = v }
 fun MainViewModel.changeQuickBlur(v: Boolean) { prefs.quickBlur = v; quickBlur = v }

@@ -259,7 +259,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         internal set
     /** The setting "Start clips muted". */
     var startMuted by mutableStateOf(prefs.playMuted)
-    /** Sound off in the clip view that is open; starts as [startMuted] each time a view opens. */
+    /** Sound off right now; starts as [startMuted] when the app starts or was locked, and is what the sound button says until then. */
     var playMuted by mutableStateOf(prefs.playMuted)
         internal set
     /** Set when both WhatsApp and WhatsApp Business are installed and the user must pick. */

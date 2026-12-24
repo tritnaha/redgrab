@@ -63,7 +63,7 @@ on:
         type: boolean
         default: false
       only:
-        description: With "smoke" - run only this one of the on-device tests (its name in ScreenshotsTest), without the touch flows; the screenshots are not replaced
+        description: With "smoke" - run only these on-device tests (names in ScreenshotsTest, commas between), without the touch flows; the screenshots are not replaced
         type: string
         default: ''
 

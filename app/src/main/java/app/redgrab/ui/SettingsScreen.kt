@@ -599,7 +599,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
 
             Section("Player", SettingsGroup.Browsing) {
                 SwitchRow(Icons.AutoMirrored.Filled.VolumeOff, "Start clips muted",
-                    "The sound button changes one view only.",
+                    "The sound button lasts until the app is locked or restarted.",
                     vm.startMuted, onChange = vm::changePlayMuted)
                 SwitchRow(Icons.Default.Fullscreen, "Fill the screen",
                     "Upright clips cover the screen, edges cropped.",

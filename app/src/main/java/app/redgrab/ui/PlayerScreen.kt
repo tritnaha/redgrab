@@ -43,6 +43,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -397,6 +398,11 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         else { exo.play(); playing = true; show(Icons.Default.PlayArrow) }
     }
 
+    // Faint arrows where a tap goes back or on: for a moment when a clip opens and after a tap, then gone.
+    var touched by remember { mutableLongStateOf(0L) }
+    var arrows by remember { mutableStateOf(true) }
+    LaunchedEffect(session.index, touched) { arrows = true; delay(ARROWS_MS); arrows = false }
+
     val l = look
     // House lights: the list behind goes darker while a clip plays, and comes back up when it is paused.
     val lights by androidx.compose.animation.core.animateFloatAsState(
@@ -473,6 +479,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         // The card is the clip's place whatever the clip's own shape: a tap on it is for the clip,
                         // a tap beside it closes.
                         val onClip = coverNow || f.isEmpty || f.contains(o)
+                        touched = System.nanoTime()
                         when {
                             !onClip -> vm.closePlayer()
                             o.x < w * 0.25f -> prev()
@@ -496,6 +503,14 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     ) { _, d -> dy += d }
                 },
         )
+
+        if (boxSize.width > 0) {
+            // Each in the middle of the part of the clip that takes its tap (see above). They take none themselves.
+            val quarter = boxSize.width * 0.25f
+            val card = if (cover || frame.isEmpty) androidx.compose.ui.geometry.Rect(0f, 0f, boxSize.width.toFloat(), boxSize.height.toFloat()) else frame
+            SideArrow(arrows && hasPrev, Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Tap here for the previous clip", (card.left + quarter) / 2, card.center.y)
+            SideArrow(arrows && hasNext, Icons.AutoMirrored.Filled.KeyboardArrowRight, "Tap here for the next clip", (card.right + boxSize.width - quarter) / 2, card.center.y)
+        }
 
         if (buffering && error == null) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(48.dp), color = Color.White, strokeWidth = 3.dp)
@@ -550,7 +565,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next clip", tint = Color.White.copy(alpha = if (hasNext) 1f else 0.3f))
                 }
                 Spacer(Modifier.weight(1f))
-                if (!clip.isImage) IconButton(onClick = { vm.muteThisView(!vm.playMuted) }) {
+                if (!clip.isImage) IconButton(onClick = { vm.muteForNow(!vm.playMuted) }) {
                     Icon(if (vm.playMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                         if (vm.playMuted) "Unmute" else "Mute", tint = Color.White)
                 }
@@ -833,5 +848,20 @@ private fun PillButton(icon: ImageVector, label: String, bg: Color, onClick: () 
         Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(if (stub) 13.dp else 5.dp))
         Text(label, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** How long the arrows at the sides of a clip stay. */
+private const val ARROWS_MS = 2_000L
+private val ARROW = 36.dp
+
+/** A see-through arrow with its middle at [x], [y] (pixels). */
+@Composable
+private fun SideArrow(shown: Boolean, icon: ImageVector, what: String, x: Float, y: Float) {
+    val half = with(LocalDensity.current) { ARROW.toPx() / 2 }
+    AnimatedVisibility(shown, Modifier.offset { androidx.compose.ui.unit.IntOffset((x - half).toInt(), (y - half).toInt()) }, enter = fadeIn(), exit = fadeOut(androidx.compose.animation.core.tween(500))) {
+        Box(Modifier.size(ARROW).background(Color.Black.copy(alpha = 0.22f), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, what, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(28.dp))
+        }
     }
 }

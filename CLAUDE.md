@@ -78,7 +78,7 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
 
 ## One emulator test on its own
 
-- The Release workflow takes `smoke` together with `only=<name of a test in ScreenshotsTest>`: about 15 minutes instead of 45. A full
+- The Release workflow takes `smoke` together with `only=<names of tests in ScreenshotsTest, commas between>`: about 15 minutes instead of 45. A full
   smoke run still comes before a release. The full runs' screenshots are on the branch `ci-screenshots` (`git fetch origin ci-screenshots`).
 
 ## Drawing a look without the emulator
