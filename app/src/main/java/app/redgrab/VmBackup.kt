@@ -24,6 +24,7 @@ private fun MainViewModel.busy(): Boolean = when {
 /** What is stored about backups, read again for the screen. */
 internal fun MainViewModel.readBackups() {
     cloudSignedIn = prefs.cloudRefresh != null
+    backupRuns = prefs.backupJob != null
     lastBackup = BackupRecord.fromJson(prefs.lastBackup)
     lastBackupFailed = BackupRecord.fromJson(prefs.lastBackupFailed)
     lastRestore = BackupRecord.fromJson(prefs.lastRestore)
@@ -39,7 +40,7 @@ internal fun MainViewModel.backupFinished(d: BackupJob.Done) {
 private fun MainViewModel.startJob(job: BackupJob.Job) {
     if (!BackupJob.start(getApplication(), job)) return say("A backup or restore is running.")
     backupStatus = BackupJob.status.value
-    backupRuns = true
+    backupRuns = prefs.backupJob != null
 }
 
 /** Stops the backup or restore that runs or waits. */
