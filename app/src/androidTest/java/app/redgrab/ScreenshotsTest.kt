@@ -188,6 +188,14 @@ class ScreenshotsTest {
         check(there) { "\"$text\" didn't appear; on screen: ${onScreen()}" }
     }
 
+    /** Scrolls the page until [text] is on it: down, then back up. */
+    private fun scrollTo(text: String) {
+        fun there() = device.wait(Until.hasObject(By.text(text)), 1500)
+        val x = device.displayWidth / 20; val low = device.displayHeight * 7 / 10; val high = device.displayHeight * 4 / 10
+        check(there() || (1..8).any { device.swipe(x, low, x, high, 30); there() } || (1..16).any { device.swipe(x, high, x, low, 30); there() }) { "\"$text\" isn't on the page; on screen: ${onScreen()}" }
+        device.waitForIdle()
+    }
+
     private fun shot(name: String) {
         device.waitForIdle()
         Thread.sleep(4000) // pictures are decoded off the main thread; a slow emulator needs a moment
@@ -3033,7 +3041,7 @@ class ScreenshotsTest {
             stand.offline = { true }
             save(clips[2], 3)
             within({ "the waiting clip isn't counted: ${how()}" }) { lib.state.value.cloudWaiting == setOf(clips[2].id) && vm.backupAuto && vm.backupStatus != null }
-            await("Back up as you save")
+            scrollTo("Back up as you save")
             shot("v13-upload-waiting")
             stand.offline = { false }
             scenario.onActivity { vm.cloudBackup(false) }
@@ -3329,7 +3337,7 @@ class ScreenshotsTest {
             prefs.cloudRefresh = "R"
             scenario.onActivity { vm.onResume(); vm.settingsQuery = ""; vm.settingsPage = SettingsGroup.Backup }
             tab("Settings")
-            await("Play from the cloud")
+            scrollTo("Play from the cloud")
             device.findObject(By.text("Try")).click()
             within({ "what it will do isn't said; on screen: ${onScreen()}" }) { device.hasObject(By.textContains("3 backed-up clips")) }
             shot("v13-cloud-play-ask")
@@ -3390,7 +3398,7 @@ class ScreenshotsTest {
             prefs.cloudRefresh = "R"
             scenario.onActivity { vm.onResume(); vm.settingsQuery = ""; vm.settingsPage = SettingsGroup.Backup }
             tab("Settings")
-            await("Last backup"); await("None yet"); await("Archive / RedGrab")
+            await("Last backup"); await("None yet"); scrollTo("Archive / RedGrab")
             shot("v13-backup-page")
 
             // Where it goes: a folder made there and then.
@@ -3543,7 +3551,7 @@ class ScreenshotsTest {
             file(clips[2]).delete(); lib.rescan()
 
             tab("Settings")
-            within({ "Encryption isn't on the page; on screen: ${onScreen()}" }) { device.hasObject(By.text("Set password")) || run { device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4, device.displayWidth / 2, device.displayHeight / 2, 20); false } }
+            scrollTo("Set password")
             press("Set password"); await("Set a password")
             check(device.hasObject(By.textContains("4 files and lists"))) { "what is there isn't counted; on screen: ${onScreen()}" }
             type("too short", "too short"); await("At least 10 characters.")
@@ -3554,7 +3562,7 @@ class ScreenshotsTest {
             within({ "what was unencrypted wasn't replaced: ${how()}" }, 180_000) { prefs.crypt != null && plain().isEmpty() && ended() && !prefs.cloudEncrypting }
             check(clips.take(3).all(::there) && lists() == 2 && prefs.cloudPlain == 0) { "not everything has an encrypted copy: ${how()}" }
             check(stand.folders.none { it.startsWith("RedGrab/files") }) { "the emptied folder is still there: ${stand.folders}" }
-            within({ "the page doesn't say that it is on; on screen: ${onScreen()}" }) { device.hasObject(By.text("On: files and their names.")) }
+            scrollTo("On: files and their names.")
             shot("v13-encrypt-on")
 
             // Saved from now on: encrypted, and so is the list.
@@ -3575,12 +3583,14 @@ class ScreenshotsTest {
             scenario.onActivity { vm.changeAutoBackup(false) }
 
             // Played from the encrypted copies.
-            CloudTrial.look(app)
-            within({ "no clips to play" }) { !CloudTrial.state.value.looking }
-            check(CloudTrial.state.value.files.isNotEmpty()) { "no encrypted clips to play: ${CloudTrial.state.value.message}" }
-            scenario.onActivity { CloudTrial.start(app) }
+            scrollTo("Play from the cloud")
+            press("Try")
+            within({ "no encrypted clips to play: ${CloudTrial.state.value}" }) { CloudTrial.state.value.files.isNotEmpty() && device.hasObject(By.text("Close")) }
+            val row = device.findObject(By.text("Close")).visibleCenter.y
+            device.findObjects(By.text("Start")).minBy { kotlin.math.abs(it.visibleCenter.y - row) }.click()
             within({ "the trial doesn't end: ${CloudTrial.state.value}" }, 240_000) { !CloudTrial.state.value.running && CloudTrial.state.value.lines.isNotEmpty() }
             check(CloudTrial.state.value.lines.all { (it.seconds > 0) && it.note == null }) { "encrypted clips don't play: ${CloudTrial.state.value.lines}" }
+            press("Close")
 
             // A phone without the password: nothing goes up unencrypted beside it.
             val keep = stand.held.keys.toSet()
