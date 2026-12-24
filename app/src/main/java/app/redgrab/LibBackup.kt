@@ -28,7 +28,7 @@ internal fun Library.backupData(withFiles: Boolean): Backup.Data = synchronized(
         // As the library holds them (the same as its database): likes and collections, saved ones, imported files.
         clips = raw.mapIndexed { i, c -> ClipRow.of(c, ClipRow.LIBRARY, i) } + extras.mapIndexed { i, c -> ClipRow.of(c, ClipRow.EXTRA, i) } +
             imports.mapIndexed { i, c -> ClipRow.of(c, ClipRow.IMPORTED, i) },
-        hidden = store.hidden(), onlineOnly = store.onlineOnly(), copies = store.copies(), niches = store.niches(),
+        hidden = store.hidden(), onlineOnly = store.onlineOnly(), copies = store.copies(), edits = store.edits(), niches = store.niches(),
         overrides = store.overrides(), localCols = store.localCollections(), members = store.localMembers(), watched = store.watched(),
         shown = store.shownRows(), events = store.events(0, Int.MAX_VALUE), syncs = store.syncs(),
         values = prefs.backupValues(),
@@ -342,6 +342,9 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                 AppDb.sliced(data.hidden) { part -> store.putHidden(part.map(::HiddenRow)) }
                 val copyIds = copies.mapTo(HashSet()) { it.id }
                 store.putCopies(data.copies.filter { it.id !in copyIds && fileUri(it.file)?.let(::exists) == true })
+                // Also where the file isn't back: it still says what it was made from.
+                val noted = store.edits().mapTo(HashSet()) { it.name }
+                store.putEdits(data.edits.filter { it.name !in noted })
                 store.putNiches(data.niches.filter { it.id !in nicheNames })
                 added = add.size
                 online = keep.size

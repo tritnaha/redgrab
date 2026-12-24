@@ -143,4 +143,34 @@ class DbUpgradeTest {
         assertEquals(listOf("b-hd.mp4"), store.smaller().map { it.name })
         db.close()
     }
+
+    @Test
+    fun theUpdateFrom13_118KeepsWhatWasThereAndRemembersHowEditsWereMade() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val name = "upgrade-11.db"
+        AppDb.open(ctx, name).apply {
+            store().putHidden(listOf(HiddenRow("before")))
+            store().putCopies(listOf(CopyRow("a-edit-1", "a", "a-edit-1.mp4", "Trim 0:01–0:03", 5, 2.0, true, 720, 1280)))
+            store().putSmaller(listOf(SmallerRow("a-hd.mp4", 1, 100, 40, 10)))
+            close()
+        }
+        // What 13.98 to 13.118 left on the phone: version 10, without the table that is new.
+        SQLiteDatabase.openDatabase(ctx.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("DROP TABLE edit")
+            it.version = 10
+        }
+
+        val db = AppDb.open(ctx, name)
+        val store = db.store()
+        assertEquals(listOf("before"), store.hidden())
+        assertEquals(listOf(CopyRow("a-edit-1", "a", "a-edit-1.mp4", "Trim 0:01–0:03", 5, 2.0, true, 720, 1280)), store.copies())
+        assertEquals(listOf(SmallerRow("a-hd.mp4", 1, 100, 40, 10)), store.smaller())
+        assertTrue(store.edits().isEmpty())
+        store.putEdits(listOf(EditRow("a-edit-1.mp4", 40, "one")))
+        // Edited once more: the newer record stands.
+        store.putEdits(listOf(EditRow("a-edit-1.mp4", 30, "two")))
+        assertEquals(EditRow("a-edit-1.mp4", 30, "two"), store.edit("a-edit-1.mp4"))
+        assertEquals(null, store.edit("a-hd.mp4"))
+        db.close()
+    }
 }

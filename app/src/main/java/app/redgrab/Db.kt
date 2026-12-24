@@ -171,6 +171,10 @@ data class OnlineOnlyRow(@PrimaryKey val id: String, val at: Long)
 @Entity(tableName = "smaller")
 data class SmallerRow(@PrimaryKey val name: String, val level: Int, val before: Long, val after: Long, val at: Long)
 
+/** How the edited file [name] in the save folder came to be ([EditRecipe], as JSON). It stands for the file only while that has [bytes] bytes. */
+@Entity(tableName = "edit")
+data class EditRow(@PrimaryKey val name: String, val bytes: Long, val recipe: String)
+
 /** The download queue the worker picks up ("<id>" or "<id> HD"/"<id> SD"). */
 @Entity(tableName = "queue")
 data class QueueRow(@PrimaryKey val pos: Int, val entry: String)
@@ -273,6 +277,11 @@ interface Store {
     @Insert(onConflict = OnConflictStrategy.IGNORE) fun putOnlineOnly(rows: List<OnlineOnlyRow>)
     @Query("DELETE FROM online_only WHERE id IN (:ids)") fun deleteOnlineOnly(ids: List<String>)
 
+    // how edited files came to be
+    @Query("SELECT * FROM edit") fun edits(): List<EditRow>
+    @Query("SELECT * FROM edit WHERE name = :name") fun edit(name: String): EditRow?
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun putEdits(rows: List<EditRow>)
+
     // files that were made smaller
     @Query("SELECT * FROM smaller") fun smaller(): List<SmallerRow>
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putSmaller(rows: List<SmallerRow>)
@@ -285,11 +294,11 @@ interface Store {
 }
 
 @Database(
-    version = 10, exportSchema = false,
+    version = 11, exportSchema = false,
     entities = [ClipRow::class, OverrideRow::class, CopyRow::class, HiddenRow::class, SavedRow::class, FailureRow::class,
         FileRow::class, NicheRow::class, PerformerRow::class, CollectionRow::class, WatchedRow::class, SyncRow::class, QueueRow::class,
         UnseenRow::class, LocalColRow::class, LocalMemberRow::class, ShownRow::class, EventRow::class, OnlineCheckRow::class,
-        OnlineOnlyRow::class, SmallerRow::class],
+        OnlineOnlyRow::class, SmallerRow::class, EditRow::class],
 )
 abstract class AppDb : RoomDatabase() {
     abstract fun store(): Store
@@ -392,11 +401,18 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
+        /** 13.98 to 13.118: how edited files came to be. */
+        private val V10_11 = object : androidx.room.migration.Migration(10, 11) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `edit` (`name` TEXT NOT NULL, `bytes` INTEGER NOT NULL, `recipe` TEXT NOT NULL, PRIMARY KEY(`name`))")
+            }
+        }
+
         fun open(ctx: Context, name: String = "redgrab.db"): AppDb =
             Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, name)
                 // The library is small and is read once at start, like the files were; writes are single rows.
                 .allowMainThreadQueries()
-                .addMigrations(V1_2, V2_3, V3_4, V4_5, V5_6, V6_7, V7_8, V8_9, V9_10)
+                .addMigrations(V1_2, V2_3, V3_4, V4_5, V5_6, V6_7, V7_8, V8_9, V9_10, V10_11)
                 .build()
     }
 }

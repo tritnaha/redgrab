@@ -65,6 +65,8 @@ object Backup {
         val hidden: List<String> = emptyList(),
         val onlineOnly: List<String> = emptyList(),
         val copies: List<CopyRow> = emptyList(),
+        /** How edited files came to be; not in backups up to 13.118. */
+        val edits: List<EditRow> = emptyList(),
         val niches: List<NicheRow> = emptyList(),
         val overrides: List<OverrideRow> = emptyList(),
         val localCols: List<LocalColRow> = emptyList(),
@@ -90,6 +92,7 @@ object Backup {
         o.put("hidden", JSONArray(d.hidden)).put("onlineOnly", JSONArray(d.onlineOnly)).put("watched", JSONArray(d.watched))
         o.put("copies", arr(d.copies) { c -> JSONObject().put("id", c.id).put("originalId", c.originalId).put("file", c.file).put("note", c.note)
             .put("created", c.created).put("duration", c.duration).put("hasAudio", c.hasAudio).put("width", c.width).put("height", c.height) })
+        o.put("edits", arr(d.edits) { JSONObject().put("name", it.name).put("bytes", it.bytes).put("recipe", it.recipe) })
         o.put("niches", arr(d.niches) { JSONObject().put("id", it.id).put("name", it.name) })
         o.put("overrides", arr(d.overrides) { JSONObject().put("id", it.id).putOpt("user", it.user).putOpt("category", it.category)
             .putOpt("tags", it.tags).putOpt("niches", it.niches) })
@@ -137,6 +140,7 @@ object Backup {
             hidden = strings(o, "hidden"), onlineOnly = strings(o, "onlineOnly"), watched = strings(o, "watched"),
             copies = list(o, "copies") { c -> CopyRow(c.getString("id"), c.getString("originalId"), c.getString("file"), c.optString("note"),
                 c.optLong("created"), c.optDouble("duration", 0.0), c.optBoolean("hasAudio"), c.optInt("width"), c.optInt("height")) },
+            edits = list(o, "edits") { EditRow(it.getString("name"), it.getLong("bytes"), it.getString("recipe")) },
             niches = list(o, "niches") { NicheRow(it.getString("id"), it.getString("name")) },
             overrides = list(o, "overrides") { OverrideRow(it.getString("id"), it.str("user"), it.str("category"), it.str("tags"), it.str("niches")) },
             localCols = list(o, "collections") { LocalColRow(it.getString("id"), it.getString("name"), it.optInt("pos"), it.optLong("created"), it.str("rgId")) },

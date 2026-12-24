@@ -1,5 +1,7 @@
 package app.redgrab.ui
 
+import app.redgrab.recipeOf
+import app.redgrab.noteEdit
 import app.redgrab.*
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -611,9 +613,19 @@ private fun saveResult(vm: MainViewModel, clip: Clip, out: File, p: EditParams, 
     if (lib.prefs.storageJob != null) error("Clips are being moved. Try again when that is done.")
     // The size of the picture that was written: a cropped or turned copy isn't the shape of its original.
     val made = ClipExporter.pictureSize(ctx, Uri.fromFile(out))
+    // What it is made from is noted before that may be replaced; an edit isn't lost for want of the note.
+    val size = out.length()
+    val recipe = runCatching {
+        val (uri, q) = lib.localFile(clip) ?: error("no file")
+        val name = clip.copyFile ?: q!!.fileName(clip.id)
+        var bytes = 0L
+        val md5 = app.redgrab.ElgigantenCloud.md5(ctx.contentResolver.openInputStream(uri)!!) { bytes = it }
+        app.redgrab.EditRecipe.after(lib.recipeOf(name, bytes), clip.id, name, bytes, md5, p)
+    }.onFailure { AppLog.w("What the edit was made from isn't noted: ${it.message}") }.getOrNull()
     try {
         if (overwrite) {
             val targetName = lib.replaceFile(clip, out)
+            recipe?.let { lib.noteEdit(targetName, size, it) }
             // The file changed: new preview picture, and (for copies) new length/sound info.
             lib.fileUri(targetName)?.let { lib.makeThumb(clip.id, it) }
             // The small preview copy still shows the old content: it is dropped, and made again from the new file when next on screen.
@@ -635,6 +647,7 @@ private fun saveResult(vm: MainViewModel, clip: Clip, out: File, p: EditParams, 
         lib.makeThumb(copyId, doc.uri)
         lib.addCopy(EditCopy(copyId, originalId, realName, p.describe(sourceMs), System.currentTimeMillis(),
             p.lengthMs / 1000.0, hasAudio = clip.hasAudio && !p.mute, width = made?.first ?: 0, height = made?.second ?: 0))
+        recipe?.let { lib.noteEdit(realName, size, it) }
         return "Saved edited copy $realName of $originalId (${p.describe(sourceMs)})"
     } finally {
         out.delete()

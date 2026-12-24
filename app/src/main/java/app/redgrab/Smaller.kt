@@ -335,6 +335,8 @@ object Smaller {
                         try {
                             withContext(Dispatchers.IO) {
                                 val name = lib.replaceFile(item.clip, out)
+                                // Smaller or not, an edited clip is still the same edit.
+                                lib.recipeOf(name, f.bytes)?.let { lib.noteEdit(name, size, it) }
                                 lib.noteSmaller(SmallerRow(name, level.ordinal, f.bytes, size, System.currentTimeMillis()))
                             }
                             replaced++
