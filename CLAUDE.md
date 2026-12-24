@@ -76,13 +76,18 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
 - The flows stay off the online side (it shows real sites), and nothing Maestro records of the screen is printed or kept.
 - The Maestro version is set in `flows.sh`; its checksum belongs in `.github/maestro.sha256`.
 
+## One emulator test on its own
+
+- The Release workflow takes `smoke` together with `only=<name of a test in ScreenshotsTest>`: about 15 minutes instead of 45. A full
+  smoke run still comes before a release. The full runs' screenshots are on the branch `ci-screenshots` (`git fetch origin ci-screenshots`).
+
 ## Drawing a look without the emulator
 
 - `LOOKS=1 ./gradlew testDebugUnitTest --tests '*LooksTest'` draws the list of clips in each theme that has a look of its own
   (saved and online), and what the theme carries past the lists (`-further.png`: clip view, collections, Settings, the crop frame),
   to `app/build/looks/`, in about a minute. It runs on the computer (Robolectric); without `LOOKS` it is skipped.
 - `LOOKS=1 ./gradlew testDebugUnitTest --tests '*BackupLookTest'` draws a real screen (Settings → Backup and its questions) with the real app class
-  running on the computer, records made up. The way to look at a changed screen here, as the emulator's screenshots can't be fetched.
+  running on the computer, records made up. The quickest way to look at a changed screen.
 - What `LooksTest` draws is sample content around the themes' real pieces (`ui/Heads.kt`, the bottom bar, `ui/TileMarks.kt`, `ui/Reach.kt`),
   not the screens themselves. Use it to judge a look while making it; what works is still decided on the emulator
   (`themesOfTheirOwn` for the lists, `themesReachFurther` for the rest).

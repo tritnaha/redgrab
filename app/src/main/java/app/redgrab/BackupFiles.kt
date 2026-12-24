@@ -185,6 +185,9 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
     fun sums(paths: Collection<String>): Map<String, String> = held(paths).mapNotNull { (k, v) -> v.md5?.let { k to it } }.toMap()
 }
 
+/** "1 clip", "1,200 clips" */
+fun counted(n: Int, what: String) = "%,d %s%s".format(n, what, if (n == 1) "" else "s")
+
 /** How a backup or a restore went, kept for Settings. */
 data class BackupRecord(
     val at: Long, val restore: Boolean, val cloud: Boolean, val folder: String, val withFiles: Boolean, val auto: Boolean,
@@ -213,7 +216,7 @@ data class BackupRecord(
     fun result() = when (outcome) {
         Outcome.Failed -> error!!
         Outcome.Partial -> "%,d of %,d files · %,d failed".format(done, files, failedCount)
-        Outcome.Complete -> listOfNotNull("%,d clips".format(clips) + if (restore) " added" else "", if (withFiles) "%,d files".format(files) else null).joinToString(" · ")
+        Outcome.Complete -> listOfNotNull(counted(clips, "clip") + if (restore) " added" else "", if (withFiles) counted(files, "file") else null).joinToString(" · ")
     }
 
     fun toJson(): String = JSONObject().put("at", at).put("restore", restore).put("cloud", cloud).put("folder", folder).put("withFiles", withFiles).put("auto", auto)

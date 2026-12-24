@@ -82,6 +82,7 @@ import app.redgrab.cloudOpen
 import app.redgrab.cloudRestore
 import app.redgrab.cloudSignOut
 import app.redgrab.cloudUseFolder
+import app.redgrab.counted
 import app.redgrab.deleteBackup
 import app.redgrab.makeBackup
 import app.redgrab.measureCloudNeed
@@ -309,9 +310,9 @@ private fun RecordDialog(r: BackupRecord, onClose: () -> Unit) {
                         r.place + if (r.cloud) " · " + ElgigantenCloud.shown(r.folder) else "",
                         r.kind(),
                         r.error,
-                        if (r.outcome != BackupRecord.Outcome.Failed) "%,d clips".format(r.clips) + if (r.restore) " added" else "" else null,
+                        if (r.outcome != BackupRecord.Outcome.Failed) counted(r.clips, "clip") + if (r.restore) " added" else "" else null,
                         if (r.files > 0) "%,d of %,d files".format(r.done, r.files) + if (r.restore) " in place" else " in the backup" else null,
-                        if (r.sent > 0) "%,d files %s".format(r.sent, if (r.restore) "put back" else if (r.cloud) "sent" else "written") + (if (r.bytes > 0) " (${Format.size(r.bytes)})" else "") else null,
+                        if (r.sent > 0) "%s %s".format(counted(r.sent, "file"), if (r.restore) "put back" else if (r.cloud) "sent" else "written") + (if (r.bytes > 0) " (${Format.size(r.bytes)})" else "") else null,
                         // Nothing to compare with is said, not passed over.
                         if (r.files > 0 && !r.restore) (if (r.checked > 0) "%,d of %,d checksums match".format(r.checked, r.files) else "Compared by size only") else null,
                         if (r.restore && r.sent > 0) "%,d of %,d checksums match".format(r.checked, r.sent) else null,

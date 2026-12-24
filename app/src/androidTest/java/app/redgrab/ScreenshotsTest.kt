@@ -3016,6 +3016,8 @@ class ScreenshotsTest {
         val connect = BackupJob.connect
         try {
             BackupJob.connect = { _, folder -> stand.cloud(folder) }
+            // What earlier tests backed up or restored isn't this one's.
+            prefs.lastBackup = null; prefs.lastBackupFailed = null; prefs.lastRestore = null
             prefs.folderUri = PrivateDocs.TREE; prefs.folderLabel = "Inside the app"
             val sample = InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { it.readBytes() }
             clips.forEachIndexed { i, c -> file(c).writeBytes(sample + ByteArray(i + 1)) }
@@ -3076,9 +3078,7 @@ class ScreenshotsTest {
             clips.forEach { file(it).delete() }
             lib.rescan()
             press("Choose"); await("Restore from")
-            // The one in the question: the page behind it has a heading of the same name.
-            val under = device.findObject(By.text("Restore from")).visibleBounds
-            device.findObjects(By.text(ElgigantenCloud.NAME)).filter { it.visibleBounds.top > under.top }.minBy { it.visibleBounds.top - under.top }.click()
+            press("Choose the folder and backup")
             within({ "no backup to choose; on screen: ${onScreen()}" }) { device.hasObject(By.textContains("with files")) && vm.cloudBrowse?.content?.backups?.isNotEmpty() == true }
             shot("v13-backup-choose")
             scenario.onActivity { vm.cloudRestore(vm.cloudBrowse!!.content!!.backups.first { "with files" in it.name }) }
