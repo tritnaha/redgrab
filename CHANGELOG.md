@@ -6,6 +6,18 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.120 (build 133) · 2026-12-24
+
+### Added
+- Settings → Backup → Encryption: a password of your own encrypts what goes to Elgiganten Cloud, names included.
+- What is in the cloud already is uploaded again encrypted over Wi-Fi and checked, then the unencrypted copies go.
+- rclone opens the encrypted folder with the same password, so your clips can be played without RedGrab.
+- With a password, the cloud keeps your last 10 backups, one a day for 30 days and one a month for 12 months.
+- Back up as you save pauses and asks when far fewer clips are here than in the last backup.
+
+### Changed
+- Nothing goes up to an encrypted folder from a phone that doesn't have its password.
+
 ## 13.119 (build 132) · 2026-12-24
 
 ### Added
@@ -20,6 +32,8 @@ and a link to the code that made it.
 - A restore makes edits again from their original. A clip that was only made smaller comes back in its original size.
 - A clip that changed on the phone goes beside the one in the cloud instead of replacing it.
 - An imported folder keeps its name and sub-folders, each with a collection of its own.
+
+[Details](https://github.com/tritnaha/redgrab/commit/d5132f0)
 
 ## 13.118 (build 131) · 2026-12-24
 

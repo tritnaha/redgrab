@@ -80,6 +80,11 @@ Four tabs: **Saved** (your clips), **Browse** (your collections, tags, performer
 - Share to Subtrackt: a RedGifs clip as its link, anything else as the file
 - Nothing else is shared to; the system share sheet never opens
 
+**Backups**
+- To a file or to Elgiganten Cloud, by hand or as you save; with files or links only
+- Encrypted in the cloud with a password of your own
+- An edit is kept as its original and its settings, and made again when restored
+
 **Privacy**
 - SFW mode (blurs previews, blocks playback; double-tap and unlock to turn off)
 - App lock using the phone's fingerprint, face, PIN, pattern or password; while on, the app can't be screenshotted or recorded
@@ -114,8 +119,9 @@ Reddit needs a client ID, unless the build carries one (`-PredditClientId=…`, 
 ## Privacy and security
 
 - Sign-in tokens are encrypted with AES-256-GCM under a key held in the Android Keystore.
-- Nothing is backed up to the cloud or copied to a new device.
-- No analytics, no ads, no servers of its own. The app talks only to the sites you browse and to GitHub for updates.
+- Nothing is copied to a cloud or a new device unless you turn on backups. Those go to a file or to your own Elgiganten Cloud account.
+- With a password set, files, their names and the lists are encrypted before they leave the phone, in the format of [rclone](https://rclone.org/crypt/)'s "crypt". The password is stored nowhere and can't be recovered.
+- No analytics, no ads, no servers of its own. The app talks only to the sites you browse, to GitHub for updates and, if you sign in to it, to Elgiganten Cloud.
 - Notifications never name a site or a clip and stay off the lock screen.
 - The activity log stays inside the app; copies and reports have sign-ins removed.
 - Clips can be kept inside the app's own storage, which no gallery, file browser or USB connection can list (the default for new installs; Settings → Library → Save folder → "Keep inside the app" moves an existing folder in). "Export all" writes plain copies out; "Use a visible folder" moves everything back out. Android offers to keep the app's data on uninstall, and its "Clear storage" opens a warning first.
