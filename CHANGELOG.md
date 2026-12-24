@@ -6,6 +6,21 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.119 (build 132) · 2026-12-24
+
+### Added
+- Back up as you save: a saved clip goes to Elgiganten Cloud at once, collections and settings minutes after a change.
+- See what is backed up: a count in Settings → Backup, a "Cloud" filter, and a line in each clip's details.
+- Edits remember their exact settings and the clip they were made from, also when they replaced it.
+- Clip details → Get the original: brings back the clip an edit was made from, from the cloud or its site. The edit is kept.
+- Settings → Backup → Upload edited files too: off keeps one original in the cloud and only the settings of its edits.
+
+### Changed
+- Back up as you save takes the place of the daily, weekly and monthly backups. If you had one of those on, it is on.
+- A restore makes edits again from their original. A clip that was only made smaller comes back in its original size.
+- A clip that changed on the phone goes beside the one in the cloud instead of replacing it.
+- An imported folder keeps its name and sub-folders, each with a collection of its own.
+
 ## 13.118 (build 131) · 2026-12-24
 
 ### Added
@@ -19,6 +34,8 @@ and a link to the code that made it.
 
 ### Fixed
 - A second backup on the same day no longer replaces the first one: the time is part of its name.
+
+[Details](https://github.com/tritnaha/redgrab/commit/007fd26)
 
 ## 13.117 (build 130) · 2026-12-24
 
