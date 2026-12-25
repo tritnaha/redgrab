@@ -964,7 +964,8 @@ class ScreenshotsTest {
 
                 // Settings: the list of groups, then one group with its headings.
                 bar("Settings")
-                check(device.wait(Until.hasObject(By.text("Privacy")), 20_000)) { "$id: Settings doesn't list its groups. On screen: ${onScreen()}" }
+                check(device.wait(Until.hasObject(By.text("Accounts")), 20_000)) { "$id: Settings doesn't list its groups. On screen: ${onScreen()}" }
+                scrollTo("Privacy")
                 onMain { vm.settingsPage = SettingsGroup.Privacy }
                 check(look(By.desc("Back to Settings"), 10_000) != null) { "$id: the Privacy page didn't open" }
                 shot("v13-theme-$id-settings")
@@ -1912,10 +1913,12 @@ class ScreenshotsTest {
             device.waitForIdle()
             check(!device.hasObject(By.text("Update automatically"))) { "the short page still has the update switch" }
             check(device.hasObject(By.text("SFW mode")) && device.hasObject(By.text("Use mobile data"))) { "the short page lacks its switches" }
-            check(device.hasObject(By.text("Updates, what's new, log")) && device.hasObject(By.text("Lock, SFW mode, alerts"))) { "a group doesn't say what is in it" }
-            check(device.hasObject(By.textStartsWith("Lock o"))) { "a group doesn't say how it stands" }
             shot("v13-settings-short")
+            scrollTo("Lock, SFW mode, alerts")
+            check(look(By.textStartsWith("Lock o")) != null) { "a group doesn't say how it stands" }
+            scrollTo("Updates, what's new, log")
             scenario.onActivity { vm.changeSettingsFront(2) }
+            scrollTo("Mode")
             await("Start muted")
             device.waitForIdle()
             check(!device.hasObject(By.text("Use mobile data")) && device.hasObject(By.text("Auto-update")) && device.hasObject(By.text("Mobile data"))) { "the tiles aren't the four switches" }
@@ -3402,7 +3405,9 @@ class ScreenshotsTest {
             shot("v13-backup-page")
 
             // Where it goes: a folder made there and then.
-            press("Change"); await("Save backups to")
+            // (The mode has a "Change" too.)
+            val saveTo = device.findObject(By.text("Archive / RedGrab")).visibleCenter.y
+            device.findObjects(By.text("Change")).minBy { kotlin.math.abs(it.visibleCenter.y - saveTo) }.click(); await("Save backups to")
             press("Up"); press("New folder")
             within({ "no field for the folder's name; on screen: ${onScreen()}" }) { device.hasObject(By.clazz("android.widget.EditText")) }
             device.findObject(By.clazz("android.widget.EditText")).text = "Phone"
