@@ -692,7 +692,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 if (tapCount >= 3) {
                     tapCount = 0
                     haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                    if (c.id in s.saved) vm.organise(c) else vm.saveOnline(c)
+                    if (s.has(c.id)) vm.organise(c) else vm.saveOnline(c)
                 } else tapJob = tapScope.launch {
                     kotlinx.coroutines.delay(TRIPLE_TAP_MS)
                     tapCount = 0
@@ -702,7 +702,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             itemsIndexed(d.items, key = { _, c -> c.id }) { i, c ->
                 val mine = byId[c.id]
                 OnlineTile(c, wall = vm.wall, corner = m.corner, compact = columns >= 5, even = even, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
-                    saved = c.id in s.saved, queued = c.id in queued && c.id !in s.saved && c.id !in s.failures, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
+                    saved = s.has(c.id), queued = c.id in queued && !s.has(c.id) && c.id !in s.failures, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
                     band = mine?.let { look.band(it.cols, shelfOrder, it.liked) }, number = i + 1,
                     preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                     spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
@@ -748,7 +748,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     itemsIndexed(picks, key = { _, c -> c.id }) { i, c ->
                         val mine = byId[c.id]
                         OnlineTile(c, wall = vm.wall, corner = m.corner, compact = columns >= 5, even = even, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
-                            saved = c.id in s.saved, queued = c.id in queued && c.id !in s.saved && c.id !in s.failures, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
+                            saved = s.has(c.id), queued = c.id in queued && !s.has(c.id) && c.id !in s.failures, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
                             band = mine?.let { look.band(it.cols, shelfOrder, it.liked) }, number = d.items.size + i + 1,
                             preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                             spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },

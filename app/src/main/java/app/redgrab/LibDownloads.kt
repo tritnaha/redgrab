@@ -11,9 +11,10 @@ fun Library.markSaved(id: String, q: Quality) = synchronized(lock) {
         store.deleteFailures(listOf(id))
         // On the phone now: no longer online only.
         store.deleteOnlineOnly(listOf(id))
+        store.deleteCloudOnly(listOf(q.fileName(id)))
     }
     _state.update { s ->
-        s.copy(qualities = s.qualities + (id to ((s.qualities[id] ?: emptySet()) + q)), failures = s.failures - id, onlineOnly = s.onlineOnly - id,
+        s.copy(qualities = s.qualities + (id to ((s.qualities[id] ?: emptySet()) + q)), failures = s.failures - id, onlineOnly = s.onlineOnly - id, cloudFiles = s.cloudFiles - q.fileName(id),
             savedAt = s.savedAt + (id to System.currentTimeMillis()))
     }
 }
@@ -62,6 +63,8 @@ internal fun Library.savedNow(scan: FolderScan): Map<String, Set<Quality>> {
 internal fun Library.readSavedAt(): Map<String, Long> {
     val out = HashMap<String, Long>()
     store.saved().forEach { r -> if (r.at > (out[r.id] ?: 0L)) out[r.id] = r.at }
+    // In the cloud only: when it was saved, not when it left the phone.
+    store.cloudOnly().forEach { r -> if (r.at > (out[r.clip] ?: 0L)) out[r.clip] = r.at }
     return out
 }
 
@@ -177,7 +180,7 @@ fun Library.pendingWatched(): List<String> {
     val s = _state.value
     if (s.watched.isEmpty()) return emptyList()
     return s.originals.filter { c ->
-        c.id !in s.saved && c.id !in s.onlineOnly && s.failures[c.id]?.gaveUp != true &&
+        c.id !in s.saved && c.id !in s.away && s.failures[c.id]?.gaveUp != true &&
             ((Library.WATCH_LIKES in s.watched && c.liked) || c.colIds.any { it in s.watched })
     }.map { it.id }
 }

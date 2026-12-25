@@ -37,7 +37,7 @@ internal fun addedByPage(wanted: List<Clip>, listed: Set<String>, unseenOnly: Bo
     wanted.filter { it.id !in listed }.filter { !unseenOnly || isNew(it) }.distinctBy { it.id }.let { if (largestFirst) SizeFilter.largestFirst(it) else it }
 
 /** Whether [c] is new to you in the list on screen: not shown before the list was opened, and not on the phone. */
-fun MainViewModel.isNew(c: Clip, openedAt: Long = discover.openedAt): Boolean = c.id !in state.value.saved && !library.seen.before(c.id, openedAt)
+fun MainViewModel.isNew(c: Clip, openedAt: Long = discover.openedAt): Boolean = !state.value.has(c.id) && !library.seen.before(c.id, openedAt)
 
 fun MainViewModel.changeUnseenOnly(v: Boolean) { if (v == unseenOnly) return; prefs.unseenOnly = v; unseenOnly = v; openFeed(discover.feed) }
 
@@ -1058,7 +1058,7 @@ fun MainViewModel.blurShare(id: String, v: Boolean) = shareItems { if (it.clip.i
 fun MainViewModel.editForShare(id: String) {
     val c = shareChoice?.items?.firstOrNull { it.clip.id == id }?.clip ?: return
     if (c.isImage) return
-    if (c.id !in state.value.saved) return say("Save the clip first, then edit it.")
+    if (c.id !in state.value.saved) return say(if (c.id in state.value.cloudOnly) "Save it to the phone first, then edit it." else "Save the clip first, then edit it.")
     player = null
     shareEditing = id
     editing = c

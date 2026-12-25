@@ -21,13 +21,14 @@ private fun MainViewModel.busy(): Boolean = when {
     else -> false
 }
 
-internal fun MainViewModel.readRunning() { BackupJob.current(prefs).let { backupRuns = it != null; backupAuto = it?.auto == true } }
+internal fun MainViewModel.readRunning() { BackupJob.current(prefs).let { backupRuns = it != null; backupAuto = it?.auto == true; backupPaused = it?.paused == true; backupPausable = it?.pausable == true }; uploadsPaused = prefs.uploadsPaused }
 
 /** What is stored about backups, read again for the screen. */
 internal fun MainViewModel.readBackups() {
     cloudSignedIn = prefs.cloudRefresh != null
     cloudEncrypted = prefs.crypt != null; cloudPlain = prefs.cloudPlain; cloudEncrypting = prefs.cloudEncrypting
     readRunning()
+    readKeep()
     lastBackup = BackupRecord.fromJson(prefs.lastBackup)
     lastBackupFailed = BackupRecord.fromJson(prefs.lastBackupFailed)
     lastRestore = BackupRecord.fromJson(prefs.lastRestore)
@@ -180,6 +181,7 @@ fun MainViewModel.measureCloudNeed() {
 /** What runs with the settings as they were ends; what is due with the new ones starts, at once and not after an earlier failure's pause. */
 internal fun MainViewModel.autoChanged() {
     val app = getApplication<Application>()
+    readKeep()
     BackupJob.dropAuto(app)
     AutoUpload.note(prefs) { it.copy(retryAt = 0, holdUntil = 0, fails = 0) }
     AutoUpload.schedule(app)

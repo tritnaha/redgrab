@@ -98,6 +98,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         internal set
     var cloudEncrypting by mutableStateOf(prefs.cloudEncrypting)
         internal set
+    /** Where clips are kept ([Keep]); whether the choice is on screen, the one waiting for a password, and the question that comes with it. */
+    var keep by mutableStateOf(prefs.keep)
+        internal set
+    var keepShown by mutableStateOf(false)
+    internal var keepNext: Keep? = null
+    var keepAsk by mutableStateOf<KeepAsk?>(null)
+    /** Saved clips waiting for "keep in the cloud only?". */
+    var cloudMoveAsk by mutableStateOf<CloudMoveAsk?>(null)
+    /** What runs with the cloud is paused, or can be; and everything that goes up by itself is. */
+    var backupPaused by mutableStateOf(false)
+        internal set
+    var backupPausable by mutableStateOf(false)
+        internal set
+    var uploadsPaused by mutableStateOf(prefs.uploadsPaused)
+        internal set
+    /** Ticked on the delete screen: the copies in the cloud go too. */
+    var deleteInCloud by mutableStateOf(false)
     /** The question about the cloud's password on screen. */
     var cloudLock by mutableStateOf<CloudLock?>(null)
         internal set

@@ -42,7 +42,7 @@ fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
     fun set(f: AdvFilters) { vm.adv = f }
     val unlabelled = remember(s.clips) { s.clips.any { it.sexuality.isEmpty() } }
     val audiences = remember(s.clips) { s.clips.flatMap { it.sexuality }.map { it.lowercase() }.distinct().sorted() }
-    val matching = remember(s.clips, s.saved, s.onlineOnly, s.failures, s.sizes, s.cloudWaiting, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection) { visibleClips(s, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection).size }
+    val matching = remember(s.clips, s.saved, s.onlineOnly, s.cloudFiles, s.failures, s.sizes, s.cloudWaiting, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection) { visibleClips(s, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection).size }
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp).navigationBarsPadding()) {
@@ -50,10 +50,11 @@ fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
 
             Label("Show")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                // With clips kept online only, "Kept" is both kinds and each has a chip of its own.
-                val online = s.keptOnline.isNotEmpty()
-                FilterChip(vm.filter == app.redgrab.Filter.Saved, { vm.filter = app.redgrab.Filter.Saved }, { Text(if (online) "Kept" else "On phone") })
-                if (online) FilterChip(vm.filter == app.redgrab.Filter.Phone, { vm.filter = app.redgrab.Filter.Phone }, { Text("On phone") })
+                // With clips kept in the cloud or online only, "Kept" is every kind and each has a chip of its own.
+                val online = s.keptOnline.isNotEmpty(); val cloud = s.cloudOnly.isNotEmpty()
+                FilterChip(vm.filter == app.redgrab.Filter.Saved, { vm.filter = app.redgrab.Filter.Saved }, { Text(if (online || cloud) "Kept" else "On phone") })
+                if (online || cloud) FilterChip(vm.filter == app.redgrab.Filter.Phone, { vm.filter = app.redgrab.Filter.Phone }, { Text("On phone") })
+                if (cloud) FilterChip(vm.filter == app.redgrab.Filter.Cloud, { vm.filter = app.redgrab.Filter.Cloud }, { Text("Cloud only") })
                 if (online) FilterChip(vm.filter == app.redgrab.Filter.Online, { vm.filter = app.redgrab.Filter.Online }, { Text("Online only") })
                 FilterChip(vm.filter == app.redgrab.Filter.New, { vm.filter = app.redgrab.Filter.New }, { Text("Not saved") })
                 FilterChip(vm.filter == app.redgrab.Filter.All, { vm.filter = app.redgrab.Filter.All }, { Text("Everything") })

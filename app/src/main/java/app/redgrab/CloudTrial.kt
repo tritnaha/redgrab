@@ -51,7 +51,7 @@ object CloudTrial {
                     val stops: Int = 0, val kbps: Long = 0, val ranged: Boolean? = null, val note: String? = null)
 
     data class State(val looking: Boolean = false, val running: Boolean = false, val files: List<CloudFile> = emptyList(), val lines: List<Line> = emptyList(),
-                     val wifi: Boolean = true, val fetched: Long = 0, val message: String? = null)
+                     val wifi: Boolean = true, val sealed: Boolean = false, val fetched: Long = 0, val message: String? = null)
 
     internal val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
@@ -86,7 +86,7 @@ object CloudTrial {
 
     /** The results as plain text, to copy out: sizes and measurements only. */
     fun report(s: State, version: String): String = buildString {
-        appendLine("RedGrab $version · ${android.os.Build.MODEL} · played from ${ElgigantenCloud.NAME} over ${if (s.wifi) "Wi-Fi" else "mobile data"}")
+        appendLine("RedGrab $version · ${android.os.Build.MODEL} · played from ${ElgigantenCloud.NAME} over ${if (s.wifi) "Wi-Fi" else "mobile data"}, ${if (s.sealed) "encrypted" else "not encrypted"}")
         s.lines.forEachIndexed { i, l ->
             append("Clip ${i + 1}: ${Format.size(l.bytes)}")
             if (l.seconds > 0) append(", ${"%.0f".format(l.seconds)} s, ${"%.1f".format(l.bytes * 8 / l.seconds / 1_000_000)} Mbit/s needed")
@@ -110,7 +110,7 @@ object CloudTrial {
         job = scope.launch {
             val r = runCatching { withContext(Dispatchers.IO) { cloud(app).let { c -> pick(c.files(ElgigantenCloud.FILES).values).also { used = c } }.ifEmpty { BackupJob.cloud(app.library.prefs, encrypted = false).let { c -> pick(c.files(ElgigantenCloud.FILES).values).also { used = c } } } } }
             (r.exceptionOrNull() as? CancellationException)?.let { throw it }
-            _state.value = State(files = r.getOrDefault(emptyList()), wifi = wifi(app),
+            _state.value = State(files = r.getOrDefault(emptyList()), wifi = wifi(app), sealed = used?.crypt != null,
                 message = r.exceptionOrNull()?.let(::why) ?: "No videos in the backup folder. Back up with files first.".takeIf { r.getOrNull().isNullOrEmpty() })
         }
     }

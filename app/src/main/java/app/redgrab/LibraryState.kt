@@ -145,7 +145,14 @@ data class LibraryState(
     val cloudNotes: Set<String> = emptySet(),
     /** Backing up as you save is paused: far fewer clips here than in the last backup. */
     val cloudHeld: Boolean = false,
-) {    /** Every collection, the app's own first. */
+    /** Saved files that are in the cloud and no longer on the phone, by their place in the save folder. */
+    val cloudFiles: Map<String, CloudOnlyRow> = emptyMap(),
+    /** Clips that stay where the mode wouldn't have them ([Stay]). */
+    val stays: Map<String, Int> = emptyMap(),
+    /** Clips on their way to the cloud (true) or back to the phone (false), or waiting for it. */
+    val moving: Map<String, Boolean> = emptyMap(),
+) {
+    /** Every collection, the app's own first. */
     val shelves: List<Shelf> by lazy { Shelf.all(localCollections, collections) }
 
     /** Downloads that failed and may still work. */
@@ -156,16 +163,24 @@ data class LibraryState(
     val dead: Set<String> by lazy { failures.filter { it.value.dead && it.key in listed }.keys }
 
     /** IDs with at least one saved file. Edited copies always count as saved. */
-    val saved: Set<String> by lazy { qualities.filterValues { it.isNotEmpty() }.keys + clips.filter { it.isCopy || it.imported }.map { it.id } }
+    val saved: Set<String> by lazy { qualities.filterValues { it.isNotEmpty() }.keys + clips.filter { c -> c.copyFile != null && c.copyFile !in cloudFiles }.map { it.id } }
+    /** The files of each clip that is in the cloud and has none on the phone. */
+    val cloudOnly: Map<String, List<CloudOnlyRow>> by lazy { cloudFiles.values.groupBy { it.clip }.filterKeys { it !in saved && it in listed } }
+    /** Clips that are kept without a file on the phone: online only, or in the cloud only. */
+    val away: Set<String> by lazy { if (cloudOnly.isEmpty()) onlineOnly else onlineOnly + cloudOnly.keys }
+    /** Whether a file of the clip is kept: on the phone, or in the cloud only. */
+    fun has(id: String): Boolean = id in saved || id in cloudOnly
+    /** What a clip's files take, on the phone or else in the cloud; 0 when that isn't known. */
+    fun size(id: String): Long = sizes[id] ?: cloudOnly[id]?.sumOf { it.bytes } ?: 0L
     val originals: List<Clip> by lazy { clips.filter { !it.isCopy } }
     /** The edited copies of each clip, by the clip's ID, oldest first. */
     val copiesOf: Map<String, List<Clip>> by lazy { clips.filter { it.isCopy }.groupBy { it.copyOf!! }.mapValues { (_, v) -> v.sortedBy { it.created } } }
     /** Clips that can still be saved: not on the phone, and not deleted on their site. */
     /** Clips waiting to be saved: not on the phone, and not deleted on their site or set aside. */
-    val pending: List<Clip> get() = originals.filter { it.id !in saved && it.id !in dead && it.id !in onlineOnly }
-    val newCount get() = originals.count { it.id !in saved && it.id !in dead && it.id !in onlineOnly }
+    val pending: List<Clip> get() = originals.filter { it.id !in saved && it.id !in dead && it.id !in away }
+    val newCount get() = originals.count { it.id !in saved && it.id !in dead && it.id !in away }
     /** Clips that are kept online only (and have no file on the phone). */
-    val keptOnline: Set<String> by lazy { originals.mapNotNullTo(HashSet()) { c -> c.id.takeIf { it in onlineOnly && it !in saved } } }
+    val keptOnline: Set<String> by lazy { originals.mapNotNullTo(HashSet()) { c -> c.id.takeIf { it in onlineOnly && it !in saved && it !in cloudOnly } } }
     val savedCount get() = originals.count { it.id in saved }
     /**
      * Whether the clip (for an edited copy: the clip it was made from) could be had again: true = its site still has it,

@@ -118,7 +118,12 @@ class Seals(private val file: File, private val place: String) {
 }
 
 /** What was sent. [ok]: the files that are in the cloud as they are on the phone; [checked]: of those, how many the cloud's own checksum confirms. */
-data class FilesSent(val ok: List<BackupFileLine>, val sent: Int, val bytes: Long, val there: Int, val checked: Int, val failed: List<FileFailed>)
+data class FilesSent(val ok: List<BackupFileLine>, val sent: Int, val bytes: Long, val there: Int, val checked: Int, val failed: List<FileFailed>,
+                     /** Those the cloud's own checksum confirms, by path. */
+                     val sure: Set<String> = emptySet())
+
+/** Where one part of a longer upload begins and how much there is in all, for its progress. */
+data class SendPart(val files: Int, val bytes: Long, val ofFiles: Int, val ofBytes: Long)
 
 /**
  * How far a backup or restore is: what it is doing and the percentage, and on lines of their own the count and, where known, the size. The percentage
@@ -147,6 +152,8 @@ fun readSums(items: List<BackupItem>, notes: Md5Notes, check: () -> Unit, keep: 
 
 /** The cloud side of a backup: what is sent, and whether it arrived. [pause] is how long to wait before another try. */
 class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> Unit = {}, private val seals: Seals? = null, private val pause: (Int) -> Long = { 2000L * it }) {
+    /** What [send] is one part of, for what it says of its progress. */
+    var part: SendPart? = null
 
     /** Waits [ms], unless the work is stopped meanwhile. */
     fun rest(ms: Long) { var left = ms; while (left > 0) { check(); Thread.sleep(left.coerceAtMost(200)); left -= 200 } }
@@ -200,7 +207,7 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
         var bytes = 0L
         for ((i, f) in todo.withIndex()) {
             check()
-            fun told(up: Long) = stepText("Uploading files", i + 1, todo.size, before + up, total)
+            fun told(up: Long) = part.let { p -> if (p == null) stepText("Uploading files", i + 1, todo.size, before + up, total) else stepText("Uploading files", p.files + i + 1, p.ofFiles, p.bytes + before + up, p.ofBytes) }
             var shown = told(0)
             progress(shown)
             val item = byPath.getValue(f.path)
@@ -235,7 +242,8 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
         }
         val ok = lines.filter { it.path !in failed && it.path !in dropped }
         if (cloud.crypt != null) seals?.note(ok.filter { confirmed(it, have[it.place]) }.associate { it.md5!! to Seals.At(it.bytes, it.place, it.seal!!.md5) })
-        return FilesSent(ok, count, bytes, lines.size - todo.size, ok.count { confirmed(it, have[it.place]) }, failed.map { FileFailed(it.key, it.value) })
+        val sure = ok.filter { confirmed(it, have[it.place]) }.mapTo(HashSet()) { it.path }
+        return FilesSent(ok, count, bytes, lines.size - todo.size, sure.size, failed.map { FileFailed(it.key, it.value) }, sure)
     }
 
     /** Puts a backup's list in place and makes sure that it is the one that was sent. */

@@ -85,6 +85,7 @@ class Library(internal val ctx: Context) {
                 unseen = store.unseen().toSet(),
                 online = store.onlineChecks().associate { it.id to (it.state == StillOnline.THERE) },
                 onlineOnly = store.onlineOnly().toSet(),
+                cloudFiles = store.cloudOnly().associateBy { it.name }, stays = store.stays().associate { it.id to it.how }, moving = readMoving(),
             )
             // A queue left over from a stopped or interrupted run: offer to resume it.
             // (With what was asked for during a run that never got to finish.)
@@ -118,6 +119,9 @@ class Library(internal val ctx: Context) {
 
     /** Held while a file is swapped for its edited version, so housekeeping doesn't interfere. */
     val swapLock = Any()
+
+    /** Clips that are open right now, in the clip view or the editor: their files don't leave the phone meanwhile. */
+    val inUse: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     // ---- download queue (persisted so the worker can pick it up) --------------
 

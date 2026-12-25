@@ -68,6 +68,7 @@ object WhatsAppShare {
             when {
                 item.edited != null -> item.edited.copyTo(out, overwrite = true)
                 local != null -> ctx.contentResolver.openInputStream(local.first)!!.use { i -> out.outputStream().use { i.copyTo(it) } }
+                lib.state.value.cloudFile(clip.id) != null -> CloudPlay.write(ctx, lib.state.value.cloudFile(clip.id)!!, out)
                 clip.isCopy || clip.imported -> error("The file is missing from the save folder")
                 else -> {
                     // Not on the phone: a temporary download from the clip's own site.

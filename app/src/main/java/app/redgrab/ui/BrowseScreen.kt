@@ -71,39 +71,39 @@ fun BrowseScreen(vm: MainViewModel, onOpen: () -> Unit) {
     // Built from the app's own stored metadata; updates after every sync.
     // Counted as the lists they open show them: a clip and its edited copies are one.
     val entries = remember(s.clips) { app.redgrab.foldCopies(s.clips) }
-    val tags = remember(s.clips, s.saved) {
+    val tags = remember(s.clips, s.saved, s.cloudFiles) {
         // key = lower-cased tag; value = (name as first seen, clips with that tag)
         val m = LinkedHashMap<String, Pair<String, MutableList<app.redgrab.Clip>>>()
         entries.forEach { c ->
             c.tags.forEach { t -> m.getOrPut(t.trim().lowercase()) { t.trim() to mutableListOf() }.second.add(c) }
         }
-        m.values.map { (name, list) -> Group(name, list.size, list.count { it.id in s.saved }, thumbOf(list.first())) }
+        m.values.map { (name, list) -> Group(name, list.size, list.count { s.has(it.id) }, thumbOf(list.first())) }
             .sortedByDescending { it.count }
     }
-    val performers = remember(s.clips, s.saved, s.performers) {
+    val performers = remember(s.clips, s.saved, s.cloudFiles, s.performers) {
         entries.filter { it.user.isNotBlank() }.groupBy { it.user.lowercase() }
             .map { (key, list) ->
                 val p = s.performers[key]
-                Group(list.first().user, list.size, list.count { it.id in s.saved }, if (vm.offline) thumbOf(list.first()) else p?.avatar ?: thumbOf(list.first()),
+                Group(list.first().user, list.size, list.count { s.has(it.id) }, if (vm.offline) thumbOf(list.first()) else p?.avatar ?: thumbOf(list.first()),
                     verified = p?.verified == true || list.any { it.verified },
                     subtitle = listOfNotNull(p?.name?.takeIf { it.isNotBlank() && !it.equals(list.first().user, true) },
                         p?.followers?.takeIf { it > 0 }?.let { "%,d followers".format(it) }).joinToString(" · "))
             }
             .sortedByDescending { it.count }
     }
-    val niches = remember(s.clips, s.saved) {
+    val niches = remember(s.clips, s.saved, s.cloudFiles) {
         entries.flatMap { c -> c.niches.map { it to c } }.groupBy { it.first.lowercase() }
             .map { (_, pairs) ->
                 val list = pairs.map { it.second }
-                Group(pairs.first().first, list.size, list.count { it.id in s.saved }, thumbOf(list.first()))
+                Group(pairs.first().first, list.size, list.count { s.has(it.id) }, thumbOf(list.first()))
             }
             .sortedByDescending { it.count }
     }
     // "Mine": the collections made in the app.
-    val categories = remember(s.clips, s.saved, s.localCollections) {
+    val categories = remember(s.clips, s.saved, s.cloudFiles, s.localCollections) {
         s.localCollections.map { col ->
             val list = entries.filter { col.id in it.cols }
-            Group(col.name, list.size, list.count { it.id in s.saved }, list.firstOrNull()?.let(::thumbOf))
+            Group(col.name, list.size, list.count { s.has(it.id) }, list.firstOrNull()?.let(::thumbOf))
         }
     }
     val l = look
@@ -206,10 +206,10 @@ private fun CollectionsList(vm: MainViewModel, s: app.redgrab.LibraryState, onOp
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
         }
         items(rows, key = { it.key }) { r ->
-            val saved = r.clips.count { it.id in s.saved }
+            val saved = r.clips.count { s.has(it.id) }
             val watched = r.key in s.watched
-            val failed = r.clips.count { it.id in s.failed && it.id !in s.saved }
-            val dead = r.clips.count { it.id in s.dead && it.id !in s.saved }
+            val failed = r.clips.count { it.id in s.failed && !s.has(it.id) }
+            val dead = r.clips.count { it.id in s.dead && !s.has(it.id) }
             Row(
                 Modifier.fillMaxWidth().clickable { vm.openCollection(r.key); onOpen() }.padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,

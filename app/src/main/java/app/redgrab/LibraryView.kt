@@ -1,8 +1,8 @@
 package app.redgrab
 
-/** What to show by state. New = not on the phone yet; Unseen = arrived in a sync and not opened yet. */
-/** [Saved]: what you keep, on the phone or online only. [Phone] and [Online]: the one or the other. [New]: neither yet. */
-enum class Filter { All, New, Saved, HD, SD, Edited, Failed, Dead, Unseen, Phone, Online }
+/** What to show by state. [Unseen]: arrived in a sync and not opened yet. [Saved]: what you keep, on the phone, in the
+ *  cloud only or online only. [Phone], [Cloud] and [Online]: one of these. [New]: none of them yet. */
+enum class Filter { All, New, Saved, HD, SD, Edited, Failed, Dead, Unseen, Phone, Online, Cloud }
 
 /** Where a clip comes from. */
 enum class Origin(val label: String) {
@@ -92,11 +92,12 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
         when (filter) {
             Filter.All -> true
             // "Not saved" is what can still be saved: a clip its site removed is under "Removed", as in the count above the list.
-            Filter.New -> c.id !in s.saved && c.id !in s.dead && c.id !in s.onlineOnly
-            // Everything that is kept: on the phone (edited copies included), or online only.
-            Filter.Saved -> c.id in s.saved || c.id in s.onlineOnly
+            Filter.New -> c.id !in s.saved && c.id !in s.dead && c.id !in s.away
+            // Everything that is kept: on the phone (edited copies included), in the cloud only or online only.
+            Filter.Saved -> c.id in s.saved || c.id in s.away
             Filter.Phone -> c.id in s.saved
             Filter.Online -> c.id in s.keptOnline
+            Filter.Cloud -> c.id in s.cloudOnly
             Filter.HD -> Quality.HD in q
             Filter.SD -> Quality.SD in q
             Filter.Edited -> c.isCopy || c.metaEdited
@@ -111,9 +112,10 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
             (adv.vertical == null || c.isVertical == adv.vertical) &&
             (adv.sound == null || c.hasAudio == adv.sound) &&
             (adv.video == null || c.isImage != adv.video) &&
-            (adv.minBytes <= 0 || (s.sizes[c.id] ?: 0L) >= adv.minBytes) &&
+            (adv.minBytes <= 0 || s.size(c.id) >= adv.minBytes) &&
             (adv.reach == Reach.Any || (c.id in s.saved && s.reach(c) == when (adv.reach) { Reach.Online -> true; Reach.Here -> false; else -> null })) &&
-            (adv.cloud == null || s.cloudWaiting == null || (c.id in s.saved && (c.id !in s.cloudWaiting) == adv.cloud)) &&
+            (adv.cloud == null || (s.cloudWaiting == null && s.cloudFiles.isEmpty()) ||
+                (if (c.id in s.saved) s.cloudWaiting != null && (c.id !in s.cloudWaiting) == adv.cloud else adv.cloud && c.id in s.cloudOnly)) &&
             (!adv.verifiedOnly || c.verified) &&
             (adv.sexuality == null || (if (adv.sexuality == AdvFilters.NO_LABEL) c.sexuality.isEmpty() else c.sexuality.any { it.equals(adv.sexuality, true) })) &&
             words.all { c.searchText.contains(it) }
@@ -129,9 +131,9 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
             Sort.Likes -> list.sortedByDescending { it.likes }
             Sort.Longest -> list.sortedByDescending { it.duration }
             Sort.Shortest -> list.sortedBy { it.duration }
-            // By what a clip's files take on the phone. Clips with no file come last either way.
-            Sort.Largest -> list.sortedByDescending { s.sizes[it.id] ?: 0L }
-            Sort.Smallest -> list.sortedWith(compareBy<Clip> { it.id !in s.sizes }.thenBy { s.sizes[it.id] ?: 0L })
+            // By what a clip's files take, on the phone or in the cloud. Clips with no file come last either way.
+            Sort.Largest -> list.sortedByDescending { s.size(it.id) }
+            Sort.Smallest -> list.sortedWith(compareBy<Clip> { s.size(it.id) == 0L }.thenBy { s.size(it.id) })
             // By the name of the collection a clip is in, A to Z; what is in none comes last. Last saved first within each.
             Sort.Collection -> {
                 val names = s.shelves.associate { it.id to it.name.lowercase() }

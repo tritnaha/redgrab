@@ -182,6 +182,9 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
     // Whether the player has been given a look: only then does it draw the picture through its effects.
     var looked by remember { mutableStateOf(false) }
 
+    // What is open doesn't leave the phone meanwhile.
+    DisposableEffect(clip.id) { val id = clip.id; vm.library.inUse += id; onDispose { vm.library.inUse -= id } }
+
     // Find the saved file to edit (edits always work on the phone's copy, never a stream).
     LaunchedEffect(clip.id) {
         val found = withContext(Dispatchers.IO) { vm.library.localFile(clip) }

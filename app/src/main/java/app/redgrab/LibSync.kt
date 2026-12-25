@@ -167,7 +167,7 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
                 val qualities = if (looked != null) savedNow(looked) else mergeQ(readHistory(), scan.first)
                 // A clip that left your likes and collections (unliked, or removed from the site) stays in the library
                 // while its file is on the phone or it is in a collection of yours: keeping it is what saving is for.
-                val kept = raw.filter { it.id !in merged && it.id !in hidden && (!qualities[it.id].isNullOrEmpty() || !members[it.id].isNullOrEmpty()) }
+                val kept = raw.filter { it.id !in merged && it.id !in hidden && (!qualities[it.id].isNullOrEmpty() || !members[it.id].isNullOrEmpty() || it.id in _state.value.cloudOnly) }
                     .map { it.copy(sources = setOf(Clip.UNLIKED), colIds = emptySet()) }
                 raw = merged.values.toList()
                 saveLibrary()

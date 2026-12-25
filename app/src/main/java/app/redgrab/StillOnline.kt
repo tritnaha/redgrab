@@ -47,7 +47,7 @@ object StillOnline {
      * seen longer ago than [FRESH_MS].
      */
     fun due(s: LibraryState, checks: Map<String, OnlineCheckRow>, now: Long): List<Clip> = s.originals.filter { c ->
-        (c.id in s.saved || c.id in s.onlineOnly) && !ownFile(c) && c.id !in s.dead &&
+        (c.id in s.saved || c.id in s.away) && !ownFile(c) && c.id !in s.dead &&
             checks[c.id].let { it == null || (it.state == THERE && now - it.at > FRESH_MS) }
     }
 

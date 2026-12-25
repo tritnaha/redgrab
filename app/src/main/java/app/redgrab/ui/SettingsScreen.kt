@@ -1,5 +1,12 @@
 package app.redgrab.ui
 
+import app.redgrab.counted
+import app.redgrab.cloudOnlyBytes
+import app.redgrab.keepAllHere
+import app.redgrab.askAllToCloud
+import app.redgrab.Keep
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.PhoneAndroid
 import app.redgrab.*
 import androidx.compose.material.icons.filled.Visibility
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -156,6 +163,9 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 // What gets changed most, one tap away. Three forms of it (Settings → Browsing → Appearance): the full list,
                 // a shorter one that leaves the updates to "About", and tiles.
                 val front = vm.settingsFront
+                Spacer(Modifier.height(12.dp))
+                // Where clips are kept, always in sight.
+                GroupCard { ModeRow(vm) }
                 val sfw: (Boolean) -> Unit = { on -> if (on) vm.changeSfw(true) else confirmIdentity("Turn off SFW mode") { ok -> if (ok) vm.changeSfw(false) } }
                 Spacer(Modifier.height(12.dp))
                 if (front == 2) {
@@ -372,6 +382,22 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         else if (could.isNotEmpty()) TextButton(onClick = { vm.offloadAll() }) { Text("Free up") }
                     },
                 )
+                // Clips whose files are in Elgiganten Cloud only, and the way there and back.
+                if (vm.cloudSignedIn || s.cloudOnly.isNotEmpty()) ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = { Icon(Icons.Default.CloudUpload, null) },
+                    headlineContent = { Text("Cloud only") },
+                    supportingContent = {
+                        Text(counted(s.originals.count { it.id in s.cloudOnly }, "clip") + cloudOnlyBytes(s).let { if (it > 0) " · ${Format.size(it)}" else "" } +
+                            s.moving.values.let { m -> listOfNotNull(m.count { it }.takeIf { it > 0 }?.let { "%,d to move".format(it) }, m.count { !it }.takeIf { it > 0 }?.let { "%,d to save to the phone".format(it) }) }.joinToString("") { "\n$it" })
+                    },
+                    trailingContent = {
+                        Row {
+                            if (s.saved.isNotEmpty()) TextButton(onClick = vm::askAllToCloud) { Text("Free up") }
+                            if (s.cloudOnly.isNotEmpty()) TextButton(onClick = { vm.keepAllHere() }) { Text("Save") }
+                        }
+                    },
+                )
                 // What was played from the sites, kept for replays: online-only clips are watched from it.
                 var used by remember { mutableStateOf(-1L) }
                 LaunchedEffect(vm.streamCacheMb) { used = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ctx.streamCache.bytes } }
@@ -533,10 +559,10 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         .forEach { (value, label) -> androidx.compose.material3.FilterChip(vm.saveMode == value, { vm.changeSaveMode(value) }, { Text(label) }) }
                 }
                 }
-                Find("save redgifs videos to ask every time phone online only remember this choice") {
+                Find("save redgifs videos to ask every time phone cloud online only remember this choice") {
                 Text("Save RedGifs videos to", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(app.redgrab.SaveWhere.ASK to "Ask every time", app.redgrab.SaveWhere.PHONE to "Phone", app.redgrab.SaveWhere.ONLINE to "Online only")
+                    listOf(app.redgrab.SaveWhere.ASK to "Ask every time", app.redgrab.SaveWhere.PHONE to vm.keep.save, app.redgrab.SaveWhere.ONLINE to "Online only")
                         .forEach { (value, label) -> androidx.compose.material3.FilterChip(vm.saveWhere == value, { vm.changeSaveWhere(value) }, { Text(label) }) }
                 }
                 }
@@ -1052,6 +1078,20 @@ internal fun SwitchRow(icon: ImageVector, title: String, body: String, checked: 
         headlineContent = { Text(title) },
         supportingContent = { Text(body) },
         trailingContent = { Switch(checked, onChange, enabled = enabled) },
+    )
+}
+
+/** Where clips are kept: the mode in use, and the choice of another. */
+@Composable
+internal fun ModeRow(vm: MainViewModel) {
+    if (!rowShown("mode phone cloud backup cloud only where clips are kept")) return
+    ListItem(
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable { vm.keepShown = true },
+        leadingContent = { Icon(when (vm.keep) { Keep.Phone -> Icons.Default.PhoneAndroid; Keep.Backup -> Icons.Default.CloudDone; Keep.Cloud -> Icons.Default.Cloud }, null) },
+        headlineContent = { Text("Mode") },
+        supportingContent = { Text(vm.keep.label) },
+        trailingContent = { TextButton(onClick = { vm.keepShown = true }) { Text("Change") } },
     )
 }
 

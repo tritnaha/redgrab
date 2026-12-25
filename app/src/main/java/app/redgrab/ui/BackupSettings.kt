@@ -1,5 +1,9 @@
 package app.redgrab.ui
 
+import app.redgrab.resumeUploads
+import app.redgrab.pauseUploads
+import app.redgrab.Keep
+import app.redgrab.say
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -104,7 +108,7 @@ import app.redgrab.whenItsYou
 
 /** A row with one thing to do at its end. [words]: what else the search finds it by. */
 @Composable
-private fun ActionRow(icon: ImageVector, title: String, body: String, action: String?, words: String = "", enabled: Boolean = true, error: Boolean = false, onOpen: (() -> Unit)? = null, onClick: () -> Unit = {}) {
+private fun ActionRow(icon: ImageVector, title: String, body: String, action: String?, words: String = "", enabled: Boolean = true, error: Boolean = false, onOpen: (() -> Unit)? = null, other: String? = null, onOther: () -> Unit = {}, onClick: () -> Unit = {}) {
     if (!rowShown("$title $body $words")) return
     ListItem(
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -112,7 +116,12 @@ private fun ActionRow(icon: ImageVector, title: String, body: String, action: St
         leadingContent = { Icon(icon, null, tint = if (error) MaterialTheme.colorScheme.error else androidx.compose.material3.LocalContentColor.current) },
         headlineContent = { Text(title) },
         supportingContent = { Text(body) },
-        trailingContent = if (action == null) null else ({ TextButton(onClick = onClick, enabled = enabled) { Text(action) } }),
+        trailingContent = if (action == null && other == null) null else ({
+            Row {
+                if (other != null) TextButton(onClick = onOther, enabled = enabled) { Text(other) }
+                if (action != null) TextButton(onClick = onClick, enabled = enabled) { Text(action) }
+            }
+        }),
     )
 }
 
@@ -132,6 +141,7 @@ fun BackupSettings(vm: MainViewModel) {
     var asking by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf<BackupRecord?>(null) }
+    var leaving by remember { mutableStateOf(false) }
     var trying by remember { mutableStateOf(false) }
     // An automatic one makes way for what you start.
     val idle = vm.backupStatus == null || vm.backupAuto
@@ -139,7 +149,9 @@ fun BackupSettings(vm: MainViewModel) {
 
     Section("Backup", SettingsGroup.Backup) {
         val last = vm.lastBackup
-        if (vm.backupStatus != null) ActionRow(Icons.Default.Backup, "In progress", vm.backupStatus ?: "", if (vm.backupRuns) "Stop" else null, "backup restore") { vm.stopBackup() }
+        if (vm.backupStatus != null) ActionRow(Icons.Default.Backup, "In progress", vm.backupStatus ?: "", if (vm.backupRuns) "Stop" else null, "backup restore pause resume",
+            other = if (!vm.backupPausable) null else if (vm.backupPaused) "Resume" else "Pause", onOther = { if (vm.backupPaused) vm.resumeUploads() else vm.pauseUploads() }) { vm.stopBackup() }
+        else if (vm.uploadsPaused && vm.cloudSignedIn) ActionRow(Icons.Default.PauseCircle, "Uploads", "Paused", "Resume", "backup pause resume") { vm.resumeUploads() }
         ActionRow(Icons.Default.History, "Last backup", last?.let { said(it) } ?: "None yet",
             if (last != null) "Details" else null, "when complete partial failed files", error = last?.outcome == BackupRecord.Outcome.Partial, onOpen = last?.let { { details = it } }) { details = last }
         vm.lastBackupFailed?.let { f -> ActionRow(Icons.Default.ErrorOutline, "Latest try", said(f), "Details", "backup failed", error = true, onOpen = { details = f }) { details = f } }
@@ -151,8 +163,10 @@ fun BackupSettings(vm: MainViewModel) {
 
     Section(ElgigantenCloud.NAME, SettingsGroup.Backup) {
         if (vm.cloudSignedIn) {
-            ActionRow(Icons.Default.Cloud, "Account", "Signed in", "Sign out", "elgiganten jottacloud", enabled = idle) { vm.cloudSignOut() }
-            ActionRow(Icons.Default.Folder, "Save to", ElgigantenCloud.shown(vm.cloudFolder), "Change", "elgiganten cloud folder where", enabled = idle) { vm.cloudOpen(restore = false) }
+            ActionRow(Icons.Default.Cloud, "Account", "Signed in", "Sign out", "elgiganten jottacloud", enabled = idle) { if (lib.cloudOnly.isEmpty()) vm.cloudSignOut() else leaving = true }
+            ActionRow(Icons.Default.Folder, "Save to", ElgigantenCloud.shown(vm.cloudFolder), "Change", "elgiganten cloud folder where", enabled = idle) {
+                if (lib.cloudFiles.isEmpty() && lib.moving.isEmpty()) vm.cloudOpen(restore = false) else vm.say("Save the cloud-only clips to the phone first.")
+            }
             ActionRow(if (vm.cloudEncrypted) Icons.Default.Lock else Icons.Default.LockOpen, "Encryption", if (vm.cloudEncrypted) "On: files and their names." else "Off",
                 if (vm.cloudEncrypted) "Check" else "Set password", "elgiganten cloud password encrypt private", enabled = idle) { vm.askCloudPassword() }
             if (vm.cloudEncrypted && vm.cloudPlain > 0) ActionRow(Icons.Default.LockOpen, "Not encrypted yet", "%,d files and lists".format(vm.cloudPlain) + if (vm.cloudEncrypting) " · being replaced, over Wi-Fi" else "",
@@ -163,11 +177,13 @@ fun BackupSettings(vm: MainViewModel) {
     }
 
     Section("Automatic", SettingsGroup.Backup) {
+        val locked = vm.keep == Keep.Cloud
+        ModeRow(vm)
         SwitchRow(Icons.Default.CloudUpload, "Back up as you save", when {
             !vm.cloudSignedIn -> "Sign in to ${ElgigantenCloud.NAME} first."
             vm.autoBackup -> "Clips at once, collections and settings minutes after a change."
             else -> "Off"
-        }, vm.autoBackup && vm.cloudSignedIn, enabled = vm.cloudSignedIn, onChange = vm::changeAutoBackup)
+        }, vm.autoBackup && vm.cloudSignedIn, enabled = vm.cloudSignedIn && !locked, onChange = vm::changeAutoBackup)
         if (vm.autoBackup && vm.cloudSignedIn) {
             if (lib.cloudHeld) ActionRow(Icons.Default.PauseCircle, "Paused", "Far fewer clips here than in the last backup.", "Carry on", "automatic backup held emptied", error = true) { vm.backUpAnyway() }
             if (vm.autoBackupFiles) lib.cloudWaiting?.size.let { n ->
@@ -177,7 +193,7 @@ fun BackupSettings(vm: MainViewModel) {
                     else -> counted(n, "clip") + " not in the cloud yet." + if (vm.backupAuto) "\n" + vm.backupStatus.orEmpty().lineSequence().first() else ""
                 }, null, "automatic backup uploaded waiting elgiganten cloud")
             }
-            SwitchRow(Icons.Default.SdStorage, "Include files", if (vm.autoBackupFiles) "Every saved file." else "Off: links only.", vm.autoBackupFiles, onChange = vm::changeAutoBackupFiles)
+            SwitchRow(Icons.Default.SdStorage, "Include files", if (vm.autoBackupFiles) "Every saved file." else "Off: links only.", vm.autoBackupFiles, enabled = !locked, onChange = vm::changeAutoBackupFiles)
             SwitchRow(Icons.Default.Wifi, "Back up over Wi-Fi only", if (vm.autoBackupWifi) "Waits for Wi-Fi." else "Off: uses mobile data too.", vm.autoBackupWifi, onChange = vm::changeAutoBackupWifi)
         }
     }
@@ -190,6 +206,13 @@ fun BackupSettings(vm: MainViewModel) {
         asking = false
         if (cloud) vm.cloudBackup(withFiles, wifi) else pickBackup.launch(backupName(withFiles))
     }
+    if (leaving) AlertDialog(
+        onDismissRequest = { leaving = false },
+        title = { Text("Sign out?") },
+        text = { Text(counted(lib.cloudOnly.size, "clip") + " can't be played until you sign in again.") },
+        confirmButton = { TextButton(onClick = { leaving = false; vm.cloudSignOut() }) { Text("Sign out") } },
+        dismissButton = { TextButton(onClick = { leaving = false }) { Text("Cancel") } },
+    )
     if (choosing) AlertDialog(
         onDismissRequest = { choosing = false },
         title = { Text("Restore from") },
@@ -266,6 +289,8 @@ private fun BackupDialog(vm: MainViewModel, withFiles: Boolean, onFiles: (Boolea
                 Text("To", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
                 Choice(cloud, ElgigantenCloud.NAME, if (vm.cloudSignedIn) ElgigantenCloud.shown(vm.cloudFolder) else "Not signed in", enabled = vm.cloudSignedIn) { cloud = true }
                 Choice(!cloud, "File", "On this phone") { cloud = false }
+                val away = vm.state.collectAsStateWithLifecycle().value.cloudFiles.size
+                if (!cloud && withFiles && away > 0) Text(counted(away, "file") + " only in ${ElgigantenCloud.NAME}: not included.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
                 if (cloud && withFiles) Row(Modifier.fillMaxWidth().toggleable(value = wifi, role = Role.Switch, onValueChange = { chosen = it }).padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Wi-Fi only")

@@ -184,6 +184,9 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
     /** The same account and folder, as [crypt] has it; null = what is there unencrypted. */
     fun with(crypt: CloudCrypt?) = ElgigantenCloud(store, http, folder, crypt)
 
+    /** The same account and password, with [folder] for the backups. */
+    fun at(folder: String) = if (folder == this.folder) this else ElgigantenCloud(store, http, folder, crypt)
+
     /** Whether the app reads or writes [path]. */
     private fun mine(path: String) = if (crypt == null) isAppPath(path) else (path.startsWith("$FILES/") && Backup.target(path) != null) || CloudLayout.snapshotAt(path) != null
 

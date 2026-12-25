@@ -260,6 +260,7 @@ class MainActivity : ComponentActivity() {
                 // Before a RedGifs video is saved: to the phone, or kept online only. And taking saved files off the phone.
                 vm.saveChoice?.takeIf { unlocked }?.let { app.redgrab.ui.SaveChoiceDialog(vm, it) }
                 if (unlocked) app.redgrab.ui.OffloadDialogs(vm)
+                if (unlocked) app.redgrab.ui.CloudOnlyDialogs(vm)
                 if (unlocked) app.redgrab.ui.SmallerDialogs(vm)
 
                 vm.whatsNew?.takeIf { unlocked }?.let { app.redgrab.ui.WhatsNewDialog(it, vm::closeWhatsNew) }

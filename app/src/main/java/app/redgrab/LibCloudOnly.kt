@@ -1,0 +1,357 @@
+package app.redgrab
+
+import android.net.Uri
+import android.provider.DocumentsContract
+import kotlinx.coroutines.flow.update
+import java.io.File
+import java.io.IOException
+
+// Clips whose files are in the cloud and not on the phone: taken off it, played from there, brought back. Part of Library, kept in a file of its own.
+
+/** Where a clip stays, whatever the mode ([LibraryState.stays]). */
+object Stay {
+    /** On the phone, though new clips are kept in the cloud only. */
+    const val PHONE = 1
+    /** On the phone only: never copied to the cloud. */
+    const val NEVER = 2
+}
+
+/** What is still to be done with the cloud; kept until it is done, stopped or given up. */
+object CloudTask {
+    const val MOVE = 1
+    const val FETCH = 2
+    /** The cloud's copies of a saved file go to the account's trash. */
+    const val TRASH = 3
+}
+
+/** What a move did: clips that left the phone and the bytes that freed; [left]: clips that stayed, of them [open] in use; [why]: the reason for the others. */
+data class CloudMoved(val clips: Int, val bytes: Long, val left: Int = 0, val open: Int = 0, val why: String? = null) {
+    val text get() = listOfNotNull("Moved ${counted(clips, "clip")}", Format.size(bytes).takeIf { bytes > 0 }, "%,d left on the phone".format(left).takeIf { left > 0 }).joinToString(" · ") +
+        why?.let { ". $it" }.orEmpty()
+}
+
+/** What came back to the phone. */
+data class CloudFetched(val clips: Int, val bytes: Long, val failed: List<FileFailed>) {
+    val text get() = listOfNotNull("${counted(clips, "clip")} saved to the phone", Format.size(bytes).takeIf { bytes > 0 }, "%,d failed".format(failed.size).takeIf { failed.isNotEmpty() }).joinToString(" · ") +
+        failed.firstOrNull()?.let { ". ${it.why}" }.orEmpty()
+}
+
+/** The file of [id] that is played from the cloud: HD, else what there is. */
+fun LibraryState.cloudFile(id: String): CloudOnlyRow? = cloudOnly[id]?.let { rows -> rows.firstOrNull { it.name == Quality.HD.fileName(id) } ?: rows.first() }
+
+internal fun Library.readMoving(): Map<String, Boolean> = store.cloudTasks().filter { it.what != CloudTask.TRASH }.associate { it.key to (it.what == CloudTask.MOVE) }
+
+/** Asks for [ids] to go to the cloud ([CloudTask.MOVE]) or to come back ([CloudTask.FETCH]); the later wish counts. */
+internal fun Library.askCloud(what: Int, ids: Collection<String>) = synchronized(lock) {
+    val now = System.currentTimeMillis()
+    tx {
+        AppDb.sliced(ids.toSet()) { part ->
+            store.deleteCloudTasks(if (what == CloudTask.MOVE) CloudTask.FETCH else CloudTask.MOVE, part)
+            store.putCloudTasks(part.map { CloudTaskRow(it, what, now) })
+        }
+    }
+    _state.update { it.copy(moving = readMoving()) }
+}
+
+/** Asks for the cloud's copies of the saved files [names] to be removed. */
+internal fun Library.askTrash(names: Collection<String>) = tx { AppDb.sliced(names.toSet()) { part -> store.putCloudTasks(part.map { CloudTaskRow(it, CloudTask.TRASH, System.currentTimeMillis()) }) } }
+
+internal fun Library.dropTasks(what: Int, keys: Collection<String>) = synchronized(lock) {
+    tx { AppDb.sliced(keys) { store.deleteCloudTasks(what, it) } }
+    _state.update { it.copy(moving = readMoving()) }
+}
+
+internal fun Library.tasks(what: Int): Set<String> = store.cloudTasks().filter { it.what == what }.mapTo(LinkedHashSet()) { it.key }
+
+/** Notes where [ids] stay ([Stay]); null: where the mode has them. */
+internal fun Library.setStay(ids: Collection<String>, how: Int?) = synchronized(lock) {
+    val set = ids.toSet()
+    tx { AppDb.sliced(set) { part -> if (how == null) store.deleteStays(part) else store.putStays(part.map { StayRow(it, how) }) } }
+    _state.update { s -> s.copy(stays = if (how == null) s.stays - set else s.stays + set.associateWith { how }) }
+}
+
+/** Of [items], those that may be copied to the cloud: not the files of clips that are kept on this phone only. */
+internal fun Library.forCloud(items: List<BackupItem>): List<BackupItem> {
+    val s = _state.value
+    val never = s.stays.filterValues { it == Stay.NEVER }.keys
+    if (never.isEmpty()) return items
+    val owners = ExportPlan.fileOwners(s)
+    return items.filter { owners[it.path]?.id !in never }
+}
+
+/** The clips the phone has files of, each file with its clip; what was deleted a moment ago (and may be undone) isn't among them. */
+private fun Library.filesOf(ids: Set<String>): List<Pair<BackupItem, Clip>> {
+    val owners = ExportPlan.fileOwners(_state.value)
+    return backupFiles().mapNotNull { i -> owners[i.path]?.takeIf { it.id in ids }?.let { i to it } }
+}
+
+/**
+ * Puts right what a move that was cut short left: a file that is on the phone after all isn't in the cloud only. (A file is
+ * noted as being in the cloud only just before it is deleted, so at worst it is on both sides, never on none.)
+ */
+internal fun Library.settleCloud() = synchronized(swapLock) {
+    if (_state.value.cloudFiles.isEmpty()) return@synchronized
+    val here = runCatching { backupFiles().mapTo(HashSet()) { it.path } }.getOrElse { return@synchronized }
+    val back = _state.value.cloudFiles.keys.filter { it in here }
+    if (back.isEmpty()) return@synchronized
+    synchronized(lock) {
+        tx { AppDb.sliced(back) { store.deleteCloudOnly(it) } }
+        _state.update { it.copy(cloudFiles = it.cloudFiles - back.toSet()) }
+    }
+    rescan()
+    AppLog.i("%,d file(s) were on the phone after all".format(back.size))
+}
+
+/** The size and date of the document at [uri] now; null when it isn't there. */
+private fun Library.facts(uri: Uri): Pair<Long, Long>? = runCatching {
+    ctx.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED), null, null, null)
+        ?.use { c -> if (c.moveToFirst()) c.getLong(0) to c.getLong(1) else null }
+}.getOrNull()
+
+private class Leaving(val item: BackupItem, val clip: Clip, val line: BackupFileLine)
+
+private fun qualityOf(c: Clip, path: String): Quality? = if (c.copyFile != null) null else Quality.entries.first { it.fileName(c.id) == path }
+
+/** Takes files off the phone that the cloud is known to have. Returns those that are gone: not one that changed meanwhile, or is in use. */
+private fun Library.leavePhone(batch: List<Leaving>, folder: String): List<Leaving> {
+    // The still picture stays on the phone, so one is made while there is something to make it from.
+    for (l in batch) if (l.clip.id !in _state.value.localThumbs) fileUri(l.item.path)?.let { u -> if (l.clip.isImage) makeImageThumb(l.clip.id, u) else makeThumb(l.clip.id, u) }
+    return synchronized(swapLock) {
+        val s = _state.value
+        val ready = batch.filter { l -> l.clip.id !in inUse && fileUri(l.item.path)?.let(::facts) == (l.item.size to l.item.modified) }
+        val rows = ready.map { l -> CloudOnlyRow(l.item.path, l.clip.id, l.item.size, l.item.modified, l.line.md5!!, folder, l.line.place, l.line.seal!!.md5, s.savedAt[l.clip.id] ?: 0) }
+        synchronized(lock) {
+            tx { store.putCloudOnly(rows) }
+            _state.update { it.copy(cloudFiles = it.cloudFiles + rows.associateBy { r -> r.name }) }
+        }
+        val gone = ready.filter { l ->
+            val uri = fileUri(l.item.path)!!
+            runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, uri) }.getOrDefault(false) || !exists(uri)
+        }
+        val stuck = (ready - gone.toSet()).map { it.item.path }
+        synchronized(lock) {
+            tx {
+                store.deleteCloudOnly(stuck)
+                gone.forEach { l -> qualityOf(l.clip, l.item.path)?.let { store.deleteSavedFile(l.clip.id, it.name) } }
+            }
+            forgetFiles(gone.map { it.item.path })
+            _state.update { st ->
+                val q = HashMap(st.qualities); val sizes = HashMap(st.sizes)
+                for (l in gone) {
+                    val id = l.clip.id
+                    qualityOf(l.clip, l.item.path)?.let { was -> (q[id].orEmpty() - was).let { if (it.isEmpty()) q.remove(id) else q[id] = it } }
+                    sizes[id]?.let { it - l.item.size }?.let { if (it > 0) sizes[id] = it else sizes.remove(id) }
+                }
+                st.copy(qualities = q, sizes = sizes, cloudFiles = st.cloudFiles - stuck.toSet(), duplicates = findDuplicates())
+            }
+        }
+        if (gone.isNotEmpty()) prefs.cloudListDue = true
+        gone
+    }
+}
+
+/**
+ * Moves the files of the clips [ids] to the cloud: what isn't there yet is sent, and a file is deleted from the phone only
+ * once the cloud's own listing names its very checksum. An edited file goes up as itself. What is there already leaves
+ * first, so room is made early; cut short anywhere, it goes on from where it is. [sent] is told of each file sent.
+ */
+internal fun Library.moveToCloud(cloud: ElgigantenCloud, ids: Set<String>, check: () -> Unit, sent: (Long) -> Unit, pause: (Int) -> Long = { 2000L * it }, progress: (String) -> Unit): CloudMoved {
+    val crypt = requireNotNull(cloud.crypt) { "Set a password for ${ElgigantenCloud.NAME} first." }
+    settleCloud()
+    val files = filesOf(ids)
+    val items = files.map { it.first }
+    val clips = files.associate { it.first.path to it.second }
+    val (lines, unread) = readSums(items, md5Notes(), check, null, crypt, progress)
+    val byPath = items.associateBy { it.path }
+    val sender = CloudSender(cloud, check, seals(cloud), pause)
+    val placed = lines.map { it.copy(place = CloudLayout.clip(it.path, it.seal!!.sha256).removePrefix("${CloudLayout.CLIPS}/")) }
+    progress("Looking in ${ElgigantenCloud.NAME}")
+    val have = if (placed.isEmpty()) emptyMap() else sender.held(placed.map { it.place })
+    val (there, rest) = placed.partition { sender.confirmed(it, have[it.place]) }
+    var freed = 0L
+    var n = 0
+    val left = clips.values.mapTo(HashSet()) { it.id }
+    fun take(part: List<BackupFileLine>) {
+        noteInCloud(cloud, part.map { byPath.getValue(it.path) }, part.map { it.path }, all = false)
+        for (batch in part.chunked(BATCH)) {
+            check()
+            progress(stepText("Removing from the phone", n + 1, files.size))
+            val gone = leavePhone(batch.map { Leaving(byPath.getValue(it.path), clips.getValue(it.path), it) }, cloud.folder)
+            n += batch.size
+            freed += gone.sumOf { it.item.size }
+            // A clip saved in two qualities has left once both have.
+            val s = _state.value
+            val done = gone.map { it.clip.id }.filter { it in s.cloudOnly }
+            left -= done.toSet()
+            dropTasks(CloudTask.MOVE, done)
+        }
+    }
+    take(there)
+    val failed = ArrayList(unread)
+    val total = rest.sumOf { it.bytes }
+    var before = 0; var bytes = 0L
+    for (part in portions(rest)) {
+        check()
+        sender.part = SendPart(before, bytes, rest.size, total)
+        val r = sender.send(part.map { byPath.getValue(it.path) }, part, {}, sent, progress)
+        before += part.size; bytes += part.sumOf { it.bytes }
+        failed += r.failed
+        failed += r.ok.filter { it.path !in r.sure }.map { FileFailed(it.path, "The cloud names no checksum") }
+        take(r.ok.filter { it.path in r.sure })
+    }
+    val open = left.count { it in inUse }
+    AppLog.i("Moved to ${ElgigantenCloud.NAME}: %,d of %,d clip(s), %s freed, %,d file(s) sent, %,d in use, %,d failed".format(clips.values.distinctBy { it.id }.size - left.size, clips.values.distinctBy { it.id }.size, Format.size(freed), rest.size, open, failed.size))
+    return CloudMoved(clips.values.distinctBy { it.id }.size - left.size, freed, left.size, open, failed.firstOrNull()?.why)
+}
+
+/** [lines] in parts of so many files and bytes, each sent and taken off the phone before the next. */
+internal fun portions(lines: List<BackupFileLine>, files: Int = 200, bytes: Long = 2L shl 30): List<List<BackupFileLine>> {
+    val out = ArrayList<List<BackupFileLine>>()
+    var part = ArrayList<BackupFileLine>(); var size = 0L
+    for (l in lines) {
+        if (part.isNotEmpty() && (part.size >= files || size + l.bytes > bytes)) { out += part; part = ArrayList(); size = 0 }
+        part += l; size += l.bytes
+    }
+    if (part.isNotEmpty()) out += part
+    return out
+}
+
+private const val BATCH = 25
+/** Left free on the phone. */
+private const val SPARE = 200L shl 20
+
+/** Brings the files of [ids] back from the cloud, each whole or not at all. With [stay] they stay on the phone from now on. */
+internal fun Library.fetchFromCloud(cloud: ElgigantenCloud, ids: Set<String>, stay: Boolean, check: () -> Unit, pause: (Int) -> Long = { 2000L * it }, progress: (String) -> Unit): CloudFetched {
+    settleCloud()
+    val rows = _state.value.cloudFiles.values.filter { it.clip in ids }.sortedBy { it.name }
+    val total = rows.sumOf { it.bytes }
+    if (rows.isNotEmpty() && ctx.filesDir.usableSpace < total + SPARE) throw IllegalStateException("${Format.size(total)} needed, ${Format.size(ctx.filesDir.usableSpace)} free.")
+    val clips = HashSet<String>()
+    val failed = ArrayList<FileFailed>()
+    val back = ArrayList<String>()
+    var bytes = 0L; var before = 0L; var row = 0; var cut: IOException? = null
+    for ((i, r) in rows.withIndex()) {
+        check()
+        var shown = ""
+        fun tell(got: Long) = stepText("Saving to the phone", i + 1, rows.size, before + got, total).let { if (it != shown) { shown = it; progress(it) } }
+        tell(0)
+        val at = cloud.at(r.folder)
+        try {
+            CloudSender(at, check, pause = pause).insist { bringBack(at, r) { got -> check(); tell(got) } }
+            bytes += r.bytes; row = 0
+            clips += r.clip; back += r.name
+            if (stay) setStay(listOf(r.clip), Stay.PHONE)
+        } catch (e: IOException) {
+            check()
+            failed += FileFailed(r.name, if (e is CloudRefused) (if (e.code == 404) "Not in the cloud" else "Refused (HTTP ${e.code})") else e.message ?: "Not fetched")
+            // No connection: it is fetched when there is one.
+            if (e is CloudRefused || e.message == DIFFERENT) { row = 0; dropTasks(CloudTask.FETCH, listOf(r.clip)) } else { cut = e; if (++row >= 4) break }
+        }
+        before += r.bytes
+        if (_state.value.cloudFiles.values.none { it.clip == r.clip }) dropTasks(CloudTask.FETCH, listOf(r.clip))
+    }
+    if (back.isNotEmpty()) {
+        prefs.cloudListDue = true
+        // As they are on the phone now, they are in the cloud: nothing to send again.
+        val names = rows.filter { it.folder == cloud.folder && it.name in back }.mapTo(HashSet()) { it.name }
+        runCatching { noteInCloud(cloud, backupFiles().filter { it.path in names }, names, all = false) }
+        measure()
+    }
+    AppLog.i("Back from ${ElgigantenCloud.NAME}: %,d clip(s), %s, %,d failed".format(clips.size, Format.size(bytes), failed.size))
+    cut?.let { throw CloudCut(it) }
+    return CloudFetched(clips.size, bytes, failed)
+}
+
+private const val DIFFERENT = "It arrived different"
+
+/** Writes [r] from the cloud to [out] and makes sure that it is the file that left. Returns its SHA-256. */
+internal fun readCloudFile(cloud: ElgigantenCloud, r: CloudOnlyRow, out: java.io.OutputStream, got: (Long) -> Unit): String {
+    val md5 = java.security.MessageDigest.getInstance("MD5"); val sha = java.security.MessageDigest.getInstance("SHA-256")
+    cloud.at(r.folder).download("${ElgigantenCloud.FILES}/${r.place}", java.security.DigestOutputStream(java.security.DigestOutputStream(out, md5), sha), got)
+    if (md5.hex() != r.md5) throw IOException(DIFFERENT)
+    return sha.hex()
+}
+
+private fun Library.bringBack(cloud: ElgigantenCloud, r: CloudOnlyRow, got: (Long) -> Unit) {
+    val resolver = ctx.contentResolver
+    val dir = (if ('/' in r.name) importedDir(create = true, ImportFolders.of(r.name).orEmpty()) else folder()) ?: error("Choose a save folder first")
+    val leaf = r.name.substringAfterLast('/')
+    dir.findFile("$leaf.part")?.delete()
+    val part = dir.createFile("application/octet-stream", "$leaf.part")?.uri ?: error("The save folder can't be written to")
+    try {
+        val sha = (resolver.openOutputStream(part, "wt") ?: error("The save folder can't be written to")).use { readCloudFile(cloud, r, it, got) }
+        synchronized(swapLock) {
+            if (fileUri(r.name)?.let(::exists) == true) error("There is another file of that name")
+            DocumentsContract.renameDocument(resolver, part, leaf) ?: error("The file can't be named")
+            recordFile(r.name, r.bytes, sha)
+            val q = Quality.entries.firstOrNull { it.fileName(r.clip) == r.name }
+            synchronized(lock) {
+                val now = System.currentTimeMillis()
+                tx {
+                    if (q != null) store.putSaved(listOf(SavedRow(r.clip, q.name, if (r.at > 0) r.at else now)))
+                    store.deleteCloudOnly(listOf(r.name))
+                }
+                _state.update { s ->
+                    s.copy(cloudFiles = s.cloudFiles - r.name, qualities = if (q == null) s.qualities else s.qualities + (r.clip to (s.qualities[r.clip].orEmpty() + q)),
+                        sizes = s.sizes + (r.clip to (s.sizes[r.clip] ?: 0L) + r.bytes))
+                }
+            }
+        }
+    } catch (e: Throwable) { runCatching { DocumentsContract.deleteDocument(resolver, part) }; throw e }
+}
+
+/**
+ * Moves every version the cloud has of the saved files [names] to the account's trash. Not of one that is on the phone or
+ * named by the library (again), and not the file an edit that stays was made from. Returns how many went.
+ */
+internal fun Library.trashInCloud(cloud: ElgigantenCloud, names: Set<String>, check: () -> Unit, pause: (Int) -> Long = { 2000L * it }, progress: (String) -> Unit): Int {
+    val go = names.filter { n -> n !in _state.value.cloudFiles && fileUri(n)?.let(::exists) != true }
+    var gone = 0
+    if (go.isNotEmpty()) {
+        progress("Looking in ${ElgigantenCloud.NAME}")
+        val here = backupFiles().associate { it.path to it.size }
+        val away = _state.value.cloudFiles
+        // The originals of the edits that are still there, on either side.
+        val needed = store.edits().filter { e -> (here[e.name] ?: away[e.name]?.bytes) == e.bytes }.mapNotNull { EditRecipe.fromJson(it.recipe) }
+        val seals = seals(cloud)
+        for (c in listOfNotNull(cloud, cloud.with(null).takeIf { cloud.crypt != null && prefs.cloudPlain > 0 })) {
+            val sender = CloudSender(c, check, pause = pause)
+            val have = sender.held(go)
+            val wanted = go.toSet()
+            val places = have.filter { (place, f) ->
+                val path = if (c.crypt != null) CloudLayout.clipAt("${CloudLayout.CLIPS}/$place")?.first else BackupFileLine.plain(place)
+                path in wanted && needed.none { r -> r.file == path && (if (c.crypt == null) f.md5 == null || f.md5 == r.md5 else seals?.get(r.md5).let { it == null || it.place == place }) }
+            }.keys
+            for (p in places) { check(); sender.must { c.delete("${ElgigantenCloud.FILES}/$p") }; gone++ }
+        }
+        AppLog.i("${ElgigantenCloud.NAME}: %,d file(s) of deleted clips moved to its trash".format(gone))
+    }
+    dropTasks(CloudTask.TRASH, names)
+    return gone
+}
+
+/** The files that are only in the cloud and that it hasn't got any more as they were. */
+internal fun Library.missingInCloud(cloud: ElgigantenCloud, check: () -> Unit): List<FileFailed> =
+    _state.value.cloudFiles.values.groupBy { it.folder }.flatMap { (folder, rows) ->
+        val have = CloudSender(cloud.at(folder), check).held(rows.map { it.place })
+        rows.filter { r -> have[r.place].let { it == null || it.bytes != r.bytes || (it.md5 != null && it.md5 != r.seal) } }.map { FileFailed(it.name, "Not in the cloud any more") }
+    }
+
+/** The clips that leave the phone by themselves now, and in how many millis there is another one that will; null = none. */
+internal fun Library.dueToLeave(now: Long): Pair<Set<String>, Long?> {
+    val s = _state.value
+    val owners = ExportPlan.fileOwners(s)
+    val has = cloudHas()
+    val files = backupFiles().mapNotNull { i -> owners[i.path]?.takeIf { it.id !in s.stays && it.id !in inUse && it.id !in s.moving && has.has(i, notes = true) }?.let { it.id to i.modified } }
+    val (due, later) = files.groupBy({ it.first }) { it.second }.mapValues { (_, m) -> m.max() + StayOnPhone.ms - now }.entries.partition { it.value <= 0 }
+    return due.mapTo(HashSet()) { it.key } to later.minOfOrNull { it.value }?.coerceAtMost(StayOnPhone.ms)
+}
+
+/** How long a clip that was just saved is still on the phone when clips are kept in the cloud only; the emulator test shortens it. */
+internal object StayOnPhone { @Volatile var ms = 10 * 60_000L }
+
+/** What was asked for and is stopped, or can't be done: forgotten. */
+internal fun Library.giveUp(kind: BackupJob.Kind) {
+    val what = when (kind) { BackupJob.Kind.Move -> CloudTask.MOVE; BackupJob.Kind.Fetch -> CloudTask.FETCH; BackupJob.Kind.Trash -> CloudTask.TRASH; else -> return }
+    dropTasks(what, tasks(what))
+}

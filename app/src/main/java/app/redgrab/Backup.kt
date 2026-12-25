@@ -66,6 +66,9 @@ object Backup {
         val clips: List<ClipRow> = emptyList(),
         val hidden: List<String> = emptyList(),
         val onlineOnly: List<String> = emptyList(),
+        /** Files that are in the cloud and not on the phone, and where clips stay; not in backups up to 13.120. */
+        val cloudOnly: List<CloudOnlyRow> = emptyList(),
+        val stays: List<StayRow> = emptyList(),
         val copies: List<CopyRow> = emptyList(),
         /** How edited files came to be; not in backups up to 13.118. */
         val edits: List<EditRow> = emptyList(),
@@ -92,6 +95,10 @@ object Backup {
             .put("nicheIds", c.nicheIds).put("sexuality", c.sexuality).put("verified", c.verified).put("description", c.description)
             .put("colIds", c.colIds).putOpt("file", c.file) })
         o.put("hidden", JSONArray(d.hidden)).put("onlineOnly", JSONArray(d.onlineOnly)).put("watched", JSONArray(d.watched))
+        // By name: the same files give the same list, in whatever order they were noted.
+        o.put("cloudOnly", arr(d.cloudOnly.sortedBy { it.name }) { c -> JSONObject().put("name", c.name).put("clip", c.clip).put("bytes", c.bytes).put("modified", c.modified)
+            .put("md5", c.md5).put("folder", c.folder).put("place", c.place).put("seal", c.seal).put("at", c.at) })
+        o.put("stays", arr(d.stays.sortedBy { it.id }) { JSONObject().put("id", it.id).put("how", it.how) })
         o.put("copies", arr(d.copies) { c -> JSONObject().put("id", c.id).put("originalId", c.originalId).put("file", c.file).put("note", c.note)
             .put("created", c.created).put("duration", c.duration).put("hasAudio", c.hasAudio).put("width", c.width).put("height", c.height) })
         o.put("edits", arr(d.edits) { JSONObject().put("name", it.name).put("bytes", it.bytes).put("recipe", it.recipe) })
@@ -140,6 +147,11 @@ object Backup {
                 views = c.optLong("views"), likes = c.optLong("likes"), nicheIds = c.optString("nicheIds"), sexuality = c.optString("sexuality"),
                 verified = c.optBoolean("verified"), description = c.optString("description"), colIds = c.optString("colIds"), file = c.str("file")) },
             hidden = strings(o, "hidden"), onlineOnly = strings(o, "onlineOnly"), watched = strings(o, "watched"),
+            // (Read as from anywhere: only files that belong in the save folder and in a backup folder.)
+            cloudOnly = list(o, "cloudOnly") { c -> CloudOnlyRow(c.getString("name"), c.getString("clip"), c.getLong("bytes"), c.optLong("modified"), c.getString("md5"),
+                c.getString("folder"), c.getString("place"), c.getString("seal"), c.optLong("at")).also {
+                require(target(FILES + it.name) != null && target(FILES + it.place) != null && ElgigantenCloud.isFolder(it.folder) && it.md5.length == 32) } },
+            stays = list(o, "stays") { StayRow(it.getString("id"), it.getInt("how")) },
             copies = list(o, "copies") { c -> CopyRow(c.getString("id"), c.getString("originalId"), c.getString("file"), c.optString("note"),
                 c.optLong("created"), c.optDouble("duration", 0.0), c.optBoolean("hasAudio"), c.optInt("width"), c.optInt("height")) },
             edits = list(o, "edits") { EditRow(it.getString("name"), it.getLong("bytes"), it.getString("recipe")) },

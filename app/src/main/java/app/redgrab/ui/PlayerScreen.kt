@@ -1,5 +1,9 @@
 package app.redgrab.ui
 
+import app.redgrab.goesToCloud
+import app.redgrab.cloudFile
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.CloudDone
 import app.redgrab.getOriginal
 import app.redgrab.originalOf
 import app.redgrab.*
@@ -149,8 +153,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Where a clip is played from. Saved files play offline; others stream from their site. */
-private enum class Source { Saved, Stream }
+/** Where a clip is played from. Saved files play offline; those in the cloud only stream from there, others from their site. */
+private enum class Source { Saved, Cloud, Stream }
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -245,20 +249,39 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         // Never started out of sight: a clip that is loaded while the app is locked or not in front waits.
         exo.playWhenReady = !app.redgrab.AppLock.locked && life.currentState.isAtLeast(Lifecycle.State.RESUMED)
     }
+    fun loadCloud(row: app.redgrab.CloudOnlyRow) {
+        currentSource = Source.Cloud
+        firstFrame = false
+        error = null
+        exo.setMediaSource(DefaultMediaSourceFactory(app.redgrab.CloudPlay.source(ctx, row)).createMediaSource(app.redgrab.CloudPlay.item(row)))
+        exo.prepare()
+        exo.playWhenReady = !app.redgrab.AppLock.locked && life.currentState.isAtLeast(Lifecycle.State.RESUMED)
+    }
+    // What is open doesn't leave the phone meanwhile.
+    DisposableEffect(clip.id) { val id = clip.id; vm.library.inUse += id; onDispose { vm.library.inUse -= id } }
     LaunchedEffect(app.redgrab.AppLock.locked) { if (app.redgrab.AppLock.locked) exo.pause() }
 
     // Saved file first (HD, then SD); stream only clips that aren't on the phone.
-    LaunchedEffect(clip.id, s.qualities[clip.id], clip.copyFile) {
+    LaunchedEffect(clip.id, s.qualities[clip.id], clip.copyFile, s.cloudOnly[clip.id]) {
         retried = false
         position = 0; duration = 0
         mediaSize = if (clip.width > 0 && clip.height > 0) clip.width to clip.height else 0 to 0
         val local = withContext(Dispatchers.IO) { vm.library.markSeen(listOf(clip.id)); vm.library.localFile(clip) }
         playingQuality = local?.second
         imageUri = null
+        val away = if (local == null) s.cloudFile(clip.id) else null
+        val shut = if (away != null) app.redgrab.CloudPlay.missing(vm.library.prefs) else null
         if (clip.isImage) {
             exo.stop(); exo.clearMediaItems()
             when {
                 local != null -> { currentSource = Source.Saved; error = null; imageUri = local.first }
+                away != null && shut == null -> {
+                    currentSource = Source.Cloud; error = null; buffering = true
+                    withContext(Dispatchers.IO) { runCatching { app.redgrab.CloudPlay.picture(ctx, away) } }
+                        .onSuccess { imageUri = Uri.fromFile(it) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = "Not loaded: ${it.message}" }
+                    buffering = false
+                }
+                shut != null && (clip.copyFile != null || clip.hd == null) -> { currentSource = Source.Cloud; error = shut }
                 // An online GIF that isn't saved yet: shown straight from its site.
                 clip.copyFile == null && clip.hd != null -> { currentSource = Source.Stream; error = null; imageUri = Uri.parse(clip.hd) }
                 else -> { currentSource = Source.Saved; error = "The file is missing from the save folder." }
@@ -266,7 +289,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             return@LaunchedEffect
         }
         var c = clip
-        if (local == null && c.hd == null && c.sd == null && !c.isCopy && !c.imported) {
+        if (local == null && away == null && c.hd == null && c.sd == null && !c.isCopy && !c.imported) {
             // A RedGifs clip found on Reddit: only its ID is known until RedGifs is asked.
             exo.stop(); exo.clearMediaItems()
             firstFrame = false; error = null; currentSource = Source.Stream
@@ -280,6 +303,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         fun none(why: String) { exo.stop(); exo.clearMediaItems(); firstFrame = false; error = why }
         when {
             local != null -> load(c, Source.Saved, local.first)
+            away != null && shut == null -> loadCloud(away)
+            shut != null && (c.isCopy || c.imported || stream == null) -> { currentSource = Source.Cloud; none(shut) }
             c.isCopy -> none("The edited file is missing from the save folder.")
             c.imported -> none("The file is missing from the save folder.")
             stream != null -> load(c, Source.Stream, stream)
@@ -303,6 +328,12 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             override fun onPlayerError(e: PlaybackException) {
                 val clip = currentClip
                 AppLog.w("Playback error for ${clip.id} (${currentSource}): ${e.errorCodeName}")
+                // From the cloud: the reason in words. Only a clip that has a site can be played from somewhere else.
+                if (currentSource == Source.Cloud && (retried || clip.isCopy || clip.imported)) {
+                    val auth = generateSequence<Throwable>(e) { it.cause }.take(6).firstNotNullOfOrNull { it as? app.redgrab.CloudAuthException }
+                    error = auth?.message ?: "Can't play this clip from the cloud (${e.errorCodeName})."
+                    return
+                }
                 if (retried || clip.imported) { error = "Can't play this clip (${e.errorCodeName}). See Log."; return }
                 retried = true
                 scope.launch {
@@ -536,7 +567,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         }
 
         // A thin accent line marks anything that's streaming rather than playing from the phone.
-        if (currentSource == Source.Stream && error == null) {
+        if (currentSource != Source.Saved && error == null) {
             Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(3.dp).background(RgRed))
         }
 
@@ -694,7 +725,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 val have = s.qualities[clip.id] ?: emptySet()
                 // What its files take on the phone, once the save folder has been measured.
                 val inCloud = s.cloudWaiting?.takeIf { clip.id in s.saved }?.let { if (clip.id in it) "Not in the cloud yet" else if (clip.id in s.cloudNotes) "Original in the cloud" else "In the cloud" }
-                val onPhone = listOfNotNull(s.sizes[clip.id]?.let(Format::size), inCloud).joinToString(" · ").ifEmpty { null }
+                val onPhone = listOfNotNull(s.size(clip.id).takeIf { it > 0 }?.let(Format::size), if (clip.id in s.cloudOnly) "Cloud only" else if (s.stays[clip.id] == app.redgrab.Stay.NEVER) "Phone only" else inCloud).joinToString(" · ").ifEmpty { null }
                 // Deleted on its site since it was saved: this file is the only one there is.
                 val onlyHere = "Only on this phone".takeIf { clip.id in s.saved && !clip.isCopy && !app.redgrab.StillOnline.ownFile(clip) && s.reach(clip) == false }
                 if (info) Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -717,6 +748,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         Spacer(Modifier.weight(1f))
                         Text(
                             listOfNotNull(when {
+                                currentSource == Source.Cloud -> "Playing from the cloud"
                                 currentSource == Source.Stream -> "Streaming from ${OnlineSource.of(clip.id).label}"
                                 playingQuality == Quality.LEGACY -> "Playing saved file"
                                 playingQuality != null -> "Playing saved ${playingQuality!!.label}"
@@ -754,7 +786,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     // Save → ring with the progress → "Saved". A saved video then offers Edit; pictures can't be trimmed.
                     // "Saved" stays and opens where the clip belongs; holding Save asks first, whatever the setting.
-                    SaveButton(saveProgress, saved, waits = saveWaits, kept = clip.id in s.keptOnline, onWaits = { vm.queuedTapped(clip.id) }, onDone = { vm.organise(clip) }, onLong = if (online) ({ vm.saveOnline(clip, ask = true) }) else null) {
+                    SaveButton(saveProgress, saved, waits = saveWaits, kept = clip.id in s.keptOnline, cloud = clip.id in s.cloudOnly, toCloud = vm.goesToCloud(clip.id), onWaits = { vm.queuedTapped(clip.id) }, onDone = { vm.organise(clip) }, onLong = if (online) ({ vm.saveOnline(clip, ask = true) }) else null) {
                         if (online) vm.saveOnline(clip) else vm.downloadShown(clip.id)
                     }
                     PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else if (vm.subtracktThere) "Send" else "WhatsApp", Color.White.copy(alpha = 0.15f)) {
@@ -817,11 +849,11 @@ private fun QualityChip(q: Quality, saved: Boolean, available: Boolean, download
  */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun SaveButton(progress: Float?, done: Boolean, waits: Boolean = false, kept: Boolean = false, onWaits: () -> Unit = {}, onDone: () -> Unit, onLong: (() -> Unit)?, onClick: () -> Unit) {
+private fun SaveButton(progress: Float?, done: Boolean, waits: Boolean = false, kept: Boolean = false, cloud: Boolean = false, toCloud: Boolean = false, onWaits: () -> Unit = {}, onDone: () -> Unit, onLong: (() -> Unit)?, onClick: () -> Unit) {
     val busy = progress != null && !done
     val queued = waits && !done && !busy
-    // Kept online only: said quietly; a tap saves it to the phone after all.
-    val online = kept && !done && !busy && !queued
+    // Kept online or in the cloud only: said quietly; a tap saves it to the phone after all.
+    val online = (kept || cloud) && !done && !busy && !queued
     val shown by androidx.compose.animation.core.animateFloatAsState((progress ?: 0f).coerceIn(0f, 1f), label = "save")
     // A theme with a pale accent of its own sets the button in its dark ink; on the app's red it stays white.
     val ink = if (done || busy || queued || online || look.mark == ClipMark.Classic) Color.White else MaterialTheme.colorScheme.onPrimary
@@ -840,13 +872,13 @@ private fun SaveButton(progress: Float?, done: Boolean, waits: Boolean = false, 
                             strokeWidth = 2.dp, trackColor = Color.White.copy(alpha = 0.25f))
                     else CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                     3 -> Icon(Icons.Default.Schedule, null, tint = ink, modifier = Modifier.size(18.dp))
-                    4 -> Icon(Icons.Default.Cloud, null, tint = ink, modifier = Modifier.size(18.dp))
-                    else -> Icon(Icons.Default.Download, null, tint = ink, modifier = Modifier.size(18.dp))
+                    4 -> Icon(if (cloud) Icons.Default.CloudDone else Icons.Default.Cloud, null, tint = ink, modifier = Modifier.size(18.dp))
+                    else -> Icon(if (toCloud) Icons.Default.CloudUpload else Icons.Default.Download, null, tint = ink, modifier = Modifier.size(18.dp))
                 }
             }
         }
         Spacer(Modifier.width(5.dp))
-        Text(when { done -> "Saved"; busy && progress != null && progress >= 0f -> "%d%%".format((shown * 100).toInt()); busy -> "Saving"; queued -> "Queued"; online -> "Online only"; else -> "Save" },
+        Text(when { done -> "Saved"; busy && progress != null && progress >= 0f -> "%d%%".format((shown * 100).toInt()); busy -> "Saving"; queued -> "Queued"; cloud -> "Cloud only"; online -> "Online only"; else -> "Save" },
             color = ink, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1)
     }
 }

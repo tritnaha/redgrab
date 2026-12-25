@@ -175,6 +175,23 @@ data class SmallerRow(@PrimaryKey val name: String, val level: Int, val before: 
 @Entity(tableName = "edit")
 data class EditRow(@PrimaryKey val name: String, val bytes: Long, val recipe: String)
 
+/**
+ * A saved file that is in the cloud and no longer on the phone: [name] in the save folder, of the clip [clip], [bytes]
+ * long with the checksum [md5]. It is at [place] below the files of the cloud's [folder]; [seal]: the checksum the cloud
+ * gave for it there. [modified]: the time the file had on the phone.
+ */
+@Entity(tableName = "cloud_only")
+data class CloudOnlyRow(@PrimaryKey val name: String, val clip: String, val bytes: Long, val modified: Long, val md5: String,
+                        val folder: String, val place: String, val seal: String, val at: Long)
+
+/** Where a clip is to stay, against what the mode says ([Stay]). */
+@Entity(tableName = "stay")
+data class StayRow(@PrimaryKey val id: String, val how: Int)
+
+/** Something asked for that is still to be done with the cloud ([CloudTask]): [key] is a clip's ID, or a file's place in the save folder. */
+@Entity(tableName = "cloud_queue", primaryKeys = ["key", "what"])
+data class CloudTaskRow(val key: String, val what: Int, val at: Long)
+
 /** The download queue the worker picks up ("<id>" or "<id> HD"/"<id> SD"). */
 @Entity(tableName = "queue")
 data class QueueRow(@PrimaryKey val pos: Int, val entry: String)
@@ -277,6 +294,18 @@ interface Store {
     @Insert(onConflict = OnConflictStrategy.IGNORE) fun putOnlineOnly(rows: List<OnlineOnlyRow>)
     @Query("DELETE FROM online_only WHERE id IN (:ids)") fun deleteOnlineOnly(ids: List<String>)
 
+    // what is in the cloud only, where clips stay, and what is still to be moved
+    @Query("SELECT * FROM cloud_only") fun cloudOnly(): List<CloudOnlyRow>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun putCloudOnly(rows: List<CloudOnlyRow>)
+    @Query("DELETE FROM cloud_only WHERE name IN (:names)") fun deleteCloudOnly(names: List<String>)
+    @Query("SELECT * FROM stay") fun stays(): List<StayRow>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun putStays(rows: List<StayRow>)
+    @Query("DELETE FROM stay WHERE id IN (:ids)") fun deleteStays(ids: List<String>)
+    @Query("SELECT * FROM cloud_queue ORDER BY at, rowid") fun cloudTasks(): List<CloudTaskRow>
+    @Insert(onConflict = OnConflictStrategy.IGNORE) fun putCloudTasks(rows: List<CloudTaskRow>)
+    @Query("DELETE FROM cloud_queue WHERE what = :what AND `key` IN (:keys)") fun deleteCloudTasks(what: Int, keys: List<String>)
+    @Query("DELETE FROM cloud_queue WHERE what = :what") fun clearCloudTasks(what: Int)
+
     // how edited files came to be
     @Query("SELECT * FROM edit") fun edits(): List<EditRow>
     @Query("SELECT * FROM edit WHERE name = :name") fun edit(name: String): EditRow?
@@ -295,11 +324,11 @@ interface Store {
 }
 
 @Database(
-    version = 11, exportSchema = false,
+    version = 12, exportSchema = false,
     entities = [ClipRow::class, OverrideRow::class, CopyRow::class, HiddenRow::class, SavedRow::class, FailureRow::class,
         FileRow::class, NicheRow::class, PerformerRow::class, CollectionRow::class, WatchedRow::class, SyncRow::class, QueueRow::class,
         UnseenRow::class, LocalColRow::class, LocalMemberRow::class, ShownRow::class, EventRow::class, OnlineCheckRow::class,
-        OnlineOnlyRow::class, SmallerRow::class, EditRow::class],
+        OnlineOnlyRow::class, SmallerRow::class, EditRow::class, CloudOnlyRow::class, StayRow::class, CloudTaskRow::class],
 )
 abstract class AppDb : RoomDatabase() {
     abstract fun store(): Store
@@ -409,11 +438,21 @@ abstract class AppDb : RoomDatabase() {
             }
         }
 
+        /** 13.120 to 13.121: files that are in the cloud only, where clips stay, and what is still to be moved. */
+        private val V11_12 = object : androidx.room.migration.Migration(11, 12) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `cloud_only` (`name` TEXT NOT NULL, `clip` TEXT NOT NULL, `bytes` INTEGER NOT NULL, `modified` INTEGER NOT NULL, " +
+                    "`md5` TEXT NOT NULL, `folder` TEXT NOT NULL, `place` TEXT NOT NULL, `seal` TEXT NOT NULL, `at` INTEGER NOT NULL, PRIMARY KEY(`name`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `stay` (`id` TEXT NOT NULL, `how` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `cloud_queue` (`key` TEXT NOT NULL, `what` INTEGER NOT NULL, `at` INTEGER NOT NULL, PRIMARY KEY(`key`, `what`))")
+            }
+        }
+
         fun open(ctx: Context, name: String = "redgrab.db"): AppDb =
             Room.databaseBuilder(ctx.applicationContext, AppDb::class.java, name)
                 // The library is small and is read once at start, like the files were; writes are single rows.
                 .allowMainThreadQueries()
-                .addMigrations(V1_2, V2_3, V3_4, V4_5, V5_6, V6_7, V7_8, V8_9, V9_10, V10_11)
+                .addMigrations(V1_2, V2_3, V3_4, V4_5, V5_6, V6_7, V7_8, V8_9, V9_10, V10_11, V11_12)
                 .build()
     }
 }

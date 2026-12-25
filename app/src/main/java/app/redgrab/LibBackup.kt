@@ -28,7 +28,7 @@ internal fun Library.backupData(withFiles: Boolean): Backup.Data = synchronized(
         // As the library holds them (the same as its database): likes and collections, saved ones, imported files.
         clips = raw.mapIndexed { i, c -> ClipRow.of(c, ClipRow.LIBRARY, i) } + extras.mapIndexed { i, c -> ClipRow.of(c, ClipRow.EXTRA, i) } +
             imports.mapIndexed { i, c -> ClipRow.of(c, ClipRow.IMPORTED, i) },
-        hidden = store.hidden(), onlineOnly = store.onlineOnly(), copies = store.copies(), edits = store.edits(), niches = store.niches(),
+        hidden = store.hidden(), onlineOnly = store.onlineOnly(), cloudOnly = store.cloudOnly(), stays = store.stays(), copies = store.copies(), edits = store.edits(), niches = store.niches(),
         overrides = store.overrides(), localCols = store.localCollections(), members = store.localMembers(), watched = store.watched(),
         shown = store.shownRows(), events = store.events(0, Int.MAX_VALUE), syncs = store.syncs(),
         values = prefs.backupValues(),
@@ -160,7 +160,7 @@ internal fun Library.sendFiles(cloud: ElgigantenCloud, items: List<BackupItem>, 
     val rest = notes.keys - edits.mapTo(HashSet()) { it.path }
     if (rest.isEmpty()) return SentAll(r, unread, edits)
     val (r2, unread2) = send(items.filter { it.path in rest })
-    return SentAll(FilesSent(r.ok + r2.ok, r.sent + r2.sent, r.bytes + r2.bytes, r.there + r2.there, r.checked + r2.checked, r.failed + r2.failed), unread + unread2, edits)
+    return SentAll(FilesSent(r.ok + r2.ok, r.sent + r2.sent, r.bytes + r2.bytes, r.there + r2.there, r.checked + r2.checked, r.failed + r2.failed, r.sure + r2.sure), unread + unread2, edits)
 }
 
 /**
@@ -168,16 +168,20 @@ internal fun Library.sendFiles(cloud: ElgigantenCloud, items: List<BackupItem>, 
  * saved file goes up as itself into the cloud's "files" folder, unless the same one is there already; the cloud's
  * checksums are compared with the phone's; then the list goes up as [name], last, so a backup shows in the cloud only
  * once what it names is there. A backup cut short goes on from where it stopped. [need] is told the bytes to send
- * before any go up, [sent] each file's bytes once it is there; [check] throws when the work is to stop.
+ * before any go up, [known] leaves out what isn't there already, [look] makes sure of the files that are only there, [sent] each file's bytes once it is there; [check] throws when the work is to stop.
  */
 fun Library.backupToCloud(cloud: ElgigantenCloud, name: String, withFiles: Boolean, check: () -> Unit = {}, need: (Long) -> Unit = {},
-                          sent: (Long) -> Unit = {}, progress: (String) -> Unit): CloudBackupMade {
+                          sent: (Long) -> Unit = {}, known: Boolean = false, look: Boolean = false, progress: (String) -> Unit): CloudBackupMade {
     progress("Reading the library")
     val data = backupData(withFiles)
-    val items = if (withFiles) backupFiles() else emptyList()
+    val has = if (known) cloudHas(cloud.crypt, cloud.place()) else null
+    val items = if (withFiles) forCloud(backupFiles()).filter { has?.has(it, notes = true) != false } else emptyList()
+    // What the phone no longer has: looked for now and then, so that a loss is noticed.
+    val away = _state.value.cloudFiles.size
+    val missing = if (look && away > 0) missingInCloud(cloud, check).also { prefs.cloudOnlyChecked = System.currentTimeMillis() } else emptyList()
     val (r, unread, edits) = sendFiles(cloud, items, items.mapTo(HashSet()) { it.path }, check, need, sent, progress)
     if (withFiles) noteInCloud(cloud, items, r.ok.map { it.path }, all = true, edits = edits.map { it.path })
-    val failed = unread + r.failed
+    val failed = missing + unread + r.failed
     progress("Uploading the list")
     val list = java.io.ByteArrayOutputStream()
     ZipOutputStream(list).use { zip ->
@@ -204,12 +208,14 @@ fun Library.backupToCloud(cloud: ElgigantenCloud, name: String, withFiles: Boole
     AppLog.i("Backup to ${ElgigantenCloud.NAME}: %,d clips, %,d file(s): %,d sent (%s), %,d there already, %,d confirmed by checksum, %,d as settings, %,d failed; list %s".format(
         data.clips.size, r.ok.size + edits.size + failed.size, r.sent, Format.size(r.bytes), r.there, r.checked, edits.size, failed.size, Format.size(list.size().toLong())))
     val e = edits.size
-    return CloudBackupMade(data.clips.size, r.ok.size + e + failed.size, r.ok.size + e, r.sent, r.bytes, r.there + e, r.checked + e, failed)
+    // Those that are only there belong to it as well.
+    val only = if (withFiles) away - missing.size else 0
+    return CloudBackupMade(data.clips.size, r.ok.size + e + only + failed.size, r.ok.size + e + only, r.sent, r.bytes, r.there + e + only, r.checked + e + if (look) only else 0, failed)
 }
 
 /** The bytes a backup with files would send to [cloud] now: by name and size only, so nothing is read for it. */
 fun Library.cloudNeed(cloud: ElgigantenCloud): Long {
-    val all = backupFiles()
+    val all = forCloud(backupFiles())
     val edits = CloudSender(cloud, seals = seals(cloud)).covered(editNotes(all)).mapTo(HashSet()) { it.path }
     val items = all.filter { it.path !in edits }
     val have = cloud.held(items.map { it.path })
@@ -414,7 +420,14 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
         tx {
             if (Backup.Part.Clips in parts) {
                 val have = (raw + extras + imports).mapTo(HashSet()) { it.id }
-                val onPhone = { r: ClipRow -> if (r.kind == ClipRow.IMPORTED) r.file?.let { f -> fileUri(f)?.let(::exists) } == true else r.id in s.qualities }
+                // Files that were in the cloud only still are: nothing is fetched for them.
+                val known = store.cloudOnly().mapTo(HashSet()) { it.name }
+                val away = data.cloudOnly.filter { it.name !in known && fileUri(it.name)?.let(::exists) != true }
+                AppDb.sliced(away) { store.putCloudOnly(it) }
+                val there = store.cloudOnly().let { rows -> rows.mapTo(HashSet()) { it.name } to rows.mapTo(HashSet()) { it.clip } }
+                val mineStay = store.stays().mapTo(HashSet()) { it.id }
+                AppDb.sliced(data.stays.filter { it.id !in mineStay }) { store.putStays(it) }
+                val onPhone = { r: ClipRow -> if (r.kind == ClipRow.IMPORTED) r.file?.let { f -> f in there.first || fileUri(f)?.let(::exists) == true } == true else r.id in s.qualities || r.id in there.second }
                 val next = (store.clips(ClipRow.EXTRA).maxOfOrNull { it.pos } ?: -1) + 1
                 val (add, keep) = Backup.newClips(data.clips, have, onPhone, next)
                 AppDb.sliced(add) { store.putClips(it) }
@@ -422,7 +435,7 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                 AppDb.sliced(keep.toList()) { part -> store.putOnlineOnly(part.map { OnlineOnlyRow(it, now) }) }
                 AppDb.sliced(data.hidden) { part -> store.putHidden(part.map(::HiddenRow)) }
                 val copyIds = copies.mapTo(HashSet()) { it.id }
-                store.putCopies(data.copies.filter { it.id !in copyIds && fileUri(it.file)?.let(::exists) == true })
+                store.putCopies(data.copies.filter { it.id !in copyIds && (it.file in there.first || fileUri(it.file)?.let(::exists) == true) })
                 // Also where the file isn't back: it still says what it was made from.
                 val noted = store.edits().mapTo(HashSet()) { it.name }
                 store.putEdits(data.edits.filter { it.name !in noted })
@@ -492,7 +505,8 @@ internal fun Library.reloadAfterRestore() {
     _state.update {
         it.copy(
             clips = compose(), localCollections = localCols, hidden = hidden, watched = store.watched().toSet(),
-            onlineOnly = store.onlineOnly().toSet(), history = store.syncs().map { r -> SyncRecord(r.time, r.total, r.added, r.removed, r.saved) },
+            onlineOnly = store.onlineOnly().toSet(), cloudFiles = store.cloudOnly().associateBy { c -> c.name }, stays = store.stays().associate { c -> c.id to c.how },
+            savedAt = readSavedAt(), history = store.syncs().map { r -> SyncRecord(r.time, r.total, r.added, r.removed, r.saved) },
         )
     }
 }

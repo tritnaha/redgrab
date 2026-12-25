@@ -39,6 +39,8 @@ fun Library.delete(originals: kotlin.collections.Collection<String>, copyIds: ko
         // A Discover clip that's deleted (not hidden) has no reason to stay listed.
         if (hadExtras) extras = extras.filter { it.id !in origSet }
         val goneIds = gone.map { it.id }
+        // The copies in the cloud stay there, unless they are asked to go ([CloudTask.TRASH]); the library no longer names them.
+        val cloudNames = (origSet + goneIds).let { all -> _state.value.cloudFiles.values.filter { it.clip in all }.map { it.name } }
         tx {
             AppDb.sliced(leaving) { store.deleteMembersOf(it); store.deleteOverrides(it) }
             store.deleteCopies(goneIds)
@@ -47,11 +49,13 @@ fun Library.delete(originals: kotlin.collections.Collection<String>, copyIds: ko
             if (hide) store.putHidden(hidden.map(::HiddenRow))
             if (hadExtras) saveExtras()
             AppDb.sliced(goneImports.map { it.id }) { store.deleteClips(it) }
-            AppDb.sliced(origSet) { store.deleteUnseen(it); store.deleteOnlineChecks(it); store.deleteOnlineOnly(it) }
+            AppDb.sliced(origSet) { store.deleteUnseen(it); store.deleteOnlineChecks(it); store.deleteOnlineOnly(it); store.deleteStays(it); store.deleteCloudTasks(CloudTask.MOVE, it); store.deleteCloudTasks(CloudTask.FETCH, it) }
+            AppDb.sliced(cloudNames) { store.deleteCloudOnly(it) }
         }
         val clips = compose()
         _state.update { s ->
-            s.copy(clips = clips, qualities = s.qualities - origSet, partial = s.partial - origSet, hidden = hidden, unseen = s.unseen - origSet, online = s.online - origSet, onlineOnly = s.onlineOnly - origSet)
+            s.copy(clips = clips, qualities = s.qualities - origSet, partial = s.partial - origSet, hidden = hidden, unseen = s.unseen - origSet, online = s.online - origSet, onlineOnly = s.onlineOnly - origSet,
+                cloudFiles = s.cloudFiles - cloudNames.toSet(), stays = s.stays - origSet, moving = s.moving - origSet)
         }
     }
     gone.forEach { rm(it.file) }
@@ -151,7 +155,7 @@ fun Library.forgetUnlisted(clipIds: kotlin.collections.Collection<String>) = syn
     raw = raw.filter { it.id !in outIds }
     saveLibrary()
     val q = _state.value.qualities
-    val kept = out.filter { !q[it.id].isNullOrEmpty() || !members[it.id].isNullOrEmpty() }.map { it.copy(sources = setOf(Clip.UNLIKED)) }
+    val kept = out.filter { !q[it.id].isNullOrEmpty() || !members[it.id].isNullOrEmpty() || it.id in _state.value.cloudOnly }.map { it.copy(sources = setOf(Clip.UNLIKED)) }
     if (kept.isNotEmpty()) { extras = extras.filter { it.id !in outIds } + kept; saveExtras() }
     val clips = compose()
     _state.update { it.copy(clips = clips) }
@@ -255,7 +259,8 @@ fun Library.addCopy(c: EditCopy) = synchronized(lock) {
 
 fun Library.removeCopy(id: String) = synchronized(lock) {
     copies = copies.filter { it.id != id }
-    store.deleteCopies(listOf(id))
+    val names = _state.value.cloudFiles.values.filter { it.clip == id }.map { it.name }
+    tx { store.deleteCopies(listOf(id)); store.deleteCloudOnly(names); store.deleteStays(listOf(id)) }
     val clips = compose()
-    _state.update { it.copy(clips = clips) }
+    _state.update { it.copy(clips = clips, cloudFiles = it.cloudFiles - names.toSet(), stays = it.stays - id, moving = it.moving - id) }
 }

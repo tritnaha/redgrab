@@ -3633,6 +3633,125 @@ class ScreenshotsTest {
         }
     }
 
+    /**
+     * Clips kept in the cloud only: picked ones leave the phone once the cloud has them, play from there, and come back as
+     * they were. In the mode "Cloud only" a new clip leaves by itself and the ones from before stay. A move can be paused
+     * and goes on without sending anything twice; leaving the mode brings everything back.
+     */
+    @Test fun clipsAreKeptInTheCloudOnly() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val prefs = lib.prefs
+        val folderBefore = prefs.folderUri; val labelBefore = prefs.folderLabel; val infoBefore = vm.playerInfo
+        val connect = BackupJob.connect
+        val stand = CloudStand()
+        val crypt = CloudCrypt.of(ByteArray(80) { (it * 7).toByte() })
+        val clips = listOf(mine[2], mine[3], mine[5], mine[7])
+        fun file(c: Clip) = File(PrivateDocs.dir(app), Quality.HD.fileName(c.id))
+        val sample = InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { it.readBytes() }
+        fun bytes(c: Clip) = sample + ByteArray(clips.indexOf(c) + 1)
+        fun save(c: Clip) { file(c).writeBytes(bytes(c)); lib.rescan(); lib.measure() }
+        fun within(what: () -> String, ms: Long = 120_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what() }
+        fun sent() = stand.uploads.mapNotNull { crypt.openPath(it.removePrefix("RedGrab/encrypted/")) }.filter { it.startsWith("clips/") }
+        fun away(c: Clip) = c.id in lib.state.value.cloudOnly && !file(c).exists()
+        fun here(c: Clip) = c.id in lib.state.value.saved && file(c).exists() && file(c).readBytes().contentEquals(bytes(c))
+        fun ended() = prefs.backupJob == null && lib.state.value.moving.isEmpty()
+        fun how() = "job ${prefs.backupJob}, status ${vm.backupStatus}, mode ${vm.keep}, moving ${lib.state.value.moving}, in the cloud ${lib.state.value.cloudOnly.keys}, here ${clips.filter(::here).map { it.id }}, sent ${sent()}, state ${prefs.autoState}, on screen ${onScreen()}"
+        fun press(text: String) {
+            within({ "\"$text\" isn't there: ${how()}" }, 60_000) { device.hasObject(By.text(text).enabled(true)) }
+            device.findObjects(By.text(text)).last().click(); device.waitForIdle()
+        }
+        try {
+            BackupJob.connect = { _, folder -> stand.cloud(folder) }
+            AutoState.quiet = 4_000; StayOnPhone.ms = 3_000
+            forgetPassword()
+            prefs.folderUri = PrivateDocs.TREE; prefs.folderLabel = "Inside the app"
+            prefs.setCloudKeys(ByteArray(80) { (it * 7).toByte() })
+            prefs.cloudRefresh = "R"; prefs.cloudUser = "u1"; prefs.autoState = null; prefs.autoBackupWifi = false; prefs.autoBackupFiles = true; prefs.autoBackupDays = 0
+            clips.take(3).forEach(::save)
+            scenario.onActivity { vm.settingsQuery = ""; vm.settingsPage = null; vm.onResume(); vm.readBackups(); vm.autoBackupWifi = false }
+
+            // Picked in the library.
+            tab("Saved")
+            scenario.onActivity { vm.selection = setOf(clips[0].id, clips[1].id) }
+            (look(By.desc("More")) ?: error("no menu for the selection; on screen: ${onScreen()}")).click()
+            press("Remove from phone, keep in cloud"); await("Keep 2 in the cloud only?")
+            shot("v13-cloud-only-ask")
+            press("Move")
+            within({ "they didn't leave the phone: ${how()}" }) { away(clips[0]) && away(clips[1]) && ended() }
+            check(here(clips[2])) { "one that wasn't picked is gone: ${how()}" }
+            within({ "no list says so: ${how()}" }) { !prefs.cloudListDue && ended() }
+            scenario.onActivity { vm.filter = Filter.Cloud }
+            shot("v13-cloud-only-list")
+
+            // Played from there.
+            val read = stand.reads.size
+            scenario.onActivity { vm.changePlayerInfo(true); vm.openPlayer(clips.take(2).mapNotNull { c -> lib.state.value.clips.firstOrNull { it.id == c.id } }, 0) }
+            within({ "it doesn't play from the cloud: ${how()}" }, 30_000) { stand.reads.size > read && device.hasObject(By.textContains("Playing from the cloud")) }
+            Thread.sleep(4_000)
+            check(!device.hasObject(By.textContains("Can't play"))) { "it can't be played: ${onScreen()}" }
+            val row = lib.state.value.cloudOnly.getValue(clips[0].id).single()
+            check(app.streamCache.whole(CloudPlay.key(row)) == row.bytes) { "what was played isn't the clip as it was: ${app.streamCache.whole(CloudPlay.key(row))} of ${row.bytes}" }
+            shot("v13-cloud-only-play")
+            // The Save button brings it back.
+            press("Cloud only")
+            within({ "it didn't come back: ${how()}" }) { here(clips[0]) && ended() }
+            within({ "it isn't played from the phone now: ${how()}" }, 30_000) { device.hasObject(By.textContains("Playing saved")) }
+            check(away(clips[1])) { "the other one came back too: ${how()}" }
+            scenario.onActivity { vm.closePlayer(); vm.filter = Filter.Saved }
+
+            // The mode: from here on new clips leave by themselves, those from before stay.
+            tab("Settings")
+            press("Change"); await("Phone with cloud backup")
+            shot("v13-mode")
+            press("Cloud only"); await("Move saved clips too?"); press("Only new ones")
+            within({ "the mode isn't set: ${how()}" }) { vm.keep == Keep.Cloud }
+            save(clips[3])
+            within({ "a new clip didn't leave by itself: ${how()}" }) { away(clips[3]) && prefs.backupJob == null }
+            check(here(clips[0]) && here(clips[2])) { "one from before left too: ${how()}" }
+            shot("v13-mode-cloud")
+
+            // Everything back: out of the mode.
+            press("Change"); press("Phone"); await("Save clips to the phone?"); press("Save all")
+            within({ "not everything came back: ${how()}" }) { clips.all(::here) && ended() && lib.state.value.cloudFiles.isEmpty() }
+
+            // Paused half way, and on again: nothing goes twice.
+            stand.held.clear(); stand.folders.clear(); stand.folders += "RedGrab"; stand.uploads.clear(); stand.slow = 4_000
+            prefs.autoState = null; File(app.filesDir, "cloud-seals.tsv").delete()
+            scenario.onActivity { vm.settingsPage = SettingsGroup.Backup; vm.askAllToCloud(); vm.confirmToCloud() }
+            within({ "nothing goes up: ${how()}" }) { sent().isNotEmpty() }
+            scrollTo("In progress"); press("Pause"); await("Paused")
+            Thread.sleep(6_000)
+            val n = sent().size
+            check(n < 4 && prefs.backupJob != null) { "it didn't stop half way: ${how()}" }
+            Thread.sleep(6_000)
+            check(sent().size == n) { "it goes on though paused: ${how()}" }
+            shot("v13-paused")
+            stand.slow = 0
+            press("Resume")
+            within({ "it doesn't go on: ${how()}" }) { clips.all(::away) && ended() }
+            check(sent().size == sent().toSet().size && sent().size == 4) { "something went up twice: ${how()}" }
+            scenario.onActivity { vm.fromCloud(clips.map { it.id }) }
+            within({ "they didn't come back at the end: ${how()}" }) { clips.all(::here) && ended() }
+            Log.i("RedGrabTest", "cloud only: ${stand.uploads.size} uploads, ${stand.reads.size} reads")
+        } finally {
+            BackupJob.stop(app)
+            scenario.onActivity { vm.closePlayer(); vm.keepAsk = null; vm.cloudMoveAsk = null; vm.keepShown = false; vm.setKeep(Keep.Phone); vm.filter = Filter.Saved; vm.changePlayerInfo(infoBefore) }
+            BackupJob.connect = connect
+            AutoState.quiet = AutoState.QUIET; StayOnPhone.ms = 10 * 60_000L
+            listOf(CloudTask.MOVE, CloudTask.FETCH, CloudTask.TRASH).forEach { lib.dropTasks(it, lib.tasks(it)) }
+            lib.setStay(lib.state.value.stays.keys, null)
+            lib.store.deleteCloudOnly(lib.state.value.cloudFiles.keys.toList())
+            lib.reloadAfterRestore()
+            forgetPassword()
+            prefs.cloudRefresh = null; prefs.cloudUser = null; prefs.autoState = null; prefs.autoBackupWifi = true; prefs.cloudListDue = false; prefs.uploadsPaused = false
+            prefs.lastBackup = null; prefs.lastBackupFailed = null
+            clips.forEach { file(it).delete() }
+            prefs.folderUri = folderBefore; prefs.folderLabel = labelBefore
+            lib.rescan(); lib.measure()
+            scenario.onActivity { vm.settingsPage = null; vm.onResume() }
+        }
+    }
+
     /** A stand-in for Elgiganten Cloud that keeps what it is sent (by path under Archive) and can lose its connection or damage a file. */
     private class CloudStand {
         val held = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
@@ -3642,6 +3761,9 @@ class ScreenshotsTest {
         @Volatile var spoil: (String) -> Boolean = { false }
         /** Listed, but not handed out. */
         @Volatile var refuse: (String) -> Boolean = { false }
+        /** The files that were asked for, by path; how long each upload takes. */
+        val reads = java.util.concurrent.CopyOnWriteArrayList<String>()
+        @Volatile var slow = 0L
         /** Where each request for the rest of a file started. */
         val rests = java.util.concurrent.CopyOnWriteArrayList<Long>()
         @Volatile private var pending = ""
@@ -3665,7 +3787,7 @@ class ScreenshotsTest {
                     if (offline(pending)) throw java.net.SocketException("cut")
                     200 to """{"state":"INCOMPLETE","upload_url":"https://up.jottacloud.com/u","resume_pos":0}""".toByteArray()
                 }
-                req.url.host == "up.jottacloud.com" -> { uploads += pending; held[pending] = if (spoil(pending)) ByteArray(sent.size) else sent; 201 to "{}".toByteArray() }
+                req.url.host == "up.jottacloud.com" -> { if (slow > 0) Thread.sleep(slow); uploads += pending; held[pending] = if (spoil(pending)) ByteArray(sent.size) else sent; 201 to "{}".toByteArray() }
                 req.url.queryParameter("mkDir") == "true" -> { folders += path; 200 to "<folder/>".toByteArray() }
                 req.url.queryParameter("dl") == "true" -> (if (held.remove(path) != null) 200 else 404) to ByteArray(0)
                 req.url.queryParameter("dlDir") == "true" -> { folders.removeIf { it == path || it.startsWith("$path/") }; held.keys.removeIf { it.startsWith("$path/") }; 200 to ByteArray(0) }
@@ -3673,6 +3795,7 @@ class ScreenshotsTest {
                     val from = req.header("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
                     val all = held[path].takeIf { !refuse(path) && req.header("Authorization") == "Bearer A" }
                     if (from > 0) rests += from.toLong()
+                    reads += path
                     if (all == null) 404 to ByteArray(0) else if (from > 0) 206 to all.copyOfRange(from, all.size) else 200 to all
                 }
                 req.method == "GET" -> 200 to listing(path).toByteArray()

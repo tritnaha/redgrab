@@ -366,6 +366,14 @@ class Prefs(context: Context) : RedditStore, CloudStore {
     var autoBackupDays: Int by int("autoBackupDays", 0)
     var autoBackupFiles: Boolean by bool("autoBackupFiles", true)
     var autoBackupWifi: Boolean by bool("autoBackupWifi", true)
+    /** Clips are kept in the cloud only: with backing up as you save on, each file leaves the phone once it is there ([Keep.Cloud]). */
+    var cloudOnlyMode: Boolean by bool("cloudOnlyMode", false)
+    /** What goes up by itself was paused; it goes on when you say so ([BackupJob.pause]). */
+    var uploadsPaused: Boolean by bool("uploadsPaused", false)
+    /** Files left the phone, or came back, since the last list went to the cloud. */
+    var cloudListDue: Boolean by bool("cloudListDue", false)
+    /** When it was last looked whether the files that are only in the cloud are still there. */
+    var cloudOnlyChecked: Long by long("cloudOnlyChecked")
     /** Edited files go to the cloud as files even where their original and settings are enough to make them again. */
     var uploadEdits: Boolean by bool("uploadEdits", false)
     /** Where that has got to ([AutoState]). */

@@ -173,4 +173,44 @@ class DbUpgradeTest {
         assertEquals(null, store.edit("a-hd.mp4"))
         db.close()
     }
+
+    @Test
+    fun theUpdateFrom13_120KeepsWhatWasThereAndRemembersWhatIsInTheCloudOnly() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val name = "upgrade-12.db"
+        AppDb.open(ctx, name).apply {
+            store().putHidden(listOf(HiddenRow("before")))
+            store().putSaved(listOf(SavedRow("a", Quality.HD.name, 7)))
+            store().putFiles(listOf(FileRow("a-hd.mp4", 100, "abc")))
+            store().putEdits(listOf(EditRow("a-edit-1.mp4", 40, "one")))
+            close()
+        }
+        // What 13.119 and 13.120 left on the phone: version 11, without the tables that are new.
+        SQLiteDatabase.openDatabase(ctx.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            for (t in listOf("cloud_only", "stay", "cloud_queue")) it.execSQL("DROP TABLE $t")
+            it.version = 11
+        }
+
+        val db = AppDb.open(ctx, name)
+        val store = db.store()
+        assertEquals(listOf("before"), store.hidden())
+        assertEquals(listOf(SavedRow("a", Quality.HD.name, 7)), store.saved())
+        assertEquals(listOf(FileRow("a-hd.mp4", 100, "abc")), store.files())
+        assertEquals("one", store.edit("a-edit-1.mp4")?.recipe)
+        assertTrue(store.cloudOnly().isEmpty() && store.stays().isEmpty() && store.cloudTasks().isEmpty())
+        val row = CloudOnlyRow("a-hd.mp4", "a", 100, 5, "m", "RedGrab", "place", "seal", 7)
+        store.putCloudOnly(listOf(row)); store.putCloudOnly(listOf(row.copy(bytes = 90)))
+        assertEquals(listOf(row.copy(bytes = 90)), store.cloudOnly())
+        store.deleteCloudOnly(listOf("a-hd.mp4")); assertTrue(store.cloudOnly().isEmpty())
+        store.putStays(listOf(StayRow("a", Stay.PHONE))); store.putStays(listOf(StayRow("a", Stay.NEVER)))
+        assertEquals(listOf(StayRow("a", Stay.NEVER)), store.stays())
+        store.deleteStays(listOf("a")); assertTrue(store.stays().isEmpty())
+        // In the order they were asked for; the same clip can be asked for twice over, once each way.
+        store.putCloudTasks(listOf(CloudTaskRow("b", CloudTask.MOVE, 1), CloudTaskRow("a", CloudTask.MOVE, 2), CloudTaskRow("a", CloudTask.TRASH, 3)))
+        assertEquals(listOf("b", "a", "a"), store.cloudTasks().map { it.key })
+        store.deleteCloudTasks(CloudTask.MOVE, listOf("a"))
+        assertEquals(listOf("b" to CloudTask.MOVE, "a" to CloudTask.TRASH), store.cloudTasks().map { it.key to it.what })
+        store.clearCloudTasks(CloudTask.MOVE); assertEquals(1, store.cloudTasks().size)
+        db.close()
+    }
 }

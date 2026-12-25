@@ -81,7 +81,7 @@ fun DeleteScreen(vm: MainViewModel, r: DeleteRequest) {
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (r.originals.isNotEmpty()) {
                     item {
-                        Text("These saved files are deleted from the save folder:", style = MaterialTheme.typography.bodyMedium)
+                        Text("These clips are deleted from this phone:", style = MaterialTheme.typography.bodyMedium)
                     }
                     items(r.originals, key = { "o-" + it.id }) { c -> ClipRow(vm, c, checked = null, onToggle = null) }
                     if (r.originals.any { it.liked || it.colIds.isNotEmpty() }) item {
@@ -105,6 +105,10 @@ fun DeleteScreen(vm: MainViewModel, r: DeleteRequest) {
                         ClipRow(vm, c, checked = c.id in r.selectedCopies, onToggle = { vm.toggleDeleteCopy(c.id) })
                     }
                 }
+            }
+            if (vm.cloudSignedIn) Row(Modifier.fillMaxWidth().clickable { vm.deleteInCloud = !vm.deleteInCloud }.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(vm.deleteInCloud, { vm.deleteInCloud = it })
+                Text("Delete from ${ElgigantenCloud.NAME} too")
             }
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = vm::cancelDelete, modifier = Modifier.weight(1f)) { Text("Cancel") }

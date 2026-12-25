@@ -30,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SaveChoiceDialog(vm: MainViewModel, c: MainViewModel.SaveChoice) {
+    if (vm.canUseCloud) return SaveToDialog(vm, c)
     // Ticked when an answer is remembered (the question then only comes up when Save is held).
     var remember by remember { mutableStateOf(vm.saveWhere != SaveWhere.ASK) }
     AlertDialog(

@@ -43,7 +43,7 @@ fun MainViewModel.askCloudPassword(folder: String = prefs.cloudFolder, use: Bool
     }
 }
 
-fun MainViewModel.closeCloudPassword() { if (cloudLock?.busy != true) cloudLock = null }
+fun MainViewModel.closeCloudPassword() { if (cloudLock?.busy != true) { cloudLock = null; keepNext = null } }
 
 /** Takes [password] for the question on screen. Only the keys made from it are kept, in the phone's encrypted storage. */
 fun MainViewModel.giveCloudPassword(password: String) {
@@ -76,6 +76,8 @@ fun MainViewModel.giveCloudPassword(password: String) {
         if (at.step == CloudLock.Step.Check) return@launch say("That's the password.")
         readBackups()
         if (at.use) useFolder(at.folder, prefs.cloudPlain) else autoChanged()
+        // It was asked for to keep clips in the cloud only: back to that.
+        keepNext?.let { keepNext = null; kotlinx.coroutines.withContext(Dispatchers.Main) { pickKeep(it) } }
         // The backups to choose from can be opened now.
         cloudBrowse?.let { cloudOpen(it.restore, it.path) }
         say("Encrypted from now on.")

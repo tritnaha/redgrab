@@ -92,7 +92,7 @@ fun MainViewModel.selectAllNew() {
 
 fun MainViewModel.downloadSelected() {
     val s = state.value
-    val ids = s.originals.filter { it.id in selection && it.id !in s.saved }.map { it.id }
+    val ids = s.originals.filter { it.id in selection && it.id !in s.saved && s.moving[it.id] != false }.map { it.id }
     selection = emptySet()
     startDownload(ids)
 }
@@ -199,6 +199,7 @@ fun MainViewModel.requestDelete(ids: kotlin.collections.Collection<String>) {
     val pickedCopies = picked.filter { it.isCopy }
     // Copies of the originals that weren't selected themselves: ask about these.
     val related = library.copiesOf(originals.map { it.id }).filter { c -> pickedCopies.none { it.id == c.id } }
+    deleteInCloud = false
     deleteRequest = DeleteRequest(originals, pickedCopies + related, pickedCopies.map { it.id }.toSet())
     player = null
 }
@@ -218,13 +219,19 @@ fun MainViewModel.confirmDelete() {
     val r = deleteRequest ?: return
     deleteRequest = null
     selection = emptySet()
+    val inCloud = deleteInCloud && cloudSignedIn
+    val s = state.value
     viewModelScope.launch(Dispatchers.IO) {
         val ids = r.originals.map { it.id }
+        // (Their names, before the library forgets them.)
+        val names = if (!inCloud) emptyList() else (r.originals + r.copies.filter { it.id in r.selectedCopies })
+            .flatMap { c -> c.copyFile?.let(::listOf) ?: Quality.entries.map { q -> q.fileName(c.id) } }
         queueUnlist(ids)
         val n = runCatching { library.finishDelete(ids, r.selectedCopies) }
             .onFailure { AppLog.e("Delete failed", it) }.getOrDefault(0)
         val kept = r.copies.size - r.selectedCopies.size
-        say("Deleted $n file(s)" + (if (kept > 0) " · kept $kept edited cop${if (kept == 1) "y" else "ies"}" else ""))
+        if (names.isNotEmpty()) { library.askTrash(names); AutoUpload.changed(getApplication(), 0) }
+        say((if (n == 0 && ids.any { it in s.cloudOnly }) "Deleted ${counted(ids.size, "clip")}" else "Deleted $n file(s)") + (if (kept > 0) " · kept $kept edited cop${if (kept == 1) "y" else "ies"}" else ""))
         unlistOnRedGifs(report = true)
     }
 }
@@ -241,7 +248,7 @@ private val pendingLock = Any()
  * If the app is closed before that, the delete is finished at the next start ([finishPendingDeletes]).
  */
 fun MainViewModel.deleteWithUndo(clips: List<Clip>) {
-    val ids = clips.filter { !it.isCopy && it.id in state.value.saved }.map { it.id }.distinct()
+    val ids = clips.filter { !it.isCopy && state.value.has(it.id) }.map { it.id }.distinct()
     if (ids.isEmpty()) return
     if (storageStatus != null) return say("Wait for the move or export to finish.")
     collecting = null

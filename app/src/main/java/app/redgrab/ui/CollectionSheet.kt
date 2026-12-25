@@ -125,7 +125,7 @@ fun CollectionSheet(vm: MainViewModel, c: MainViewModel.Collecting) {
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 // For clips that are on the phone: delete them from here. One tap, with "Undo" on the message that follows.
-                if (!c.save && !c.online && clips.all { !it.isCopy && it.id in s.saved }) TextButton(onClick = { vm.deleteWithUndo(clips) },
+                if (!c.save && !c.online && clips.all { !it.isCopy && s.has(it.id) }) TextButton(onClick = { vm.deleteWithUndo(clips) },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                     Icon(Icons.Default.DeleteOutline, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))

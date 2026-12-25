@@ -56,6 +56,7 @@ fun MainViewModel.resetInfo(ids: List<String>) {
 }
 
 fun MainViewModel.openEditor(c: Clip) {
+    if (c.id in state.value.cloudOnly) return say("Save it to the phone first, then edit it.", "Save") { fromCloud(listOf(c.id)) }
     if (c.id !in state.value.saved) return say("Save the clip first, then edit it.")
     player = null
     editing = c
@@ -84,6 +85,9 @@ fun MainViewModel.showVersion(id: String) {
 /** [batch]: one of several asked for together, so it follows the mobile-data setting as many at once do. */
 internal fun MainViewModel.startDownload(ids: List<String>, batch: Boolean = false) {
     if (storageStatus != null) return say("Wait for the move or export to finish.")
+    // What is in the cloud comes from there, not from its site.
+    val (there, rest) = state.value.cloudOnly.let { c -> ids.partition { it.substringBefore(' ') in c } }
+    if (there.isNotEmpty()) { fromCloud(there.map { it.substringBefore(' ') }); if (rest.isNotEmpty()) startDownload(rest, batch); return }
     when {
         ids.isEmpty() -> say("Nothing new to download.")
         !hasFolder || library.folder() == null -> say("Choose a save folder first (Settings → Save folder).")
@@ -126,6 +130,7 @@ fun MainViewModel.organise(clip: Clip) = collect(listOf(clip))
 fun MainViewModel.saveProgress(id: String, dl: DownloadProgress, s: LibraryState, queued: Set<String> = emptySet()): Float? = when {
     id in savingImages -> savingFraction[id] ?: -1f
     id in s.saved -> null
+    s.moving[id] == false -> -1f
     dl.running && dl.currentId == id -> if (dl.currentTotal > 0) (dl.currentBytes.toFloat() / dl.currentTotal).coerceIn(0f, 1f) else -1f
     saveWaits(id, dl, s, queued) -> null
     (id in saveRequested && !dl.paused || id in queued && dl.running) && id !in s.failures -> -1f
@@ -161,15 +166,16 @@ fun MainViewModel.queuedTapped(id: String) {
 fun MainViewModel.saveOnline(clip: Clip, q: Quality? = null, to: Set<String>? = null, ask: Boolean = false, asked: Boolean = false) {
     if (to != null) return startSave(clip, q, to)
     // A RedGifs video can stay online only: asked, unless an answer was remembered. (A quality picked by hand is a save to the phone.)
-    if (!asked && q == null && staysOnline(clip)) {
+    // With the cloud there are more places: holding Save offers them for every clip.
+    if (!asked && q == null && (staysOnline(clip) || ask && canUseCloud)) {
         val choice = MainViewModel.SaveChoice(listOf(clip), ask)
         if (SaveWhere.asks(saveWhere, ask)) { saveChoice = choice; return }
-        if (saveWhere == SaveWhere.ONLINE) return sendSave(choice, online = true)
+        if (staysOnline(clip) && saveWhere == SaveWhere.ONLINE) return sendSave(choice, online = true)
     }
     if (ask || saveMode == SaveMode.ASK) { collecting = MainViewModel.Collecting(listOf(clip), save = true, quality = q); return }
     val last = if (saveMode == SaveMode.LAST) SaveMode.lastTarget(prefs.lastSaveTo, state.value.shelves, canCollect(clip)) else null
     if (last != null) say("Saving to ${last.name}", "Change") { organise(clip) }
-    else say("Saving", "Add to collection") { organise(clip) }
+    else say(if (goesToCloud(clip.id)) "Saving to the cloud" else "Saving", "Add to collection") { organise(clip) }
     startSave(clip, q, setOfNotNull(last?.id))
 }
 
@@ -177,7 +183,7 @@ fun MainViewModel.toggleOnlinePick(id: String) { onlinePicked = if (id in online
 
 /** Saves several online clips at once, without a question for each; one message offers to sort them afterwards. */
 fun MainViewModel.saveOnlineMany(clips: List<Clip>, asked: Boolean = false) {
-    val todo = clips.filter { it.id !in state.value.saved && it.id !in saveRequested && it.id !in savingImages }
+    val todo = clips.filter { !state.value.has(it.id) && it.id !in saveRequested && it.id !in savingImages }
     onlinePicked = emptySet()
     if (todo.isEmpty()) return say("Already saved")
     if (!asked && todo.any(::staysOnline)) {
@@ -200,6 +206,16 @@ fun MainViewModel.answerSave(online: Boolean, remember: Boolean) {
     saveChoice = null
     changeSaveWhere(SaveWhere.after(online, remember))
     sendSave(c, online)
+}
+
+/** The answer where the cloud is one of the places. Only the usual one and "Online only" can be remembered; the others are for this time. */
+fun MainViewModel.answerSaveTo(to: SaveTo, remember: Boolean) {
+    val c = saveChoice ?: return
+    if (to == SaveTo.Online) return answerSave(online = true, remember = remember)
+    if (to == SaveTo.Usual && c.clips.any(::staysOnline)) changeSaveWhere(SaveWhere.after(false, remember))
+    saveChoice = null
+    noteSaveTo(c.clips, to)
+    sendSave(c, online = false)
 }
 
 /** Online only: the RedGifs videos get a collection picked; anything else among them is saved. */
