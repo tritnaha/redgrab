@@ -190,7 +190,8 @@ class ScreenshotsTest {
 
     /** Scrolls the page until [text] is on it: down, then back up. */
     private fun scrollTo(text: String) {
-        fun there() = device.wait(Until.hasObject(By.text(text)), 1500)
+        // (With a fresh look when it seems missing: after a short scroll the test can still have the screen as it was.)
+        fun there() = device.wait(Until.hasObject(By.text(text)), 1500) || run { fresh(); device.wait(Until.hasObject(By.text(text)), 500) }
         val x = device.displayWidth / 20; val low = device.displayHeight * 7 / 10; val high = device.displayHeight * 4 / 10
         check(there() || (1..8).any { device.swipe(x, low, x, high, 30); there() } || (1..16).any { device.swipe(x, high, x, low, 30); there() }) { "\"$text\" isn't on the page; on screen: ${onScreen()}" }
         device.waitForIdle()
