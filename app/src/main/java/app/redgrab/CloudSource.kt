@@ -25,9 +25,9 @@ object CloudSource {
 
     fun path(uri: Uri): String? = uri.takeIf { it.scheme == SCHEME }?.path?.removePrefix("/")
 
-    /** [calls]: what makes the requests, [cloud]'s own unless something is measured on the way. */
-    fun factory(cloud: ElgigantenCloud, calls: Call.Factory = cloud.calls, listener: TransferListener? = null): DataSource.Factory =
-        sent(cloud, calls, listener).let { f -> cloud.crypt?.let { CryptSource.Factory(f, it) } ?: f }
+    /** [calls]: what makes the requests, [cloud]'s own unless something is measured on the way. [size]: the length of the one file that is played, where it is known. */
+    fun factory(cloud: ElgigantenCloud, calls: Call.Factory = cloud.calls, listener: TransferListener? = null, size: Long? = null): DataSource.Factory =
+        sent(cloud, calls, listener).let { f -> cloud.crypt?.let { CryptSource.Factory(f, it, size) } ?: f }
 
     private fun sent(cloud: ElgigantenCloud, calls: Call.Factory, listener: TransferListener?): DataSource.Factory =
         ResolvingDataSource.Factory(OkHttpDataSource.Factory(calls).setTransferListener(listener)) { spec ->

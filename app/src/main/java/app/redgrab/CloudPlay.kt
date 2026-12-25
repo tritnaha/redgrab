@@ -26,7 +26,7 @@ object CloudPlay {
 
     fun source(ctx: Context, row: CloudOnlyRow): DataSource.Factory = CacheDataSource.Factory()
         .setCache((ctx.applicationContext as RedGrabApp).streamCache.cache)
-        .setUpstreamDataSourceFactory(CloudSource.factory(BackupJob.cloud(ctx.library.prefs, row.folder)))
+        .setUpstreamDataSourceFactory(CloudSource.factory(BackupJob.cloud(ctx.library.prefs, row.folder), size = row.bytes))
 
     /** The picture [row], whole and checked, in the app's cache. The last few stay there. */
     fun picture(ctx: Context, row: CloudOnlyRow): File {

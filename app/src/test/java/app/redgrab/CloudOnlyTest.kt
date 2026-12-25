@@ -312,6 +312,33 @@ class CloudOnlyTest {
         } finally { BackupJob.connect = was; lib.prefs.setCloudKeys(null) }
     }
 
+    /** What the player reads of a clip in the cloud is the clip, from any point on; it is kept, and the second time nothing is asked for. */
+    @Test fun theClipThatIsPlayedIsTheOneThatLeft() {
+        File(dir, "aa-hd.mp4").writeBytes(ByteArray(300_000) { (it * 31 % 251).toByte() })
+        lib.addExtra(clip("aa")); lib.markSaved("aa", Quality.HD); lib.measure()
+        val all = File(dir, "aa-hd.mp4").readBytes()
+        move("aa")
+        lib.prefs.setCloudKeys(ByteArray(80) { it.toByte() })
+        val was = BackupJob.connect
+        try {
+            BackupJob.connect = { _, folder -> stand.cloud.at(folder) }
+            val row = lib.state.value.cloudFile("aa")!!
+            fun read(from: Long): ByteArray {
+                val src = CloudPlay.source(app, row).createDataSource()
+                val item = CloudPlay.item(row).localConfiguration!!
+                src.open(androidx.media3.datasource.DataSpec.Builder().setUri(item.uri).setKey(item.customCacheKey).setPosition(from)
+                    // As the player asks: what has no known length isn't kept.
+                    .setFlags(androidx.media3.datasource.DataSpec.FLAG_DONT_CACHE_IF_LENGTH_UNKNOWN or androidx.media3.datasource.DataSpec.FLAG_ALLOW_CACHE_FRAGMENTATION).build())
+                try { return androidx.media3.datasource.DataSourceUtil.readToEnd(src) } finally { src.close() }
+            }
+            assertTrue(all.copyOfRange(200_001, all.size).contentEquals(read(200_001)))
+            assertTrue(all.contentEquals(read(0)))
+            assertEquals(all.size.toLong(), app.streamCache.whole(CloudPlay.key(row)))
+            stand.refuse = { true }
+            assertTrue(all.contentEquals(read(0)))
+        } finally { BackupJob.connect = was; lib.prefs.setCloudKeys(null) }
+    }
+
     @Test fun anEditOfAClipThatStaysOnThePhoneStaysToo() {
         save("aa", "bb")
         File(dir, "aa-edit-1.mp4").writeText("edited")

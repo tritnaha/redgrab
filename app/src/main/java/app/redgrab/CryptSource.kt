@@ -14,14 +14,15 @@ import java.io.IOException
 /**
  * Plays an encrypted file ([CloudCrypt]) from [upstream] as if it weren't: a read from any place opens the block it lies
  * in and goes on from there. The file's nonce stands at its start, so the first jump into a file not opened before
- * costs one short request more; [nonces] keeps it for the next.
+ * costs one short request more; [nonces] keeps it for the next. [whole]: the length of the opened file where it is known,
+ * for a server that doesn't name one; the player keeps nothing of a file without a length.
  */
 @OptIn(UnstableApi::class)
-class CryptSource(private val upstream: DataSource, private val crypt: CloudCrypt, private val nonces: MutableMap<String, ByteArray>) : DataSource {
+class CryptSource(private val upstream: DataSource, private val crypt: CloudCrypt, private val nonces: MutableMap<String, ByteArray>, private val whole: Long? = null) : DataSource {
 
-    class Factory(private val upstream: DataSource.Factory, private val crypt: CloudCrypt) : DataSource.Factory {
+    class Factory(private val upstream: DataSource.Factory, private val crypt: CloudCrypt, private val whole: Long? = null) : DataSource.Factory {
         private val nonces = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
-        override fun createDataSource(): DataSource = CryptSource(upstream.createDataSource(), crypt, nonces)
+        override fun createDataSource(): DataSource = CryptSource(upstream.createDataSource(), crypt, nonces, whole)
     }
 
     private var uri: Uri? = null
@@ -59,7 +60,8 @@ class CryptSource(private val upstream: DataSource, private val crypt: CloudCryp
         }
         nonces[key] = nonce
         uri = spec.uri
-        val size = if (rest == C.LENGTH_UNSET.toLong()) null else CloudCrypt.openSize(rest + CloudCrypt.HEADER)
+        // From the start of a block on, either way.
+        val size = if (rest != C.LENGTH_UNSET.toLong()) CloudCrypt.openSize(rest + CloudCrypt.HEADER) else whole?.let { it - block * CloudCrypt.BLOCK }
         if (size != null && skip > size) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
         if (skip > 0) { if (!next() || end < skip) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE); pos = skip }
         left = if (spec.length != C.LENGTH_UNSET.toLong()) spec.length else if (size != null) size - skip else C.LENGTH_UNSET.toLong()
