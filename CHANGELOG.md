@@ -6,6 +6,21 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.121 (build 134) · 2026-12-25
+
+### Added
+- Pick clips → Remove from phone, keep in cloud: each leaves the phone once Elgiganten Cloud confirms the same checksum.
+- Settings → Library → Space → Cloud only: free up the phone with every saved clip, or bring them all back.
+- Clips that are in the cloud only play from there; Save to phone brings one back as it was.
+- Mode, at the top of Settings: Phone, Phone with cloud backup, or Cloud only for new clips.
+- Holding Save also offers phone only, cloud only, or both, for this clip.
+- Pause and Resume for backups, encrypting and moves in progress, in Settings → Backup.
+- Deleting clips: tick to delete them from Elgiganten Cloud too.
+- "Cloud only" filter, a cloud mark on those clips, and their number under the title.
+
+### Changed
+- Play from the cloud says whether the clips it played were encrypted.
+
 ## 13.120 (build 133) · 2026-12-24
 
 ### Added
@@ -17,6 +32,8 @@ and a link to the code that made it.
 
 ### Changed
 - Nothing goes up to an encrypted folder from a phone that doesn't have its password.
+
+[Details](https://github.com/tritnaha/redgrab/commit/cbf4f31)
 
 ## 13.119 (build 132) · 2026-12-24
 

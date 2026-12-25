@@ -83,6 +83,7 @@ Four tabs: **Saved** (your clips), **Browse** (your collections, tags, performer
 **Backups**
 - To a file or to Elgiganten Cloud, by hand or as you save; with files or links only
 - Encrypted in the cloud with a password of your own
+- Clips can leave the phone and play from the cloud
 - An edit is kept as its original and its settings, and made again when restored
 
 **Privacy**
