@@ -11,10 +11,9 @@ fun Library.markSaved(id: String, q: Quality) = synchronized(lock) {
         store.deleteFailures(listOf(id))
         // On the phone now: no longer online only.
         store.deleteOnlineOnly(listOf(id))
-        store.deleteCloudOnly(listOf(q.fileName(id)))
     }
     _state.update { s ->
-        s.copy(qualities = s.qualities + (id to ((s.qualities[id] ?: emptySet()) + q)), failures = s.failures - id, onlineOnly = s.onlineOnly - id, cloudFiles = s.cloudFiles - q.fileName(id),
+        s.copy(qualities = s.qualities + (id to ((s.qualities[id] ?: emptySet()) + q)), failures = s.failures - id, onlineOnly = s.onlineOnly - id,
             savedAt = s.savedAt + (id to System.currentTimeMillis()))
     }
 }
@@ -49,6 +48,11 @@ internal fun Library.Companion.goneRows(rows: List<SavedRow>, found: Map<String,
  */
 internal fun Library.savedNow(scan: FolderScan): Map<String, Set<Quality>> {
     val since = scan.listedAt
+    // Clips left for the cloud or came back while it looked: what is noted is right, what it saw may not be.
+    if (scan.moves != folderMoves) {
+        val away = _state.value.cloudFiles
+        return mergeQ(readHistory(), scan.qualities.mapValues { (id, q) -> q.filterTo(HashSet()) { it.fileName(id) !in away } }.filterValues { it.isNotEmpty() })
+    }
     if (since != null && prefs.storageJob == null) {
         val gone = Library.goneRows(store.saved(), scan.qualities, since)
         if (gone.isNotEmpty()) {

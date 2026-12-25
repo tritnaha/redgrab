@@ -209,7 +209,7 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
 internal fun Library.status(msg: String) = _state.update { it.copy(refreshMessage = msg) }
 
 /** What a look at the save folder found. [listedAt] is when the look began; null = the folder couldn't be read, and nothing follows from that. */
-class FolderScan(val qualities: Map<String, Set<Quality>>, val partial: Set<String>, val listedAt: Long?)
+class FolderScan(val qualities: Map<String, Set<Quality>>, val partial: Set<String>, val listedAt: Long?, val moves: Int = 0)
 
 /**
  * Saved qualities found in the save folder (`<id>-hd.mp4`, `<id>-sd.mp4`, or legacy `<id>.mp4`), the IDs that have a `.part`
@@ -217,9 +217,10 @@ class FolderScan(val qualities: Map<String, Set<Quality>>, val partial: Set<Stri
  */
 fun Library.scanFolderChecked(): FolderScan {
     val began = System.currentTimeMillis()
+    val moves = folderMoves
     val names = listNamesChecked()
     val (q, parts) = Library.readNames(names ?: emptyList())
-    return FolderScan(q, parts, began.takeIf { names != null })
+    return FolderScan(q, parts, began.takeIf { names != null }, moves)
 }
 
 /** The qualities and unfinished downloads that a folder's file [names] stand for. */

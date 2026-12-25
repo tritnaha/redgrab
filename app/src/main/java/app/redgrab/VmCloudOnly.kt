@@ -135,7 +135,7 @@ private const val FREE_LEFT = 200L shl 20
 internal fun MainViewModel.noteSaveTo(clips: List<Clip>, to: SaveTo) {
     val ids = clips.map { it.id }
     library.setStay(ids, when (to) { SaveTo.PhoneOnly -> Stay.NEVER; SaveTo.Both -> Stay.PHONE; else -> null })
-    if (to == SaveTo.CloudOnly) library.askCloud(CloudTask.MOVE, ids)
+    if (to == SaveTo.CloudOnly) library.askCloud(CloudTask.MOVE, ids) else library.dropTasks(CloudTask.MOVE, ids)
 }
 
 /** Whether [id] is kept in the cloud only once it is saved. */

@@ -178,7 +178,7 @@ fun Library.backupToCloud(cloud: ElgigantenCloud, name: String, withFiles: Boole
     val items = if (withFiles) forCloud(backupFiles()).filter { has?.has(it, notes = true) != false } else emptyList()
     // What the phone no longer has: looked for now and then, so that a loss is noticed.
     val away = _state.value.cloudFiles.size
-    val missing = if (look && away > 0) missingInCloud(cloud, check).also { prefs.cloudOnlyChecked = System.currentTimeMillis() } else emptyList()
+    val missing = if (look && away > 0) missingInCloud(cloud, check = check).also { prefs.cloudOnlyChecked = System.currentTimeMillis() } else emptyList()
     val (r, unread, edits) = sendFiles(cloud, items, items.mapTo(HashSet()) { it.path }, check, need, sent, progress)
     if (withFiles) noteInCloud(cloud, items, r.ok.map { it.path }, all = true, edits = edits.map { it.path })
     val failed = missing + unread + r.failed
@@ -245,7 +245,9 @@ internal fun readList(zip: ZipInputStream): Backup.Data {
  * is there now, [came] is told of each file that arrived whole. [remake] makes an edited file again from the one it was made from, in a file of its own.
  */
 class FileSource(val sums: (List<String>) -> Map<String, String> = { emptyMap() }, val rest: (Long) -> Unit = {}, val came: (BackupFileLine) -> Unit = {},
-                 val remake: (java.io.File, EditRecipe) -> java.io.File = { _, _ -> error("Edits can't be remade here") }, val fetch: (String, OutputStream) -> Unit)
+                 val remake: (java.io.File, EditRecipe) -> java.io.File = { _, _ -> error("Edits can't be remade here") },
+                 /** Of files that are in the cloud only, the names of those it still has. */
+                 val away: (List<CloudOnlyRow>) -> Set<String> = { emptySet() }, val fetch: (String, OutputStream) -> Unit)
 
 /** The save folder can't take any more: a restore stops there. */
 private class SaveFolderFailed(message: String) : java.io.IOException(message)
@@ -345,10 +347,12 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                         // smaller): whole is what the backup names or what the cloud itself says it holds now.
                         progress("Looking in ${ElgigantenCloud.NAME}")
                         val now = from.sums((inCloud + edits).map { it.place })
+                        // What is in the cloud only stays there, as long as it is there.
+                        val away = _state.value.cloudFiles.let { c -> (inCloud + edits).mapNotNull { c[it.path] } }.let { if (it.isEmpty()) emptySet() else from.away(it) }
                         var row = 0
                         for ((i, f) in inCloud.withIndex()) {
                             check()
-                            if (onPhone(f.path)) { there++; continue }
+                            if (f.path in away || onPhone(f.path)) { there++; continue }
                             progress(stepText("Restoring files", i + 1, inCloud.size))
                             try {
                                 val md5 = setOfNotNull(f.md5, now[f.place])
@@ -377,7 +381,7 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                             row = 0
                             for ((i, f) in edits.sortedBy { it.md5 }.withIndex()) {
                                 check()
-                                if (onPhone(f.path)) { there++; continue }
+                                if (f.path in away || onPhone(f.path)) { there++; continue }
                                 progress(stepText("Remaking edits", i + 1, edits.size))
                                 val r = EditRecipe.fromJson(recipes[f.path]?.recipe)?.takeIf { it.md5 == f.md5 }
                                 if (r == null) { failed += FileFailed(f.path, "Its settings can't be read"); continue }

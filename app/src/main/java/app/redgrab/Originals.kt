@@ -106,6 +106,7 @@ fun MainViewModel.getOriginal(c: Clip) {
     viewModelScope.launch(Dispatchers.IO) {
         try {
             val o = library.originalOf(c) ?: return@launch say("The original is on the phone.")
+            if (!o.inPlace && o.file in library.state.value.cloudFiles) { launch(Dispatchers.Main) { fromCloud(listOf(o.clip)) }; return@launch }
             // From the site's list first: a clip that left the library is listed again.
             suspend fun find(id: String) = if (OnlineSource.of(id) != OnlineSource.RedGifs || StillOnline.ownFile(c)) null else runCatching { withRedGifs(getApplication<Application>()) { it.clip(id) } }.getOrNull()
             fun listed() = library.state.value.clips.firstOrNull { it.id == o.clip }

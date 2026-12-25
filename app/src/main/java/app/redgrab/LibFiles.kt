@@ -200,7 +200,7 @@ fun Library.importFolder(source: Uri, progress: (String) -> Unit): Pair<Int, Int
  * import, or files you put there yourself). Those in a folder of their own in there go into a
  * collection with its name. Returns how many were added.
  */
-fun Library.adoptImported(progress: (String) -> Unit = {}): Int = synchronized(importLock) { adoptNewFiles(progress) }
+fun Library.adoptImported(progress: (String) -> Unit = {}): Int = synchronized(importLock) { settleFiles(); adoptNewFiles(progress) }
 
 internal fun Library.adoptNewFiles(progress: (String) -> Unit): Int {
     val known = synchronized(lock) { imports.mapNotNullTo(HashSet()) { it.copyFile } }

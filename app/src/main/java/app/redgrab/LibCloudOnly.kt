@@ -76,7 +76,7 @@ internal fun Library.forCloud(items: List<BackupItem>): List<BackupItem> {
     val never = s.stays.filterValues { it == Stay.NEVER }.keys
     if (never.isEmpty()) return items
     val owners = ExportPlan.fileOwners(s)
-    return items.filter { owners[it.path]?.id !in never }
+    return items.filter { i -> owners[i.path].let { it?.id !in never && it?.copyOf !in never } }
 }
 
 /** The clips the phone has files of, each file with its clip; what was deleted a moment ago (and may be undone) isn't among them. */
@@ -87,19 +87,38 @@ private fun Library.filesOf(ids: Set<String>): List<Pair<BackupItem, Clip>> {
 
 /**
  * Puts right what a move that was cut short left: a file that is on the phone after all isn't in the cloud only. (A file is
- * noted as being in the cloud only just before it is deleted, so at worst it is on both sides, never on none.)
+ * noted as being in the cloud only just before it is deleted, so at worst it is on both sides, never on none.) Another file
+ * that took the name meanwhile never takes the place of the one in the cloud: an imported one gets a name of its own.
  */
-internal fun Library.settleCloud() = synchronized(swapLock) {
-    if (_state.value.cloudFiles.isEmpty()) return@synchronized
-    val here = runCatching { backupFiles().mapTo(HashSet()) { it.path } }.getOrElse { return@synchronized }
-    val back = _state.value.cloudFiles.keys.filter { it in here }
-    if (back.isEmpty()) return@synchronized
-    synchronized(lock) {
-        tx { AppDb.sliced(back) { store.deleteCloudOnly(it) } }
-        _state.update { it.copy(cloudFiles = it.cloudFiles - back.toSet()) }
+internal fun Library.settleCloud() { if (settleFiles()) adoptImported() }
+
+/** As [settleCloud]; true when an imported file was given another name and is to be listed. */
+internal fun Library.settleFiles(): Boolean = synchronized(swapLock) {
+    val rows = _state.value.cloudFiles
+    if (rows.isEmpty()) return@synchronized false
+    val all = runCatching { backupFiles() }.getOrElse { return@synchronized false }
+    val both = all.filter { it.path in rows }
+    if (both.isEmpty()) return@synchronized false
+    val (back, others) = both.partition { i -> rows.getValue(i.path).let { r -> i.size == r.bytes && runCatching { ElgigantenCloud.md5(i.open()) }.getOrNull() == r.md5 } }
+    val taken = all.mapTo(HashSet()) { it.path.lowercase() }.apply { rows.keys.forEach { add(it.lowercase()) } }
+    var named = 0
+    for (o in others) if ('/' in o.path) {
+        val dir = o.path.substringBeforeLast('/'); val leaf = o.path.substringAfterLast('/')
+        val stem = leaf.substringBeforeLast('.'); val ext = leaf.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+        val free = generateSequence(1) { it + 1 }.map { "$stem ($it)$ext" }.first { "$dir/$it".lowercase() !in taken }
+        runCatching { DocumentsContract.renameDocument(ctx.contentResolver, fileUri(o.path)!!, free)!! }
+            .onSuccess { taken += "$dir/$free".lowercase(); named++ }.onFailure { AppLog.w("${AppLog.name(leaf)} couldn't be given another name: ${it.message}") }
     }
-    rescan()
-    AppLog.i("%,d file(s) were on the phone after all".format(back.size))
+    if (back.isNotEmpty()) {
+        val names = back.map { it.path }
+        synchronized(lock) {
+            tx { AppDb.sliced(names) { store.deleteCloudOnly(it) } }
+            _state.update { it.copy(cloudFiles = it.cloudFiles - names.toSet()) }
+        }
+        rescan()
+        AppLog.i("%,d file(s) were on the phone after all".format(back.size))
+    }
+    named > 0
 }
 
 /** The size and date of the document at [uri] now; null when it isn't there. */
@@ -118,9 +137,11 @@ private fun Library.leavePhone(batch: List<Leaving>, folder: String): List<Leavi
     for (l in batch) if (l.clip.id !in _state.value.localThumbs) fileUri(l.item.path)?.let { u -> if (l.clip.isImage) makeImageThumb(l.clip.id, u) else makeThumb(l.clip.id, u) }
     return synchronized(swapLock) {
         val s = _state.value
-        val ready = batch.filter { l -> l.clip.id !in inUse && fileUri(l.item.path)?.let(::facts) == (l.item.size to l.item.modified) }
+        // Never in the place of another version that is in the cloud only.
+        val ready = batch.filter { l -> l.clip.id !in inUse && s.cloudFiles[l.item.path].let { it == null || it.md5 == l.line.md5 } && fileUri(l.item.path)?.let(::facts) == (l.item.size to l.item.modified) }
         val rows = ready.map { l -> CloudOnlyRow(l.item.path, l.clip.id, l.item.size, l.item.modified, l.line.md5!!, folder, l.line.place, l.line.seal!!.md5, s.savedAt[l.clip.id] ?: 0) }
         synchronized(lock) {
+            folderMoves++
             tx { store.putCloudOnly(rows) }
             _state.update { it.copy(cloudFiles = it.cloudFiles + rows.associateBy { r -> r.name }) }
         }
@@ -158,9 +179,10 @@ private fun Library.leavePhone(batch: List<Leaving>, folder: String): List<Leavi
 internal fun Library.moveToCloud(cloud: ElgigantenCloud, ids: Set<String>, check: () -> Unit, sent: (Long) -> Unit, pause: (Int) -> Long = { 2000L * it }, progress: (String) -> Unit): CloudMoved {
     val crypt = requireNotNull(cloud.crypt) { "Set a password for ${ElgigantenCloud.NAME} first." }
     settleCloud()
-    val files = filesOf(ids)
+    val other = _state.value.cloudFiles
+    val (blocked, files) = filesOf(ids).partition { it.first.path in other }
     val items = files.map { it.first }
-    val clips = files.associate { it.first.path to it.second }
+    val clips = (files + blocked).associate { it.first.path to it.second }
     val (lines, unread) = readSums(items, md5Notes(), check, null, crypt, progress)
     val byPath = items.associateBy { it.path }
     val sender = CloudSender(cloud, check, seals(cloud), pause)
@@ -188,6 +210,7 @@ internal fun Library.moveToCloud(cloud: ElgigantenCloud, ids: Set<String>, check
     }
     take(there)
     val failed = ArrayList(unread)
+    blocked.mapTo(failed) { FileFailed(it.first.path, "Another version is in the cloud only") }
     val total = rest.sumOf { it.bytes }
     var before = 0; var bytes = 0L
     for (part in portions(rest)) {
@@ -221,7 +244,7 @@ private const val BATCH = 25
 private const val SPARE = 200L shl 20
 
 /** Brings the files of [ids] back from the cloud, each whole or not at all. With [stay] they stay on the phone from now on. */
-internal fun Library.fetchFromCloud(cloud: ElgigantenCloud, ids: Set<String>, stay: Boolean, check: () -> Unit, pause: (Int) -> Long = { 2000L * it }, progress: (String) -> Unit): CloudFetched {
+internal fun Library.fetchFromCloud(cloud: ElgigantenCloud, ids: Set<String>, stay: Boolean, check: () -> Unit, pause: (Int) -> Long = { 2000L * it }, came: (Long) -> Unit = {}, progress: (String) -> Unit): CloudFetched {
     settleCloud()
     val rows = _state.value.cloudFiles.values.filter { it.clip in ids }.sortedBy { it.name }
     val total = rows.sumOf { it.bytes }
@@ -236,9 +259,16 @@ internal fun Library.fetchFromCloud(cloud: ElgigantenCloud, ids: Set<String>, st
         fun tell(got: Long) = stepText("Saving to the phone", i + 1, rows.size, before + got, total).let { if (it != shown) { shown = it; progress(it) } }
         tell(0)
         val at = cloud.at(r.folder)
+        if (fileUri(r.name)?.let(::exists) == true) {
+            failed += FileFailed(r.name, "Another version is on the phone")
+            dropTasks(CloudTask.FETCH, listOf(r.clip))
+            before += r.bytes
+            continue
+        }
         try {
             CloudSender(at, check, pause = pause).insist { bringBack(at, r) { got -> check(); tell(got) } }
             bytes += r.bytes; row = 0
+            came(r.bytes)
             clips += r.clip; back += r.name
             if (stay) setStay(listOf(r.clip), Stay.PHONE)
         } catch (e: IOException) {
@@ -287,6 +317,7 @@ private fun Library.bringBack(cloud: ElgigantenCloud, r: CloudOnlyRow, got: (Lon
             val q = Quality.entries.firstOrNull { it.fileName(r.clip) == r.name }
             synchronized(lock) {
                 val now = System.currentTimeMillis()
+                folderMoves++
                 tx {
                     if (q != null) store.putSaved(listOf(SavedRow(r.clip, q.name, if (r.at > 0) r.at else now)))
                     store.deleteCloudOnly(listOf(r.name))
@@ -331,8 +362,8 @@ internal fun Library.trashInCloud(cloud: ElgigantenCloud, names: Set<String>, ch
 }
 
 /** The files that are only in the cloud and that it hasn't got any more as they were. */
-internal fun Library.missingInCloud(cloud: ElgigantenCloud, check: () -> Unit): List<FileFailed> =
-    _state.value.cloudFiles.values.groupBy { it.folder }.flatMap { (folder, rows) ->
+internal fun Library.missingInCloud(cloud: ElgigantenCloud, of: Collection<CloudOnlyRow> = _state.value.cloudFiles.values, check: () -> Unit): List<FileFailed> =
+    of.groupBy { it.folder }.flatMap { (folder, rows) ->
         val have = CloudSender(cloud.at(folder), check).held(rows.map { it.place })
         rows.filter { r -> have[r.place].let { it == null || it.bytes != r.bytes || (it.md5 != null && it.md5 != r.seal) } }.map { FileFailed(it.name, "Not in the cloud any more") }
     }
@@ -342,7 +373,7 @@ internal fun Library.dueToLeave(now: Long): Pair<Set<String>, Long?> {
     val s = _state.value
     val owners = ExportPlan.fileOwners(s)
     val has = cloudHas()
-    val files = backupFiles().mapNotNull { i -> owners[i.path]?.takeIf { it.id !in s.stays && it.id !in inUse && it.id !in s.moving && has.has(i, notes = true) }?.let { it.id to i.modified } }
+    val files = backupFiles().mapNotNull { i -> owners[i.path]?.takeIf { it.id !in s.stays && it.copyOf !in s.stays && i.path !in s.cloudFiles && it.id !in inUse && it.id !in s.moving && has.has(i, notes = true) }?.let { it.id to i.modified } }
     val (due, later) = files.groupBy({ it.first }) { it.second }.mapValues { (_, m) -> m.max() + StayOnPhone.ms - now }.entries.partition { it.value <= 0 }
     return due.mapTo(HashSet()) { it.key } to later.minOfOrNull { it.value }?.coerceAtMost(StayOnPhone.ms)
 }

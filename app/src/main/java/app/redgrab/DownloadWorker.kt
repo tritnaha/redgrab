@@ -272,6 +272,8 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             val asked = parts.getOrNull(1)?.let { runCatching { Quality.valueOf(it) }.getOrNull() }
             val have = lib.state.value.qualities[clip.id] ?: emptySet()
             if (asked == null && have.isNotEmpty()) return@mapNotNull null // already saved in some quality
+            // Kept in the cloud only (it left the phone since it was queued): there is nothing to fetch.
+            if (clip.id in lib.state.value.cloudOnly) return@mapNotNull null
             val q = asked ?: preferred
             // Fall back to the other quality if RedGifs has no file for this one.
             val actual = if (clip.url(q) != null) q else if (q == Quality.HD) Quality.SD else Quality.HD

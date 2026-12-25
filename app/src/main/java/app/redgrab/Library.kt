@@ -119,6 +119,8 @@ class Library(internal val ctx: Context) {
 
     /** Held while a file is swapped for its edited version, so housekeeping doesn't interfere. */
     val swapLock = Any()
+    /** Counts what went to the cloud or came back: a look at the folder that began before that is out of date. */
+    @Volatile internal var folderMoves = 0
 
     /** Clips that are open right now, in the clip view or the editor: their files don't leave the phone meanwhile. */
     val inUse: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()

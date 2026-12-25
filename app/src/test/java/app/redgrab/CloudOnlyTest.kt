@@ -175,7 +175,7 @@ class CloudOnlyTest {
         assertTrue(File(dir, "bb-hd.mp4").exists()); assertFalse(File(dir, "aa-hd.mp4").exists())
         assertTrue("$f", dir.list()!!.none { it.endsWith(".part") })
         assertEquals(setOf("aa"), lib.state.value.cloudOnly.keys)
-        assertEquals(listOf("aa-hd.mp4"), lib.missingInCloud(cloud, none).map { it.path })
+        assertEquals(listOf("aa-hd.mp4"), lib.missingInCloud(cloud, check = none).map { it.path })
     }
 
     @Test fun deletingLeavesTheCloudAloneUnlessAskedTo() {
@@ -249,6 +249,79 @@ class CloudOnlyTest {
         assertEquals(mapOf("aa" to true, "bb" to false), restarted().moving)
         lib.giveUp(BackupJob.Kind.Move)
         assertEquals(mapOf("bb" to false), lib.state.value.moving)
+    }
+
+    /** Another folder of the same name, with another file of the same name, is imported while the first one is in the cloud only. */
+    @Test fun anotherFileOfTheSameNameNeverTakesThePlaceOfOneInTheCloud() {
+        val f = File(dir, "imported/Trip/x.gif").apply { parentFile!!.mkdirs(); writeText("the first") }
+        lib.adoptImported()
+        val first = lib.state.value.clips.single().id
+        assertEquals(1, move(first).clips)
+        f.writeText("a second")
+        assertEquals(1, lib.adoptImported())
+        assertEquals("a second", File(dir, "imported/Trip/x (1).gif").readText()); assertFalse(f.exists())
+        val second = lib.state.value.clips.first { it.id != first }.id
+        assertEquals(setOf(first), lib.state.value.cloudOnly.keys); assertEquals(setOf(second), lib.state.value.saved)
+        // As it is looked at in the background, too.
+        f.writeText("a third!"); lib.settleCloud()
+        assertEquals(3, lib.state.value.clips.size); assertEquals("a third!", File(dir, "imported/Trip/x (2).gif").readText())
+        assertEquals(3, lib.state.value.clips.map { it.id }.also { ids -> move(*ids.toTypedArray()) }.count { it in lib.state.value.cloudOnly })
+        assertEquals(3, fetch(*lib.state.value.cloudOnly.keys.toTypedArray()).clips)
+        assertEquals(listOf("the first", "a second", "a third!"), listOf("x", "x (1)", "x (2)").map { File(dir, "imported/Trip/$it.gif").readText() })
+    }
+
+    /** A clip's file was fetched or restored again, and isn't the one that left. */
+    @Test fun anotherVersionOnThePhoneLeavesTheOneInTheCloudAlone() {
+        save("aa", "bb"); move("aa", "bb")
+        val row = lib.state.value.cloudFiles.getValue("aa-hd.mp4")
+        File(dir, "aa-hd.mp4").writeText("an older one"); lib.markSaved("aa", Quality.HD); lib.measure()
+        lib.settleCloud()
+        assertEquals(row, restarted().cloudFiles["aa-hd.mp4"]); assertEquals(setOf("aa"), lib.state.value.saved)
+        val m = move("aa")
+        assertEquals(listOf(0, 1), listOf(m.clips, m.left)); assertEquals("an older one", File(dir, "aa-hd.mp4").readText())
+        // It holds nothing else up.
+        val f = fetch("aa", "bb")
+        assertEquals(1, f.clips); assertEquals(listOf("aa-hd.mp4"), f.failed.map { it.path })
+        assertEquals(row, lib.state.value.cloudFiles["aa-hd.mp4"])
+    }
+
+    @Test fun aLookAtTheFolderThatBeganBeforeAMoveChangesNothing() {
+        save("aa", "bb")
+        val before = lib.scanFolderChecked()
+        move("aa")
+        assertEquals(setOf("bb"), lib.savedNow(before).keys)
+        val away = lib.scanFolderChecked()
+        fetch("aa")
+        assertEquals(setOf("aa", "bb"), lib.savedNow(away).keys); assertEquals(setOf("aa", "bb"), restarted().saved)
+    }
+
+    /** A backup from before the clips moved: they stay where they are; one that the cloud lost comes back. */
+    @Test fun aRestoreLeavesInTheCloudWhatIsThereOnly() {
+        save("aa", "bb", "cc")
+        lib.prefs.setCloudKeys(ByteArray(80) { it.toByte() })
+        lib.backupToCloud(cloud, "x", withFiles = true) {}
+        val list = java.io.ByteArrayOutputStream().also { o -> cloud.download(cloud.list().first().name, o) {} }.toByteArray()
+        move("aa", "bb")
+        val was = BackupJob.connect
+        try {
+            BackupJob.connect = { _, folder -> stand.cloud.at(folder) }
+            lib.delete(listOf("cc"), emptyList(), hide = false)
+            val r = lib.restoreBackup({ list.inputStream() }, setOf(Backup.Part.Clips), BackupJob.source(app, cloud, none)) {}
+            assertEquals(1, r.files); assertEquals(listOf("cc-hd.mp4"), here())
+            assertEquals(setOf("aa", "bb"), lib.state.value.cloudOnly.keys)
+        } finally { BackupJob.connect = was; lib.prefs.setCloudKeys(null) }
+    }
+
+    @Test fun anEditOfAClipThatStaysOnThePhoneStaysToo() {
+        save("aa", "bb")
+        File(dir, "aa-edit-1.mp4").writeText("edited")
+        lib.addCopy(EditCopy("aa-edit-1", "aa", "aa-edit-1.mp4", "Trim", 5, 1.0, true))
+        lib.uploadNew(cloud, none, {}) {}
+        lib.prefs.setCloudKeys(ByteArray(80) { it.toByte() })
+        lib.setStay(listOf("aa"), Stay.NEVER)
+        assertEquals(setOf("bb"), lib.dueToLeave(System.currentTimeMillis()).first)
+        assertEquals(listOf("bb-hd.mp4"), lib.forCloud(lib.backupFiles()).map { it.path })
+        lib.prefs.setCloudKeys(null)
     }
 
     @Test fun aPausedJobIsStillPausedAfterARestart() {

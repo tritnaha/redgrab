@@ -172,7 +172,6 @@ object BackupJob {
         prefs.backupJob = null
         WorkManager.getInstance(ctx).cancelUniqueWork(NAME)
         status.value = null
-        if (job.auto) prefs.uploadsPaused = false
         if (job.kind == Kind.Encrypt) prefs.cloudEncrypting = false
         else if (job.auto) AutoUpload.note(prefs) { it.gaveUp(System.currentTimeMillis()) }
         // Yours to stop: nothing of what was asked for is taken up again.
@@ -237,9 +236,14 @@ object BackupJob {
                 try { ClipExporter.remake(ctx, base, r) {} } finally { watch.cancel() }
             }
         }
+        // Clips that are in the cloud only and still there: a restore leaves them there.
+        val there = { rows: List<CloudOnlyRow> ->
+            val lib = ctx.library
+            if (lib.prefs.crypt == null) emptySet() else rows.map { it.name }.toSet() - lib.missingInCloud(cloud(lib.prefs, lib.prefs.cloudFolder), rows, check).map { it.path }.toSet()
+        }
         return FileSource({ paths -> if (seals != null) have = sender.held(paths); sender.sums(paths) }, sender::rest,
             // Known from now on: an edit made from it needs no upload.
-            { f -> have[f.place]?.let { c -> if (f.md5 != null && c.md5 != null && c.bytes == f.bytes) seals?.note(mapOf(f.md5 to Seals.At(c.bytes, f.place, c.md5))) } }, remake) { path, out ->
+            { f -> have[f.place]?.let { c -> if (f.md5 != null && c.md5 != null && c.bytes == f.bytes) seals?.note(mapOf(f.md5 to Seals.At(c.bytes, f.place, c.md5))) } }, remake, there) { path, out ->
             cloud.download("${ElgigantenCloud.FILES}/$path", out) { check() }
         }
     }
@@ -357,15 +361,18 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             throw IllegalStateException(if (cloud.crypt == null) "The cloud folder is encrypted. Type its password first." else "The cloud folder has another password.")
         return when (job.kind) {
             BackupJob.Kind.Move -> {
-                val m = lib.moveToCloud(cloud!!, if (job.auto) lib.dueToLeave(System.currentTimeMillis()).first else lib.tasks(CloudTask.MOVE), check, sent, progress = progress)
+                // What is asked for while this runs has its turn after it.
+                val want = if (job.auto) lib.dueToLeave(System.currentTimeMillis()).first else lib.tasks(CloudTask.MOVE).filterTo(HashSet()) { it in lib.state.value.saved }
+                val m = lib.moveToCloud(cloud!!, want, check, sent, progress = progress)
                 if (job.auto) { if (m.clips == 0) AutoUpload.note(prefs) { it.gaveUp(System.currentTimeMillis()) } }
-                // What couldn't go stays and isn't tried again; what is open goes once it is closed, what is still being saved once it is here.
-                else lib.dropTasks(CloudTask.MOVE, lib.tasks(CloudTask.MOVE).filter { it in lib.state.value.saved && it !in lib.inUse })
+                // What couldn't go stays and isn't tried again; what is open goes once it is closed.
+                else lib.dropTasks(CloudTask.MOVE, want.filter { it !in lib.inUse })
                 Outcome(null, m.text, false)
             }
             BackupJob.Kind.Fetch -> {
-                val want = lib.tasks(CloudTask.FETCH)
-                val f = lib.fetchFromCloud(cloud!!, want, stay = prefs.cloudOnlyMode, check, progress = progress)
+                // One clip may come over any connection; those asked for since then wait for Wi-Fi if that is the setting.
+                val want = lib.tasks(CloudTask.FETCH).let { if (!job.wifi && it.size > 1 && prefs.syncWifiOnly && !DownloadWorker.networkOk(applicationContext, true)) setOf(it.first()) else it }
+                val f = lib.fetchFromCloud(cloud!!, want, stay = prefs.cloudOnlyMode, check, came = sent, progress = progress)
                 lib.dropTasks(CloudTask.FETCH, want)
                 Outcome(null, f.text, false)
             }
