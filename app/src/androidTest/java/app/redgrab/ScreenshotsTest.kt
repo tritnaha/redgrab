@@ -1631,6 +1631,8 @@ class ScreenshotsTest {
         val w = device.displayWidth; val h = device.displayHeight
         fun tapAt(x: Int) { device.click(x, h * 45 / 100) }
         try {
+            // Android's own notice the first time an app hides the bars ("Viewing full screen") would lie over the buttons.
+            device.executeShellCommand("settings put secure immersive_mode_confirmations confirmed")
             // (Long enough for the test to do something with them: a look at the screen takes a while here.)
             PlayerBars.ms = 20_000
             lib.prefs.folderUri = PrivateDocs.TREE; lib.prefs.folderLabel = "Inside the app"
