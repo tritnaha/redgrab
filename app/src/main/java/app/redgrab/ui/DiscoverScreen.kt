@@ -691,7 +691,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                                 if ((source == OnlineSource.RedGifs || source == OnlineSource.All) && !vm.videosOnly) FilterChip(vm.redGifsPictures, { vm.changeRedGifsPictures(!vm.redGifsPictures) }, { Text("Pictures") },
                                     leadingIcon = if (vm.redGifsPictures) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
                             }
-                            if (filterRow == ListLayout.VIDEOS_FIRST) { kinds(); UnseenChip(vm); way(); size() } else { UnseenChip(vm); way(); size(); kinds() }
+                            if (filterRow == ListLayout.VIDEOS_FIRST) { kinds(); UnseenChip(vm); size(); way() } else { UnseenChip(vm); size(); way(); kinds() }
                         }
                     }
                 }

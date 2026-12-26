@@ -30,13 +30,17 @@ echo "In front before the tests: $(adb shell dumpsys activity activities 2> /dev
 case "${ONLY_TEST:-}" in *[!A-Za-z0-9,]*) echo "::error::Not a test's name"; exit 1 ;; esac
 ONLY_CLASS=$(echo "${ONLY_TEST:-}" | tr ',' '\n' | sed -n 's/^\(..*\)$/app.redgrab.ScreenshotsTest#\1/p' | paste -sd, -)
 
+# All of them: this emulator takes its half (the workflow's "part", 0 or 1).
+HALF=""
+if [ -z "$ONLY_CLASS" ]; then case "${PART:-}" in 0|1) HALF="-e numShards 2 -e shardIndex $PART" ;; esac; fi
+
 run() {
   # Room for everything the run writes: with the standard size the first tests' notes were gone by the end (2026-12).
   adb logcat -G 16M > /dev/null 2>&1 || true
   adb logcat -c
   adb logcat -b crash -c > /dev/null 2>&1 || true
   # LIVE_RENEWAL=1: the one look at the real site (RenewalLookTest) runs too; it notes counts and nothing else.
-  adb shell am instrument -w ${LIVE_RENEWAL:+-e liveRenewal 1} ${ONLY_CLASS:+-e class "$ONLY_CLASS"} "$PKG.test/androidx.test.runner.AndroidJUnitRunner" | tee instrument.log
+  adb shell am instrument -w ${LIVE_RENEWAL:+-e liveRenewal 1} ${ONLY_CLASS:+-e class "$ONLY_CLASS"} $HALF "$PKG.test/androidx.test.runner.AndroidJUnitRunner" | tee instrument.log
   # What the tests noted on the way (sizes and counts, such as the previews made from real 4chan files).
   adb logcat -d -s RedGrabTest:I 2> /dev/null | grep "RedGrabTest" | sed 's/^.*RedGrabTest: /Noted: /' | tail -80 || true
   grep -q "^OK (" instrument.log

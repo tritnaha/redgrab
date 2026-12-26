@@ -1051,7 +1051,10 @@ class ScreenshotsTest {
         check((1..60).any { Thread.sleep(250); vm.discover.items.map { it.id } == others }) { "Horizontal shows ${vm.discover.items.map { "${it.width}x${it.height}" }}" }
         check(vm.library.prefs.onlineVertical == false && vm.discover.hidden == upright.size) { "the orientation wasn't kept, or ${vm.discover.hidden} hidden" }
         fresh()
-        (look(By.text("Horizontal")) ?: look(By.textStartsWith("Filters")) ?: error("no orientation among the filters; on screen: ${onScreen()}")).click()
+        fun ways() = look(By.text("Horizontal"), 2_000) ?: look(By.textStartsWith("Filters"), 500)
+        // (The row of chips scrolls sideways: it is behind the sizes.)
+        (ways() ?: look(By.text("Any size"))?.let { val y = it.visibleBounds.centerY(); device.swipe(device.displayWidth * 4 / 5, y, device.displayWidth / 10, y, 30); fresh(); ways() }
+            ?: error("no orientation among the filters; on screen: ${onScreen()}")).click()
         (look(By.text("Vertical")) ?: error("no Vertical to pick; on screen: ${onScreen()}")).click()
         check((1..60).any { Thread.sleep(250); vm.discover.items.map { it.id } == upright }) { "Vertical shows ${vm.discover.items.map { "${it.width}x${it.height}" }}" }
         shot("v14-online-vertical")

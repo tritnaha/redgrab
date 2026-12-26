@@ -245,6 +245,11 @@ jobs:
     runs-on: ${{ vars.EMULATOR_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 40
     continue-on-error: true
+    # Half of the tests each, side by side; named tests ("only") need one emulator.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.only && '[0]' || '[0, 1]') }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -262,6 +267,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         env:
           ONLY_TEST: ${{ inputs.only }}
+          PART: ${{ matrix.part }}
         with:
           api-level: 36
           arch: x86_64
@@ -274,7 +280,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: screenshots
+          name: screenshots-${{ matrix.part }}
           retention-days: 7
           if-no-files-found: ignore
           path: shots/
@@ -293,7 +299,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: screenshots
+          pattern: screenshots-*
+          merge-multiple: true
           path: shots
       - name: Push them to ci-screenshots
         env:
