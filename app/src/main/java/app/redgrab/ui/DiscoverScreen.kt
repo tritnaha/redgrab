@@ -670,8 +670,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                                     leadingIcon = if (vm.largestFirst) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
                             }
                             val way: @Composable () -> Unit = {
-                                // Upright or wide clips only. EroMe doesn't say which is which.
-                                if (source != OnlineSource.EroMe) Box {
+                                // Upright or wide clips only. Not every site says which is which.
+                                if (SizeFilter.hasWay(source)) Box {
                                     var wayMenu by remember { mutableStateOf(false) }
                                     FilterChip(vm.onlineVertical != null, { wayMenu = true }, { Text(if (vm.onlineVertical == null) "Orientation" else SizeFilter.wayLabel(vm.onlineVertical)) },
                                         trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
@@ -813,7 +813,7 @@ private val WAYS = listOf(null, true, false)
 
 /** How many of the online filters are set. */
 private fun onlineFiltersOn(vm: MainViewModel, source: OnlineSource, unseenToo: Boolean): Int = listOf(
-    unseenToo && vm.unseenOnly, vm.onlineVertical != null && source != OnlineSource.EroMe, vm.minSide > 0, vm.largestFirst, vm.videosOnly,
+    unseenToo && vm.unseenOnly, vm.onlineVertical != null && SizeFilter.hasWay(source), vm.minSide > 0, vm.largestFirst, vm.videosOnly,
     vm.redGifsPictures && !vm.videosOnly && (source == OnlineSource.RedGifs || source == OnlineSource.All)).count { it }
 
 /** The site's own order: the one in use, and a menu of the others. Nothing for a feed that has one order only. */
@@ -871,7 +871,7 @@ private fun FiltersChip(vm: MainViewModel, source: OnlineSource) {
         DropdownMenu(open, { open = false }) {
             @Composable fun pick(label: String, on: Boolean, change: () -> Unit) = DropdownMenuItem(text = { Text(label) }, onClick = change,
                 trailingIcon = { if (on) Icon(Icons.Default.Check, "On") })
-            if (source != OnlineSource.EroMe) {
+            if (SizeFilter.hasWay(source)) {
                 WAYS.forEach { w -> pick(if (w == null) "Any orientation" else SizeFilter.wayLabel(w), w == vm.onlineVertical) { vm.changeOnlineVertical(w) } }
                 androidx.compose.material3.HorizontalDivider()
             }
@@ -909,7 +909,7 @@ private fun OnlineListSheet(vm: MainViewModel, source: OnlineSource, feeds: List
                 chip("Videos only", vm.videosOnly) { vm.changeVideosOnly(!vm.videosOnly) }
                 if ((source == OnlineSource.RedGifs || source == OnlineSource.All) && !vm.videosOnly) chip("Pictures", vm.redGifsPictures) { vm.changeRedGifsPictures(!vm.redGifsPictures) }
             }
-            if (source != OnlineSource.EroMe) part("Orientation") { WAYS.forEach { w -> chip(SizeFilter.wayLabel(w), w == vm.onlineVertical) { vm.changeOnlineVertical(w) } } }
+            if (SizeFilter.hasWay(source)) part("Orientation") { WAYS.forEach { w -> chip(SizeFilter.wayLabel(w), w == vm.onlineVertical) { vm.changeOnlineVertical(w) } } }
             part("Size") { SizeFilter.STEPS.forEach { step -> chip(SizeFilter.label(step), step == vm.minSide) { vm.changeMinSide(step) } } }
         }
     }

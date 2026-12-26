@@ -291,10 +291,13 @@ object SizeFilter {
 
     /**
      * Upright clips only (true), the others only (false), or both (null), told apart as in the saved list. A clip whose size the
-     * site doesn't give is left out, except in a list of EroMe's own: that site never gives one, so there would be nothing left.
+     * site doesn't give is left out, except in the lists of a site that never gives one ([hasWay]): there would be nothing left.
      */
     fun way(c: Clip, vertical: Boolean?, list: OnlineSource): Boolean =
-        vertical == null || list == OnlineSource.EroMe || (c.width > 0 && c.height > 0 && c.isVertical == vertical)
+        vertical == null || !hasWay(list) || (c.width > 0 && c.height > 0 && c.isVertical == vertical)
+
+    /** Whether [list]'s site says how large its clips are (measured on the sites: EroMe and FikFap never do). */
+    fun hasWay(list: OnlineSource) = list != OnlineSource.EroMe && list != OnlineSource.FikFap
 
     fun wayLabel(vertical: Boolean?) = when (vertical) { null -> "Any"; true -> "Vertical"; false -> "Horizontal" }
 
