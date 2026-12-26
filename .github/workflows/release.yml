@@ -143,7 +143,14 @@ jobs:
           REDDIT_CLIENT_ID: ${{ vars.REDDIT_CLIENT_ID }}
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          ./gradlew --no-daemon testDebugUnitTest assembleRelease assembleDebug assembleDebugAndroidTest
+          set -o pipefail
+          # Maven Central refuses a large file now and then (429): what was fetched is kept, so wait and go on. Anything else is a failure.
+          for try in 1 2 3; do
+            # (The 2 GB of gradle.properties ran out here: one file of the tests' Android is 165 MB.)
+            if ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8" testDebugUnitTest assembleRelease assembleDebug assembleDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/build.log"; then exit 0; fi
+            if [ "$try" = 3 ] || ! grep -q "status code 429" "$RUNNER_TEMP/build.log"; then exit 1; fi
+            echo "Refused with 429; going on in 90 seconds"; sleep 90
+          done
 
       - name: Remove the signing key
         if: always()
