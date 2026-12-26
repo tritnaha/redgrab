@@ -462,9 +462,9 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     LaunchedEffect(session.index, touched) { arrows = true; delay(ARROWS_MS); arrows = false }
 
     val l = look
-    // House lights: the list behind goes darker while a clip plays, and comes back up when it is paused.
+    // Behind a clip that has the screen to itself: black. House lights: the list behind goes darker while a clip plays, and comes back up when it is paused.
     val lights by androidx.compose.animation.core.animateFloatAsState(
-        if (cover) 1f else if (l.mark == ClipMark.Stub && playing && !clip.isImage) 0.9f else 0.6f, androidx.compose.animation.core.tween(600), label = "lights")
+        if (alone) 1f else if (l.mark == ClipMark.Stub && playing && !clip.isImage) 0.9f else 0.6f, androidx.compose.animation.core.tween(600), label = "lights")
     val shelfOrder = remember(s.shelves) { s.shelves.map { it.id } }
     val mark = MarkState(saved, clip.liked, l.band(clip.cols, shelfOrder, clip.liked), copies = 0, number = session.index + 1, length = "", silent = false)
     Box(Modifier.fillMaxSize().onSizeChanged { boxSize = it }.background(Color.Black.copy(alpha = lights))
