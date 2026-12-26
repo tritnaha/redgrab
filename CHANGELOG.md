@@ -6,6 +6,17 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.123 (build 136) · 2026-12-26
+
+### Added
+- Turn, on wide clips: shows them sideways across the whole screen, also with the phone's rotation off. Tap it again or press Back to return.
+- Online: filter by orientation: Any, Vertical or Horizontal. Clips of unknown shape are left out; EroMe and FikFap give none, so their lists stay whole.
+
+### Changed
+- Fill the screen: a wide clip is shown whole, across the full width.
+- Fill the screen and full screen: a tap beside a clip no longer closes it; the sides change clips, whatever its shape.
+- The buttons leave the clip after 1.5 seconds instead of 3, and fade faster.
+
 ## 13.122 (build 135) · 2026-12-26
 
 ### Changed
@@ -15,6 +26,8 @@ and a link to the code that made it.
 
 ### Fixed
 - A tap on a clip that is still loading pauses it.
+
+[Details](https://github.com/tritnaha/redgrab/commit/f9ed4e6)
 
 ## 13.121 (build 134) · 2026-12-25
 
