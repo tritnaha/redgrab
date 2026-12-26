@@ -151,8 +151,9 @@ fun MainViewModel.pruneHistory(now: Long = System.currentTimeMillis()) {
 
 fun MainViewModel.changeHistoryDays(days: Int) { prefs.historyDays = days; historyDays = days; pruneHistory() }
 
-/** A page's clips that the Online tab shows: without what the content filter, the size and the kind filters leave out. */
-internal fun MainViewModel.shownOnline(clips: List<Clip>): List<Clip> = clips.filter(::allowed).filter { SizeFilter.ok(it, minSide) }
+/** A page's clips that a list of [source] shows: without what the content filter, the size, orientation and kind filters leave out. */
+internal fun MainViewModel.shownOnline(clips: List<Clip>, source: OnlineSource): List<Clip> = clips.filter(::allowed).filter { SizeFilter.ok(it, minSide) }
+    .filter { SizeFilter.way(it, onlineVertical, source) }
     .filter { SizeFilter.kind(it, redGifsPictures) }.filter { !videosOnly || SizeFilter.video(it) }
 
 // ---- profiles you follow -------------------------------------------------------------------------------------
@@ -215,7 +216,7 @@ fun MainViewModel.checkCreators(source: OnlineSource, force: Boolean = false) {
                 val answer = withContext(Dispatchers.IO) { runCatching { fetchPage(asked, 1).also { pageCache.put(pageCache.key(feed, asked.order, 1, null, pageSalt(asked)), it) } } }
                 answer.onSuccess { pg ->
                     creatorAskedAt[c.key] = System.currentTimeMillis()
-                    val clips = shownOnline(pg.clips)
+                    val clips = shownOnline(pg.clips, c.source)
                     val seen = prefs.creatorSeen(c.source.name)
                     val mark = seen[c.name.lowercase()]
                     // Not looked at since it was followed: counting starts from what it has now.
@@ -247,6 +248,9 @@ fun MainViewModel.changeDiscoverOrder(order: OnlineOrder) = openFeed(discover.fe
 
 /** The smallest picture size shown on the Online tab; the feed on screen is read again with it. */
 fun MainViewModel.changeMinSide(v: Int) { if (v == minSide) return; prefs.minSide = v; minSide = v; openFeed(discover.feed) }
+
+/** Upright clips only, the others only, or both, on the Online tab; the feed on screen is read again with it. */
+fun MainViewModel.changeOnlineVertical(v: Boolean?) { if (v == onlineVertical) return; prefs.onlineVertical = v; onlineVertical = v; openFeed(discover.feed) }
 
 fun MainViewModel.changeVideosOnly(v: Boolean) { if (v == videosOnly) return; prefs.videosOnly = v; videosOnly = v; openFeed(discover.feed) }
 
@@ -607,7 +611,7 @@ fun MainViewModel.loadMoreDiscover() {
             val seen = discover.items.mapTo(HashSet()) { it.id }
             // The content filter: clips labelled or tagged for an audience you switched off are left out, on every site.
             // RedGifs lists still pictures among its videos; they are left out unless asked for. Other sites' pictures are what those sites are for.
-            val wanted = shownOnline(pg.clips)
+            val wanted = shownOnline(pg.clips, source)
             val fresh = addedByPage(wanted, seen, unseenOnly, largestFirst) { isNew(it, d.openedAt) }
             discover = discover.copy(items = discover.items + fresh, page = next, cursor = pg.cursor, hidden = discover.hidden + pg.clips.size - wanted.size,
                 // A page that added nothing isn't a place you can be.
@@ -704,7 +708,7 @@ private suspend fun MainViewModel.fetchEndPicks(d: DiscoverState): List<Clip> {
     library.learn(extras)
     val mine = s.clips.mapTo(HashSet()) { it.id }
     // The same filters as the list above them.
-    val wanted = lists.map { l -> l.map(library::resolveNiches).filter(::allowed).filter { SizeFilter.ok(it, minSide) }.filter { SizeFilter.kind(it, redGifsPictures) }.filter { !videosOnly || SizeFilter.video(it) } }
+    val wanted = lists.map { l -> shownOnline(l.map(library::resolveNiches), OnlineSource.RedGifs) }
     val scored = DiscoverMix.afterPage(wanted, taste, d.items.mapTo(HashSet()) { it.id }) { it.id in mine || library.seen.before(it.id, d.openedAt) }
     val why = scored.mapNotNull { p -> p.why?.let { p.clip.id to DiscoverMix.reason(it) } }
     if (why.isNotEmpty()) withContext(Dispatchers.Main) { discoverWhy = discoverWhy + why }

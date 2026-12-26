@@ -1044,6 +1044,20 @@ class ScreenshotsTest {
         }
         check((1..60).any { Thread.sleep(250); vm.discover.items.map { it.id } == keptPage.clips.map { it.id } }) { "the kept page wasn't shown: ${vm.discover.items.size} clips, error ${vm.discover.error}" }
         check(vm.pageCache.hits > hitsBefore && vm.discover.pages == 3) { "the page came from somewhere else" }
+        // Orientation: the list on screen is read again with it, by the chip in the row, and it is kept.
+        val upright = keptPage.clips.filter { it.isVertical }.map { it.id }; val others = keptPage.clips.filter { !it.isVertical }.map { it.id }
+        check(upright.isNotEmpty() && others.isNotEmpty()) { "the kept page has one orientation only" }
+        scenario.onActivity { vm.changeOnlineVertical(false) }
+        check((1..60).any { Thread.sleep(250); vm.discover.items.map { it.id } == others }) { "Horizontal shows ${vm.discover.items.map { "${it.width}x${it.height}" }}" }
+        check(vm.library.prefs.onlineVertical == false && vm.discover.hidden == upright.size) { "the orientation wasn't kept, or ${vm.discover.hidden} hidden" }
+        fresh()
+        (look(By.text("Horizontal")) ?: look(By.textStartsWith("Filters")) ?: error("no orientation among the filters; on screen: ${onScreen()}")).click()
+        (look(By.text("Vertical")) ?: error("no Vertical to pick; on screen: ${onScreen()}")).click()
+        check((1..60).any { Thread.sleep(250); vm.discover.items.map { it.id } == upright }) { "Vertical shows ${vm.discover.items.map { "${it.width}x${it.height}" }}" }
+        shot("v14-online-vertical")
+        scenario.onActivity { vm.changeOnlineVertical(null) }
+        check((1..60).any { Thread.sleep(250); vm.discover.items.size == keptPage.clips.size }) { "Any shows ${vm.discover.items.size} of ${keptPage.clips.size}" }
+        if (look(By.text("Any size"), 1_500) != null && look(By.text("Any orientation"), 500) != null) device.pressBack() // the filters' menu stays open
         // "Refresh" forgets it and asks the site.
         scenario.onActivity { vm.refreshDiscover() }
         check(vm.pageCache.get(vm.pageCache.key(kept, OnlineOrder.Trending, 1, null, vm.pageSalt(vm.discover))) == null) { "Refresh kept the page" }

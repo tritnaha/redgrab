@@ -248,6 +248,11 @@ class Prefs(context: Context) : RedditStore, CloudStore {
 
     /** Online: the shorter side a clip must have at least (0 = any), and whether each page shows its largest first. */
     var minSide: Int by int("minSide", 0)
+    /** Upright clips only on the Online tab (1), the others only (2), or both (0). */
+    private var onlineWay: Int by int("onlineWay", 0, within = 0..2)
+    var onlineVertical: Boolean?
+        get() = when (onlineWay) { 1 -> true; 2 -> false; else -> null }
+        set(v) { onlineWay = when (v) { null -> 0; true -> 1; false -> 2 } }
     var largestFirst: Boolean by bool("largestFirst", false)
     /** Online lists leave out GIFs and still pictures, on every site. */
     var videosOnly: Boolean by bool("videosOnly", false)

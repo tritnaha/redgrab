@@ -170,6 +170,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var tabShown = 0
     /** Online: the smallest picture size shown (see SizeFilter) and whether each page puts its largest first. */
     var minSide by mutableStateOf(prefs.minSide)
+    var onlineVertical by mutableStateOf(prefs.onlineVertical)
     var largestFirst by mutableStateOf(prefs.largestFirst)
     var videosOnly by mutableStateOf(prefs.videosOnly)
     /** Online lists leave out what has been on screen before. */

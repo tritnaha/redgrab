@@ -290,6 +290,15 @@ object SizeFilter {
     fun ok(c: Clip, minSide: Int): Boolean = minSide <= 0 || c.width <= 0 || c.height <= 0 || minOf(c.width, c.height) >= minSide
 
     /**
+     * Upright clips only (true), the others only (false), or both (null), told apart as in the saved list. A clip whose size the
+     * site doesn't give is left out, except in a list of EroMe's own: that site never gives one, so there would be nothing left.
+     */
+    fun way(c: Clip, vertical: Boolean?, list: OnlineSource): Boolean =
+        vertical == null || list == OnlineSource.EroMe || (c.width > 0 && c.height > 0 && c.isVertical == vertical)
+
+    fun wayLabel(vertical: Boolean?) = when (vertical) { null -> "Any"; true -> "Vertical"; false -> "Horizontal" }
+
+    /**
      * Videos and pictures: RedGifs' still pictures are shown only when [redGifsPictures] is on. Pictures
      * from the other sites always are (sex.com has nothing else; 4chan's GIFs are what was posted).
      */

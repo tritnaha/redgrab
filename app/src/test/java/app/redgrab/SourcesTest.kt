@@ -182,6 +182,21 @@ class SourcesTest {
         assertEquals(Feed.SexSearch("Cute"), Topics.feed(topics.single { it.name == "Cute" }, OnlineSource.SexCom))
     }
 
+    @Test fun uprightOrWideClipsOnly() {
+        fun clip(id: String, w: Int, h: Int) = Clip(id = id, hd = "https://x/$id.mp4", sd = null, thumb = null, duration = 0.0, width = w, height = h, hasAudio = false, user = "", created = 0, sources = emptySet())
+        val clips = listOf(clip("tall", 720, 1280), clip("wide", 1920, 1080), clip("square", 800, 800), clip("unknown", 0, 0), clip("half", 0, 720))
+        fun ids(vertical: Boolean?, list: OnlineSource) = clips.filter { SizeFilter.way(it, vertical, list) }.map { it.id }
+        // On every site that gives sizes, and on "All sites": what can't be judged is left out.
+        for (site in OnlineSource.entries - OnlineSource.EroMe) {
+            assertEquals(clips.map { it.id }, ids(null, site))
+            assertEquals(listOf("tall"), ids(true, site))
+            assertEquals(listOf("wide", "square"), ids(false, site)) // as in the saved list
+        }
+        // EroMe never gives a size: its own lists stay as they are.
+        assertEquals(clips.map { it.id }, ids(true, OnlineSource.EroMe)); assertEquals(clips.map { it.id }, ids(false, OnlineSource.EroMe))
+        assertTrue("onlineWay" in Backup.SETTINGS)
+    }
+
     @Test fun smallPicturesCanBeLeftOutAndTheLargestPutFirst() {
         fun clip(id: String, w: Int, h: Int) = Clip(id = id, hd = "https://x/$id.webp", sd = null, thumb = null, duration = 0.0, width = w, height = h, hasAudio = false, user = "", created = 0, sources = emptySet())
         val clips = listOf(clip("small", 428, 338), clip("tall", 720, 1280), clip("unknown", 0, 0), clip("wide", 1920, 1080), clip("mid", 640, 480))

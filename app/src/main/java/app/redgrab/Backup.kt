@@ -51,7 +51,7 @@ object Backup {
         "syncWifiOnly", "playMuted", "sfw", "sfwOnStart", "volumeGuard", "volumeLimit", "previews", "previewUnsaved", "chanSharp",
         "previewCopies", "previewCount", "playerFill", "quickBlur", "playerInfo", "tripleTapSave", "endSuggestions", "wall", "columns",
         "controls", "searchAt", "filterRow", "floating", "settingsFront", "sort", "saveMode", "saveWhere", "streamCacheMb", "sexGif",
-        "theme", "backToTabs", "startView", "onlineSource", "historyDays", "redGifsPictures", "minSide", "largestFirst", "videosOnly",
+        "theme", "backToTabs", "startView", "onlineSource", "historyDays", "redGifsPictures", "minSide", "onlineWay", "largestFirst", "videosOnly",
         "unseenOnly", "contentPrefs", "contentPrefsAsked", "autoUpdate", "appLock", "appLockAfterSec",
     )
 
