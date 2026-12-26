@@ -1,5 +1,6 @@
 package app.redgrab
 
+import app.redgrab.ui.PlayerBars
 import app.redgrab.ui.SettingsGroup
 import app.redgrab.ui.AppThemes
 import app.redgrab.ui.ClipMark
@@ -1611,6 +1612,79 @@ class ScreenshotsTest {
             await("WhatsApp")
         } finally {
             scenario.onActivity { vm.offline = false; vm.closePlayer(); vm.facet = null }
+        }
+    }
+
+    /**
+     * Over a clip that fills the screen, and in full screen, the buttons leave after a moment of playing. A tap in the middle
+     * brings them back without pausing, the next one pauses, and then they stay; the sides change clips without them. In the
+     * smaller view over the grid they are always there.
+     */
+    @Test fun theButtonsLeaveTheClipAlone() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel; val fillBefore = vm.playerFill
+        val clips = listOf(mine[2], mine[3])
+        fun file(c: Clip) = File(PrivateDocs.dir(app), Quality.HD.fileName(c.id))
+        fun buttons(): Boolean { fresh(); return device.hasObject(By.desc("Close")) && device.hasObject(By.text("WhatsApp")) }
+        fun gone(): Boolean { fresh(); return !device.hasObject(By.desc("Close")) && !device.hasObject(By.text("WhatsApp")) }
+        fun within(what: String, ms: Long = 20_000, ok: () -> Boolean) { val end = System.currentTimeMillis() + ms; while (!ok()) { check(System.currentTimeMillis() < end) { "$what; on screen: ${onScreen()}" }; Thread.sleep(150) } }
+        val w = device.displayWidth; val h = device.displayHeight
+        fun tapAt(x: Int) { device.click(x, h * 45 / 100) }
+        try {
+            PlayerBars.ms = 6_000
+            lib.prefs.folderUri = PrivateDocs.TREE; lib.prefs.folderLabel = "Inside the app"
+            val sample = InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { it.readBytes() }
+            clips.forEach { file(it).writeBytes(sample) }
+            lib.rescan()
+            fun open(fill: Boolean) = scenario.onActivity { vm.changePlayerFill(fill); vm.openPlayer(clips.mapNotNull { c -> vm.state.value.clips.firstOrNull { it.id == c.id } }, 0) }
+
+            // The smaller view: there for good.
+            open(fill = false)
+            within("no buttons over the smaller view") { buttons() }
+            Thread.sleep(9_000)
+            check(buttons()) { "they left the smaller view; on screen: ${onScreen()}" }
+            scenario.onActivity { vm.closePlayer() }
+
+            // Filling the screen.
+            open(fill = true)
+            within("no buttons when it opens") { buttons() }
+            within("they don't leave") { gone() }
+            shot("v13-player-alone")
+            tapAt(w / 2)
+            within("a tap in the middle doesn't bring them back", 5_000) { buttons() }
+            check(!device.hasObject(By.desc("Paused"))) { "that tap paused it too" }
+            shot("v13-player-buttons")
+            tapAt(w / 2)
+            within("the second tap doesn't pause", 5_000) { fresh(); device.hasObject(By.desc("Paused")) }
+            Thread.sleep(9_000)
+            check(buttons()) { "they left while it is paused; on screen: ${onScreen()}" }
+            tapAt(w / 2)
+            within("they don't leave once it plays again") { gone() }
+            check(vm.player?.index == 0) { "a tap in the middle changed the clip" }
+            tapAt(w * 9 / 10)
+            within("a tap at the side doesn't go on", 5_000) { vm.player?.index == 1 }
+            Thread.sleep(1_000)
+            check(gone()) { "a tap at the side brought them back; on screen: ${onScreen()}" }
+
+            // The full-screen button: gone at once, and the way out is among the buttons.
+            scenario.onActivity { vm.closePlayer() }
+            open(fill = false)
+            (look(By.desc("Full screen")) ?: error("no full-screen button; on screen: ${onScreen()}")).click()
+            within("they don't leave at once", 4_000) { gone() }
+            shot("v13-player-full")
+            tapAt(w / 2)
+            within("a tap doesn't bring them back in full screen", 5_000) { buttons() }
+            shot("v13-player-full-buttons")
+            (look(By.desc("Leave full screen"), 3_000) ?: error("no way out of full screen; on screen: ${onScreen()}")).click()
+            within("full screen isn't left") { fresh(); device.hasObject(By.desc("Full screen")) }
+            Thread.sleep(8_000)
+            check(buttons()) { "they left the smaller view after full screen; on screen: ${onScreen()}" }
+        } finally {
+            PlayerBars.ms = 3_000
+            scenario.onActivity { vm.closePlayer(); vm.changePlayerFill(fillBefore) }
+            clips.forEach { file(it).delete() }
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+            lib.rescan()
         }
     }
 

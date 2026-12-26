@@ -194,6 +194,9 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     LaunchedEffect(clip.id) { delay(2_000); vm.noteOpened(currentClip) }
 
     var fullscreen by remember { mutableStateOf(false) }
+    /** The buttons over a clip that has the screen to itself, and when the screen was last touched. */
+    var barsUp by remember { mutableStateOf(true) }
+    val used = remember { longArrayOf(0L) }
     var playing by remember { mutableStateOf(true) }
     var firstFrame by remember { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(false) }
@@ -394,19 +397,6 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         onDispose { lifecycle.removeObserver(obs); exo.release() }
     }
 
-    // Immersive fullscreen (the button that hides the controls): hide status and navigation bars too.
-    DisposableEffect(fullscreen) {
-        val window = (view.context as? Activity)?.window
-        if (window != null) {
-            val ctl = WindowCompat.getInsetsController(window, view)
-            if (fullscreen) {
-                ctl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                ctl.hide(WindowInsetsCompat.Type.systemBars())
-            } else ctl.show(WindowInsetsCompat.Type.systemBars())
-        }
-        onDispose { if (window != null) WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars()) }
-    }
-
     // How the clip sits on the screen. Normally it is a larger view laid over the grid: shown
     // whole, with a margin, and the grid you came from stays visible (dimmed) around it; a tap
     // beside the clip takes you back to exactly where you were. With "Fill the screen" on, a clip
@@ -419,6 +409,40 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     val frameNow by rememberUpdatedState(frame)
     val scale = if (cover) ContentScale.Crop else ContentScale.Fit
 
+    // Over a clip that has the screen to itself the buttons leave after a moment of playing. A tap in the middle brings them
+    // back. They stay while it is paused or failed, while they are used, and while a question or a menu is open.
+    val alone = cover || fullscreen
+    val aloneNow by rememberUpdatedState(alone)
+    val still = !playing && !clip.isImage
+    val shown = !alone || barsUp || still || error != null
+    val shownNow by rememberUpdatedState(shown)
+    val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    val stay = androidx.compose.ui.platform.LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(PlayerBars.ms, containsIcons = true, containsText = true, containsControls = true) ?: PlayerBars.ms
+    LaunchedEffect(alone, barsUp, still, error, focused, stay) {
+        // (With a screen reader there is no such limit.)
+        if (!alone || !barsUp || still || error != null || !focused || stay > 600_000) return@LaunchedEffect
+        used[0] = android.os.SystemClock.uptimeMillis()
+        while (true) {
+            val left = used[0] + stay - android.os.SystemClock.uptimeMillis()
+            if (left > 0) delay(left) else if (seeking != null) delay(500) else break
+        }
+        barsUp = false
+    }
+
+    // Full screen, and a clip that fills the screen without its buttons: the status and navigation bars are hidden too.
+    val immersive = fullscreen || (cover && !shown)
+    DisposableEffect(immersive) {
+        val window = (view.context as? Activity)?.window
+        if (window != null) {
+            val ctl = WindowCompat.getInsetsController(window, view)
+            if (immersive) {
+                ctl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                ctl.hide(WindowInsetsCompat.Type.systemBars())
+            } else ctl.show(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { if (window != null) WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars()) }
+    }
+
     BackHandler { if (fullscreen) fullscreen = false else vm.closePlayer() }
 
     val hasPrev = session.index > 0
@@ -426,7 +450,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     fun prev() { if (hasPrev) { vm.movePlayer(-1); show(Icons.Default.SkipPrevious) } }
     fun next() { if (hasNext) { vm.movePlayer(1); show(Icons.Default.SkipNext) } }
     fun togglePlay() {
-        if (clip.isImage) { fullscreen = !fullscreen; return } // pictures loop by themselves
+        if (clip.isImage) { if (!aloneNow) fullscreen = true; barsUp = false; return } // pictures loop by themselves
         if (exo.isPlaying) { exo.pause(); playing = false; show(Icons.Default.Pause) }
         else { exo.play(); playing = true; show(Icons.Default.PlayArrow) }
     }
@@ -442,7 +466,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         if (cover) 1f else if (l.mark == ClipMark.Stub && playing && !clip.isImage) 0.9f else 0.6f, androidx.compose.animation.core.tween(600), label = "lights")
     val shelfOrder = remember(s.shelves) { s.shelves.map { it.id } }
     val mark = MarkState(saved, clip.liked, l.band(clip.cols, shelfOrder, clip.liked), copies = 0, number = session.index + 1, length = "", silent = false)
-    Box(Modifier.fillMaxSize().onSizeChanged { boxSize = it }.background(Color.Black.copy(alpha = lights))) {
+    Box(Modifier.fillMaxSize().onSizeChanged { boxSize = it }.background(Color.Black.copy(alpha = lights))
+        .pointerInput(Unit) { awaitPointerEventScope { while (true) { awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial); used[0] = android.os.SystemClock.uptimeMillis() } } }) {
       // The clip's frame: the whole screen when it fills it, otherwise inset so the grid shows around it.
       Box(
         (if (cover) Modifier.fillMaxSize()
@@ -517,7 +542,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                             !onClip -> vm.closePlayer()
                             o.x < w * 0.25f -> prev()
                             o.x > w * 0.75f -> next()
-                            else -> togglePlay()
+                            !shownNow -> barsUp = true
+                            else -> { barsUp = true; togglePlay() }
                         }
                     }
                 }
@@ -541,8 +567,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             // Each in the middle of the part of the clip that takes its tap (see above). They take none themselves.
             val quarter = boxSize.width * 0.25f
             val card = if (cover || frame.isEmpty) androidx.compose.ui.geometry.Rect(0f, 0f, boxSize.width.toFloat(), boxSize.height.toFloat()) else frame
-            SideArrow(arrows && hasPrev, Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Tap here for the previous clip", (card.left + quarter) / 2, card.center.y)
-            SideArrow(arrows && hasNext, Icons.AutoMirrored.Filled.KeyboardArrowRight, "Tap here for the next clip", (card.right + boxSize.width - quarter) / 2, card.center.y)
+            SideArrow(arrows && shown && hasPrev, Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Tap here for the previous clip", (card.left + quarter) / 2, card.center.y)
+            SideArrow(arrows && shown && hasNext, Icons.AutoMirrored.Filled.KeyboardArrowRight, "Tap here for the next clip", (card.right + boxSize.width - quarter) / 2, card.center.y)
         }
 
         if (buffering && error == null) {
@@ -567,19 +593,14 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         }
 
         // A thin accent line marks anything that's streaming rather than playing from the phone.
-        if (currentSource != Source.Saved && error == null) {
+        if (currentSource != Source.Saved && error == null && shown) {
             Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(3.dp).background(RgRed))
         }
 
-        if (fullscreen) {
-            // Only a subtle corner control in fullscreen.
-            IconButton(onClick = { fullscreen = false }, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-                Icon(Icons.Default.FullscreenExit, "Show controls", tint = Color.White.copy(alpha = 0.6f))
-            }
-        } else {
+        AnimatedVisibility(shown, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
             // Top bar.
             Row(
-                Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                Modifier.fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
                     // Clear of the camera cut-out now that the status bar is hidden. Taps on the bar itself do nothing.
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
@@ -610,14 +631,17 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 IconButton(onClick = { vm.changePlayerInfo(!vm.playerInfo) }) {
                     Icon(if (vm.playerInfo) Icons.Default.Info else Icons.Outlined.Info, if (vm.playerInfo) "Hide details" else "Show details", tint = if (vm.playerInfo) RgRed else Color.White)
                 }
-                IconButton(onClick = { fullscreen = true }) { Icon(Icons.Default.Fullscreen, "Hide controls", tint = Color.White) }
+                IconButton(onClick = { fullscreen = !fullscreen; barsUp = !fullscreen }) {
+                    Icon(if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, if (fullscreen) "Leave full screen" else "Full screen", tint = Color.White)
+                }
             }
-
+        }
+        AnimatedVisibility(shown, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
             // Bottom panel: info, tags, progress, actions.
             Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                Modifier.fillMaxWidth()
                     // Over the grid the panel is solid, so what lies behind doesn't show through the text; over a clip that fills the screen it fades in.
-                    .background(if (cover) Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))) else SolidColor(Color(0xF20B0B0E)))
+                    .background(if (alone) Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))) else SolidColor(Color(0xF20B0B0E)))
                     .onSizeChanged { bottomPanel = it.height }
                     // Clear of the camera cut-out when the phone is held sideways.
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
@@ -897,6 +921,9 @@ private fun PillButton(icon: ImageVector, label: String, bg: Color, onClick: () 
         Text(label, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
+
+/** How long the buttons stay over a clip that has the screen to itself; the emulator test changes it. */
+internal object PlayerBars { @Volatile var ms = 3_000L }
 
 /** How long the arrows at the sides of a clip stay. */
 private const val ARROWS_MS = 2_000L
