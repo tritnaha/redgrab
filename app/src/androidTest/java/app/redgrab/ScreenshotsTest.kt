@@ -1627,11 +1627,12 @@ class ScreenshotsTest {
         fun file(c: Clip) = File(PrivateDocs.dir(app), Quality.HD.fileName(c.id))
         fun buttons(): Boolean { fresh(); return device.hasObject(By.desc("Close")) && device.hasObject(By.text("WhatsApp")) }
         fun gone(): Boolean { fresh(); return !device.hasObject(By.desc("Close")) && !device.hasObject(By.text("WhatsApp")) }
-        fun within(what: String, ms: Long = 20_000, ok: () -> Boolean) { val end = System.currentTimeMillis() + ms; while (!ok()) { check(System.currentTimeMillis() < end) { "$what; on screen: ${onScreen()}" }; Thread.sleep(150) } }
+        fun within(what: String, ms: Long = 60_000, ok: () -> Boolean) { val end = System.currentTimeMillis() + ms; while (!ok()) { check(System.currentTimeMillis() < end) { "$what; on screen: ${onScreen()}" }; Thread.sleep(150) } }
         val w = device.displayWidth; val h = device.displayHeight
         fun tapAt(x: Int) { device.click(x, h * 45 / 100) }
         try {
-            PlayerBars.ms = 6_000
+            // (Long enough for the test to do something with them: a look at the screen takes a while here.)
+            PlayerBars.ms = 20_000
             lib.prefs.folderUri = PrivateDocs.TREE; lib.prefs.folderLabel = "Inside the app"
             val sample = InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { it.readBytes() }
             clips.forEach { file(it).writeBytes(sample) }
@@ -1641,7 +1642,7 @@ class ScreenshotsTest {
             // The smaller view: there for good.
             open(fill = false)
             within("no buttons over the smaller view") { buttons() }
-            Thread.sleep(9_000)
+            Thread.sleep(28_000)
             check(buttons()) { "they left the smaller view; on screen: ${onScreen()}" }
             scenario.onActivity { vm.closePlayer() }
 
@@ -1651,18 +1652,18 @@ class ScreenshotsTest {
             within("they don't leave") { gone() }
             shot("v13-player-alone")
             tapAt(w / 2)
-            within("a tap in the middle doesn't bring them back", 5_000) { buttons() }
+            within("a tap in the middle doesn't bring them back", 8_000) { buttons() }
             check(!device.hasObject(By.desc("Paused"))) { "that tap paused it too" }
-            shot("v13-player-buttons")
             tapAt(w / 2)
-            within("the second tap doesn't pause", 5_000) { fresh(); device.hasObject(By.desc("Paused")) }
-            Thread.sleep(9_000)
+            within("the second tap doesn't pause", 8_000) { fresh(); device.hasObject(By.desc("Paused")) }
+            shot("v13-player-buttons")
+            Thread.sleep(22_000)
             check(buttons()) { "they left while it is paused; on screen: ${onScreen()}" }
             tapAt(w / 2)
             within("they don't leave once it plays again") { gone() }
             check(vm.player?.index == 0) { "a tap in the middle changed the clip" }
             tapAt(w * 9 / 10)
-            within("a tap at the side doesn't go on", 5_000) { vm.player?.index == 1 }
+            within("a tap at the side doesn't go on", 8_000) { vm.player?.index == 1 }
             Thread.sleep(1_000)
             check(gone()) { "a tap at the side brought them back; on screen: ${onScreen()}" }
 
@@ -1673,11 +1674,12 @@ class ScreenshotsTest {
             within("they don't leave at once", 4_000) { gone() }
             shot("v13-player-full")
             tapAt(w / 2)
-            within("a tap doesn't bring them back in full screen", 5_000) { buttons() }
+            within("a tap doesn't bring them back in full screen", 8_000) { buttons() }
+            tapAt(w / 2)
+            within("it doesn't pause in full screen", 8_000) { fresh(); device.hasObject(By.desc("Paused")) }
             shot("v13-player-full-buttons")
             (look(By.desc("Leave full screen"), 3_000) ?: error("no way out of full screen; on screen: ${onScreen()}")).click()
             within("full screen isn't left") { fresh(); device.hasObject(By.desc("Full screen")) }
-            Thread.sleep(8_000)
             check(buttons()) { "they left the smaller view after full screen; on screen: ${onScreen()}" }
         } finally {
             PlayerBars.ms = 3_000

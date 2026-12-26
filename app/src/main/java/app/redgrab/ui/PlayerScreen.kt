@@ -451,7 +451,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     fun next() { if (hasNext) { vm.movePlayer(1); show(Icons.Default.SkipNext) } }
     fun togglePlay() {
         if (clip.isImage) { if (!aloneNow) fullscreen = true; barsUp = false; return } // pictures loop by themselves
-        if (exo.isPlaying) { exo.pause(); playing = false; show(Icons.Default.Pause) }
+        // (Also while it is still loading.)
+        if (exo.playWhenReady) { exo.pause(); playing = false; show(Icons.Default.Pause) }
         else { exo.play(); playing = true; show(Icons.Default.PlayArrow) }
     }
 
