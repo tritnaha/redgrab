@@ -78,6 +78,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
@@ -194,6 +195,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     LaunchedEffect(clip.id) { delay(2_000); vm.noteOpened(currentClip) }
 
     var fullscreen by remember { mutableStateOf(false) }
+    /** A wide clip shown sideways, so that it takes the whole screen of a phone held upright. */
+    var turned by remember { mutableStateOf(false) }
     /** The buttons over a clip that has the screen to itself, and when the screen was last touched. */
     var barsUp by remember { mutableStateOf(true) }
     val used = remember { longArrayOf(0L) }
@@ -399,19 +402,19 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
 
     // How the clip sits on the screen. Normally it is a larger view laid over the grid: shown
     // whole, with a margin, and the grid you came from stays visible (dimmed) around it; a tap
-    // beside the clip takes you back to exactly where you were. With "Fill the screen" on, a clip
-    // that is the same way up as the screen covers all of it instead (edges cropped).
+    // beside the clip takes you back to exactly where you were. With "Fill the screen" on, in full
+    // screen and turned sideways every clip has the screen to itself, whatever its shape: no tap closes
+    // it, and the sides change clips. With "Fill the screen" on, one that is the same way up as the
+    // screen covers all of it (edges cropped); any other is shown whole, on black.
     val aspect = if (mediaSize.second > 0) mediaSize.first.toFloat() / mediaSize.second else 0f
     val screenAspect = if (boxSize.height > 0) boxSize.width.toFloat() / boxSize.height else 0f
-    val cover = vm.playerFill && (aspect == 0f || screenAspect == 0f || (aspect < 1f) == (screenAspect < 1f))
-    val coverNow by rememberUpdatedState(cover)
-    val aspectNow by rememberUpdatedState(aspect)
+    val cover = vm.playerFill && !turned && (aspect == 0f || screenAspect == 0f || (aspect < 1f) == (screenAspect < 1f))
     val frameNow by rememberUpdatedState(frame)
     val scale = if (cover) ContentScale.Crop else ContentScale.Fit
 
     // Over a clip that has the screen to itself the buttons leave after a moment of playing. A tap in the middle brings them
     // back. They stay while it is paused or failed, while they are used, and while a question or a menu is open.
-    val alone = cover || fullscreen
+    val alone = vm.playerFill || fullscreen || turned
     val aloneNow by rememberUpdatedState(alone)
     val still = !playing && !clip.isImage
     val shown = !alone || barsUp || still || error != null
@@ -430,7 +433,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     }
 
     // Full screen, and a clip that fills the screen without its buttons: the status and navigation bars are hidden too.
-    val immersive = fullscreen || (cover && !shown)
+    val immersive = fullscreen || turned || (alone && !shown)
     DisposableEffect(immersive) {
         val window = (view.context as? Activity)?.window
         if (window != null) {
@@ -443,7 +446,18 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         onDispose { if (window != null) WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars()) }
     }
 
-    BackHandler { if (fullscreen) fullscreen = false else vm.closePlayer() }
+    // Turned until a clip that is the other way up comes, or the clip view closes. Not under the editor.
+    val upright = boxSize.height > boxSize.width
+    LaunchedEffect(clip.id, aspect) { if (aspect > 0f && aspect <= 1f) turned = false }
+    val sidewaysNow = turned && vm.editing == null && vm.editingInfo == null
+    DisposableEffect(sidewaysNow) {
+        val activity = view.context as? Activity
+        // Also with the phone's own rotation switched off; the sensor only picks which side is up.
+        if (sidewaysNow) activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose { if (sidewaysNow) activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    }
+
+    BackHandler { if (turned) turned = false else if (fullscreen) fullscreen = false else vm.closePlayer() }
 
     val hasPrev = session.index > 0
     val hasNext = session.index < session.ids.lastIndex
@@ -471,7 +485,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         .pointerInput(Unit) { awaitPointerEventScope { while (true) { awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial); used[0] = android.os.SystemClock.uptimeMillis() } } }) {
       // The clip's frame: the whole screen when it fills it, otherwise inset so the grid shows around it.
       Box(
-        (if (cover) Modifier.fillMaxSize()
+        (if (alone) Modifier.fillMaxSize()
         else {
             // Between the bar above and the panel below (neither passes taps on), and clear of both sides,
             // so there is always background left to tap: a good seventh of the width on each side, wide enough for a thumb.
@@ -482,20 +496,20 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             // Sideways there isn't the height to stack bar, clip and panel: the clip takes the height and the
             // panel lies over its lower part, as a see-through band. The sides stay free to tap.
             val sideways = boxSize.width > boxSize.height
-            val top = if (sideways) 8.dp else if (fullscreen || topBar == 0) 56.dp else with(d) { topBar.toDp() } + gap
+            val top = if (sideways) 8.dp else if (topBar == 0) 56.dp else with(d) { topBar.toDp() } + gap
             // The panel's height differs a little from clip to clip (tags, notes); the card keeps the room for the
             // tallest one seen, so it stays the same size as you go through clips.
             if (bottomPanel > panelRoom) panelRoom = bottomPanel
-            val bottom = if (sideways) 8.dp else if (fullscreen || panelRoom == 0) 56.dp else minOf(with(d) { panelRoom.toDp() }, room) + gap
-            (if (fullscreen || sideways) Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing) else Modifier.fillMaxSize())
+            val bottom = if (sideways) 8.dp else if (panelRoom == 0) 56.dp else minOf(with(d) { panelRoom.toDp() }, room) + gap
+            (if (sideways) Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing) else Modifier.fillMaxSize())
                 .padding(start = side, end = side, top = top, bottom = bottom)
         })
             .onGloballyPositioned { frame = it.boundsInParent() }
             // The same card for every clip, whatever its shape: the clip is fitted into it and the rest of the
             // card is filled with a dimmed, blurred copy of its picture. So the place to tap never moves.
-            .then(if (cover) Modifier else Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xFF0B0B0E)))
+            .then(if (alone) Modifier else Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xFF0B0B0E)))
       ) {
-        if (!cover) {
+        if (!alone) {
             AsyncImage(thumbModel(s, vm.library, clip), null, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().blur(24.dp), alpha = 0.35f)
         }
@@ -527,17 +541,16 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
       }
 
         // Gesture layer. On the clip: left quarter = previous, right quarter = next, middle = play/pause.
-        // Beside the clip (when it doesn't cover the screen): close. Swipe sideways to navigate, down to close.
+        // Beside the clip (only in the smaller view over the grid): close. Swipe sideways to navigate, down to close.
         Box(
             Modifier.fillMaxSize()
                 .pointerInput(session.index, session.ids.size) {
                     detectTapGestures { o ->
                         val w = size.width.toFloat()
-                        val a = aspectNow
                         val f = frameNow
                         // The card is the clip's place whatever the clip's own shape: a tap on it is for the clip,
                         // a tap beside it closes.
-                        val onClip = coverNow || f.isEmpty || f.contains(o)
+                        val onClip = aloneNow || f.isEmpty || f.contains(o)
                         touched = System.nanoTime()
                         when {
                             !onClip -> vm.closePlayer()
@@ -567,7 +580,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         if (boxSize.width > 0) {
             // Each in the middle of the part of the clip that takes its tap (see above). They take none themselves.
             val quarter = boxSize.width * 0.25f
-            val card = if (cover || frame.isEmpty) androidx.compose.ui.geometry.Rect(0f, 0f, boxSize.width.toFloat(), boxSize.height.toFloat()) else frame
+            val card = if (alone || frame.isEmpty) androidx.compose.ui.geometry.Rect(0f, 0f, boxSize.width.toFloat(), boxSize.height.toFloat()) else frame
             SideArrow(arrows && shown && hasPrev, Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Tap here for the previous clip", (card.left + quarter) / 2, card.center.y)
             SideArrow(arrows && shown && hasNext, Icons.AutoMirrored.Filled.KeyboardArrowRight, "Tap here for the next clip", (card.right + boxSize.width - quarter) / 2, card.center.y)
         }
@@ -598,7 +611,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(3.dp).background(RgRed))
         }
 
-        AnimatedVisibility(shown, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(shown, Modifier.align(Alignment.TopCenter), enter = fadeIn(QUICK), exit = fadeOut(QUICK)) {
             // Top bar.
             Row(
                 Modifier.fillMaxWidth()
@@ -624,7 +637,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     Icon(if (vm.playMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                         if (vm.playMuted) "Unmute" else "Mute", tint = Color.White)
                 }
-                IconButton(onClick = { vm.changePlayerFill(!vm.playerFill) }) {
+                if (!turned) IconButton(onClick = { vm.changePlayerFill(!vm.playerFill) }) {
                     Icon(if (vm.playerFill) Icons.Default.FitScreen else Icons.Default.ZoomOutMap,
                         if (vm.playerFill) "Show the whole clip" else "Fill the screen", tint = Color.White)
                 }
@@ -632,12 +645,19 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 IconButton(onClick = { vm.changePlayerInfo(!vm.playerInfo) }) {
                     Icon(if (vm.playerInfo) Icons.Default.Info else Icons.Outlined.Info, if (vm.playerInfo) "Hide details" else "Show details", tint = if (vm.playerInfo) RgRed else Color.White)
                 }
-                IconButton(onClick = { fullscreen = !fullscreen; barsUp = !fullscreen }) {
+                if (!turned) IconButton(onClick = { fullscreen = !fullscreen; barsUp = !fullscreen }) {
                     Icon(if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, if (fullscreen) "Leave full screen" else "Full screen", tint = Color.White)
                 }
             }
         }
-        AnimatedVisibility(shown, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(shown, Modifier.align(Alignment.BottomCenter), enter = fadeIn(QUICK), exit = fadeOut(QUICK)) {
+          Column {
+            // A wide clip on an upright screen: sideways it takes all of it. Within reach of the thumb.
+            if (turned || (aspect > 1f && upright)) IconButton(onClick = { turned = !turned; barsUp = !turned },
+                modifier = Modifier.align(Alignment.End).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                    .padding(end = 12.dp, bottom = 8.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape)) {
+                Icon(Icons.Default.ScreenRotation, if (turned) "Turn upright" else "Turn sideways", tint = Color.White)
+            }
             // Bottom panel: info, tags, progress, actions.
             Column(
                 Modifier.fillMaxWidth()
@@ -837,6 +857,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     }
                 }
             }
+          }
         }
     }
 
@@ -924,7 +945,10 @@ private fun PillButton(icon: ImageVector, label: String, bg: Color, onClick: () 
 }
 
 /** How long the buttons stay over a clip that has the screen to itself; the emulator test changes it. */
-internal object PlayerBars { @Volatile var ms = 3_000L }
+internal object PlayerBars { const val MS = 1_500L; @Volatile var ms = MS }
+
+/** The buttons over a clip come and go almost at once. */
+private val QUICK = androidx.compose.animation.core.tween<Float>(90)
 
 /** How long the arrows at the sides of a clip stay. */
 private const val ARROWS_MS = 2_000L
@@ -934,7 +958,7 @@ private val ARROW = 36.dp
 @Composable
 private fun SideArrow(shown: Boolean, icon: ImageVector, what: String, x: Float, y: Float) {
     val half = with(LocalDensity.current) { ARROW.toPx() / 2 }
-    AnimatedVisibility(shown, Modifier.offset { androidx.compose.ui.unit.IntOffset((x - half).toInt(), (y - half).toInt()) }, enter = fadeIn(), exit = fadeOut(androidx.compose.animation.core.tween(500))) {
+    AnimatedVisibility(shown, Modifier.offset { androidx.compose.ui.unit.IntOffset((x - half).toInt(), (y - half).toInt()) }, enter = fadeIn(QUICK), exit = fadeOut(QUICK)) {
         Box(Modifier.size(ARROW).background(Color.Black.copy(alpha = 0.22f), CircleShape), contentAlignment = Alignment.Center) {
             Icon(icon, what, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(28.dp))
         }

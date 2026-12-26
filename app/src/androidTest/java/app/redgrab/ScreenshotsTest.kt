@@ -1684,7 +1684,96 @@ class ScreenshotsTest {
             within("full screen isn't left") { fresh(); device.hasObject(By.desc("Full screen")) }
             check(buttons()) { "they left the smaller view after full screen; on screen: ${onScreen()}" }
         } finally {
-            PlayerBars.ms = 3_000
+            PlayerBars.ms = PlayerBars.MS
+            scenario.onActivity { vm.closePlayer(); vm.changePlayerFill(fillBefore) }
+            clips.forEach { file(it).delete() }
+            lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
+            lib.rescan()
+        }
+    }
+
+    /**
+     * With "Fill the screen" on, going from an upright clip to a wide one: the wide one has the screen to itself too, no tap closes it
+     * and the sides still change clips. "Turn sideways" shows it across the whole screen, until an upright clip comes. In the
+     * smaller view a tap beside the clip still closes it.
+     */
+    @Test fun wideClipsHaveTheScreenToThemselves() = withApp { scenario, vm, mine ->
+        val lib = app.library
+        val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel; val fillBefore = vm.playerFill
+        val clips = listOf(mine[1], mine[2], mine[6], mine[7]) // upright, wide, wide, upright (see shapes)
+        check(clips.map { it.width > it.height } == listOf(false, true, true, false)) { "the sample clips have other shapes" }
+        fun file(c: Clip) = File(PrivateDocs.dir(app), Quality.HD.fileName(c.id))
+        fun within(what: String, ms: Long = 30_000, ok: () -> Boolean) { val end = System.currentTimeMillis() + ms; while (!ok()) { check(System.currentTimeMillis() < end) { "$what; clip ${vm.player?.index}, ${device.displayWidth}x${device.displayHeight}, on screen: ${onScreen()}" }; Thread.sleep(150) } }
+        fun has(desc: String): Boolean { fresh(); return device.hasObject(By.desc(desc)) }
+        fun tapAt(x: Double, y: Double) { device.click((device.displayWidth * x).toInt(), (device.displayHeight * y).toInt()) }
+        fun wide() = device.displayWidth > device.displayHeight
+        try {
+            device.executeShellCommand("settings put secure immersive_mode_confirmations confirmed")
+            // The phone's own rotation off, as in bed: turning has to work without it.
+            device.executeShellCommand("settings put system accelerometer_rotation 0")
+            device.executeShellCommand("settings put system user_rotation 0")
+            PlayerBars.ms = 20_000
+            lib.prefs.folderUri = PrivateDocs.TREE; lib.prefs.folderLabel = "Inside the app"
+            fun asset(name: String) = InstrumentationRegistry.getInstrumentation().context.assets.open(name).use { it.readBytes() }
+            clips.forEachIndexed { i, c -> file(c).writeBytes(asset(if (i == 1 || i == 2) "ramp.mp4" else "sample.mp4")) }
+            lib.rescan()
+            fun open(fill: Boolean, at: Int) = scenario.onActivity {
+                vm.changePlayerFill(fill)
+                vm.openPlayer(clips.mapNotNull { c -> vm.state.value.clips.firstOrNull { it.id == c.id } }, at)
+            }
+
+            open(fill = true, at = 0)
+            within("the buttons don't leave", 60_000) { !has("Close") }
+            tapAt(0.95, 0.5)
+            within("the side doesn't go on to the wide clip") { vm.player?.index == 1 }
+            Thread.sleep(2_000)
+            check(!has("Close")) { "the wide clip brought the buttons back; on screen: ${onScreen()}" }
+            shot("v14-player-wide")
+            // Far above, below and at the very edge of the clip, where a thumb lands: never back to the grid.
+            tapAt(0.98, 0.85); within("a tap below the clip at the right doesn't go on") { vm.player?.index == 2 }
+            tapAt(0.02, 0.2); within("a tap above the clip at the left doesn't go back") { vm.player?.index == 1 }
+            tapAt(0.5, 0.8); within("a tap below the clip in the middle doesn't show the buttons", 8_000) { has("Close") }
+            check(vm.player?.index == 1) { "that tap did something else too" }
+            shot("v14-player-wide-buttons")
+            if (!has("Turn sideways")) tapAt(0.5, 0.4)
+            (look(By.desc("Turn sideways"), 5_000) ?: error("no Turn button; on screen: ${onScreen()}")).click()
+            within("the clip isn't turned") { wide() }
+            within("the buttons don't leave when it turns", 8_000) { !has("Close") }
+            shot("v14-player-turned")
+            tapAt(0.95, 0.5)
+            within("the side doesn't go on while turned") { vm.player?.index == 2 }
+            Thread.sleep(2_000)
+            check(wide()) { "the next wide clip isn't sideways" }
+            tapAt(0.5, 0.45)
+            within("a tap doesn't bring the buttons back while turned", 8_000) { has("Turn upright") }
+            shot("v14-player-turned-buttons")
+            tapAt(0.95, 0.5)
+            within("the side doesn't go on to the upright clip") { vm.player?.index == 3 }
+            within("an upright clip doesn't turn the screen back") { !wide() }
+            // Back turns it upright first, then closes; closed while turned, the grid is upright again.
+            tapAt(0.05, 0.5); within("the side doesn't go back") { vm.player?.index == 2 }
+            Thread.sleep(2_000)
+            check(!wide()) { "a wide clip turned by itself" }
+            if (!has("Turn sideways")) tapAt(0.5, 0.3)
+            (look(By.desc("Turn sideways"), 5_000) ?: error("no Turn button the second time; on screen: ${onScreen()}")).click()
+            within("the clip isn't turned the second time") { wide() }
+            device.pressBack()
+            within("Back doesn't turn it upright") { !wide() }
+            check(vm.player != null) { "Back closed the clip as well" }
+            if (!has("Turn sideways")) tapAt(0.5, 0.3)
+            (look(By.desc("Turn sideways"), 5_000) ?: error("no Turn button the third time; on screen: ${onScreen()}")).click()
+            within("the clip isn't turned the third time") { wide() }
+            scenario.onActivity { vm.closePlayer() }
+            within("the grid stays sideways") { !wide() }
+
+            // The smaller view over the grid: a tap beside the clip closes it, as before.
+            open(fill = false, at = 1)
+            within("no Turn button in the smaller view") { has("Turn sideways") }
+            shot("v14-player-wide-small")
+            tapAt(0.03, 0.4)
+            within("a tap beside the smaller view doesn't close it") { vm.player == null }
+        } finally {
+            PlayerBars.ms = PlayerBars.MS
             scenario.onActivity { vm.closePlayer(); vm.changePlayerFill(fillBefore) }
             clips.forEach { file(it).delete() }
             lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
