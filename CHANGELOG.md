@@ -6,6 +6,16 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.122 (build 135) · 2026-12-26
+
+### Changed
+- Fill the screen and full screen: the buttons and menus leave the clip after 3 seconds of playing.
+- A tap in the middle brings them back and the next one pauses; the sides change clips without them.
+- Full screen: black around the clip instead of the list behind it, and no button left in the corner.
+
+### Fixed
+- A tap on a clip that is still loading pauses it.
+
 ## 13.121 (build 134) · 2026-12-25
 
 ### Added
@@ -20,6 +30,8 @@ and a link to the code that made it.
 
 ### Changed
 - Play from the cloud says whether the clips it played were encrypted.
+
+[Details](https://github.com/tritnaha/redgrab/commit/af25417)
 
 ## 13.120 (build 133) · 2026-12-24
 
