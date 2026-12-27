@@ -930,6 +930,9 @@ fun MainViewModel.muteForNow(v: Boolean) { playMuted = v }
 fun MainViewModel.forgetSound() { playMuted = prefs.playMuted }
 
 fun MainViewModel.changePlayerFill(v: Boolean) { prefs.playerFill = v; playerFill = v }
+fun MainViewModel.changeHideButtons(ms: Int) { prefs.hideButtonsMs = ms; hideButtonsMs = prefs.hideButtonsMs }
+fun MainViewModel.changeAndroidBar(v: Boolean) { prefs.androidBar = v; androidBar = v }
+fun MainViewModel.changeNamesOnClip(v: Boolean) { prefs.namesOnClip = v; namesOnClip = v }
 fun MainViewModel.changeQuickBlur(v: Boolean) { prefs.quickBlur = v; quickBlur = v }
 
 fun MainViewModel.changePlayerInfo(v: Boolean) { prefs.playerInfo = v; playerInfo = v }

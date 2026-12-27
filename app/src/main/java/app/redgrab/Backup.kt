@@ -49,7 +49,7 @@ object Backup {
     val SETTINGS = setOf(
         "collections", "downloadWifiOnly", "notifyDone", "pruneCollections", "refreshOnStart", "startSyncHours", "autoSyncHours",
         "syncWifiOnly", "playMuted", "sfw", "sfwOnStart", "volumeGuard", "volumeLimit", "previews", "previewUnsaved", "chanSharp",
-        "previewCopies", "previewCount", "playerFill", "quickBlur", "playerInfo", "tripleTapSave", "endSuggestions", "wall", "columns",
+        "previewCopies", "previewCount", "playerFill", "hideButtonsMs", "androidBar", "namesOnClip", "quickBlur", "playerInfo", "tripleTapSave", "endSuggestions", "wall", "columns",
         "controls", "searchAt", "filterRow", "floating", "settingsFront", "sort", "saveMode", "saveWhere", "streamCacheMb", "sexGif",
         "theme", "backToTabs", "startView", "onlineSource", "historyDays", "redGifsPictures", "minSide", "onlineWay", "largestFirst", "videosOnly",
         "unseenOnly", "contentPrefs", "contentPrefsAsked", "autoUpdate", "appLock", "appLockAfterSec",

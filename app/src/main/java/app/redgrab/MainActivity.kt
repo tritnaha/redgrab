@@ -56,7 +56,9 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -221,7 +223,9 @@ class MainActivity : ComponentActivity() {
                 vm.player?.let { PlayerScreen(vm, it) }
                 // One place for messages, whatever is open, so a message moves with you instead of staying where it first appeared:
                 // above the navigation bar, and in the clip view under its top bar, clear of the clip's buttons.
-                val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                // (Its place also while Android's bar is hidden: the clip view's top bar stays below it then too.)
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                val statusInset = WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
                 Box(Modifier.fillMaxSize()) {
                     SnackbarHost(snack, if (vm.player != null) Modifier.align(Alignment.TopCenter).padding(top = statusInset + 56.dp)
                         else Modifier.align(Alignment.BottomCenter).padding(bottom = navPad + chrome.dock))

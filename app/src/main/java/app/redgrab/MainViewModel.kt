@@ -225,6 +225,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** How many previews may really play at once: the chosen number, or as many as the phone can decode. */
     val previewLimit: Int get() = if (previewCount == 0) app.redgrab.ui.maxPreviews else previewCount
     var playerFill by mutableStateOf(prefs.playerFill)
+    var hideButtonsMs by mutableStateOf(prefs.hideButtonsMs)
+        internal set
+    var androidBar by mutableStateOf(prefs.androidBar)
+        internal set
+    var namesOnClip by mutableStateOf(prefs.namesOnClip)
+        internal set
     var quickBlur by mutableStateOf(prefs.quickBlur)
         internal set
     var playerInfo by mutableStateOf(prefs.playerInfo)

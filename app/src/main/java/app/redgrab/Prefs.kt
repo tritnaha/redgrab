@@ -169,6 +169,12 @@ class Prefs(context: Context) : RedditStore, CloudStore {
      * clip opens as a larger view over the grid, which stays visible around it.
      */
     var playerFill: Boolean by bool("playerFill", false)
+    /** How long the buttons stay over a clip that has the screen to itself, in ms; 0 = they never leave by themselves. */
+    var hideButtonsMs: Int by int("hideButtonsMs", 2_500, within = 0..10_000)
+    /** Over such a clip: Android's own bars come and go with the buttons. Off = they stay away, and the buttons have a Back of their own. */
+    var androidBar: Boolean by bool("androidBar", true)
+    /** Over such a clip: the creator's name and the tags come with the buttons. Off = they are among the details. */
+    var namesOnClip: Boolean by bool("namesOnClip", false)
     /** A blurred copy for sharing is made the quick way where it can be (see [OpeningSplice]). A trial: off unless switched on. */
     var quickBlur: Boolean by bool("quickBlur", false)
     /** Clip view: the details (size, site, description, qualities) are shown. Off = only name, tags and buttons. */

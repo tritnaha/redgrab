@@ -1633,13 +1633,15 @@ class ScreenshotsTest {
     }
 
     /**
-     * Over a clip that fills the screen, and in full screen, the buttons leave after a moment of playing. A tap in the middle
-     * brings them back without pausing, the next one pauses, and then they stay; the sides change clips without them. In the
-     * smaller view over the grid they are always there.
+     * Over a clip that fills the screen, and in full screen, the buttons leave after a moment of playing. A tap anywhere brings
+     * them back and does nothing else, at the sides too; the next one pauses in the middle and changes clips at the sides, and a
+     * swipe changes clips with or without them. The name and the tags are behind the "i" there. In the smaller view over the grid
+     * everything is always there. How long they stay is a setting.
      */
     @Test fun theButtonsLeaveTheClipAlone() = withApp { scenario, vm, mine ->
         val lib = app.library
         val folderBefore = lib.prefs.folderUri; val labelBefore = lib.prefs.folderLabel; val fillBefore = vm.playerFill
+        val stayBefore = vm.hideButtonsMs; val infoBefore = vm.playerInfo; val barBefore = vm.androidBar; val namesBefore = vm.namesOnClip
         val clips = listOf(mine[2], mine[3])
         fun file(c: Clip) = File(PrivateDocs.dir(app), Quality.HD.fileName(c.id))
         fun buttons(): Boolean { fresh(); return device.hasObject(By.desc("Close")) && device.hasObject(By.text("WhatsApp")) }
@@ -1681,10 +1683,55 @@ class ScreenshotsTest {
             tapAt(w / 2)
             within("they don't leave once it plays again") { gone() }
             check(vm.player?.index == 0) { "a tap in the middle changed the clip" }
+            // At the side too: the first tap only brings them back, the second one changes the clip and they stay for a while.
             tapAt(w * 9 / 10)
-            within("a tap at the side doesn't go on", 8_000) { vm.player?.index == 1 }
+            within("a tap at the side doesn't bring them back", 8_000) { buttons() }
+            check(vm.player?.index == 0) { "that tap changed the clip too" }
+            tapAt(w * 9 / 10)
+            within("the second tap at the side doesn't go on", 8_000) { vm.player?.index == 1 }
+            check(buttons()) { "changing clips took the buttons away; on screen: ${onScreen()}" }
+            within("they don't leave after a change of clips") { gone() }
+            // A swipe needs no buttons and brings none.
+            device.swipe(w / 4, h * 45 / 100, w * 3 / 4, h * 45 / 100, 12)
+            within("a swipe doesn't go back without the buttons", 8_000) { vm.player?.index == 0 }
             Thread.sleep(1_000)
-            check(gone()) { "a tap at the side brought them back; on screen: ${onScreen()}" }
+            check(gone()) { "a swipe brought them back; on screen: ${onScreen()}" }
+
+            // The name and the tags are part of the details there, and the setting says how long the buttons stay.
+            // (Looked for right above the buttons: the grid is still there behind the clip.)
+            fun above(text: String): Boolean {
+                fresh(); val row = device.findObject(By.text("WhatsApp"))?.visibleBounds ?: return false
+                return device.findObjects(By.text(text)).any { o -> o.visibleBounds.let { it.bottom <= row.top && it.top > row.top - h / 4 } }
+            }
+            // "Never" from here on, so that nothing leaves meanwhile: each look first waits up to ten seconds for the screen to come to rest,
+            // and the look at the details takes a dozen of them.
+            val tag = clips[0].tags.first(); val user = clips[0].user
+            scenario.onActivity { PlayerBars.ms = null; vm.changeHideButtons(0) }
+            tapAt(w / 2)
+            within("a tap doesn't bring them back after the swipe", 8_000) { buttons() }
+            check(!above(tag) && !above(user)) { "the name or the tags cover the clip; on screen: ${onScreen()}" }
+            scenario.onActivity { vm.changePlayerInfo(true) }
+            within("the details don't bring the name and the tags", 8_000) { above(tag) && above(user) }
+            shot("v15-player-details")
+            scenario.onActivity { vm.changePlayerInfo(false) }
+            Thread.sleep(6_000)
+            check(buttons()) { "they left although the setting says never; on screen: ${onScreen()}" }
+            scenario.onActivity { vm.changeHideButtons(1_500) }
+            within("the shortest setting doesn't hide them", 30_000) { gone() }
+            scenario.onActivity { vm.changeHideButtons(0) }
+
+            // Without Android's bar the way back is among the app's own buttons; the name and the tags can stay with the buttons.
+            // (Only the app's own is looked for: Android's three buttons have one of the same name.)
+            val back = By.desc("Back").pkg(app.packageName)
+            tapAt(w / 2)
+            within("no buttons for the other settings", 8_000) { buttons() }
+            check(!device.hasObject(back)) { "two ways back; on screen: ${onScreen()}" }
+            scenario.onActivity { vm.changeAndroidBar(false); vm.changeNamesOnClip(true) }
+            within("the setting doesn't bring the name and the tags", 8_000) { above(tag) && above(user) }
+            shot("v15-player-own-back")
+            (look(back, 5_000) ?: error("no Back button of the app's own; on screen: ${onScreen()}")).click()
+            within("the app's own Back doesn't close the clip", 8_000) { vm.player == null }
+            scenario.onActivity { vm.changeAndroidBar(true); vm.changeNamesOnClip(false); PlayerBars.ms = 20_000 }
 
             // The full-screen button: gone at once, and the way out is among the buttons.
             scenario.onActivity { vm.closePlayer() }
@@ -1701,8 +1748,8 @@ class ScreenshotsTest {
             within("full screen isn't left") { fresh(); device.hasObject(By.desc("Full screen")) }
             check(buttons()) { "they left the smaller view after full screen; on screen: ${onScreen()}" }
         } finally {
-            PlayerBars.ms = PlayerBars.MS
-            scenario.onActivity { vm.closePlayer(); vm.changePlayerFill(fillBefore) }
+            PlayerBars.ms = null
+            scenario.onActivity { vm.closePlayer(); vm.changePlayerFill(fillBefore); vm.changeHideButtons(stayBefore); vm.changePlayerInfo(infoBefore); vm.changeAndroidBar(barBefore); vm.changeNamesOnClip(namesBefore) }
             clips.forEach { file(it).delete() }
             lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore
             lib.rescan()
@@ -1711,7 +1758,7 @@ class ScreenshotsTest {
 
     /**
      * With "Fill the screen" on, going from an upright clip to a wide one: the wide one has the screen to itself too, no tap closes it
-     * and the sides still change clips. "Turn sideways" shows it across the whole screen, until an upright clip comes. In the
+     * and, once the buttons are there, the sides change clips. "Turn sideways" shows it across the whole screen, until an upright clip comes. In the
      * smaller view a tap beside the clip still closes it.
      */
     @Test fun wideClipsHaveTheScreenToThemselves() = withApp { scenario, vm, mine ->
@@ -1739,17 +1786,32 @@ class ScreenshotsTest {
                 vm.openPlayer(clips.mapNotNull { c -> vm.state.value.clips.firstOrNull { it.id == c.id } }, at)
             }
 
+            /** A tap at a side: the first one only brings the buttons (when they are away), the next one goes to clip [to]. */
+            fun side(what: String, x: Double, y: Double, to: Int) {
+                repeat(3) {
+                    val from = vm.player?.index
+                    if (!has("Close")) { tapAt(x, y); within("$what: no buttons", 8_000) { has("Close") }; check(vm.player?.index == from) { "$what: the first tap changed the clip" } }
+                    tapAt(x, y)
+                    // (They may have left between the look and the tap: then once more.)
+                    val end = System.currentTimeMillis() + 5_000
+                    while (System.currentTimeMillis() < end) { if (vm.player?.index == to) return; Thread.sleep(100) }
+                }
+                error("$what; clip ${vm.player?.index}; on screen: ${onScreen()}")
+            }
+
             open(fill = true, at = 0)
             within("the buttons don't leave", 60_000) { !has("Close") }
-            tapAt(0.95, 0.5)
-            within("the side doesn't go on to the wide clip") { vm.player?.index == 1 }
+            device.swipe(device.displayWidth * 3 / 4, device.displayHeight / 2, device.displayWidth / 4, device.displayHeight / 2, 12)
+            within("a swipe doesn't go on to the wide clip") { vm.player?.index == 1 }
             Thread.sleep(2_000)
             check(!has("Close")) { "the wide clip brought the buttons back; on screen: ${onScreen()}" }
             shot("v14-player-wide")
             // Far above, below and at the very edge of the clip, where a thumb lands: never back to the grid.
-            tapAt(0.98, 0.85); within("a tap below the clip at the right doesn't go on") { vm.player?.index == 2 }
-            tapAt(0.02, 0.2); within("a tap above the clip at the left doesn't go back") { vm.player?.index == 1 }
-            tapAt(0.5, 0.8); within("a tap below the clip in the middle doesn't show the buttons", 8_000) { has("Close") }
+            side("below the clip at the right doesn't go on", 0.98, 0.68, to = 2)
+            side("above the clip at the left doesn't go back", 0.02, 0.2, to = 1)
+            within("the buttons don't leave before the tap in the middle", 60_000) { !has("Close") }
+            tapAt(0.5, 0.68)
+            within("a tap below the clip in the middle doesn't show the buttons", 8_000) { has("Close") }
             check(vm.player?.index == 1) { "that tap did something else too" }
             shot("v14-player-wide-buttons")
             if (!has("Turn sideways")) tapAt(0.5, 0.4)
@@ -1757,18 +1819,16 @@ class ScreenshotsTest {
             within("the clip isn't turned") { wide() }
             within("the buttons don't leave when it turns", 8_000) { !has("Close") }
             shot("v14-player-turned")
-            tapAt(0.95, 0.5)
-            within("the side doesn't go on while turned") { vm.player?.index == 2 }
+            side("the side doesn't go on while turned", 0.85, 0.5, to = 2) // (clear of where Android's bar can be, sideways)
             Thread.sleep(2_000)
             check(wide()) { "the next wide clip isn't sideways" }
-            tapAt(0.5, 0.45)
+            if (!has("Turn upright")) tapAt(0.5, 0.45)
             within("a tap doesn't bring the buttons back while turned", 8_000) { has("Turn upright") }
             shot("v14-player-turned-buttons")
-            tapAt(0.95, 0.5)
-            within("the side doesn't go on to the upright clip") { vm.player?.index == 3 }
+            side("the side doesn't go on to the upright clip", 0.85, 0.5, to = 3)
             within("an upright clip doesn't turn the screen back") { !wide() }
             // Back turns it upright first, then closes; closed while turned, the grid is upright again.
-            tapAt(0.05, 0.5); within("the side doesn't go back") { vm.player?.index == 2 }
+            side("the side doesn't go back", 0.05, 0.5, to = 2)
             Thread.sleep(2_000)
             check(!wide()) { "a wide clip turned by itself" }
             if (!has("Turn sideways")) tapAt(0.5, 0.3)
@@ -1790,7 +1850,7 @@ class ScreenshotsTest {
             tapAt(0.03, 0.4)
             within("a tap beside the smaller view doesn't close it") { vm.player == null }
         } finally {
-            PlayerBars.ms = PlayerBars.MS
+            PlayerBars.ms = null
             scenario.onActivity { vm.closePlayer(); vm.changePlayerFill(fillBefore) }
             clips.forEach { file(it).delete() }
             lib.prefs.folderUri = folderBefore; lib.prefs.folderLabel = labelBefore

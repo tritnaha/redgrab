@@ -54,6 +54,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Android
+import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
@@ -436,7 +438,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 )
             }
 
-            Section("Appearance", SettingsGroup.Browsing, find = "theme appearance colours dark light") {
+            Section("Appearance", SettingsGroup.Browsing, find = "theme appearance colours dark light layout settings page") {
                 Text("Theme", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
                 // Two theme cards per row.
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -524,13 +526,15 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         Text("${vm.volumeLimit}%", style = MaterialTheme.typography.labelLarge, modifier = Modifier.widthIn(min = 36.dp))
                     }
                 }
-                ListItem(
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    leadingContent = { Icon(Icons.Default.Visibility, null) },
-                    headlineContent = { Text("Seen clips and statistics") },
-                    supportingContent = { Text("%,d remembered, on this phone only.".format(vm.seenCount)) },
-                    trailingContent = { TextButton(onClick = { vm.forgetSeen() }, enabled = vm.seenCount > 0) { Text("Forget") } },
-                )
+                Find("seen clips and statistics remembered on this phone only forget") {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.Default.Visibility, null) },
+                        headlineContent = { Text("Seen clips and statistics") },
+                        supportingContent = { Text("%,d remembered, on this phone only.".format(vm.seenCount)) },
+                        trailingContent = { TextButton(onClick = { vm.forgetSeen() }, enabled = vm.seenCount > 0) { Text("Forget") } },
+                    )
+                }
                 // How long what was opened and searched for online is remembered; "Off" keeps nothing from then on.
                 Find("keep search history searches remember last clear purge off 1 day 7 days 30 days always") {
                     Text("Keep search history", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
@@ -627,9 +631,25 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 SwitchRow(Icons.AutoMirrored.Filled.VolumeOff, "Start clips muted",
                     "The sound button lasts until the app is locked or restarted.",
                     vm.startMuted, onChange = vm::changePlayMuted)
+            }
+
+            // A clip that has the screen to itself: with "Fill the screen", the full-screen button, and turned sideways.
+            Section("Full screen", SettingsGroup.Browsing, find = "fullscreen fill the screen cropped wide clips shown whole hide the buttons after 1.5 2.5 5 seconds never timeout delay menu controls show android's androids navigation status bar back home button name and tags details turned sideways") {
                 SwitchRow(Icons.Default.Fullscreen, "Fill the screen",
                     "Upright clips are cropped to fit, wide ones shown whole.",
                     vm.playerFill, onChange = vm::changePlayerFill)
+                Text("Hide the buttons after", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    listOf(1_500 to "1.5 s", 2_500 to "2.5 s", 5_000 to "5 s", 0 to "Never").forEachIndexed { i, (ms, label) ->
+                        SegmentedButton(vm.hideButtonsMs == ms, { vm.changeHideButtons(ms) }, SegmentedButtonDefaults.itemShape(i, 4)) { Text(label) }
+                    }
+                }
+                SwitchRow(Icons.Default.Android, "Show Android's bar",
+                    "With the buttons. Off: the app's own Back.",
+                    vm.androidBar, onChange = vm::changeAndroidBar)
+                SwitchRow(Icons.AutoMirrored.Filled.Label, "Show name and tags",
+                    "With the buttons. Off: only with the details.",
+                    vm.namesOnClip, onChange = vm::changeNamesOnClip)
             }
 
             Section("Auto-sync", SettingsGroup.Library) {

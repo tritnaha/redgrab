@@ -88,11 +88,26 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
   to `app/build/looks/`, in about a minute. It runs on the computer (Robolectric); without `LOOKS` it is skipped.
 - `LOOKS=1 ./gradlew testDebugUnitTest --tests '*BackupLookTest'` draws a real screen (Settings → Backup and its questions) with the real app class
   running on the computer, records made up. The quickest way to look at a changed screen.
+- `LOOKS=1 ./gradlew testDebugUnitTest --tests '*ClipButtonsLookTest'` draws the real clip view (upright, sideways, with and without Android's bar, large
+  letters, the themes) and the section "Full screen" of Settings. `ClipButtonsPlaceTest` checks in every run that no button lies over another or is lost.
 - What `LooksTest` draws is sample content around the themes' real pieces (`ui/Heads.kt`, the bottom bar, `ui/TileMarks.kt`, `ui/Reach.kt`),
   not the screens themselves. Use it to judge a look while making it; what works is still decided on the emulator
   (`themesOfTheirOwn` for the lists, `themesReachFurther` for the rest).
 - In a cloud session Maven Central may refuse Robolectric's large files (429). Google's mirror of it has them:
   `https://maven-central.storage-download.googleapis.com/maven2`, added for this machine only in `~/.gradle/init.d/` (not in the repository).
+
+## A setting
+
+New buttons and options follow the settings that are there (the owner's rule); `SettingsRulesTest` checks what can be read from the code.
+
+- On or off: `SwitchRow` with an icon, a title of a few words and one short line that says what it covers or what "Off" does.
+- One of two to four short values: a title and a segmented row. More or longer values: the title and a scrolling row of chips.
+- An action or a state: a `ListItem` with an icon, one line and a text button at its end.
+- It stands in the section of what it affects (`Section`, `SettingsGroup`); what applies only while something else is on is shown only then.
+- The settings search finds it: a switch by its texts, everything else through `Find(…)` or the section's `find =`, title included.
+- It takes effect at once, is kept in `Prefs`, and what is the owner's to choose is in `Backup.SETTINGS`.
+- Buttons over a clip look like the ones beside them (`IconButton`, `PillButton`, `RoundButton`) and have a label for TalkBack.
+- It has to hold in every theme, at the largest font and in the three forms of the first Settings page.
 
 ## Standing rules from the owner
 

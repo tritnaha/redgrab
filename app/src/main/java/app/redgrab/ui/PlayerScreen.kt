@@ -36,7 +36,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
@@ -158,6 +162,7 @@ import kotlinx.coroutines.withContext
 private enum class Source { Saved, Cloud, Stream }
 
 @OptIn(UnstableApi::class)
+@kotlin.OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     val ctx = LocalContext.current
@@ -194,7 +199,9 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     // A clip that stays open for a moment counts as opened (paging past it doesn't).
     LaunchedEffect(clip.id) { delay(2_000); vm.noteOpened(currentClip) }
 
-    var fullscreen by remember { mutableStateOf(false) }
+    /** The full-screen button. It counts, and is there, only while clips don't fill the screen anyway. */
+    var full by remember { mutableStateOf(false) }
+    val fullscreen = full && !vm.playerFill
     /** A wide clip shown sideways, so that it takes the whole screen of a phone held upright. */
     var turned by remember { mutableStateOf(false) }
     /** The buttons over a clip that has the screen to itself, and when the screen was last touched. */
@@ -412,18 +419,23 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     val frameNow by rememberUpdatedState(frame)
     val scale = if (cover) ContentScale.Crop else ContentScale.Fit
 
-    // Over a clip that has the screen to itself the buttons leave after a moment of playing. A tap in the middle brings them
-    // back. They stay while it is paused or failed, while they are used, and while a question or a menu is open.
+    // Over a clip that has the screen to itself the buttons leave after a moment of playing. A tap anywhere brings them
+    // back and does nothing else. They stay while it is paused or failed, while they are used, and while a question or a menu is open.
     val alone = vm.playerFill || fullscreen || turned
     val aloneNow by rememberUpdatedState(alone)
     val still = !playing && !clip.isImage
     val shown = !alone || barsUp || still || error != null
     val shownNow by rememberUpdatedState(shown)
     val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
-    val stay = androidx.compose.ui.platform.LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(PlayerBars.ms, containsIcons = true, containsText = true, containsControls = true) ?: PlayerBars.ms
-    LaunchedEffect(alone, barsUp, still, error, focused, stay) {
-        // (With a screen reader there is no such limit.)
-        if (!alone || !barsUp || still || error != null || !focused || stay > 600_000) return@LaunchedEffect
+    // (With a screen reader never: once they are gone it finds nothing here, and Android names no time of its own for one.)
+    val reader = ctx.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
+    val wanted = if (reader) 0L else PlayerBars.ms ?: vm.hideButtonsMs.toLong()
+    val stay = androidx.compose.ui.platform.LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(wanted, containsIcons = true, containsText = true, containsControls = true) ?: wanted
+    // There for another reason (paused, failed, the smaller view): when that ends they have their time, and don't go at once.
+    LaunchedEffect(alone, still, error) { if (!alone || still || error != null) barsUp = true }
+    LaunchedEffect(alone, barsUp, still, error, focused, stay, wanted) {
+        // (0: they never leave by themselves.)
+        if (!alone || !barsUp || still || error != null || !focused || wanted <= 0 || stay > 600_000) return@LaunchedEffect
         used[0] = android.os.SystemClock.uptimeMillis()
         while (true) {
             val left = used[0] + stay - android.os.SystemClock.uptimeMillis()
@@ -432,8 +444,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         barsUp = false
     }
 
-    // Full screen, and a clip that fills the screen without its buttons: the status and navigation bars are hidden too.
-    val immersive = fullscreen || turned || (alone && !shown)
+    // Over a clip that has the screen to itself the status and navigation bars go and come with the buttons, or stay away (a setting).
+    val immersive = alone && (!shown || !vm.androidBar)
     DisposableEffect(immersive) {
         val window = (view.context as? Activity)?.window
         if (window != null) {
@@ -457,14 +469,15 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         onDispose { if (sidewaysNow) activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
 
-    BackHandler { if (turned) turned = false else if (fullscreen) fullscreen = false else vm.closePlayer() }
+    fun back() { if (turned) turned = false else if (fullscreen) full = false else vm.closePlayer() }
+    BackHandler { back() }
 
     val hasPrev = session.index > 0
     val hasNext = session.index < session.ids.lastIndex
     fun prev() { if (hasPrev) { vm.movePlayer(-1); show(Icons.Default.SkipPrevious) } }
     fun next() { if (hasNext) { vm.movePlayer(1); show(Icons.Default.SkipNext) } }
     fun togglePlay() {
-        if (clip.isImage) { if (!aloneNow) fullscreen = true; barsUp = false; return } // pictures loop by themselves
+        if (clip.isImage) { if (!aloneNow) full = true; barsUp = false; return } // pictures loop by themselves
         // (Also while it is still loading.)
         if (exo.playWhenReady) { exo.pause(); playing = false; show(Icons.Default.Pause) }
         else { exo.play(); playing = true; show(Icons.Default.PlayArrow) }
@@ -481,6 +494,9 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         if (alone) 1f else if (l.mark == ClipMark.Stub && playing && !clip.isImage) 0.9f else 0.6f, androidx.compose.animation.core.tween(600), label = "lights")
     val shelfOrder = remember(s.shelves) { s.shelves.map { it.id } }
     val mark = MarkState(saved, clip.liked, l.band(clip.cols, shelfOrder, clip.liked), copies = 0, number = session.index + 1, length = "", silent = false)
+    // Clear of the camera cut-out and of Android's bars. Where those come together with the buttons their place is kept from the start,
+    // so that nothing slides away under the finger.
+    val edges = if (alone && !vm.androidBar) WindowInsets.safeDrawing else WindowInsets.safeDrawing.union(WindowInsets.systemBarsIgnoringVisibility)
     Box(Modifier.fillMaxSize().onSizeChanged { boxSize = it }.background(Color.Black.copy(alpha = lights))
         .pointerInput(Unit) { awaitPointerEventScope { while (true) { awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial); used[0] = android.os.SystemClock.uptimeMillis() } } }) {
       // The clip's frame: the whole screen when it fills it, otherwise inset so the grid shows around it.
@@ -540,7 +556,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         }
       }
 
-        // Gesture layer. On the clip: left quarter = previous, right quarter = next, middle = play/pause.
+        // Gesture layer. While the buttons are hidden a tap anywhere only brings them back. Else, on the clip: left quarter =
+        // previous, right quarter = next, middle = play/pause.
         // Beside the clip (only in the smaller view over the grid): close. Swipe sideways to navigate, down to close.
         Box(
             Modifier.fillMaxSize()
@@ -554,9 +571,9 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         touched = System.nanoTime()
                         when {
                             !onClip -> vm.closePlayer()
+                            !shownNow -> barsUp = true
                             o.x < w * 0.25f -> prev()
                             o.x > w * 0.75f -> next()
-                            !shownNow -> barsUp = true
                             else -> { barsUp = true; togglePlay() }
                         }
                     }
@@ -616,10 +633,10 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             Row(
                 Modifier.fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
-                    // Clear of the camera cut-out now that the status bar is hidden. Taps on the bar itself do nothing.
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                    .onSizeChanged { topBar = it.height }
+                    // Clear of the camera cut-out now that the status bar is hidden. Taps on the bar itself, and on the place of Android's, do nothing.
                     .pointerInput(Unit) { detectTapGestures { } }
+                    .windowInsetsPadding(edges.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .onSizeChanged { topBar = it.height }
                     .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -645,31 +662,43 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 IconButton(onClick = { vm.changePlayerInfo(!vm.playerInfo) }) {
                     Icon(if (vm.playerInfo) Icons.Default.Info else Icons.Outlined.Info, if (vm.playerInfo) "Hide details" else "Show details", tint = if (vm.playerInfo) RgRed else Color.White)
                 }
-                if (!turned) IconButton(onClick = { fullscreen = !fullscreen; barsUp = !fullscreen }) {
+                if (!turned && !vm.playerFill) IconButton(onClick = { full = !full; barsUp = !full }) {
                     Icon(if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, if (fullscreen) "Leave full screen" else "Full screen", tint = Color.White)
                 }
             }
         }
-        AnimatedVisibility(shown, Modifier.align(Alignment.BottomCenter), enter = fadeIn(QUICK), exit = fadeOut(QUICK)) {
+        // Never over the bar above, however much there is to say.
+        AnimatedVisibility(shown, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(edges.only(WindowInsetsSides.Top)).padding(top = with(LocalDensity.current) { topBar.toDp() }),
+            enter = fadeIn(QUICK), exit = fadeOut(QUICK)) {
           Column {
-            // A wide clip on an upright screen: sideways it takes all of it. Within reach of the thumb.
-            if (turned || (aspect > 1f && upright)) IconButton(onClick = { turned = !turned; barsUp = !turned },
-                modifier = Modifier.align(Alignment.End).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                    .padding(end = 12.dp, bottom = 8.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape)) {
-                Icon(Icons.Default.ScreenRotation, if (turned) "Turn upright" else "Turn sideways", tint = Color.White)
+            // Within reach of the thumb. A wide clip on an upright screen: sideways it takes all of it. And the way back, where Android's bar stays away.
+            val turns = turned || (aspect > 1f && upright)
+            val ownBack = alone && !vm.androidBar
+            // (Right beside them a tap does nothing: they lie over the side that goes on.)
+            if (turns || ownBack) Row(Modifier.align(Alignment.End).pointerInput(Unit) { detectTapGestures { } }
+                .windowInsetsPadding(edges.only(WindowInsetsSides.Horizontal)).padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (turns) RoundButton(Icons.Default.ScreenRotation, if (turned) "Turn upright" else "Turn sideways") { turned = !turned; barsUp = !turned }
+                if (ownBack) RoundButton(Icons.AutoMirrored.Filled.ArrowBack, "Back") { back() }
             }
             // Bottom panel: info, tags, progress, actions.
             Column(
                 Modifier.fillMaxWidth()
                     // Over the grid the panel is solid, so what lies behind doesn't show through the text; over a clip that fills the screen it fades in.
-                    .background(if (alone) Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))) else SolidColor(Color(0xF20B0B0E)))
+                    .background(if (alone) Brush.verticalGradient(0f to Color.Transparent, 0.2f to Color.Black.copy(alpha = 0.5f), 1f to Color.Black.copy(alpha = 0.85f)) else SolidColor(Color(0xF20B0B0E)))
                     .onSizeChanged { bottomPanel = it.height }
-                    // Clear of the camera cut-out when the phone is held sideways.
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                    .navigationBarsPadding().pointerInput(Unit) { detectTapGestures { } }.padding(horizontal = 16.dp, vertical = 6.dp),
+                    // Clear of the camera cut-out when the phone is held sideways. Where Android's bar is about to come a tap does nothing either.
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .windowInsetsPadding(edges.only(WindowInsetsSides.Horizontal))
+                    .windowInsetsPadding(if (alone && !vm.androidBar) WindowInsets.navigationBars else WindowInsets.navigationBarsIgnoringVisibility)
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
             ) {
                 val info = vm.playerInfo
-                if (clip.user.isNotEmpty() || info) Row(verticalAlignment = Alignment.CenterVertically) {
+                // Over a clip that has the screen to itself the name and the tags are part of the details, so that less of it is covered (a setting).
+                val named = info || !alone || vm.namesOnClip
+                // (Sideways, with the details and large letters, there isn't the height for all of it: then this part scrolls and the buttons stay.)
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                if (info || (named && clip.user.isNotEmpty())) Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         if (clip.user.isNotEmpty()) {
                             Row(verticalAlignment = Alignment.CenterVertically,
@@ -710,7 +739,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 val rgOnline = vm.canBrowseOnline(OnlineSource.RedGifs)
                 val fromNiche = (vm.discover.feed as? Feed.Niche)?.takeIf { rgOnline && cameFromFeed }?.name
                 LaunchedEffect(rgOnline, clip.niches.isNotEmpty() || fromNiche != null) { if (rgOnline && (clip.niches.isNotEmpty() || fromNiche != null)) vm.loadFollowedNiches() }
-                if (clip.tags.isNotEmpty() || clip.niches.isNotEmpty() || clip.cols.isNotEmpty() || fromNiche != null) {
+                if (named && (clip.tags.isNotEmpty() || clip.niches.isNotEmpty() || clip.cols.isNotEmpty() || fromNiche != null)) {
                     Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         // The collections it is in and its niches (RedGifs communities) first, then tags.
                         s.shelves.filter { it.id in clip.cols }.forEach { shelf ->
@@ -745,6 +774,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                                     .padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                     }
+                }
                 }
                 val frac = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
                 if (!clip.isImage) Slider(
@@ -834,26 +864,28 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     SaveButton(saveProgress, saved, waits = saveWaits, kept = clip.id in s.keptOnline, cloud = clip.id in s.cloudOnly, toCloud = vm.goesToCloud(clip.id), onWaits = { vm.queuedTapped(clip.id) }, onDone = { vm.organise(clip) }, onLong = if (online) ({ vm.saveOnline(clip, ask = true) }) else null) {
                         if (online) vm.saveOnline(clip) else vm.downloadShown(clip.id)
                     }
-                    PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else if (vm.subtracktThere) "Send" else "WhatsApp", Color.White.copy(alpha = 0.15f)) {
+                    PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else if (vm.subtracktThere) "Send" else "WhatsApp", Color.White.copy(alpha = 0.15f), bare = LocalDensity.current.fontScale > 1.2f && !vm.sharing) {
                         vm.shareToWhatsApp(clip)
                     }
-                    Spacer(Modifier.weight(1f))
-                    if (saved && !clip.isImage && !clip.isCopy) IconButton(onClick = { vm.openEditor(clip) }, modifier = Modifier.size(42.dp)) {
+                    // The others share the room that is left, so that none of them falls off a narrow screen.
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(if (upright) 0.dp else 8.dp, Alignment.End)) {
+                    if (saved && !clip.isImage && !clip.isCopy) IconButton(onClick = { vm.openEditor(clip) }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {
                         Icon(Icons.Default.ContentCut, "Edit", tint = Color.White)
                     }
                     if (clip.isCopy) {
                         IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.DeleteOutline, "Delete edited copy", tint = Color.White) }
                     } else {
                         // Related: RedGifs' own "more like this" list for the clip, shown in Discover.
-                        if (!clip.imported && !clip.isImage && OnlineSource.of(clip.id) == OnlineSource.RedGifs) IconButton(onClick = { vm.fromPlayer { vm.openRelated(clip) } }, modifier = Modifier.size(42.dp)) {
+                        if (!clip.imported && !clip.isImage && OnlineSource.of(clip.id) == OnlineSource.RedGifs) IconButton(onClick = { vm.fromPlayer { vm.openRelated(clip) } }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {
                             Icon(Icons.Default.DynamicFeed, "Related clips", tint = Color.White)
                         }
-                        if (!online) IconButton(onClick = { vm.editInfo(listOf(clip.id)) }, modifier = Modifier.size(42.dp)) {
+                        if (!online) IconButton(onClick = { vm.editInfo(listOf(clip.id)) }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {
                             Icon(Icons.Default.EditNote, "Edit info", tint = Color.White)
                         }
-                        if (saved) IconButton(onClick = { vm.requestDelete(listOf(clip.id)) }, modifier = Modifier.size(42.dp)) {
+                        if (saved) IconButton(onClick = { vm.requestDelete(listOf(clip.id)) }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {
                             Icon(Icons.Default.DeleteOutline, "Delete", tint = Color.White)
                         }
+                    }
                     }
                 }
             }
@@ -929,23 +961,32 @@ private fun SaveButton(progress: Float?, done: Boolean, waits: Boolean = false, 
     }
 }
 
+/** [bare]: the icon alone, for large letters: the buttons beside it need the room. */
 @Composable
-private fun PillButton(icon: ImageVector, label: String, bg: Color, onClick: () -> Unit) {
+private fun PillButton(icon: ImageVector, label: String, bg: Color, bare: Boolean = false, onClick: () -> Unit) {
     // House lights: a stub to tear off, the icon on the short end of the perforation.
-    val stub = look.mark == ClipMark.Stub
+    val stub = !bare && look.mark == ClipMark.Stub
     Row(
         Modifier.clip(look.chip).background(bg).clickable(onClick = onClick)
             .then(if (stub) Modifier.perforated(33.dp, Color.White.copy(alpha = 0.55f)) else Modifier).padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(if (stub) 13.dp else 5.dp))
-        Text(label, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(icon, label.takeIf { bare }, tint = Color.White, modifier = Modifier.size(if (bare) 24.dp else 16.dp))
+        if (!bare) {
+            Spacer(Modifier.width(if (stub) 13.dp else 5.dp))
+            Text(label, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
-/** How long the buttons stay over a clip that has the screen to itself; the emulator test changes it. */
-internal object PlayerBars { const val MS = 1_500L; @Volatile var ms = MS }
+/** A round button over the clip itself, above the panel. */
+@Composable
+private fun RoundButton(icon: ImageVector, what: String, onClick: () -> Unit) =
+    // (With a size of its own: else only the middle 40 dp of the circle take a tap, and its rim is the clip's right side, "next".)
+    IconButton(onClick, Modifier.size(48.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape)) { Icon(icon, what, tint = Color.White) }
+
+/** For the emulator test, which needs longer than anybody would set: how long the buttons stay, instead of the setting. */
+internal object PlayerBars { var ms by mutableStateOf<Long?>(null) }
 
 /** The buttons over a clip come and go almost at once. */
 private val QUICK = androidx.compose.animation.core.tween<Float>(90)
