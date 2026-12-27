@@ -1,0 +1,35 @@
+look-picture-1.onnx and look-words-1.onnx are the two halves of OpenCLIP ViT-B/16, trained by LAION on LAION-2B,
+with the weights kept in 8 bits instead of 32 (made by .github/look/make-model.py). Nothing else was changed.
+
+  Model:    https://huggingface.co/laion/CLIP-ViT-B-16-laion2B-s34B-b88K  (licence: MIT)
+  Software: https://github.com/mlfoundations/open_clip  (licence: MIT, below)
+
+The app that uses them also carries the word list of CLIP (https://github.com/openai/CLIP) and
+ONNX Runtime (https://github.com/microsoft/onnxruntime), under the same licence:
+
+Copyright (c) 2021 OpenAI
+Copyright (c) Microsoft Corporation
+
+Copyright (c) 2012-2021 Gabriel Ilharco, Mitchell Wortsman,
+Nicholas Carlini, Rohan Taori, Achal Dave, Vaishaal Shankar,
+John Miller, Hongseok Namkoong, Hannaneh Hajishirzi, Ali Farhadi,
+Ludwig Schmidt
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

@@ -1,0 +1,7 @@
+# For make-model.py: the versions both files in files.sha256 were made with, each as the one file PyPI has for Python 3.13
+# on 64-bit Linux (Intel/AMD). pip refuses anything else: python -m pip install --require-hashes --only-binary :all: -r requirements.txt
+ml-dtypes==0.7.0 --hash=sha256:5fb56999e1a03f47af5583af4089e00d04b68f87d4fadd659a5927ecd7687c3d
+numpy==2.5.5 --hash=sha256:824025655df929268bfe6b47ed91a00d14209a6f760847cf150be446829e1ce4
+onnx==1.24.0 --hash=sha256:da67a0d13099bcaf833890bc173e1a5b69687259188e8f56f7e497e2a2156c78
+protobuf==7.37.1 --hash=sha256:bd78ca54d30a0569dafd4230d20891906145c06a98343e83bf71b186fca81417
+typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8

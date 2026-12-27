@@ -1,0 +1,111 @@
+# Makes the two files the app's picture check fetches (app/src/main/java/app/redgrab/look/LookModel.kt) and publishes
+# them on this repository's releases page, as a pre-release of their own: tag "look-1". It is not a version of the app:
+# the app's updater asks for the "latest release", which is never a pre-release, and the dev build only takes tags "dev-…".
+#
+#   make      no secrets, read-only: fetches LAION's published weights (one fixed file, its checksum is checked),
+#             makes both files (.github/look/make-model.py) and compares them with .github/look/files.sha256. Its
+#             Python packages are pinned by version and checksum, and nothing is taken from an earlier run (no cache).
+#   publish   may write releases; runs none of that code: it checks the two files once more against files.sha256
+#             and creates the release. One that is there already is never changed, only compared.
+#
+# The files don't change by themselves: the same weights give the same bytes. Another file means another number, in its
+# name, in TAG below and in LookModel.kt; the old release stays for the apps that still ask for it.
+#
+# The release is put on the branch, not on this run's own commit. GitHub refuses to make one for a commit that is no longer
+# the head of a branch and differs from it in workflow files (see release.yml), so another push meanwhile would stop it.
+name: Look model
+
+on:
+  push:
+    branches: [online-sources]
+    paths: ['.github/look/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Its own group: in "release" it would push a waiting run of the app out of the queue.
+concurrency:
+  group: look-model
+  cancel-in-progress: false
+
+env:
+  TAG: look-1
+
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Python packages
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary :all: -r .github/look/requirements.txt
+      - name: The published weights
+        run: |
+          url=$(sed -n 's/^SOURCE = "\(https:.*\)"$/\1/p' .github/look/make-model.py)
+          test -n "$url"
+          curl -fsSL --proto '=https' --retry 8 --retry-all-errors --retry-delay 15 -o "$RUNNER_TEMP/weights" "$url"
+      # (make-model.py refuses weights with another checksum.)
+      - name: Make both files
+        run: python -I .github/look/make-model.py "$RUNNER_TEMP/weights" look
+      - name: Compare them with files.sha256
+        run: |
+          # Both ways: a file that the list doesn't name would go out unchecked.
+          made=$(cd look && sha256sum -- * | sort); echo "$made"
+          if [ "$made" != "$(sort .github/look/files.sha256)" ]; then echo "::error::What was made here is not what files.sha256 names. Nothing is published."; exit 1; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: look
+          retention-days: 3
+          if-no-files-found: error
+          path: look/*.onnx
+
+  publish:
+    needs: make
+    # Only from the two release branches: a run started by hand on any other makes and compares, and publishes nothing.
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/online-sources'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: look
+          path: look
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          named=$(sort .github/look/files.sha256)
+          # The files have to be the ones named in the repository, all of them and no other, whatever the other job handed on.
+          if [ "$(cd look && sha256sum -- * | sort)" != "$named" ]; then echo "::error::The files to publish are not the ones files.sha256 names. Nothing is published."; exit 1; fi
+          there() { gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | select(.name | endswith(".onnx")) | "\(.digest | sub("^sha256:"; ""))  \(.name)"' | sort; }
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            if [ "$(there)" = "$named" ]; then echo "Already published: $TAG, with these very files"; exit 0; fi
+            # Left by a run that was cut off while it sent the files. Nobody can fetch from it, and it stands in the way of the real one.
+            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then echo "::error::$TAG is there as an unfinished draft, and not published. Delete the draft under Releases, then run this again."; exit 1; fi
+            echo "::error::$TAG is published with other files. It is left as it is: apps that are out there check for those. Another file needs another number."; exit 1
+          fi
+          cat > notes.md <<'NOTES'
+          Not a version of the app: two files RedGrab fetches by itself, once, when a description is added under "Dislikes".
+          They let the phone recognise what is in a picture. All of it runs on the phone.
+
+          Both are halves of [OpenCLIP ViT-B/16](https://huggingface.co/laion/CLIP-ViT-B-16-laion2B-s34B-b88K), trained by LAION on LAION-2B, with weights in 8 bits. MIT licence, see LICENSE.txt.
+          NOTES
+          gh release create "$TAG" look/*.onnx .github/look/LICENSE.txt --prerelease --latest=false --title "Picture check files 1 (not an app version)" --notes-file notes.md --target "$GITHUB_REF_NAME"
+          # What GitHub says it has now. (It can take a moment before it finds its own new release.)
+          for try in 1 2 3 4 5; do
+            if [ "$(there)" = "$named" ]; then echo "Published $TAG"; exit 0; fi
+            sleep 5
+          done
+          echo "::error::$TAG was created, but GitHub names other checksums for its files."; exit 1
