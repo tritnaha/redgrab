@@ -28,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -46,6 +47,8 @@ import java.io.File
 import java.io.IOException
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import kotlin.math.sqrt
 
@@ -83,6 +86,10 @@ object PictureCheck {
 
     fun of(ctx: Context): Looker = forTests ?: made ?: synchronized(this) { made ?: make(ctx.applicationContext).also { made = it } }
 
+    /** Opens the model while a list is still loading, if there is one to open. */
+    suspend fun warm(ctx: Context) { if (forTests == null && LookModel.file(ctx) != null) { of(ctx); warm?.invoke() } }
+    @Volatile private var warm: (suspend () -> Unit)? = null
+
     /** Lets go of the model's memory once the picture being looked at is done. It opens again when it is needed. */
     suspend fun close() { for (n in nets) n.close() }
 
@@ -92,14 +99,14 @@ object PictureCheck {
     }
 
     private fun make(app: Context): PhoneLooker {
-        val turn = Mutex()
+        val turn = LookTurn()
         // Off the screen the rest of a list waits: looking at it would open the model again at once.
-        fun <Q> net(half: LookHalf, needs: Long, idleMs: Long, open: (File) -> LookEngine<Q>, took: (Long) -> Unit = {}) =
-            LookNet(scope, { LookModel.file(app, half) }, open, { roomy(app, needs) }, LookModel.guard(app, half), { RedGrabApp.front.first { it } }, idleMs, turn = turn, took = took)
-        val picture = net(LookHalf.Picture, NEEDS_PICTURE, 60_000, openPicture, pace::look)
+        fun <Q> net(half: LookHalf, needs: Long, idleMs: Long, open: (File) -> LookEngine<Q>, waited: (Long) -> Unit = {}, took: (Long) -> Unit = {}) =
+            LookNet(scope, { LookModel.file(app, half) }, open, { roomy(app, needs) }, LookModel.guard(app, half), { RedGrabApp.front.first { it } }, idleMs, turn = turn, waited = waited, took = took)
+        val picture = net(LookHalf.Picture, NEEDS_PICTURE, 60_000, openPicture, pace::waited, pace::look)
         // Asked a handful of things when a description is added, and then not for days.
         val words = net(LookHalf.Words, NEEDS_WORDS, 10_000, openWords)
-        nets = listOf(picture, words)
+        nets = listOf(picture, words); warm = picture::warm
         // Both when the app leaves the screen and when Android runs short: at either moment this much memory is what gets an app closed.
         // (Android itself doesn't say that the app has left while a download or a backup goes on.)
         scope.launch { RedGrabApp.front.collect { if (it) pace.back(SystemClock.elapsedRealtime()) else { pace.left()?.let { l -> AppLog.i("Picture check: $l") }; close() } } }
@@ -165,7 +172,7 @@ internal abstract class OrtEngine<Q>(file: File, private val input: String, priv
  * check off, a damaged file is removed. [took] hears how many ms each answer took the model alone.
  */
 internal class LookNet<Q>(private val scope: CoroutineScope, private val file: () -> File?, private val open: (File) -> LookEngine<Q>, private val roomy: () -> Boolean, private val guard: Guard,
-                          val awake: suspend () -> Unit = {}, private val idleMs: Long = 60_000, private val restMs: Long = 30_000, private val turn: Mutex = Mutex(), private val took: (Long) -> Unit = {}) {
+                          val awake: suspend () -> Unit = {}, private val idleMs: Long = 60_000, private val restMs: Long = 30_000, private val turn: LookTurn = LookTurn(), private val waited: (Long) -> Unit = {}, private val took: (Long) -> Unit = {}) {
 
     /** What has to be known beyond this run of the app. */
     interface Guard {
@@ -183,6 +190,8 @@ internal class LookNet<Q>(private val scope: CoroutineScope, private val file: (
     private var idle: Job? = null
     /** Whether [Guard.survived] has been said of the model that is open. */
     private var proven = false
+    /** Whether [Guard.opening] was said of it. */
+    private var noted = false
     private var failures = 0
     @Volatile private var notBefore = System.nanoTime()
     private var short = false
@@ -195,10 +204,13 @@ internal class LookNet<Q>(private val scope: CoroutineScope, private val file: (
     /** Waits for [awake] first: while the app is away nothing is opened. */
     suspend fun run(q: Q): FloatArray? = withContext(Dispatchers.IO) {
         awake()
+        val rank = currentCoroutineContext()[Wanted]?.rank ?: { 0 }
         // (Timed without the wait for its turn: what it takes of the battery, see [BatteryUse].)
-        turn.withLock { BatteryUse.during(BatteryUse.Kind.PictureCheck) {
+        val came = System.nanoTime()
+        turn.take(rank) { waited((System.nanoTime() - came) / 1_000_000); BatteryUse.during(BatteryUse.Kind.PictureCheck) {
             idle?.cancel()
             val e = engine ?: opened() ?: return@during null
+            if (!proven && !noted) { guard.opening(); noted = true }
             try {
                 val from = System.nanoTime()
                 toOne(e.run(q)).also { failures = 0; took((System.nanoTime() - from) / 1_000_000) }
@@ -212,7 +224,14 @@ internal class LookNet<Q>(private val scope: CoroutineScope, private val file: (
         } }
     }
 
-    suspend fun close() = withContext(Dispatchers.IO) { turn.withLock { idle?.cancel(); shut() } }
+    /** After those that wait already, or they would open it again at once; not after more than [CLOSE_MS] of them, though. */
+    suspend fun close() = withContext(Dispatchers.IO) {
+        val from = System.nanoTime()
+        turn.take({ if (System.nanoTime() - from > CLOSE_MS * 1_000_000) Int.MIN_VALUE else Int.MAX_VALUE }) { idle?.cancel(); shut() }
+    }
+
+    /** Opens it ahead of the first question. (Open and unused is no crash when the app ends: what is noted of [Guard.opening] waits for the first picture.) */
+    suspend fun warm() { withContext(Dispatchers.IO) { awake(); turn.take({ Int.MIN_VALUE }) { if (engine == null && opened() != null) { guard.survived(); noted = false; idle = scope.launch { delay(idleMs); close() } } } } }
 
     private fun shut() { runCatching { engine?.close() }; engine = null }
 
@@ -229,7 +248,7 @@ internal class LookNet<Q>(private val scope: CoroutineScope, private val file: (
         short = false
         val from = System.nanoTime()
         return try {
-            guard.opening()
+            guard.opening(); noted = true
             open(f).also { engine = it; proven = false; AppLog.i("Picture check: opened in ${(System.nanoTime() - from) / 1_000_000} ms") }
         } catch (t: Throwable) {
             AppLog.w("Picture check: can't be opened (${t.javaClass.simpleName})")
@@ -242,6 +261,8 @@ internal class LookNet<Q>(private val scope: CoroutineScope, private val file: (
             null
         }
     }
+
+    private companion object { const val CLOSE_MS = 2_000L }
 
     private fun toOne(v: FloatArray): FloatArray? {
         var s = 0.0; for (x in v) s += x.toDouble() * x
@@ -261,7 +282,7 @@ internal class PhoneLooker(private val ctx: Context, private val scope: Coroutin
     private val asked = OneEach(); private val filmed = OneEach()
     /** Few at a time: each holds a whole picture in memory while it waits for its turn. */
     private val loads = Semaphore(3)
-    private val reads = Semaphore(2)
+    private val reads = Semaphore(3)
     private val bpe by lazy {
         // Android's tools may unpack a ".gz" while building, and drop the ending.
         Bpe.read(runCatching { ctx.assets.open(Bpe.ASSET) }.getOrElse { ctx.assets.open(Bpe.ASSET.removeSuffix(".gz")) }.buffered())
@@ -270,10 +291,8 @@ internal class PhoneLooker(private val ctx: Context, private val scope: Coroutin
     override suspend fun picture(c: Clip): FloatArray? = stills[c.id] ?: quietly(null) {
         val address = c.thumb
         if (address == null || !ready(LookHalf.Picture)) null
-        else asked.of(c.id) { stills[c.id] ?: loads.withPermit {
-            net.awake()
-            withTimeoutOrNull(SLOW) { preview(address) }?.let { net.run(input(it)) }?.also { stills[c.id] = it; pace.still(); BatteryUse.did(BatteryUse.Kind.PictureCheck) }
-        } }
+        else asked.of(c.id) { stills[c.id] ?: loads.withPermit { net.awake(); val from = System.nanoTime(); withTimeoutOrNull(SLOW) { preview(address) }?.let { input(it) }?.also { pace.load(since(from)) } }
+            ?.let { net.run(it) }?.also { stills[c.id] = it; pace.still(); BatteryUse.did(BatteryUse.Kind.PictureCheck) } }
     }
 
     override suspend fun moments(c: Clip): List<FloatArray> = films[c.id] ?: quietly(emptyList()) {
@@ -282,16 +301,17 @@ internal class PhoneLooker(private val ctx: Context, private val scope: Coroutin
         else filmed.of(c.id) { films[c.id] ?: reads.withPermit {
             net.awake()
             if (!net.able || vain[c.id]?.let { System.nanoTime() - it < AGAIN } == true) return@withPermit emptyList()
-            val seen = frames(address, c.duration, inVain = { vain[c.id] = System.nanoTime() })
-            val out = ArrayList<FloatArray>()
+            val out = ArrayList<FloatArray>(); var whole = true
             var before: Bitmap? = null
-            for (b in seen) {
+            // Each is looked at while the next one is being read.
+            frames(address, c.duration, inVain = { vain[c.id] = System.nanoTime() }) { b ->
                 // A clip with few places to start from gives one picture for two moments. It counts twice, as it did where the cut-offs were measured.
-                val v = if (before?.sameAs(b) == true) out.last() else net.run(input(b)) ?: break
-                out += v; before = b
+                val v = if (before?.sameAs(b) == true) out.last() else net.run(input(b))
+                if (v == null) whole = false else { out += v; before = b }
+                whole
             }
             // Fewer because the model gave up half way: that isn't kept.
-            out.also { if (it.isNotEmpty() && it.size == seen.size) { films[c.id] = it; pace.film() } }
+            out.also { if (it.isNotEmpty() && whole) { films[c.id] = it; pace.film() } }
         } }
     }
 
@@ -302,6 +322,8 @@ internal class PhoneLooker(private val ctx: Context, private val scope: Coroutin
     private suspend fun <T> quietly(otherwise: T, what: suspend () -> T): T = try { what() } catch (e: CancellationException) { throw e } catch (t: Throwable) {
         AppLog.w("Picture check: ${t.javaClass.simpleName}"); otherwise
     }
+
+    private fun since(from: Long) = (System.nanoTime() - from) / 1_000_000
 
     private suspend fun input(b: Bitmap): FloatArray = withContext(Dispatchers.Default) {
         val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
@@ -319,10 +341,11 @@ internal class PhoneLooker(private val ctx: Context, private val scope: Coroutin
     /** The small video, else the only one there is. Streams in parts (HLS) can't be read this way. */
     private fun video(c: Clip): String? = c.sd ?: c.hd?.takeIf { c.fileExt in Clip.VIDEO_EXT }
 
-    /** The pictures at [MOMENTS], from the nearest place before each that the video can be read from. What there is after [PATIENCE] is what it gets; [inVain] hears of data that came for nothing. */
-    private suspend fun frames(address: String, seconds: Double, inVain: () -> Unit): List<Bitmap> {
-        val got = java.util.Collections.synchronizedList(ArrayList<Bitmap>())
-        val film = RangedVideo(RedGifsApi.clientFor(ctx.userAgent), address, PATIENCE)
+    /** Hands on the pictures at [MOMENTS] as they come, from the nearest place before each that the video can be read from, until [each] has enough. What there is after [PATIENCE] is what it gets; [inVain] hears of data that came for nothing. */
+    private suspend fun frames(address: String, seconds: Double, inVain: () -> Unit, each: suspend (Bitmap) -> Boolean) {
+        val got = Channel<Bitmap>(MOMENTS.size); var n = 0
+        val began = System.nanoTime()
+        val film = RangedVideo(RedGifsApi.clientFor(ctx.userAgent), address, PATIENCE, piece = 32 * 1024, first = 3, more = 4, moments = MOMENTS) { what -> scope.launch(Dispatchers.IO) { what() } }
         // On its own: Android's reader can't be interrupted, only starved. The caller doesn't wait for it to notice.
         val job = scope.launch(Dispatchers.IO) { BatteryUse.during(BatteryUse.Kind.PictureCheck) {
             try {
@@ -336,13 +359,15 @@ internal class PhoneLooker(private val ctx: Context, private val scope: Coroutin
                     for (at in MOMENTS) {
                         currentCoroutineContext().ensureActive()
                         val t = (us * at).toLong(); val from = MediaMetadataRetriever.OPTION_PREVIOUS_SYNC
-                        got += (if (maxOf(w, h) <= MOST) r.getFrameAtTime(t, from, how) else ChanFrames.fit(w, h, MOST).let { (fw, fh) -> r.getScaledFrameAtTime(t, from, fw, fh, how) }) ?: break
+                        got.trySend((if (maxOf(w, h) <= MOST) r.getFrameAtTime(t, from, how) else ChanFrames.fit(w, h, MOST).let { (fw, fh) -> r.getScaledFrameAtTime(t, from, fw, fh, how) }) ?: break)
                     }
-                } finally { runCatching { r.release() } }
-            } catch (_: Throwable) { } // A video that can't be read has no moments; that is all there is to say.
+                    if (!film.over) pace.read(since(began))
+                } finally { got.close(); runCatching { r.release() } }
+            } catch (_: Throwable) { } finally { got.close() } // A video that can't be read has no moments; that is all there is to say.
         } }
-        try { withTimeoutOrNull(PATIENCE) { job.join() } } finally { film.close(); job.cancel() }
-        return synchronized(got) { got.toList() }.also { if (it.isEmpty() && film.came > 0) inVain() }
+        val end = scope.launch { delay(PATIENCE); film.close(); job.cancel(); got.close() }
+        try { for (b in got) { n++; if (!each(b)) break } } finally { end.cancel(); film.close(); job.cancel() }
+        if (n == 0 && film.came > 0) inVain()
     }
 
     /** Who asks about a clip that is being looked at waits for what is found, instead of having it fetched and looked at twice. */
@@ -376,52 +401,82 @@ internal class PhoneLooker(private val ctx: Context, private val scope: Coroutin
 
 /**
  * A video on a site, read where Android's reader asks for it, a piece at a time: its table of contents and a few pictures, not the
- * whole of it. It ends for good when it is closed, after [patience] ms, or once [most] bytes have come in.
+ * whole of it. It ends for good when it is closed, after [patience] ms, or once [most] bytes have come in. The first request brings
+ * [first] pieces and any other [more]; with [moments] the table says which come next, and these are fetched side by side ([aside]).
  */
-internal class RangedVideo(private val http: OkHttpClient, private val address: String, patience: Long, private val piece: Int = 128 * 1024, private val most: Long = 4L shl 20) : MediaDataSource() {
+internal class RangedVideo(private val http: OkHttpClient, private val address: String, patience: Long, private val piece: Int = 128 * 1024, private val most: Long = 4L shl 20,
+                           private val first: Int = 1, private val more: Int = 1, private val moments: DoubleArray? = null, private val aside: ((() -> Unit) -> Unit)? = null) : MediaDataSource() {
+    /** Pieces that come with one request: [n] of them from number [at] on. */
+    private inner class Run(val at: Long, val n: Int) {
+        private val task = FutureTask { fetch(at * piece, n * piece) }
+        // Android asks on threads of its own: what comes in there is the picture check's, not the screen's in front.
+        fun go() = BatteryUse.here(BatteryUse.Kind.PictureCheck) { task.run() }
+        fun bytes(): ByteArray = try { task.get() } catch (e: ExecutionException) { throw e.cause as? IOException ?: IOException(e.cause) }
+    }
     private val until = System.nanoTime() + patience * 1_000_000
-    private val pieces = HashMap<Long, ByteArray>()
-    private var whole = -1L
+    private val pieces = HashMap<Long, Run>()
+    private val calls = HashSet<Call>()
+    @Volatile private var whole = -1L
     @Volatile var came = 0L; private set
-    @Volatile private var call: Call? = null
     @Volatile private var closed = false
+    val over get() = closed
 
-    // Android asks on threads of its own: what comes in there is the picture check's, not the screen's in front.
-    @Synchronized override fun getSize(): Long { if (whole < 0) BatteryUse.here(BatteryUse.Kind.PictureCheck) { get(0) }; return whole }
+    override fun getSize(): Long { if (whole < 0) having(0); return whole }
 
-    @Synchronized override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
         if (size <= 0) return 0
         if (position < 0 || position >= getSize()) return -1
         var n = 0
         while (n < size && position + n < whole) {
-            val at = position + n; val p = BatteryUse.here(BatteryUse.Kind.PictureCheck) { get(at / piece) }; val from = (at % piece).toInt()
-            val part = minOf(size - n, p.size - from)
-            p.copyInto(buffer, offset + n, from, from + part); n += part
+            val at = position + n; val r = having(at / piece); val b = r.bytes(); val from = (at - r.at * piece).toInt()
+            val part = minOf(size - n, b.size - from)
+            b.copyInto(buffer, offset + n, from, from + part); n += part
         }
         return n
     }
 
-    private fun get(no: Long): ByteArray = pieces.getOrPut(no) {
+    /** Those of the [n] pieces from [no] on that nobody has asked for yet, up to the first that somebody has. */
+    private fun ask(no: Long, n: Int): Run? { val free = (0 until n).takeWhile { no + it !in pieces }.size; return if (free == 0) null else Run(no, free).also { r -> repeat(free) { pieces[no + it] = r } } }
+
+    /** Piece [no], fetched once: whoever needs one that is on its way waits for it. */
+    private fun having(no: Long): Run {
+        var mine = false
+        val r = synchronized(pieces) { pieces[no] ?: ask(no, if (no == 0L) first else more)!!.also { mine = true } }
+        if (mine) { r.go(); if (no == 0L) ahead(r) }
+        try { r.bytes() } catch (e: IOException) { closed = true; throw e }
+        return r
+    }
+
+    /** What Android will ask for next comes while it still reads the table. (A wrong guess is a request too many, no more.) */
+    private fun ahead(start: Run) {
+        val go = aside ?: return
+        for (place in FilmPlaces.of(try { start.bytes() } catch (_: IOException) { return }, moments ?: return)) {
+            var no = place.first / piece; val last = minOf(place.last, whole - 1) / piece
+            while (no <= last && no * piece < whole) { val r = synchronized(pieces) { if ((pieces.size + 1L) * piece > most) null else ask(no, (last - no + 1).toInt()) }; if (r != null) go { r.go() }; no += r?.n ?: 1 }
+        }
+    }
+
+    private fun fetch(from: Long, bytes: Int): ByteArray {
         val left = (until - System.nanoTime()) / 1_000_000
         if (closed || left <= 0 || came >= most) throw IOException("Not read any further")
-        val from = no * piece
-        val c = http.newCall(Request.Builder().url(address).header("Range", "bytes=$from-${from + piece - 1}").build()).also { it.timeout().timeout(left, TimeUnit.MILLISECONDS); call = it }
-        // Closed between the check above and now: nobody else would hang up.
-        if (closed) throw IOException("Closed")
+        val c = http.newCall(Request.Builder().url(address).header("Range", "bytes=$from-${from + bytes - 1}").build()).also { it.timeout().timeout(left, TimeUnit.MILLISECONDS) }
+        synchronized(calls) { calls += c }
         try {
-            c.execute().use { r ->
+            // Closed between the check above and now: nobody else would hang up.
+            if (closed) throw IOException("Closed")
+            return c.execute().use { r ->
                 // Anything else would be the whole video.
                 val range = r.header("Content-Range")
                 if (r.code != 206 || range?.startsWith("bytes $from-") != true) throw IOException("HTTP ${r.code}")
                 val total = range.substringAfter('/', "").toLongOrNull() ?: throw IOException("No length")
-                val want = minOf(piece.toLong(), total - from).toInt()
+                val want = minOf(bytes.toLong(), total - from).toInt()
                 val b = r.body!!.byteStream().readNBytes(want)
                 if (b.size < want) throw IOException("Cut short")
-                came += b.size; whole = total
+                synchronized(calls) { came += b.size; whole = total }
                 b
             }
-        } catch (e: IOException) { closed = true; throw e }
+        } finally { synchronized(calls) { calls -= c } }
     }
 
-    override fun close() { closed = true; call?.cancel() }
+    override fun close() { closed = true; synchronized(calls) { calls.toList() }.forEach { it.cancel() } }
 }

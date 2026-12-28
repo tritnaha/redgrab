@@ -632,6 +632,8 @@ private fun MainViewModel.loadPage() {
     if (source == OnlineSource.RedGifs && !prefs.signedIn) return
     if (source == OnlineSource.Reddit && prefs.redditClientId.isNullOrBlank()) return
     discover = d.copy(loading = true, error = null, signIn = false)
+    // The picture check gets ready meanwhile.
+    if (d.items.isEmpty() && wantedHere().isNotEmpty()) viewModelScope.launch { PictureCheck.warm(getApplication()) }
     discoverJob = viewModelScope.launch {
         val next = d.page + 1
         val result = withContext(Dispatchers.IO) {

@@ -10,6 +10,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /** How it stands with a clip of an online list, for its tile and the clip view. */
 sealed interface ClipCheck {
@@ -197,6 +199,10 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
     }
     private var pumping = false; private var more = false
 
+    /** Where each clip stands in what is wanted ([Wanted]): the ones on screen first, and of them the ones whose video is needed last. Replaced as a whole: it is read on other threads. */
+    @Volatile private var place: Map<String, Int> = emptyMap()
+    private fun rank(id: String, film: Boolean): Int = place[id]?.let { if (film) it + BLOCK / 2 else it } ?: Int.MAX_VALUE
+
     /**
      * Starts what there is room for: the open clip and the next ones, what is on screen, then what comes after it. Of those there to
      * see, the ones that haven't been asked about yet come before those asked in vain. The model takes one picture at a time: while
@@ -210,6 +216,8 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
         val near = order.size; val again = order.values.filter { c -> (marks[c.id]?.vain ?: 0) > 0 && c !== view.open.firstOrNull() }
         for (c in again) { order -= c.id; order[c.id] = c }
         for (i in last + 1..minOf(last + AHEAD, all.lastIndex)) order.putIfAbsent(all[i].id, all[i])
+        // The next screens in the same way, each for itself: one that is ready but for its videos is of no use yet.
+        place = HashMap<String, Int>().also { p -> var n = 0; for (id in order.keys) { p[id] = n / maxOf(near, 1) * BLOCK + n; n++ } }
         var first = false
         for ((n, c) in order.values.withIndex()) {
             val m = marks.getOrPut(c.id) { Mark(ClipCheck.Waiting) }
@@ -239,13 +247,13 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
         return true
     }
 
-    private fun run(what: suspend () -> Unit): Job = scope.launch { what() }.also { j -> if (j.isActive) { jobs += j; j.invokeOnCompletion { jobs -= j } } }
+    private fun run(context: CoroutineContext = EmptyCoroutineContext, what: suspend () -> Unit): Job = scope.launch(context) { what() }.also { j -> if (j.isActive) { jobs += j; j.invokeOnCompletion { jobs -= j } } }
 
     /** Has [c] looked at: its preview, or its video as well where that left a doubt. */
     private fun work(c: Clip, m: Mark, by: List<KindLine>) {
         val w = Work(m.film, now()); working[c.id] = w; val r = round
         if (m.asked == 0L) { m.asked = w.from; m.spent = 0; m.took = false }
-        val j = run {
+        val j = run(Wanted { rank(c.id, w.film) }) {
             val v = looker().picture(c); val film = if (v != null && w.film) looker().moments(c) else null
             currentCoroutineContext().ensureActive()
             working -= c.id; m.spent += now() - w.from
@@ -325,7 +333,9 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
         const val FILMS_AHEAD = 15
         /** So many at once: the pictures come over the network, the model takes them one by one. */
         const val STILLS = 3
-        const val FILMS = 2
+        const val FILMS = 3
+        /** More than clips are ever wanted at once, for [place]. */
+        private const val BLOCK = 10_000
         const val TRIES = 3
         const val REST_MS = 30_000L
         const val SWEEP_MS = 250L

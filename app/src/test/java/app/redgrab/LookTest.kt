@@ -245,7 +245,7 @@ class LookTest {
         assertArrayEquals(Squash.toInput(px, 480, 270), e.asked.single(), 0f)
         // Seen before: neither loaded nor judged again.
         File(at.removePrefix("file://")).delete()
-        assertNotNull(l.picture(clip("a", at))); assertEquals(1, e.asked.size); assertEquals("1 clip looked at, 0 videos, 0 in vain", pace.line())
+        assertNotNull(l.picture(clip("a", at))); assertEquals(1, e.asked.size); assertEquals("1 clip looked at, 0 videos, 0 in vain", pace.line()!!.substringBefore(", a "))
         // Nothing to look at.
         assertNull(l.picture(clip("b", at))); assertNull(l.picture(clip("c", null)))
         assertEquals(emptyList<FloatArray>(), l.moments(clip("d", null, hd = "https://example.net/a.jpg"))); assertEquals(1, e.asked.size)
@@ -288,7 +288,7 @@ class LookTest {
         val c = clip("a", null, sd = "https://example.net/a.mp4"); val e = Heard<FloatArray>(); val l = looker(e)
         assertEquals(3, l.moments(c).size); assertEquals(3, e.asked.size)
         assertArrayEquals(Squash.toInput(IntArray(2000) { 0xff000000.toInt() + 60 }, 50, 40), e.asked[1], 0f)
-        l.moments(c); assertEquals("Seen before", 3, e.asked.size); assertEquals("0 clips looked at, 1 video, 0 in vain", pace.line())
+        l.moments(c); assertEquals("Seen before", 3, e.asked.size); assertEquals("0 clips looked at, 1 video, 0 in vain", pace.line()!!.substringBefore(", a "))
         // The model fails at the second one. That is no reason to go by the first alone from then on.
         val n = AtomicInteger(); val m = looker(says { if (n.incrementAndGet() == 2) error("once") else floatArrayOf(1f) }, restMs = 0)
         assertEquals(1, m.moments(c).size); assertEquals(3, m.moments(c).size)
