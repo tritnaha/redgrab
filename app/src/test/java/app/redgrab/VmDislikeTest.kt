@@ -609,6 +609,33 @@ class VmDislikeTest {
         assertEquals(mine.list.toSet() + was.list, vm.dislikes.list.toSet()); assertEquals(listOf("Fog", "Rain"), vm.hiddenTags); assertEquals("c", ids()); until("not stored") { stored().list.size == 3 }
     }
 
+    /** What only went by blurred on this phone gives way to what a backup knows of it; what doesn't goes through one as it is. */
+    @Test fun aBackupKnowsMoreOfWhatOnlyWentByBlurred() {
+        vm.prefs.folderUri = null; val seen = vm.library.seen; val a = e("a"); val b = e("b"); val c = e("c")
+        fun written() = asked { java.io.ByteArrayOutputStream().also { vm.library.writeBackup(it, withFiles = false) {} }.toByteArray() }
+        fun restore(z: ByteArray) { asked { vm.library.restoreBackup({ z.inputStream() }, setOf(Backup.Part.History)) {} } }
+        fun rows() = seen.rows().associate { it.id to (it.times to it.opened) }
+        repeat(3) { seen.opened(a); seen.opened(b) }; seen.passed(listOf(c)); val z = written(); val was = rows()
+        seen.clear(); seen.passed(listOf(a)); seen.shown(listOf(b)); restore(z)
+        assertEquals(mapOf("er-a" to was["er-a"], "er-b" to (1 to 0), "er-c" to (0 to 0)), rows()); assertTrue(seen.before("er-c", Long.MAX_VALUE))
+    }
+
+    /** A kind switched on in Settings asks for the file, also after a failure; off again while it is on its way, it isn't fetched for nothing. */
+    @Test fun aSwitchFetchesThePictureCheckOnlyWhileItIsWanted() {
+        fun now() = LookModel.state(app).value
+        val men = DislikeWords.of(DislikeWords.MEN_ONLY); val women = DislikeWords.of(DislikeWords.BLACK_WOMAN)
+        try {
+            runCatching { androidx.work.WorkManager.initialize(app, androidx.work.Configuration.Builder().build()) }
+            LookModel.fetcherForTests = { f -> CheckedFetch(OkHttpClient(), "https://127.0.0.1:9/", LookModel.BYTES, "", f) { Long.MAX_VALUE } }
+            LookModel.restartForTests(library = true); assertEquals(LookModel.State.Missing, now())
+            vm.switchKind(men, true); assertTrue("not asked for", now() != LookModel.State.Missing)
+            vm.switchKind(women, true); LookModel.of(LookHalf.Picture).now.value = LookModel.State.Fetching(1_000, 2_000); vm.switchKind(men, false); idle(300); assertTrue("one still wants it", now() is LookModel.State.Fetching)
+            vm.switchKind(women, false); until("fetched for nothing") { now() == LookModel.State.Missing }; idle(300)
+            LookModel.of(LookHalf.Picture).now.value = LookModel.State.Failed("No connection")
+            vm.switchKind(women, true); assertTrue("not tried again: ${now()}", now() !is LookModel.State.Failed)
+        } finally { asked { LookModel.remove(app) }; LookModel.fetcherForTests = null; File(app.noBackupFilesDir, "look").deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
     /** Hidden before and shown for now: disliking it again hides it again, also when nothing new is said. */
     @Test fun whatWasShownForNowCanBeHiddenAgain() {
         list(e("a", "ann"), e("b", "ann", "Rain"), e("c", "", "Rain")); shown("a b c")

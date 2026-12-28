@@ -164,6 +164,61 @@ class DislikeSeenTest {
         assertTrue("$now", "er-look0" !in now && "er-look1" !in now && "er-look2" in now && "er-look30" in now)
     }
 
+    private val men = DislikeWords.of(DislikeWords.BLACK_MAN)
+    private fun quick(sure: Set<String>, like: Map<String, FloatArray> = emptyMap(), slowly: () -> Long = { 0 }) = object : Looker {
+        override suspend fun picture(c: Clip): FloatArray { delay(slowly()); return like[c.id] ?: scoring { if (c.id in sure) it.sure + .5f else it.no - 1 } }
+        override suspend fun moments(c: Clip): List<FloatArray> = emptyList()
+        override suspend fun sentence(s: String): FloatArray? = null
+    }
+    private fun began(until: (String, () -> Boolean) -> Unit) {
+        vm.switchKind(men, true); list(List(60, ::clip))
+        phone = LookPhone(LookPhone.UPRIGHT).also { it.show(vm) { DiscoverScreen(vm, {}, {}) } }
+        until("no description to judge by") { vm.gate.on }; vm.openFeed(feed, OnlineOrder.Trending)
+    }
+    private fun until(what: String, ok: () -> Boolean) { repeat(400) { if (ok()) return; phone!!.pass(25); all(); Thread.sleep(5) }; error("$what: out ${vm.discover.out.keys}, ${vm.discover.items.size} listed") }
+
+    /** A kind switched off and on again: what it had taken out was never on screen, so it isn't there to see further up either. */
+    @Test fun offAndOnAgainUncoversNothing() {
+        val sure = setOf("er-look3", "er-look5", "er-look12"); var wait = 0L
+        PictureCheck.forTests = quick(sure) { wait }; began(::until)
+        until("not taken out") { vm.discover.out.keys.containsAll(sure) && vm.checkOf(clip(20)) == ClipCheck.Fine }
+        fun to(i: Int) { vm.onlineGrid.requestScrollToItem(i); repeat(3) { phone!!.pass(25); all() } }
+        for (i in 0..30 step 6) { to(i); phone!!.pass(300) }
+        wait = 200; vm.switchKind(men, false); assertTrue("not back", vm.discover.items.map { it.id }.containsAll(sure)); vm.switchKind(men, true)
+        until("not judged by it") { vm.gate.on }
+        val open = LinkedHashSet<String>()
+        fun look() = vm.onlineGrid.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.filterTo(open) { it in sure && vm.gate.check(it) == ClipCheck.Fine }
+        val met = LinkedHashSet<String>()
+        for (i in listOf(24, 18, 12, 6, 0)) { to(i); repeat(6) { look(); vm.onlineGrid.layoutInfo.visibleItemsInfo.mapNotNullTo(met) { it.key as? String }; phone!!.pass(25); all() } }
+        assertTrue("the list wasn't scrolled up: $met", "er-look0" in met && "er-look24" in met); assertEquals("there to see", emptySet<String>(), open)
+    }
+
+    /** A clip that came back, was looked at and is on screen is one like any other: another kind doesn't cover it while you look at it. */
+    @Test fun whatIsBackAndSeenIsntCoveredAgain() {
+        PictureCheck.forTests = quick(emptySet()) { 150 }; began(::until)
+        val by = "er-look1"; until("not judged") { vm.gate.judged(by) && vm.gate.check(by) == ClipCheck.Fine }
+        vm.dislike(vm.discover.items.first { it.id == by }, creator = true); assertTrue(by in vm.discover.out); phone!!.pass(300)
+        vm.switchDislike(vm.dislikes.list.first { it.what is Disliked.By }.key, false); assertTrue("not back", vm.discover.items.any { it.id == by })
+        fun here() = by in vm.onlineGrid.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String } && vm.gate.check(by) == ClipCheck.Fine && vm.gate.judged(by)
+        until("not there") { here() }; vm.onlineGrid.requestScrollToItem(2); phone!!.pass(300); all(); vm.onlineGrid.requestScrollToItem(0); phone!!.pass(300); all(); until("not there again") { here() }
+        vm.switchKind(DislikeWords.of(DislikeWords.BLACK_WOMAN), true); var covered = 0; var anew = false
+        repeat(120) { phone!!.pass(25); all(); if (vm.gate.check(by) == ClipCheck.Waiting) covered++; if (!vm.gate.judged(by)) anew = true; Thread.sleep(2) }
+        assertTrue("the second kind didn't look at it", anew && vm.gate.judged(by)); assertEquals("covered while it was there to see", 0, covered)
+    }
+
+    /** What a kind only hid for what it had learned comes back when that is forgotten, and isn't shown before it was looked at. */
+    @Test fun whatIsForgottenHidesNothing() {
+        // (Alike, and just short of a doubt: the line goes over them once one of them is disliked.)
+        val like = scoring { it.no - .3f }; val alike = setOf("er-look20", "er-look30", "er-look50")
+        PictureCheck.forTests = quick(setOf("er-look3"), alike.associateWith { like }); began(::until)
+        until("not judged") { "er-look3" in vm.discover.out && vm.gate.judged("er-look20") && vm.gate.judged("er-look30") }; assertTrue(vm.discover.items.map { it.id }.containsAll(alike))
+        vm.dislike(vm.discover.items.first { it.id == "er-look50" }, listOf(men)); until("nothing was learned") { vm.discover.out.keys.containsAll(alike) }
+        vm.unlearnDislike("kind:black man"); assertTrue("not back", vm.discover.items.map { it.id }.containsAll(alike)); assertTrue("shown at once", alike.none { vm.gate.check(it) == ClipCheck.Fine })
+        // (What it is still sure of is in view now, among clips that are shown: it stays there, blurred.)
+        until("not judged by the line as it was") { alike.minus("er-look50").all { vm.gate.judged(it) && vm.gate.check(it) == ClipCheck.Fine } && ("er-look3" in vm.discover.out || vm.gate.check("er-look3") is ClipCheck.Hidden) }
+        assertEquals(listOf(true to 0), vm.dislikes.list.map { it.on to it.disliked.size })
+    }
+
     private fun lin(v: Int): Double {
         val x = v / 255.0
         return if (x <= 0.04045) x / 12.92 else Math.pow((x + 0.055) / 1.055, 2.4)

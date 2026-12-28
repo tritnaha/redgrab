@@ -106,6 +106,8 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
     private var view = View()
     private val marks = HashMap<String, Mark>()
     private val going = LinkedHashMap<String, Why>()
+    /** Taken out of this list once and in it again: wherever they stand, they haven't been on screen yet. */
+    private val back = HashSet<String>()
     private val jobs = HashSet<Job>()
     private val working = LinkedHashMap<String, Work>()
     private var sweep: Job? = null; private var later: Job? = null
@@ -139,7 +141,7 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
         }
         on = true
         if (more) {
-            val stays = all().take(lastInView() + 1).mapTo(HashSet()) { it.id } + shown + listOfNotNull(view.open.firstOrNull()?.id)
+            val stays = all().take(lastInView() + 1).mapTo(HashSet()) { it.id } - back + shown + listOfNotNull(view.open.firstOrNull()?.id)
             // (Also what the list doesn't have now, for a tag or a filter: it may come back.)
             for ((id, m) in marks) if (id !in stays && m.check == ClipCheck.Fine) m.check = ClipCheck.Waiting
             for (c in all() + view.open) marks.getOrPut(c.id) { Mark(if (c.id in stays) ClipCheck.Fine else ClipCheck.Waiting) }
@@ -153,20 +155,26 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
     /** Not any more: like one that was never looked at. */
     fun unshow(id: String) { shown = shown - id; marks[id]?.run { anew(); check = ClipCheck.Waiting } }
 
-    fun stop() { if (on || marks.isNotEmpty()) { reset(); on = false; lines = emptyList() } }
+    /** These were taken out of the list and are in it again. */
+    fun cameBack(ids: Set<String>) { back += ids }
+
+    fun stop() { if (on || marks.isNotEmpty()) { val b = back.toList(); reset(); back += b; on = false; lines = emptyList() } }
 
     /** Another list: nothing of the last one is waited for. [keep]: clips that stay on screen all the same, in the clip view over it. */
     fun reset(keep: Collection<String> = emptyList()) {
         jobs.toList().forEach { it.cancel() }; jobs.clear(); sweep = null; later = null
         marks.keys.retainAll(keep.toSet()); marks.values.forEach(Mark::anew)
-        going.clear(); working.clear(); view = View()
+        going.clear(); working.clear(); back.clear(); view = View()
     }
 
     /** What couldn't be looked at so far has a chance again: the connection is back, or the app is. */
     fun again() { for (m in marks.values) if (m.round != round && m.vain > 0) { m.vain = 0; m.rest = 0 }; pump() }
 
     /** What is on screen changed. */
-    fun look(v: View) { view = v; pump() }
+    fun look(v: View) {
+        if (back.isNotEmpty()) for (id in v.visible) if (check(id) == ClipCheck.Fine && judged(id)) back -= id
+        view = v; pump()
+    }
 
     private fun all() = if (view.picks.isEmpty()) view.items else view.items + view.picks
     /** From the first of [all] in view to the last. (One between them that isn't is about to be: the list was just filled anew.) */

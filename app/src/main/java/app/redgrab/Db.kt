@@ -276,6 +276,8 @@ interface Store {
     @Query("UPDATE shown SET lastAt = :now, opened = opened + 1 WHERE id = :id") fun shownOpened(id: String, now: Long)
     @Query("UPDATE shown SET loops = loops + 1 WHERE id = :id") fun shownLooped(id: String)
     @Query("DELETE FROM shown") fun clearShown()
+    /** Those of them that only went by blurred ([SeenLog.passed]). */
+    @Query("DELETE FROM shown WHERE times = 0 AND opened = 0 AND id IN (:ids)") fun dropPassed(ids: List<String>)
     @Query("DELETE FROM shown WHERE lastAt < :limit") fun dropShownBefore(limit: Long)
     @Query("SELECT id, opened AS n, lastAt AS at FROM shown WHERE opened > 0") fun openedCounts(): List<Tally>
 

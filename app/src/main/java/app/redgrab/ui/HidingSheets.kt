@@ -177,7 +177,7 @@ private fun DislikesSheet(vm: MainViewModel) {
                 }))
             }
             val others = all.filter { it.what !is Disliked.One && (it.what as? Disliked.Kind)?.want !in DislikeWords.MAIN }
-            if (others.isEmpty()) Quiet("Own words and creators: dislike an online clip.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+            if (others.isEmpty()) Quiet(if (can) "Own words and creators: dislike an online clip." else "Creators: dislike an online clip.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             others.forEach { d ->
                 DislikeRow(d, waits = d.key in vm.dislikesWaiting, onSwitch = { vm.switchDislike(d.key, it) }, forget = "Delete ${d.label}") {
                     // What it has learned is gone with it: that is asked about. A creator is hidden again with a tap.
