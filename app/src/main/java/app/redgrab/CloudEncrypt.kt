@@ -42,7 +42,7 @@ class CloudEncrypt(private val plain: ElgigantenCloud, private val sealed: Elgig
         }
         for ((i, x) in rest.withIndex()) {
             check()
-            progress(stepText("Encrypting what is only in the cloud", i + 1, rest.size, before, total))
+            progress(stepText("Encrypting what is in your cloud only", i + 1, rest.size, before, total))
             val (place, f) = x
             val path = BackupFileLine.plain(place)
             if (chunk.size >= 20 || chunk.sumOf { it.size } + f.bytes > CHUNK || chunk.any { it.path == path }) flush()

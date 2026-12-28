@@ -105,6 +105,9 @@ class Prefs(context: Context) : RedditStore, CloudStore {
     /** Asked for while a download run was working: saved next, on any connection ([downloadNextWifi]: on Wi-Fi only). */
     var downloadNext: List<String> by lines("downloadNext")
     var downloadNextWifi: List<String> by lines("downloadNextWifi")
+    /** Clips on RedGifs only that are to be saved by themselves next ([CloudFill]), and whether you paused that. Never mixed with what you ask for. */
+    var downloadOwn: List<String> by lines("downloadOwn")
+    var downloadOwnPaused: Boolean by bool("downloadOwnPaused", false)
     /** Clips deleted with "Undo" on offer, whose files are still there: the delete is finished when the time to undo is over, or at the next start. */
     var pendingDelete: List<String> by lines("pendingDelete")
     /** Deleted clips that are still in your RedGifs likes or collections: taken out there when RedGifs can be reached. */

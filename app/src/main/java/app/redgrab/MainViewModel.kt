@@ -418,7 +418,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     data class Collecting(val clips: List<Clip>, val save: Boolean = false, val quality: Quality? = null,
                           /** The clips are to be kept online only: one of your RedGifs collections is picked for them. */
-                          val online: Boolean = false)
+                          val online: Boolean = false,
+                          /** Where the clip is to be kept, when that was picked; noted once it is saved. */
+                          val place: SaveTo? = null)
     var collecting by mutableStateOf<Collecting?>(null)
     /** Asked before a RedGifs video is saved from Online: to the phone, or kept online only. [ask]: the save was asked for with "where to". */
     class SaveChoice(val clips: List<Clip>, val ask: Boolean = false)

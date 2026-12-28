@@ -5,12 +5,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import app.redgrab.ui.CloudOnlyDialogs
+import app.redgrab.ui.CollectionSheet
 import app.redgrab.ui.DeleteScreen
+import app.redgrab.ui.FilterSheet
+import app.redgrab.ui.LibraryScreen
+import app.redgrab.ui.OffloadDialogs
 import app.redgrab.ui.RedGrabTheme
 import app.redgrab.ui.SaveChoiceDialog
 import app.redgrab.ui.SettingsGroup
 import app.redgrab.ui.SettingsScreen
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import kotlinx.coroutines.flow.update
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,5 +68,53 @@ class CloudModeLookTest {
         draw("paused-now") { vm.backupPaused = true; vm.backupStatus = BackupJob.PAUSED }
         draw("space") { vm.settingsPage = null; vm.settingsQuery = "cloud only" }
         draw("delete") { vm.settingsQuery = ""; vm.deleteRequest = DeleteRequest(listOf(clip), emptyList(), emptySet()) }
+    }
+
+    /**
+     * The names of the places, "On RedGifs only" and "In my cloud only", wherever they stand, in the mode "In my cloud only" and in the one before it;
+     * at the normal and the largest font.
+     */
+    @Test fun wherePlacesAreNamed() {
+        val app = RuntimeEnvironment.getApplication() as RedGrabApp
+        val vm = MainViewModel(app); val lib = vm.library
+        LookPhone.library(vm, app)
+        lib.prefs.token = "t"; lib.prefs.userAgent = "ua"; vm.signedIn = true; vm.cloudSignedIn = true; vm.cloudEncrypted = true
+        val new = lib.state.value.clips.first { it.id == "new" }
+        // One clip in the cloud only, and 908 on RedGifs only.
+        val far = (1..907).map { new.copy(id = "r$it") }
+        lib._state.update { it.copy(clips = it.clips + far, onlineOnly = far.map { c -> c.id }.toSet() + "new", qualities = it.qualities - "wide", cloudFiles = mapOf("wide-hd.mp4" to CloudOnlyRow("wide-hd.mp4", "wide", 38_000_000, 1, "m", "f", "p", "s", 1))) }
+        lib._state.update { it.copy(cloudWaiting = emptySet()) }
+        for (font in listOf(1f, 2f)) {
+            fun screen(name: String, content: @androidx.compose.runtime.Composable () -> Unit, set: (LookPhone) -> Unit = {}) {
+                val phone = LookPhone(LookPhone.UPRIGHT, font)
+                phone.show(vm, content); set(phone); phone.draw("place-$name-font${font.toInt()}"); phone.close()
+            }
+            fun settings(name: String, set: () -> Unit) { vm.settingsPage = null; vm.settingsQuery = ""; set(); screen(name, { Box { SettingsScreen(vm, {}, {}, false); CloudOnlyDialogs(vm); OffloadDialogs(vm); vm.saveChoice?.let { SaveChoiceDialog(vm, it) } } }) }
+            for (mode in listOf(Keep.Cloud, Keep.Backup)) {
+                vm.keep = mode; vm.autoBackup = true; vm.autoBackupFiles = true
+                settings("space-$mode") { vm.settingsQuery = "on redgifs only" }
+                settings("backup-$mode") { vm.settingsQuery = "automatic uploaded" }
+                settings("save-$mode") { vm.saveChoice = MainViewModel.SaveChoice(listOf(new.copy(id = "found")), true) }
+                vm.saveChoice = null
+            }
+            // What the clips on RedGifs only do in that mode, and the longest there is to say when they are held.
+            vm.keep = Keep.Cloud; lib.prefs.syncWifiOnly = false; lib.prefs.autoBackupWifi = false
+            settings("space-going") { vm.settingsQuery = "on redgifs only" }
+            val before = lib.state.value.failures
+            lib.prefs.pendingVerification = "s"; lib._state.update { it.copy(failures = before + (1..15).associate { n -> "r$n" to Failure("x", 1, 1, 1, dead = n > 3) }) }
+            settings("space-held") { vm.settingsQuery = "on redgifs only" }
+            lib.prefs.pendingVerification = null; lib._state.update { it.copy(failures = before) }; lib.prefs.syncWifiOnly = true; lib.prefs.autoBackupWifi = true; vm.keep = Keep.Backup
+            settings("chips-Backup") { vm.settingsQuery = "save redgifs videos to" }
+            settings("choice") { vm.keepShown = true }; vm.keepShown = false
+            settings("move") { vm.cloudMoveAsk = CloudMoveAsk(listOf("a"), 4742, 40_100_000_000, false) }; vm.cloudMoveAsk = null
+            settings("offload") { vm.offloadAsk = listOf(new) }; vm.offloadAsk = null
+            // Over a clip, and in the list.
+            for (id in listOf("new", "wide")) { val phone = LookPhone(LookPhone.UPRIGHT, font); phone.clip(vm, id); phone.draw("place-clip-$id-font${font.toInt()}"); vm.player = null; phone.pass(50); phone.close() }
+            val list: @androidx.compose.runtime.Composable () -> Unit = { LibraryScreen(vm, androidx.compose.material3.SnackbarHostState(), {}, {}, {}) }
+            screen("list", list)
+            screen("collections", { CollectionSheet(vm, MainViewModel.Collecting(listOf(new, new.copy(id = "r1")), online = true)) })
+            screen("filters", { FilterSheet(vm, vm.state.value) {} })
+            for (f in listOf(Filter.Online, Filter.Cloud)) { vm.filter = f; screen("list-$f", list) }; vm.filter = Filter.Saved
+        }
     }
 }

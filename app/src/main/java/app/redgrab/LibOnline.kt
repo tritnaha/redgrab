@@ -54,6 +54,8 @@ fun Library.offload(id: String): Long {
         tx {
             gone.forEach { store.deleteSavedFile(id, it.name) }
             if (!stuck) store.putOnlineOnly(listOf(OnlineOnlyRow(id, System.currentTimeMillis())))
+            // "Phone and cloud" was said of a clip that is on the phone.
+            if (!stuck && _state.value.stays[id] == Stay.PHONE) store.deleteStays(listOf(id))
         }
         forgetFiles(gone.map { it.fileName(id) })
         _state.update { s ->
@@ -63,6 +65,7 @@ fun Library.offload(id: String): Long {
                 partial = s.partial - id,
                 onlineOnly = if (stuck) s.onlineOnly else s.onlineOnly + id,
                 sizes = if (stuck) s.sizes else s.sizes - id,
+                stays = if (stuck || s.stays[id] != Stay.PHONE) s.stays else s.stays - id,
                 duplicates = findDuplicates(),
             )
         }
@@ -174,6 +177,8 @@ object KeepOnline {
         if (job?.isActive == true) return
         val app = ctx.applicationContext
         val lib = app.library
+        // In the mode "In my cloud only" the clip would be fetched again at once ([CloudFill]).
+        if (lib.prefs.keep == Keep.Cloud) return
         val want = ids.toSet()
         job = scope.launch {
             val todo = lib.state.value.let { s -> s.originals.filter { it.id in want && s.canOffload(it) } }
@@ -188,6 +193,8 @@ object KeepOnline {
                     try {
                         when (StillOnline.ask(app, http, c)) {
                             StillOnline.Answer.There -> {
+                                // The mode changed while RedGifs was asked: nothing leaves this way any more.
+                                if (lib.prefs.keep == Keep.Cloud) break
                                 lib.setOnline(c.id, true)
                                 freed = lib.offload(c.id)
                                 removed = freed >= 0
@@ -214,7 +221,7 @@ object KeepOnline {
                 }
             } finally {
                 val p = _progress.value
-                AppLog.i("Kept online only: ${p.removed} of ${p.total} clip(s) taken off the phone (${Format.size(p.freed)}), ${p.kept} left on it" +
+                AppLog.i("On RedGifs only: ${p.removed} of ${p.total} clip(s) taken off the phone (${Format.size(p.freed)}), ${p.kept} left on it" +
                     (message?.let { " ($it)" } ?: ""))
                 _progress.value = p.copy(running = false, message = message)
             }

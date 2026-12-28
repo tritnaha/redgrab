@@ -98,7 +98,7 @@ class SettingsRulesTest {
     @Test fun whatIsYoursToChooseIsInTheBackup() {
         val prefs = File("src/main/java/app/redgrab/Prefs.kt").readText()
         val kept = Regex("""by (?:bool|int|text)\("(\w+)"""").findAll(prefs).map { it.groupValues[1] }.toSet()
-        val own = setOf("ua", "verifySubject", "folderLabel", "downloadSaved", "downloadFullSaid", "updateRejected", "resumeAfterVerify", "likedSiteTotal", "legacyImported",
+        val own = setOf("ua", "verifySubject", "folderLabel", "downloadSaved", "downloadFullSaid", "downloadOwnPaused", "updateRejected", "resumeAfterVerify", "likedSiteTotal", "legacyImported",
             "lastSaveTo", "savedTop", "lastSeenBuild", "sexCategories", "storageJob", "lastExport", "redditUser", "cloudTokenUrl",
             // Backing up itself: this phone's own choices and its records.
             "autoBackupDays", "autoBackupFiles", "autoBackupWifi", "autoState", "uploadEdits", "uploadsPaused", "backupJob", "backupWriting", "lastBackup", "lastBackupFailed", "lastRestore",

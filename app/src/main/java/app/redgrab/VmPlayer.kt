@@ -161,10 +161,10 @@ fun MainViewModel.queuedTapped(id: String) {
  * Saves an online clip. With no collections given ([to] null) it does what Settings says: just saves
  * (and offers to sort the clip afterwards), saves to where the last one went, or asks first. [ask]
  * asks whatever the setting. Then the clip is added to the library and saved (HD first). Pictures
- * and 4chan's files go straight into the save folder.
+ * and 4chan's files go straight into the save folder. [place]: where it is to be kept, when that was picked.
  */
-fun MainViewModel.saveOnline(clip: Clip, q: Quality? = null, to: Set<String>? = null, ask: Boolean = false, asked: Boolean = false) {
-    if (to != null) return startSave(clip, q, to)
+fun MainViewModel.saveOnline(clip: Clip, q: Quality? = null, to: Set<String>? = null, ask: Boolean = false, asked: Boolean = false, place: SaveTo? = null) {
+    if (to != null) return startSave(clip, q, to, place = place)
     // A RedGifs video can stay online only: asked, unless an answer was remembered. (A quality picked by hand is a save to the phone.)
     // With the cloud there are more places: holding Save offers them for every clip.
     if (!asked && q == null && (staysOnline(clip) || ask && canUseCloud)) {
@@ -172,17 +172,17 @@ fun MainViewModel.saveOnline(clip: Clip, q: Quality? = null, to: Set<String>? = 
         if (SaveWhere.asks(saveWhere, ask)) { saveChoice = choice; return }
         if (staysOnline(clip) && saveWhere == SaveWhere.ONLINE) return sendSave(choice, online = true)
     }
-    if (ask || saveMode == SaveMode.ASK) { collecting = MainViewModel.Collecting(listOf(clip), save = true, quality = q); return }
+    if (ask || saveMode == SaveMode.ASK) { collecting = MainViewModel.Collecting(listOf(clip), save = true, quality = q, place = place); return }
     val last = if (saveMode == SaveMode.LAST) SaveMode.lastTarget(prefs.lastSaveTo, state.value.shelves, canCollect(clip)) else null
     if (last != null) say("Saving to ${last.name}", "Change") { organise(clip) }
-    else say(if (goesToCloud(clip.id)) "Saving to the cloud" else "Saving", "Add to collection") { organise(clip) }
-    startSave(clip, q, setOfNotNull(last?.id))
+    else say(if (when (place) { null -> goesToCloud(clip.id); SaveTo.Usual -> keep == Keep.Cloud; else -> place == SaveTo.CloudOnly }) "Saving to the cloud" else "Saving", "Add to collection") { organise(clip) }
+    startSave(clip, q, setOfNotNull(last?.id), place = place)
 }
 
 fun MainViewModel.toggleOnlinePick(id: String) { onlinePicked = if (id in onlinePicked) onlinePicked - id else onlinePicked + id }
 
 /** Saves several online clips at once, without a question for each; one message offers to sort them afterwards. */
-fun MainViewModel.saveOnlineMany(clips: List<Clip>, asked: Boolean = false) {
+fun MainViewModel.saveOnlineMany(clips: List<Clip>, asked: Boolean = false, place: SaveTo? = null) {
     val todo = clips.filter { !state.value.has(it.id) && it.id !in saveRequested && it.id !in savingImages }
     onlinePicked = emptySet()
     if (todo.isEmpty()) return say("Already saved")
@@ -191,16 +191,20 @@ fun MainViewModel.saveOnlineMany(clips: List<Clip>, asked: Boolean = false) {
         if (SaveWhere.asks(saveWhere, ask = false)) { saveChoice = choice; return }
         if (saveWhere == SaveWhere.ONLINE) return sendSave(choice, online = true)
     }
+    if (place != null) noteSaveTo(todo, place)
     todo.forEach { startSave(it, null, emptySet(), batch = todo.size > 1) }
     // Several at once follow the mobile-data setting: without Wi-Fi they are queued, and that is said.
     val waits = todo.size > 1 && !mobileData && todo.any { !OnlineSource.keepsOwnFile(it) } && !DownloadWorker.networkOk(getApplication(), wifiOnly = true)
     say((if (waits) "Queued %,d. Waiting for Wi-Fi." else "Saving %,d").format(todo.size), "Add to collection") { collect(todo) }
 }
 
-/** Whether [clip] could be kept online only instead of saved: a RedGifs video, signed in (it goes into a RedGifs collection). */
-fun MainViewModel.staysOnline(clip: Clip) = canKeepOnline(clip) && canCollect(clip) && clip.id !in state.value.keptOnline
+/**
+ * Whether [clip] could be kept online only instead of saved: a RedGifs video, signed in (it goes into a RedGifs collection). Never where
+ * clips are kept in the cloud only: it would go there by itself ([CloudFill]), so there is nothing to ask, whatever was remembered.
+ */
+fun MainViewModel.staysOnline(clip: Clip) = keep != Keep.Cloud && canKeepOnline(clip) && canCollect(clip) && clip.id !in state.value.keptOnline
 
-/** The answer to "phone or online only". [remember]: it is not asked again; without it, it is asked every time (Settings shows the same). */
+/** The answer to "phone or on RedGifs only". [remember]: it is not asked again; without it, it is asked every time (Settings shows the same). */
 fun MainViewModel.answerSave(online: Boolean, remember: Boolean) {
     val c = saveChoice ?: return
     saveChoice = null
@@ -208,19 +212,18 @@ fun MainViewModel.answerSave(online: Boolean, remember: Boolean) {
     sendSave(c, online)
 }
 
-/** The answer where the cloud is one of the places. Only the usual one and "Online only" can be remembered; the others are for this time. */
+/** The answer where the cloud is one of the places. Only the usual one and "On RedGifs only" can be remembered; the others are for this time. */
 fun MainViewModel.answerSaveTo(to: SaveTo, remember: Boolean) {
     val c = saveChoice ?: return
     if (to == SaveTo.Online) return answerSave(online = true, remember = remember)
     if (to == SaveTo.Usual && c.clips.any(::staysOnline)) changeSaveWhere(SaveWhere.after(false, remember))
     saveChoice = null
-    noteSaveTo(c.clips, to)
-    sendSave(c, online = false)
+    sendSave(c, online = false, place = to)
 }
 
 /** Online only: the RedGifs videos get a collection picked; anything else among them is saved. */
-private fun MainViewModel.sendSave(c: MainViewModel.SaveChoice, online: Boolean) {
-    if (!online) return if (c.clips.size == 1) saveOnline(c.clips.first(), ask = c.ask, asked = true) else saveOnlineMany(c.clips, asked = true)
+private fun MainViewModel.sendSave(c: MainViewModel.SaveChoice, online: Boolean, place: SaveTo? = null) {
+    if (!online) return if (c.clips.size == 1) saveOnline(c.clips.first(), ask = c.ask, asked = true, place = place) else saveOnlineMany(c.clips, asked = true, place = place)
     val (stay, rest) = c.clips.partition(::staysOnline)
     if (rest.isNotEmpty()) saveOnlineMany(rest, asked = true)
     collecting = MainViewModel.Collecting(stay, online = true)
@@ -246,9 +249,9 @@ fun MainViewModel.keepOnline(clips: List<Clip>, to: Set<String>) {
 /** Where a save from Online is got under way: it outlives the screen it was asked on. */
 private val saves = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
 
-private fun MainViewModel.startSave(clip: Clip, q: Quality?, to: Set<String>, batch: Boolean = false) {
+private fun MainViewModel.startSave(clip: Clip, q: Quality?, to: Set<String>, batch: Boolean = false, place: SaveTo? = null) {
     collecting = null
-    if (OnlineSource.keepsOwnFile(clip)) { applyCollections(listOf(clip), to, emptySet(), quiet = true); return saveOnlineFile(clip) }
+    if (OnlineSource.keepsOwnFile(clip)) { place?.let { noteSaveTo(listOf(clip), it) }; applyCollections(listOf(clip), to, emptySet(), quiet = true); return saveOnlineFile(clip) }
     saveRequested = saveRequested + clip.id
     // (Not the screen's own scope: a save asked for in the moment the app is left is still queued.)
     saves.launch {
@@ -262,6 +265,8 @@ private fun MainViewModel.startSave(clip: Clip, q: Quality?, to: Set<String>, ba
         withContext(Dispatchers.Main) {
             applyCollections(listOf(c), to, emptySet(), quiet = true)
             if (q == null) startDownload(listOf(c.id), batch) else downloadQuality(c.id, q)
+            // Noted with the save under way: not for a sheet that is closed again, nor for the app to take back as it saves the clip by itself ([DownloadWorker.startOwn]).
+            place?.let { noteSaveTo(listOf(c), it) }
         }
         settleSave(c.id)
     }

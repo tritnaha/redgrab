@@ -5,18 +5,53 @@ import kotlinx.coroutines.flow.update
 
 // What is saved, the download queue, synced collections and what is new. Part of Library, kept in a file of its own.
 
-fun Library.markSaved(id: String, q: Quality) = synchronized(lock) {
+/** Notes a file as saved, now or as of [since] (a clip that came by itself: its place among the saved ones is where you kept it). */
+fun Library.markSaved(id: String, q: Quality, since: Long? = null) = synchronized(lock) {
+    val at = since ?: System.currentTimeMillis()
+    // (A look at the folder that is under way may have missed the file, and tells what is new by the date: see [savedNow].)
+    if (since != null) folderMoves++
     tx {
-        store.putSaved(listOf(SavedRow(id, q.name, System.currentTimeMillis())))
+        store.putSaved(listOf(SavedRow(id, q.name, at)))
         store.deleteFailures(listOf(id))
         // On the phone now: no longer online only.
         store.deleteOnlineOnly(listOf(id))
     }
     _state.update { s ->
         s.copy(qualities = s.qualities + (id to ((s.qualities[id] ?: emptySet()) + q)), failures = s.failures - id, onlineOnly = s.onlineOnly - id,
-            savedAt = s.savedAt + (id to System.currentTimeMillis()))
+            savedAt = s.savedAt + (id to at))
     }
 }
+
+/** Whether a clip that was in the library as its download was asked for has been deleted since. */
+internal fun Library.deleted(id: String): Boolean = id in erased && _state.value.clips.none { it.id == id }
+
+/**
+ * Notes a file that was just fetched for [clip] as saved, as [markSaved] does. The clip may have left the library meanwhile: one that was taken out
+ * of your last list on RedGifs stays, as a saved one does, and one whose deleting can still be undone is dealt with when that is over. One that is
+ * deleted doesn't come back: its file goes, and the answer is false.
+ */
+internal fun Library.markFetched(clip: Clip, q: Quality, since: Long? = null): Boolean {
+    synchronized(lock) {
+        if (!deleted(clip.id)) {
+            if (clip.id !in hidden && _state.value.clips.none { it.id == clip.id }) {
+                extras = extras.filter { it.id != clip.id } + clip.copy(sources = setOf(Clip.UNLIKED), colIds = emptySet())
+                saveExtras()
+                val clips = compose()
+                _state.update { it.copy(clips = clips) }
+            }
+            markSaved(clip.id, q, since)
+            return true
+        }
+        forgetFiles(listOf(q.fileName(clip.id)))
+    }
+    fileUri(q.fileName(clip.id))?.takeIf(::exists)?.let { runCatching { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, it) } }
+    dropPartial(clip.id)
+    dropThumbs(listOf(clip.id))
+    return false
+}
+
+/** Since when [id] is kept online only; null when it isn't. */
+internal fun Library.keptSince(id: String): Long? = store.onlineOnlyAt(id)
 
 /** Records a failed download with a plain-language reason. */
 fun Library.markFailed(id: String, reason: String, dead: Boolean = false) = synchronized(lock) {

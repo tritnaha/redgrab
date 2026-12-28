@@ -107,6 +107,17 @@ class Seals(private val file: File, private val place: String) {
 
     operator fun get(md5: String): At? = notes[md5]
     fun places(): List<String> = notes.values.map { it.place }
+    /** Every note, in the order they were made. */
+    fun all(): Map<String, At> = notes
+
+    /** The cloud doesn't have these there any more. */
+    fun forget(gone: Collection<String>) {
+        if (!notes.keys.removeAll(gone.toSet())) return
+        val part = File(file.path + ".part")
+        part.bufferedWriter().use { w -> w.write("#$place\n"); notes.forEach { (k, a) -> w.write("$k\t${a.bytes}\t${a.place}\t${a.md5}\n") } }
+        // (A note that stays would be looked for again and again: better a job that failed, which waits longer each time.)
+        if (!part.renameTo(file)) throw java.io.IOException("The notes of the cloud's files can't be written.")
+    }
 
     fun note(more: Map<String, At>) {
         val new = more.filter { (k, v) -> notes[k] != v }

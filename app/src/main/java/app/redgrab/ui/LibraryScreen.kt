@@ -400,12 +400,12 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                                 DropdownMenuItem(text = { Text("Edit info (performer, tags…)") }, leadingIcon = { Icon(Icons.Default.EditNote, null) },
                                     onClick = { selMenu = false; vm.editInfo(vm.selection) })
                                 // Saved clips that are in your RedGifs likes or collections: the file goes, the clip stays and plays from RedGifs.
-                                if (s.originals.any { it.id in vm.selection && s.canOffload(it) }) DropdownMenuItem(
-                                    text = { Text("Remove from phone, keep online") }, leadingIcon = { Icon(Icons.Default.Cloud, null) },
+                                if (vm.keep != Keep.Cloud && s.originals.any { it.id in vm.selection && s.canOffload(it) }) DropdownMenuItem(
+                                    text = { Text("Remove from phone, keep on RedGifs") }, leadingIcon = { Icon(Icons.Default.Cloud, null) },
                                     onClick = { selMenu = false; vm.offloadSelected() })
                                 // The files go to the cloud, where the clips play from.
                                 if (vm.canUseCloud && vm.selection.any { it in s.saved }) DropdownMenuItem(
-                                    text = { Text("Remove from phone, keep in cloud") }, leadingIcon = { Icon(Icons.Default.CloudUpload, null) },
+                                    text = { Text("Remove from phone, keep in my cloud") }, leadingIcon = { Icon(Icons.Default.CloudUpload, null) },
                                     onClick = { selMenu = false; vm.askToCloud(vm.selection.toList()) })
                                 if (vm.selection.any { it in s.cloudOnly }) DropdownMenuItem(
                                     text = { Text("Save to phone") }, leadingIcon = { Icon(Icons.Default.CloudDownload, null) },
@@ -800,8 +800,8 @@ private fun ClipTile(
                 failed && !saved -> Icon(Icons.Default.ErrorOutline, "Failed", tint = RgAmber, modifier = Modifier.size(20.dp))
                 // Kept online only: no file on the phone, played from its site. The same in every theme.
                 // In the cloud only: no file on the phone, played from there.
-                cloud && !saved -> Icon(Icons.Default.CloudDone, "In the cloud only", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(if (compact) 14.dp else 18.dp))
-                kept && !saved -> Icon(Icons.Default.Cloud, "Online only", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(if (compact) 14.dp else 18.dp))
+                cloud && !saved -> Icon(Icons.Default.CloudDone, "In my cloud only", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(if (compact) 14.dp else 18.dp))
+                kept && !saved -> Icon(Icons.Default.Cloud, "On ${OnlineSource.of(clip.id).label} only", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(if (compact) 14.dp else 18.dp))
                 !classic -> {}
                 // One mark for where it came from and whether it is on the phone: heart, bookmark or globe; outline = not saved,
                 // green = saved. Quality is in the clip view; a video without sound has a small mark beside its length.
@@ -934,7 +934,7 @@ private fun SavedStates(vm: MainViewModel, s: LibraryState, basic: Boolean) {
     if (vm.facet != null || a.activeCount > 0 || vm.filter !in setOf(Filter.Saved, Filter.All)) TextButton(onClick = vm::clearFilters) { Text("Clear") }
     // On by default: only what's on the phone. Off: everything, saved or not.
     if (basic) FilterChip(vm.filter == Filter.Saved, { vm.filter = if (vm.filter == Filter.Saved) Filter.All else Filter.Saved },
-        { Text(if (s.keptOnline.isEmpty() && s.cloudOnly.isEmpty()) "On phone" else "Kept") },
+        { Text(if (s.keptOnline.isEmpty() && s.cloudOnly.isEmpty()) "On phone" else "All saved") },
         leadingIcon = if (vm.filter == Filter.Saved) ({ Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }) else null)
     else if (vm.filter == Filter.All) on("Everything") { vm.filter = Filter.Saved }
     vm.facet?.let { f -> on("${f.kind.label}: ${f.value}") { vm.facet = null } }
@@ -947,10 +947,10 @@ private fun SavedStates(vm: MainViewModel, s: LibraryState, basic: Boolean) {
     // Shown only when there is something: clips kept online only, new arrivals, failed downloads, clips the site has deleted.
     if (s.cloudOnly.isNotEmpty()) FilterChip(vm.filter == Filter.Cloud,
         { vm.filter = if (vm.filter == Filter.Cloud) Filter.Saved else Filter.Cloud },
-        { Text("Cloud only · %,d".format(s.cloudOnly.size)) })
+        { Text("In my cloud only · %,d".format(s.cloudOnly.size)) })
     if (s.keptOnline.isNotEmpty()) FilterChip(vm.filter == Filter.Online,
         { vm.filter = if (vm.filter == Filter.Online) Filter.Saved else Filter.Online },
-        { Text("Online only · %,d".format(s.keptOnline.size)) },
+        { Text("On RedGifs only · %,d".format(s.keptOnline.size)) },
         leadingIcon = { Icon(Icons.Default.Cloud, null, Modifier.size(16.dp)) })
     if (s.unseen.isNotEmpty()) FilterChip(vm.filter == Filter.Unseen,
         { vm.filter = if (vm.filter == Filter.Unseen) Filter.Saved else Filter.Unseen },

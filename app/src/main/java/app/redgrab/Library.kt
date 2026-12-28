@@ -35,6 +35,8 @@ class Library(internal val ctx: Context) {
     internal var overrides: Map<String, MetaOverride> = emptyMap()
     internal var copies: List<EditCopy> = emptyList()
     internal var hidden: Set<String> = emptySet()
+    /** Clips deleted for good since the app started: a download that was already on its way doesn't bring them back ([deleted]). */
+    @Volatile internal var erased: Set<String> = emptySet()
     internal var nicheNames: Map<String, String> = emptyMap()
     /** Collections made in the app, and which of them each clip is in (clip ID → collection IDs). */
     internal var localCols: List<LocalCollection> = emptyList()
@@ -93,9 +95,9 @@ class Library(internal val ctx: Context) {
             )
             // A queue left over from a stopped or interrupted run: offer to resume it.
             // (With what was asked for during a run that never got to finish.)
-            (prefs.downloadNext + prefs.downloadNextWifi).let { n -> if (n.isNotEmpty() && !DownloadWorker.active) { setQueue(QueueLines.merge(readQueue() + n)); prefs.downloadNext = emptyList(); prefs.downloadNextWifi = emptyList() } }
+            if (!DownloadWorker.active) DownloadWorker.fold(this)
             noteQueued()
-            readQueue().size.let { n -> if (n > 0) _download.value = DownloadProgress(paused = true, left = n, message = "$n clip(s) waiting from last time.") }
+            _download.value = DownloadWorker.left(this)
         } catch (e: Exception) {
             AppLog.e("Could not read the library database", e)
         }

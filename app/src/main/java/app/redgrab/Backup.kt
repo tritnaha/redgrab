@@ -66,6 +66,8 @@ object Backup {
         val clips: List<ClipRow> = emptyList(),
         val hidden: List<String> = emptyList(),
         val onlineOnly: List<String> = emptyList(),
+        /** Likes and clips of your collections that are only listed: saved nowhere, and not kept on RedGifs only either. Backups up to 13.125 don't tell. */
+        val unsaved: List<String> = emptyList(),
         /** Files that are in the cloud and not on the phone, and where clips stay; not in backups up to 13.120. */
         val cloudOnly: List<CloudOnlyRow> = emptyList(),
         val stays: List<StayRow> = emptyList(),
@@ -96,7 +98,7 @@ object Backup {
             .put("user", c.user).put("created", c.created).put("sources", c.sources).put("tags", c.tags).put("views", c.views).put("likes", c.likes)
             .put("nicheIds", c.nicheIds).put("sexuality", c.sexuality).put("verified", c.verified).put("description", c.description)
             .put("colIds", c.colIds).putOpt("file", c.file) })
-        o.put("hidden", JSONArray(d.hidden)).put("onlineOnly", JSONArray(d.onlineOnly)).put("watched", JSONArray(d.watched))
+        o.put("hidden", JSONArray(d.hidden)).put("onlineOnly", JSONArray(d.onlineOnly)).put("unsaved", JSONArray(d.unsaved)).put("watched", JSONArray(d.watched))
         // By name: the same files give the same list, in whatever order they were noted.
         o.put("cloudOnly", arr(d.cloudOnly.sortedBy { it.name }) { c -> JSONObject().put("name", c.name).put("clip", c.clip).put("bytes", c.bytes).put("modified", c.modified)
             .put("md5", c.md5).put("folder", c.folder).put("place", c.place).put("seal", c.seal).put("at", c.at) })
@@ -149,7 +151,7 @@ object Backup {
                 user = c.optString("user"), created = c.optLong("created"), sources = c.optString("sources"), tags = c.optString("tags"),
                 views = c.optLong("views"), likes = c.optLong("likes"), nicheIds = c.optString("nicheIds"), sexuality = c.optString("sexuality"),
                 verified = c.optBoolean("verified"), description = c.optString("description"), colIds = c.optString("colIds"), file = c.str("file")) },
-            hidden = strings(o, "hidden"), onlineOnly = strings(o, "onlineOnly"), watched = strings(o, "watched"),
+            hidden = strings(o, "hidden"), onlineOnly = strings(o, "onlineOnly"), unsaved = strings(o, "unsaved"), watched = strings(o, "watched"),
             // (Read as from anywhere: only files that belong in the save folder and in a backup folder.)
             cloudOnly = list(o, "cloudOnly") { c -> CloudOnlyRow(c.getString("name"), c.getString("clip"), c.getLong("bytes"), c.optLong("modified"), c.getString("md5"),
                 c.getString("folder"), c.getString("place"), c.getString("seal"), c.optLong("at")).also {
@@ -200,10 +202,11 @@ object Backup {
 
     /**
      * The clips a restore adds: each one not in the library yet. A clip from a site is added as one you saved; one that
-     * isn't on the phone afterwards ([onPhone]) is kept online, to download when you choose. A file you imported comes
-     * back only with its file. Answers the rows to add (placed after [nextPos]) and the IDs to keep online.
+     * isn't on the phone afterwards ([onPhone]) is kept online, to download when you choose; one that was saved nowhere
+     * ([unsaved]) is to be saved still, as it was. A file you imported comes back only with its file. Answers the rows to
+     * add (placed after [nextPos]) and the IDs to keep online.
      */
-    fun newClips(rows: List<ClipRow>, have: Set<String>, onPhone: (ClipRow) -> Boolean, nextPos: Int): Pair<List<ClipRow>, Set<String>> {
+    fun newClips(rows: List<ClipRow>, have: Set<String>, onPhone: (ClipRow) -> Boolean, nextPos: Int, unsaved: Set<String> = emptySet()): Pair<List<ClipRow>, Set<String>> {
         val add = ArrayList<ClipRow>()
         val online = HashSet<String>()
         val taken = HashSet(have)
@@ -215,7 +218,7 @@ object Backup {
                 continue
             }
             add += r.copy(kind = ClipRow.EXTRA, pos = pos++, file = null)
-            if (!onPhone(r)) online += r.id
+            if (!onPhone(r) && r.id !in unsaved) online += r.id
         }
         return add to online
     }

@@ -135,14 +135,8 @@ class VerifyActivity : ComponentActivity() {
             }
             busy = false
             if (ok) {
-                prefs.pendingVerification = null
                 AppLog.i("Verification accepted; continuing downloads")
-                // Continue only a download run that this check interrupted (not an old, finished queue).
-                if (prefs.resumeAfterVerify) {
-                    prefs.resumeAfterVerify = false
-                    val left = library.readQueue()
-                    if (left.isNotEmpty()) DownloadWorker.start(this@VerifyActivity, left)
-                }
+                DownloadWorker.checked(this@VerifyActivity)
                 finish()
             } else {
                 status = "RedGifs didn't accept that. Close this screen and try again from the app."
