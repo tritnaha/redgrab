@@ -197,10 +197,13 @@ fun MainViewModel.saveOnlineMany(clips: List<Clip>, asked: Boolean = false) {
     say((if (waits) "Queued %,d. Waiting for Wi-Fi." else "Saving %,d").format(todo.size), "Add to collection") { collect(todo) }
 }
 
-/** Whether [clip] could be kept online only instead of saved: a RedGifs video, signed in (it goes into a RedGifs collection). */
-fun MainViewModel.staysOnline(clip: Clip) = canKeepOnline(clip) && canCollect(clip) && clip.id !in state.value.keptOnline
+/**
+ * Whether [clip] could be kept online only instead of saved: a RedGifs video, signed in (it goes into a RedGifs collection). Never where
+ * clips are kept in the cloud only: it would go there by itself ([CloudFill]), so there is nothing to ask, whatever was remembered.
+ */
+fun MainViewModel.staysOnline(clip: Clip) = keep != Keep.Cloud && canKeepOnline(clip) && canCollect(clip) && clip.id !in state.value.keptOnline
 
-/** The answer to "phone or online only". [remember]: it is not asked again; without it, it is asked every time (Settings shows the same). */
+/** The answer to "phone or on RedGifs only". [remember]: it is not asked again; without it, it is asked every time (Settings shows the same). */
 fun MainViewModel.answerSave(online: Boolean, remember: Boolean) {
     val c = saveChoice ?: return
     saveChoice = null
@@ -208,7 +211,7 @@ fun MainViewModel.answerSave(online: Boolean, remember: Boolean) {
     sendSave(c, online)
 }
 
-/** The answer where the cloud is one of the places. Only the usual one and "Online only" can be remembered; the others are for this time. */
+/** The answer where the cloud is one of the places. Only the usual one and "On RedGifs only" can be remembered; the others are for this time. */
 fun MainViewModel.answerSaveTo(to: SaveTo, remember: Boolean) {
     val c = saveChoice ?: return
     if (to == SaveTo.Online) return answerSave(online = true, remember = remember)

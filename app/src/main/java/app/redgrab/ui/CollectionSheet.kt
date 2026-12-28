@@ -89,7 +89,7 @@ fun CollectionSheet(vm: MainViewModel, c: MainViewModel.Collecting) {
 
     ModalBottomSheet(onDismissRequest = vm::closeCollecting, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(bottom = 12.dp).navigationBarsPadding()) {
-            Text(if (c.online) (if (n == 1) "Keep online in" else "Keep %,d online in".format(n)) else if (c.save) "Save to" else if (n == 1) "Add to collection" else "Add %,d clips to".format(n),
+            Text(if (c.online) (if (n == 1) "Keep on RedGifs in" else "Keep %,d on RedGifs in".format(n)) else if (c.save) "Save to" else if (n == 1) "Add to collection" else "Add %,d clips to".format(n),
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 20.dp))
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
                 if (!naming) Row(Modifier.fillMaxWidth().clickable { naming = true }.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -137,7 +137,7 @@ fun CollectionSheet(vm: MainViewModel, c: MainViewModel.Collecting) {
                 // Kept online only: at least one collection on RedGifs, or there would be nowhere the clip is kept.
                 val onRedGifs = remember(s.shelves) { s.shelves.filter { it.rgId != null }.mapTo(HashSet()) { it.id } }
                 Button(onClick = ::finish, enabled = !creating && (!c.online || picked.any { (id, on) -> on && id in onRedGifs })) {
-                    Text(if (creating) "Creating…" else if (c.online) "Keep online" else if (c.save) "Save" else "Done")
+                    Text(if (creating) "Creating…" else if (c.online) "Keep" else if (c.save) "Save" else "Done")
                 }
             }
         }

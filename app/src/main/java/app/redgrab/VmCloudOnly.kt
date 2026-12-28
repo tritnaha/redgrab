@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
 enum class Keep(val label: String, val body: String, /** What Save does with a clip. */ val save: String) {
     Phone("Phone", "Nothing is backed up by itself.", "Phone"),
     Backup("Phone with cloud backup", "Each clip is copied to the cloud too.", "Phone and cloud"),
-    Cloud("Cloud only", "Clips leave the phone and play from the cloud.", "Cloud");
+    Cloud("In my cloud only", "Clips leave the phone and play from the cloud. Clips on RedGifs only are saved there too.", "My cloud");
 }
 
 val Prefs.keep: Keep get() = when {
@@ -24,14 +24,14 @@ val Prefs.keep: Keep get() = when {
 }
 
 /** One place a clip can be saved to. [Usual]: what the mode does. */
-enum class SaveTo(val label: String) { Usual(""), Both("Phone and cloud"), PhoneOnly("Phone only"), CloudOnly("Cloud only"), Online("Online only") }
+enum class SaveTo(val label: String) { Usual(""), Both("Phone and cloud"), PhoneOnly("Phone only"), CloudOnly("In my cloud only"), Online("On RedGifs only") }
 
-/** What holding Save offers, first the one that Save does by itself. */
+/** What holding Save offers, first the one that Save does by itself. [online]: it could stay on RedGifs only, which no clip does where they are kept in the cloud ([CloudFill]). */
 fun saveOptions(mode: Keep, online: Boolean): List<SaveTo> = when (mode) {
     Keep.Phone -> listOf(SaveTo.Usual, SaveTo.CloudOnly)
     Keep.Backup -> listOf(SaveTo.Usual, SaveTo.PhoneOnly, SaveTo.CloudOnly)
     Keep.Cloud -> listOf(SaveTo.Usual, SaveTo.Both, SaveTo.PhoneOnly)
-} + if (online) listOf(SaveTo.Online) else emptyList()
+} + if (online && mode != Keep.Cloud) listOf(SaveTo.Online) else emptyList()
 
 /** What a question about moving clips is about. [all]: every saved clip. [open]: how many are open and so stay for now. */
 data class CloudMoveAsk(val ids: List<String>, val clips: Int, val bytes: Long, val all: Boolean)
@@ -76,6 +76,9 @@ fun MainViewModel.answerKeep(move: Boolean) {
 
 internal fun MainViewModel.setKeep(to: Keep) {
     prefs.cloudOnlyMode = to == Keep.Cloud
+    // Clips that are taken off the phone to stay on RedGifs only would come back at once; and what is on RedGifs only is asked for without a rest.
+    if (to == Keep.Cloud) { KeepOnline.stop(); offloadAsk = null }
+    AutoUpload.note(prefs) { it.copy(asked = emptySet(), askedAt = 0) }
     prefs.autoBackupDays = if (to == Keep.Phone) 0 else 1
     if (to != Keep.Phone) prefs.autoBackupFiles = true
     autoBackup = prefs.autoBackupDays > 0; autoBackupFiles = prefs.autoBackupFiles
@@ -84,7 +87,7 @@ internal fun MainViewModel.setKeep(to: Keep) {
     autoChanged()
 }
 
-/** "Remove from phone, keep in cloud": asked first, with what it frees. The edited copies of a clip go with it. */
+/** "Remove from phone, keep in my cloud": asked first, with what it frees. The edited copies of a clip go with it. */
 fun MainViewModel.askToCloud(ids: kotlin.collections.Collection<String>, all: Boolean = false) {
     if (!cloudEncrypted) return say("Set a password in Settings → Backup first.")
     val s = state.value

@@ -165,7 +165,7 @@ fun BackupSettings(vm: MainViewModel) {
         if (vm.cloudSignedIn) {
             ActionRow(Icons.Default.Cloud, "Account", "Signed in", "Sign out", "elgiganten jottacloud", enabled = idle) { if (lib.cloudOnly.isEmpty()) vm.cloudSignOut() else leaving = true }
             ActionRow(Icons.Default.Folder, "Save to", ElgigantenCloud.shown(vm.cloudFolder), "Change", "elgiganten cloud folder where", enabled = idle) {
-                if (lib.cloudOnly.isEmpty() && lib.moving.keys.none(lib::has)) vm.cloudOpen(restore = false) else vm.say("Save the cloud-only clips to the phone first.")
+                if (lib.cloudOnly.isEmpty() && lib.moving.keys.none(lib::has)) vm.cloudOpen(restore = false) else vm.say("Some clips are in your cloud only. Save them to the phone first.")
             }
             ActionRow(if (vm.cloudEncrypted) Icons.Default.Lock else Icons.Default.LockOpen, "Encryption", if (vm.cloudEncrypted) "On: files and their names." else "Off",
                 if (vm.cloudEncrypted) "Check" else "Set password", "elgiganten cloud password encrypt private", enabled = idle) { vm.askCloudPassword() }
@@ -189,7 +189,7 @@ fun BackupSettings(vm: MainViewModel) {
             if (vm.autoBackupFiles) lib.cloudWaiting?.size.let { n ->
                 ActionRow(if (n == 0) Icons.Default.CloudDone else Icons.Default.CloudQueue, "Saved clips", when (n) {
                     null -> "Not looked at yet."
-                    0 -> "All in the cloud."
+                    0 -> "All in the cloud." + if (lib.keptOnline.isEmpty()) "" else " %,d more on RedGifs only.".format(lib.keptOnline.size)
                     else -> counted(n, "clip") + " not in the cloud yet." + if (vm.backupAuto) "\n" + vm.backupStatus.orEmpty().lineSequence().first() else ""
                 }, null, "automatic backup uploaded waiting elgiganten cloud")
             }

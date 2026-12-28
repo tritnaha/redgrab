@@ -88,6 +88,8 @@ data class AutoState(
     val waitingSince: Long = 0, val told: Boolean = false,
     /** Files that failed, tried again from [retryAt]. [holdUntil]: nothing at all is tried before. [fails]: times in a row. */
     val failing: Set<String> = emptySet(), val retryAt: Long = 0, val holdUntil: Long = 0, val fails: Int = 0,
+    /** The clips from RedGifs that were asked for last ([CloudFill]), and when. */
+    val asked: Set<String> = emptySet(), val askedAt: Long = 0,
 ) {
     enum class Step { Files, List, Wait, Nothing }
 
@@ -127,7 +129,8 @@ data class AutoState(
     fun gaveUp(now: Long) = copy(fails = fails + 1, holdUntil = now + pause(fails + 1))
 
     fun toJson(): String = JSONObject().put("sent", sent).put("seen", seen).put("seenAt", seenAt).put("since", since).put("checkedAt", checkedAt)
-        .put("waitingSince", waitingSince).put("told", told).put("failing", JSONArray(failing)).put("retryAt", retryAt).put("holdUntil", holdUntil).put("fails", fails).toString()
+        .put("waitingSince", waitingSince).put("told", told).put("failing", JSONArray(failing)).put("retryAt", retryAt).put("holdUntil", holdUntil).put("fails", fails)
+        .put("asked", JSONArray(asked)).put("askedAt", askedAt).toString()
 
     companion object {
         /** The list goes up once nothing has changed for so long, or after so long of changes without a break. */
@@ -147,7 +150,8 @@ data class AutoState(
             val j = JSONObject(s!!)
             val f = j.getJSONArray("failing")
             AutoState(j.getString("sent"), j.getString("seen"), j.getLong("seenAt"), j.getLong("since"), j.getLong("checkedAt"), j.getLong("waitingSince"), j.getBoolean("told"),
-                (0 until f.length()).mapTo(HashSet()) { f.getString(it) }, j.getLong("retryAt"), j.getLong("holdUntil"), j.getInt("fails"))
+                (0 until f.length()).mapTo(HashSet()) { f.getString(it) }, j.getLong("retryAt"), j.getLong("holdUntil"), j.getInt("fails"),
+                j.optJSONArray("asked")?.strings()?.toSet().orEmpty(), j.optLong("askedAt"))
         }.getOrDefault(AutoState())
     }
 }
@@ -269,6 +273,27 @@ class AutoBackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         start(ctx, prefs, BackupJob.Kind.Note, wifi = false, auto = true)
     }
 
+    /**
+     * In the mode "In my cloud only": has the next of the clips that are on RedGifs only saved ([CloudFill]); once they are here they go up and leave
+     * like any other. Returns in how many millis to look again, where nothing else may call for it.
+     */
+    private fun fill(ctx: Context, prefs: Prefs, now: Long): Long {
+        // (What is there unencrypted has to be replaced first: until then nothing leaves.)
+        if (prefs.keep != Keep.Cloud || prefs.cloudPlain > 0) return Long.MAX_VALUE
+        val lib = ctx.library
+        val before = AutoUpload.state(prefs)
+        val session = prefs.signedIn && prefs.pendingVerification == null && Session.state(prefs) != Session.State.Expired
+        val next = CloudFill.next(lib.state.value, before, now, ctx.filesDir.usableSpace, DownloadWorker.idle(ctx), session)
+        if (next.ids.isEmpty()) return next.wait ?: Long.MAX_VALUE
+        if (lib.folder() == null) return CloudFill.AGAIN
+        AutoUpload.note(prefs) { it.copy(asked = next.ids.toSet(), askedAt = now) }
+        // (One that was once to stay on the phone has left it since.)
+        next.ids.filter { it in lib.state.value.stays }.let { if (it.isNotEmpty()) lib.setStay(it, null) }
+        if (DownloadWorker.startIfIdle(ctx, next.ids, wifiOnly = prefs.syncWifiOnly || prefs.autoBackupWifi)) AppLog.i("On RedGifs only: ${counted(next.ids.size, "clip")} on the way to the cloud")
+        else AutoUpload.note(prefs) { it.copy(asked = before.asked, askedAt = before.askedAt) }
+        return Long.MAX_VALUE
+    }
+
     private fun look(ctx: Context) {
         val lib = ctx.library
         val prefs = lib.prefs
@@ -302,12 +327,14 @@ class AutoBackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
             if (due.isNotEmpty()) { start(ctx, prefs, BackupJob.Kind.Move, wifi = prefs.autoBackupWifi, auto = true); return }
             if (later != null) leaves = later
         }
+        // And what is on RedGifs only comes, unless the cloud can't be reached for now.
+        val again = minOf(leaves, if (n.state.holdUntil - now in 1..AutoState.MAX_PAUSE) Long.MAX_VALUE else fill(ctx, prefs, now))
         when (n.step) {
             AutoState.Step.Files -> BackupJob.start(ctx, AutoUpload.due(prefs, list = false)!!)
             // While there is something unencrypted, the list waits: it would send everything, over any connection.
             AutoState.Step.List -> if (prefs.crypt == null || prefs.cloudPlain == 0) BackupJob.start(ctx, AutoUpload.due(prefs)!!)
-            AutoState.Step.Wait -> AutoUpload.later(ctx, minOf(n.wait, leaves))
-            AutoState.Step.Nothing -> if (leaves < Long.MAX_VALUE) AutoUpload.later(ctx, leaves)
+            AutoState.Step.Wait -> AutoUpload.later(ctx, minOf(n.wait, again))
+            AutoState.Step.Nothing -> if (again < Long.MAX_VALUE) AutoUpload.later(ctx, again)
         }
         encrypt(ctx, prefs)
     }

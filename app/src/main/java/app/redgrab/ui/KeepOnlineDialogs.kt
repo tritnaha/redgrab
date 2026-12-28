@@ -45,14 +45,14 @@ fun SaveChoiceDialog(vm: MainViewModel, c: MainViewModel.SaveChoice) {
         confirmButton = {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), modifier = Modifier.fillMaxWidth()) {
                 TextButton(onClick = { vm.saveChoice = null }) { Text("Cancel") }
-                TextButton(onClick = { vm.answerSave(online = true, remember = remember) }) { Text("Online only") }
+                TextButton(onClick = { vm.answerSave(online = true, remember = remember) }) { Text("On RedGifs only") }
                 Button(onClick = { vm.answerSave(online = false, remember = remember) }) { Text("Phone") }
             }
         },
     )
 }
 
-/** "Remove from phone, keep online": asked first, then its progress, then what was done. */
+/** "Remove from phone, keep on RedGifs": asked first, then its progress, then what was done. */
 @Composable
 fun OffloadDialogs(vm: MainViewModel) {
     val s by vm.state.collectAsStateWithLifecycle()
@@ -61,7 +61,7 @@ fun OffloadDialogs(vm: MainViewModel) {
         AlertDialog(
             onDismissRequest = { vm.offloadAsk = null },
             title = { Text(if (clips.size == 1) "Remove from this phone?" else "Remove %,d from this phone?".format(clips.size)) },
-            text = { Text((if (bytes > 0) "Frees ${Format.size(bytes)}. " else "") + "Kept online. A clip RedGifs no longer has keeps its file.") },
+            text = { Text((if (bytes > 0) "Frees ${Format.size(bytes)}. " else "") + "Kept on RedGifs. A clip RedGifs no longer has keeps its file.") },
             confirmButton = { TextButton(onClick = vm::confirmOffload) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { vm.offloadAsk = null }) { Text("Cancel") } },
         )

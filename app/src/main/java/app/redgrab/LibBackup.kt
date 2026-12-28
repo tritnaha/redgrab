@@ -479,7 +479,7 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
     prefs.restoreValues(data.values, settings = Backup.Part.Settings in parts, follows = Backup.Part.Follows in parts)
     if (Backup.Part.Follows in parts && !data.dislikes.isEmpty) dislikes.change { Dislikes.merge(it, data.dislikes) }
     adoptImported()
-    AppLog.i("Restore: %,d clips added (%,d kept online), %,d file(s) put back, %,d already there, %,d checked, %,d failed, %,d collection(s)".format(added, online, written, there, checked, failed.size, cols))
+    AppLog.i("Restore: %,d clips added (%,d without a file), %,d file(s) put back, %,d already there, %,d checked, %,d failed, %,d collection(s)".format(added, online, written, there, checked, failed.size, cols))
     return Restored(added, online, written, there, cols, left, expected, checked, failed)
 }
 

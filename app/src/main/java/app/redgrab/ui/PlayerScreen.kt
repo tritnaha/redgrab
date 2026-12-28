@@ -835,7 +835,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 val have = s.qualities[clip.id] ?: emptySet()
                 // What its files take on the phone, once the save folder has been measured.
                 val inCloud = s.cloudWaiting?.takeIf { clip.id in s.saved }?.let { if (clip.id in it) "Not in the cloud yet" else if (clip.id in s.cloudNotes) "Original in the cloud" else "In the cloud" }
-                val onPhone = listOfNotNull(s.size(clip.id).takeIf { it > 0 }?.let(Format::size), if (clip.id in s.cloudOnly) "Cloud only" else if (s.stays[clip.id] == app.redgrab.Stay.NEVER) "Phone only" else inCloud).joinToString(" · ").ifEmpty { null }
+                val onPhone = listOfNotNull(s.size(clip.id).takeIf { it > 0 }?.let(Format::size), if (clip.id in s.cloudOnly) "In my cloud only" else if (s.stays[clip.id] == app.redgrab.Stay.NEVER) "Phone only" else inCloud).joinToString(" · ").ifEmpty { null }
                 // Deleted on its site since it was saved: this file is the only one there is.
                 val onlyHere = "Only on this phone".takeIf { clip.id in s.saved && !clip.isCopy && !app.redgrab.StillOnline.ownFile(clip) && s.reach(clip) == false }
                 if (info) Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -896,7 +896,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     // Save → ring with the progress → "Saved". A saved video then offers Edit; pictures can't be trimmed.
                     // "Saved" stays and opens where the clip belongs; holding Save asks first, whatever the setting.
-                    SaveButton(saveProgress, saved, waits = saveWaits, kept = clip.id in s.keptOnline, cloud = clip.id in s.cloudOnly, toCloud = vm.goesToCloud(clip.id), onWaits = { vm.queuedTapped(clip.id) }, onDone = { vm.organise(clip) }, onLong = if (online) ({ vm.saveOnline(clip, ask = true) }) else null) {
+                    SaveButton(saveProgress, saved, waits = saveWaits, kept = OnlineSource.of(clip.id).label.takeIf { clip.id in s.keptOnline }, cloud = clip.id in s.cloudOnly, toCloud = vm.goesToCloud(clip.id), onWaits = { vm.queuedTapped(clip.id) }, onDone = { vm.organise(clip) }, onLong = if (online) ({ vm.saveOnline(clip, ask = true) }) else null) {
                         if (online) vm.saveOnline(clip) else vm.downloadShown(clip.id)
                     }
                     PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else if (vm.subtracktThere) "Send" else "WhatsApp", Color.White.copy(alpha = 0.15f), bare = LocalDensity.current.fontScale > 1.2f && !vm.sharing) {
@@ -966,15 +966,16 @@ private fun QualityChip(q: Quality, saved: Boolean, available: Boolean, download
 /**
  * The Save button. [progress]: null = not saving, -1 = saving with no known size (a spinning
  * ring), 0..1 = how far (the ring fills). [done] = the clip is on the phone. [waits] = asked for and
- * in the queue while nothing is being saved: "Queued", and a tap ([onWaits]) says what it waits for.
+ * in the queue while nothing is being saved: "Queued", and a tap ([onWaits]) says what it waits for. [kept]: the site
+ * that alone has the clip's file.
  */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun SaveButton(progress: Float?, done: Boolean, waits: Boolean = false, kept: Boolean = false, cloud: Boolean = false, toCloud: Boolean = false, onWaits: () -> Unit = {}, onDone: () -> Unit, onLong: (() -> Unit)?, onClick: () -> Unit) {
+private fun SaveButton(progress: Float?, done: Boolean, waits: Boolean = false, kept: String? = null, cloud: Boolean = false, toCloud: Boolean = false, onWaits: () -> Unit = {}, onDone: () -> Unit, onLong: (() -> Unit)?, onClick: () -> Unit) {
     val busy = progress != null && !done
     val queued = waits && !done && !busy
     // Kept online or in the cloud only: said quietly; a tap saves it to the phone after all.
-    val online = (kept || cloud) && !done && !busy && !queued
+    val online = (kept != null || cloud) && !done && !busy && !queued
     val shown by androidx.compose.animation.core.animateFloatAsState((progress ?: 0f).coerceIn(0f, 1f), label = "save")
     // A theme with a pale accent of its own sets the button in its dark ink; on the app's red it stays white.
     val ink = if (done || busy || queued || online || look.mark == ClipMark.Classic) Color.White else MaterialTheme.colorScheme.onPrimary
@@ -999,7 +1000,7 @@ private fun SaveButton(progress: Float?, done: Boolean, waits: Boolean = false, 
             }
         }
         Spacer(Modifier.width(5.dp))
-        Text(when { done -> "Saved"; busy && progress != null && progress >= 0f -> "%d%%".format((shown * 100).toInt()); busy -> "Saving"; queued -> "Queued"; cloud -> "Cloud only"; online -> "Online only"; else -> "Save" },
+        Text(when { done -> "Saved"; busy && progress != null && progress >= 0f -> "%d%%".format((shown * 100).toInt()); busy -> "Saving"; queued -> "Queued"; online -> if (cloud) "In my cloud" else "On $kept"; else -> "Save" },
             color = ink, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1)
     }
 }

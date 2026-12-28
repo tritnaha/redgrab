@@ -76,7 +76,7 @@ fun CloudOnlyDialogs(vm: MainViewModel) {
         var mode by remember(ask) { mutableStateOf(vm.keep) }
         AlertDialog(
             onDismissRequest = { vm.cloudMoveAsk = null },
-            title = { Text(if (ask.clips == 1) "Keep in the cloud only?" else "Keep %,d in the cloud only?".format(ask.clips)) },
+            title = { Text(if (ask.clips == 1) "Keep in my cloud only?" else "Keep %,d in my cloud only?".format(ask.clips)) },
             text = {
                 Column {
                     Text(listOfNotNull(if (ask.bytes > 0) "Frees ${Format.size(ask.bytes)}." else null, "Each leaves the phone once the cloud has it.",

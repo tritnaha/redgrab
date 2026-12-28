@@ -40,8 +40,8 @@ Four tabs: **Saved** (your clips), **Browse** (your collections, tags, performer
 - Quick sync (only what is new), full sync weekly or on demand
 - Background sync every 12 hours by default; downloads new clips of chosen collections; mobile data only if you allow it
 - Collections of your own for clips from any site, optionally kept on RedGifs too; pick one from the Saved title
-- Saving asks where: on the phone, or online only (in a RedGifs collection); "Remember this choice" stops the question
-- "Remove from phone, keep online" for clips you only want on RedGifs
+- Saving asks where: on the phone, or on RedGifs only (in one of your collections there); "Remember this choice" stops the question
+- "Remove from phone, keep on RedGifs" for clips you don't need a file of
 - Filter by tag, creator, niche, your own categories, length, orientation, sound, kind (videos, or GIFs and pictures), file size
 - Sort by last saved, liked order, upload date, most viewed, most liked, length, file size
 - Statistics: most viewed, most shared, and a history
@@ -83,7 +83,7 @@ Four tabs: **Saved** (your clips), **Browse** (your collections, tags, performer
 **Backups**
 - To a file or to Elgiganten Cloud, by hand or as you save; with files or links only
 - Encrypted in the cloud with a password of your own
-- Clips can leave the phone and play from the cloud
+- Clips can leave the phone and play from the cloud; in that mode, clips on RedGifs only are saved there too
 - An edit is kept as its original and its settings, and made again when restored
 
 **Privacy**

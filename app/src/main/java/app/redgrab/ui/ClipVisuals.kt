@@ -67,7 +67,7 @@ fun SourceIcon(liked: Boolean, inCollection: Boolean, saved: Boolean, size: Dp =
         liked -> (if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder) to "Liked"
         inCollection -> (if (saved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder) to "In a collection"
         unliked -> Icons.Default.HeartBroken to "No longer liked"
-        else -> Icons.Default.Public to "Online only"
+        else -> Icons.Default.Public to "Found online"
     }
     Icon(icon, "$what, ${if (saved) "saved on this phone" else "not saved"}", tint = tint, modifier = Modifier.size(size))
 }

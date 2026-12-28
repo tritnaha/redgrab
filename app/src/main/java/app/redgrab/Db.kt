@@ -293,6 +293,7 @@ interface Store {
     @Query("DELETE FROM online_check WHERE id IN (:ids)") fun deleteOnlineChecks(ids: List<String>)
 
     @Query("SELECT id FROM online_only") fun onlineOnly(): List<String>
+    @Query("SELECT at FROM online_only WHERE id = :id") fun onlineOnlyAt(id: String): Long?
     @Insert(onConflict = OnConflictStrategy.IGNORE) fun putOnlineOnly(rows: List<OnlineOnlyRow>)
     @Query("DELETE FROM online_only WHERE id IN (:ids)") fun deleteOnlineOnly(ids: List<String>)
 

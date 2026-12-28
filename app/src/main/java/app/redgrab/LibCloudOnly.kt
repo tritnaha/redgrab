@@ -214,7 +214,7 @@ internal fun Library.moveToCloud(cloud: ElgigantenCloud, ids: Set<String>, check
     }
     take(there)
     val failed = ArrayList(unread)
-    blocked.mapTo(failed) { FileFailed(it.first.path, "Another version is in the cloud only") }
+    blocked.mapTo(failed) { FileFailed(it.first.path, "Another version is in your cloud only") }
     val total = rest.sumOf { it.bytes }
     var before = 0; var bytes = 0L
     for (part in portions(rest)) {

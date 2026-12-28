@@ -1160,9 +1160,9 @@ class ScreenshotsTest {
         scenario.onActivity { vm.openFeed(Feed.Search("something else")) }
         check(vm.returnStack.isEmpty()) { "an old clip is still where Back leads" }
         // Holding Save asks where the clip goes; the "Saved" button and the message's button only file a clip that is saved.
-        // (A RedGifs video is asked about first, phone or online only: "Phone" goes on as a save always did.)
+        // (A RedGifs video is asked about first, phone or on RedGifs only: "Phone" goes on as a save always did.)
         scenario.onActivity { vm.saveOnline(feed[0], ask = true) }
-        await("Online only")
+        await("On RedGifs only")
         check(vm.collecting == null) { "the collections were asked for before the answer" }
         device.findObject(By.text("Phone")).click()
         await("Save to")
@@ -3016,7 +3016,7 @@ class ScreenshotsTest {
     }
 
     /**
-     * A RedGifs video saved from Online is asked about first: to the phone, or online only. Online only puts it into a
+     * A RedGifs video saved from Online is asked about first: to the phone, or on RedGifs only. The latter puts it into a
      * RedGifs collection and the library, with no file and nothing queued. A saved clip's file leaves the phone only
      * after RedGifs has said it still has the clip. A clip that is kept online only and is then removed there keeps
      * what the play cache has of it as its saved file, if that is all of it.
@@ -3061,7 +3061,7 @@ class ScreenshotsTest {
 
             // "Cancel" leaves everything as it was.
             scenario.onActivity { vm.saveOnline(found) }
-            await("Online only")
+            await("On RedGifs only")
             tab("Cancel")
             check(vm.saveChoice == null && vm.collecting == null && vm.saveRequested.isEmpty() && found.id !in state().clips.map { it.id }) { "Cancel saved, or left the question up" }
 
@@ -3076,8 +3076,8 @@ class ScreenshotsTest {
             box("Remember this choice").click()
             check((1..20).any { Thread.sleep(250); on("Remember this choice") }) { "the tick didn't take; on screen: ${onScreen()}" }
             shot("v13-save-remember")
-            device.findObject(By.text("Online only")).click()
-            await("Keep online in")
+            device.findObject(By.text("On RedGifs only")).click()
+            await("Keep on RedGifs in")
             check(vm.saveWhere == SaveWhere.ONLINE && lib.prefs.saveWhere == SaveWhere.ONLINE && vm.saveChoice == null) { "the answer wasn't remembered: ${vm.saveWhere}" }
             scenario.onActivity { vm.closeCollecting() }
             // Not asked again, one clip or several: straight to the RedGifs collections.
@@ -3097,26 +3097,26 @@ class ScreenshotsTest {
             check(on("Remember this choice")) { "the tick doesn't show that an answer is remembered" }
             box("Remember this choice").click()
             check((1..20).any { Thread.sleep(250); !on("Remember this choice") }) { "the tick couldn't be taken away" }
-            device.findObject(By.text("Online only")).click()
-            await("Keep online in")
+            device.findObject(By.text("On RedGifs only")).click()
+            await("Keep on RedGifs in")
             check(vm.saveWhere == SaveWhere.ASK && lib.prefs.saveWhere == SaveWhere.ASK) { "without the tick the answer stayed remembered: ${vm.saveWhere}" }
             scenario.onActivity { vm.closeCollecting() }
             check(found.id !in state().clips.map { it.id } && vm.saveRequested.isEmpty() && asked.none { it.startsWith("POST") }) { "one of the questions saved something: asked $asked" }
 
-            // Asked first; "Online only" asks for a RedGifs collection and can't go on without one.
+            // Asked first; "On RedGifs only" asks for a RedGifs collection and can't go on without one.
             scenario.onActivity { vm.saveOnline(found) }
-            await("Online only")
+            await("On RedGifs only")
             check(device.hasObject(By.text("Phone")) && vm.saveRequested.isEmpty() && found.id !in state().clips.map { it.id }) { "the save started before the answer; on screen: ${onScreen()}" }
             shot("v13-save-choice")
-            device.findObject(By.text("Online only")).click()
-            await("Keep online in"); await("Evenings")
+            device.findObject(By.text("On RedGifs only")).click()
+            await("Keep on RedGifs in"); await("Evenings")
             check(!device.hasObject(By.text("On this phone"))) { "collections that are only on the phone are offered; on screen: ${onScreen()}" }
-            device.findObject(By.text("Keep online")).click()
+            device.findObject(By.text("Keep")).click()
             Thread.sleep(1_000)
             check(vm.collecting != null && asked.none { it.startsWith("POST") }) { "it went on with no collection picked: asked $asked" }
             shot("v13-keep-online-in")
             device.findObject(By.text("Evenings")).click()
-            device.findObject(By.text("Keep online")).click()
+            device.findObject(By.text("Keep")).click()
             check((1..80).any { Thread.sleep(250); "POST /v2/me/collections/rgcol9/gifs" in asked && found.id in state().keptOnline }) {
                 "not kept online: asked $asked, listed ${found.id in state().clips.map { it.id }}, marked ${found.id in state().onlineOnly}"
             }
@@ -3150,8 +3150,8 @@ class ScreenshotsTest {
             check(device.wait(Until.hasObject(By.textContains("Removed 1")), 20_000) && device.hasObject(By.textContains("1 left on this phone"))) { "the result isn't said; on screen: ${onScreen()}" }
             device.findObject(By.text("OK")).click()
             // The list keeps them, with a chip for the two that are online only.
-            check(device.wait(Until.hasObject(By.textContains("Online only · 2")), 20_000) ||
-                (1..40).any { Thread.sleep(500); fresh(); device.hasObject(By.textContains("Online only · 2")) }) { "no chip for the clips kept online only; on screen: ${onScreen()}" }
+            check(device.wait(Until.hasObject(By.textContains("On RedGifs only · 2")), 20_000) ||
+                (1..40).any { Thread.sleep(500); fresh(); device.hasObject(By.textContains("On RedGifs only · 2")) }) { "no chip for the clips kept online only; on screen: ${onScreen()}" }
             shot("v13-online-only")
 
             // Watched to the end from the site, then removed there: the cached copy becomes the saved file.
@@ -3182,7 +3182,7 @@ class ScreenshotsTest {
             // Settings has the same choice as the tick: it shows what is remembered and changes it.
             scenario.onActivity { vm.settingsQuery = "save redgifs videos to" }
             await("Save RedGifs videos to"); await("Ask every time")
-            check(on("Ask every time") && !on("Phone") && !on("Online only")) { "Settings doesn't show that it is asked every time; on screen: ${onScreen()}" }
+            check(on("Ask every time") && !on("Phone") && !on("On RedGifs only")) { "Settings doesn't show that it is asked every time; on screen: ${onScreen()}" }
             box("Phone").click()
             check((1..20).any { Thread.sleep(250); vm.saveWhere == SaveWhere.PHONE && lib.prefs.saveWhere == SaveWhere.PHONE && on("Phone") && !on("Ask every time") }) { "\"Phone\" in Settings wasn't kept: ${vm.saveWhere}" }
             shot("v13-settings-save-where")
@@ -3899,8 +3899,8 @@ class ScreenshotsTest {
 
     /**
      * Clips kept in the cloud only: picked ones leave the phone once the cloud has them, play from there, and come back as
-     * they were. In the mode "Cloud only" a new clip leaves by itself and the ones from before stay. A move can be paused
-     * and goes on without sending anything twice; leaving the mode brings everything back.
+     * they were. In the mode "In my cloud only" a new clip leaves by itself and the ones from before stay, and one that is on RedGifs
+     * only is fetched and goes there too. A move can be paused and goes on without sending anything twice; leaving the mode brings everything back.
      */
     @Test fun clipsAreKeptInTheCloudOnly() = withApp { scenario, vm, mine ->
         val lib = app.library
@@ -3910,6 +3910,9 @@ class ScreenshotsTest {
         val stand = CloudStand()
         val crypt = CloudCrypt.of(ByteArray(80) { (it * 7).toByte() })
         val clips = listOf(mine[2], mine[3], mine[5], mine[7])
+        val far = sample(43, "far", emptySet())
+        val fetched = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val wifiBefore = prefs.syncWifiOnly
         fun file(c: Clip) = File(PrivateDocs.dir(app), Quality.HD.fileName(c.id))
         val sample = InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { it.readBytes() }
         fun bytes(c: Clip) = sample + ByteArray(clips.indexOf(c) + 1)
@@ -3938,7 +3941,7 @@ class ScreenshotsTest {
             tab("Saved")
             scenario.onActivity { vm.selection = setOf(clips[0].id, clips[1].id) }
             (look(By.desc("More")) ?: error("no menu for the selection; on screen: ${onScreen()}")).click()
-            press("Remove from phone, keep in cloud"); await("Keep 2 in the cloud only?")
+            press("Remove from phone, keep in my cloud"); await("Keep 2 in my cloud only?")
             shot("v13-cloud-only-ask")
             press("Move")
             within({ "they didn't leave the phone: ${how()}" }) { away(clips[0]) && away(clips[1]) && ended() }
@@ -3960,7 +3963,7 @@ class ScreenshotsTest {
             check(kept.size() >= sample.size * 9 / 10 && kept.toByteArray().contentEquals(bytes(clips[0]).copyOf(kept.size()))) { "what was played isn't the clip as it was: ${kept.size()} of ${row.bytes}" }
             shot("v13-cloud-only-play")
             // The Save button brings it back.
-            press("Cloud only")
+            press("In my cloud")
             within({ "it didn't come back: ${how()}" }) { here(clips[0]) && ended() }
             within({ "it isn't played from the phone now: ${how()}" }, 30_000) { device.hasObject(By.textContains("Playing saved")) }
             check(away(clips[1])) { "the other one came back too: ${how()}" }
@@ -3970,16 +3973,39 @@ class ScreenshotsTest {
             tab("Settings")
             press("Change"); await("Phone with cloud backup")
             shot("v13-mode")
-            press("Cloud only"); await("Move saved clips too?"); press("Only new ones")
+            press("In my cloud only"); await("Move saved clips too?"); press("Only new ones")
             within({ "the mode isn't set: ${how()}" }) { vm.keep == Keep.Cloud }
             save(clips[3])
             within({ "a new clip didn't leave by itself: ${how()}" }) { away(clips[3]) && prefs.backupJob == null }
             check(here(clips[0]) && here(clips[2])) { "one from before left too: ${how()}" }
             shot("v13-mode-cloud")
 
+            // One that is on RedGifs only: fetched by itself, sent, and off the phone again; each of it once.
+            CloudFill.free = 0; prefs.syncWifiOnly = false
+            DownloadWorker.clientForTests = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+                fetched += chain.request().url.encodedPath
+                okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+                    .header("Content-Length", sample.size.toString()).body(okhttp3.ResponseBody.create(null, sample)).build()
+            }.build()
+            lib.addExtra(far); lib.keepOnline(listOf(far.id))
+            check(far.id in lib.state.value.keptOnline) { "it isn't on RedGifs only to begin with" }
+            within({ "the clip on RedGifs only isn't in the cloud: fetched $fetched, queued ${lib.readQueue()}, ${lib.download.value}, failed ${lib.state.value.failures[far.id]}, ${how()}" }, 180_000) { away(far) && prefs.backupJob == null }
+            check(far.id !in lib.state.value.onlineOnly && lib.state.value.cloudOnly.getValue(far.id).single().bytes == sample.size.toLong()) { "it isn't there as it was: ${how()}" }
+            Thread.sleep(8_000)
+            check(fetched.size == 1 && sent().count { far.id in it } == 1 && lib.readQueue().isEmpty() && away(far)) { "it was fetched ${fetched.size} times and sent ${sent().count { far.id in it }} times: ${how()}" }
+            check(here(clips[0]) && here(clips[2])) { "one from before left with it: ${how()}" }
+            // Settings says how many are left in its row, and has no question about RedGifs any more.
+            scenario.onActivity { vm.settingsQuery = "redgifs" }
+            await("On RedGifs only"); await("0 clips")
+            check(!device.hasObject(By.text("Save RedGifs videos to"))) { "Settings still asks where RedGifs videos are saved: ${onScreen()}" }
+            shot("v13-mode-cloud-space")
+            scenario.onActivity { vm.settingsQuery = "" }
+
             // Everything back: out of the mode.
             press("Change"); press("Phone"); await("Save clips to the phone?"); press("Save all")
             within({ "not everything came back: ${how()}" }) { clips.all(::here) && ended() && lib.state.value.cloudFiles.isEmpty() }
+            check(far.id in lib.state.value.saved && file(far).readBytes().contentEquals(sample)) { "the one from RedGifs didn't come back: ${how()}" }
+            lib.delete(listOf(far.id), emptyList(), hide = false)
 
             // Paused half way, and on again: nothing goes twice.
             stand.held.clear(); stand.folders.clear(); stand.folders += "RedGrab"; stand.uploads.clear(); stand.slow = 4_000
@@ -4004,7 +4030,9 @@ class ScreenshotsTest {
             BackupJob.stop(app)
             scenario.onActivity { vm.closePlayer(); vm.keepAsk = null; vm.cloudMoveAsk = null; vm.keepShown = false; vm.setKeep(Keep.Phone); vm.filter = Filter.Saved; vm.changePlayerInfo(infoBefore) }
             BackupJob.connect = connect
-            AutoState.quiet = AutoState.QUIET; StayOnPhone.ms = 10 * 60_000L
+            AutoState.quiet = AutoState.QUIET; StayOnPhone.ms = 10 * 60_000L; CloudFill.free = CloudFill.FREE
+            DownloadWorker.stop(app); DownloadWorker.clear(app); DownloadWorker.clientForTests = null; prefs.syncWifiOnly = wifiBefore
+            runCatching { lib.delete(listOf(far.id), emptyList(), hide = false) }
             listOf(CloudTask.MOVE, CloudTask.FETCH, CloudTask.TRASH).forEach { lib.dropTasks(it, lib.tasks(it)) }
             lib.setStay(lib.state.value.stays.keys, null)
             lib.store.deleteCloudOnly(lib.state.value.cloudFiles.keys.toList())

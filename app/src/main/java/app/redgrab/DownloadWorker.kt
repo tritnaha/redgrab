@@ -113,6 +113,16 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             return true
         }
 
+        /** Nothing is being saved, waits to be or is paused. */
+        internal fun idle(ctx: Context): Boolean = !active && ctx.library.let { it.readQueue().isEmpty() && it.prefs.downloadNext.isEmpty() && it.prefs.downloadNextWifi.isEmpty() }
+
+        /** As [start], but never on top of anything: a queue you paused stays paused. False when there is one. */
+        @Synchronized
+        internal fun startIfIdle(ctx: Context, items: List<String>, wifiOnly: Boolean): Boolean = idle(ctx) && start(ctx, items, wifiOnly)
+
+        /** The queue is empty or stands still: in the mode "In my cloud only" more clips from RedGifs may follow ([CloudFill]). */
+        private fun ended(ctx: Context) { if (ctx.library.prefs.keep == Keep.Cloud) AutoUpload.look(ctx) }
+
         /** With no run working: what was set aside to follow one joins the stored queue, so it is counted and resumed with it. */
         @Synchronized
         private fun foldNext(ctx: Context) {
@@ -154,6 +164,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             ctx.library.prefs.downloadNextWifi = emptyList()
             ctx.library.noteQueued()
             ctx.library.updateDownload { DownloadProgress() }
+            ended(ctx)
         }
 
         /** The client the downloads go through, when a test stands in for the sites. */
@@ -236,6 +247,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             lib.setQueue(QueueLines.merge(lib.readQueue() + next + nextWifi))
         }
         lib.noteQueued()
+        ended(applicationContext)
     }
 
     private suspend fun run(): Result = withContext(Dispatchers.IO) {
@@ -275,12 +287,16 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             // Kept in the cloud only (it left the phone since it was queued): there is nothing to fetch.
             if (clip.id in lib.state.value.cloudOnly) return@mapNotNull null
             val q = asked ?: preferred
+            // Kept on RedGifs only, and listed there without an address: RedGifs is asked for it, or says that the clip is gone.
+            if (clip.hd == null && clip.sd == null && clip.id in lib.state.value.keptOnline) return@mapNotNull clip to q
             // Fall back to the other quality if RedGifs has no file for this one.
             val actual = if (clip.url(q) != null) q else if (q == Quality.HD) Quality.SD else Quality.HD
             if (actual in have || clip.url(actual) == null) null else clip to actual
         }.distinctBy { (clip, q) -> clip.id to q }
         attempted = todo.mapTo(HashSet()) { it.first.id }
         AppLog.i("Download started: ${todo.size} clips")
+        // Those that come from RedGifs by themselves ([CloudFill]).
+        val own = if (prefs.keep == Keep.Cloud) AutoUpload.state(prefs).asked else emptySet()
         // What earlier runs of this queue saved: the numbers shown are for the queue, not for one run of it.
         val carried = prefs.downloadSaved
         // A follow-up run with nothing left to do (everything it was asked for is saved by now) leaves the result that is showing alone.
@@ -335,7 +351,9 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                         progress = progress.copy(bytesPerSec = speed.toLong(), etaSec = eta)
                         publish(progress)
                     }
-                    lib.markSaved(clip.id, quality)
+                    lib.markSaved(clip.id, quality, since = if (clip.id in own) lib.keptSince(clip.id) else null)
+                    // It was said to be gone, and here it is.
+                    if (fileHave > 0 && lib.state.value.online[clip.id] == false) lib.setOnline(clip.id, true)
                     finishedOk++
                     BatteryUse.did(BatteryUse.Kind.Download)
                     prefs.downloadSaved = carried + finishedOk
@@ -364,14 +382,22 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                         AppLog.w("No room left on the phone during ${clip.id}; the run stops and keeps its queue")
                         break
                     }
-                    if (e is GoneException) {
+                    val kept = clip.id in lib.state.value.keptOnline
+                    if (e is GoneException && kept && runCatching { lib.goneOnline(clip.id) }.getOrNull() != null) {
+                        // It was kept on RedGifs only: what the play cache had of it is its file now.
+                        lib.dropPartial(clip.id)
+                        finishedOk++
+                        prefs.downloadSaved = carried + finishedOk
+                        progress = progress.copy(saved = carried + finishedOk)
+                    } else if (e is GoneException) {
                         // Deleted on the site: remembered as such, never retried, and not reported as a failed download.
                         AppLog.w("${clip.id}: ${e.message}; marked as removed and not tried again")
                         lib.markFailed(clip.id, reasonFor(e), dead = true)
                         gone++
                         // Nothing of it is left looking like an unfinished download.
                         lib.dropPartial(clip.id)
-                        prune(clip)
+                        // (One that was kept on RedGifs only has nothing else to stay in the library by: its collections are left as they are.)
+                        if (!kept) prune(clip)
                     } else {
                         AppLog.e("Failed to save ${clip.id}: ${e.message}", e.takeUnless { it is HttpException || isNetworkError(it) })
                         lib.markFailed(clip.id, reasonFor(e, OnlineSource.of(clip.id).label))
@@ -452,7 +478,8 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         // A "finished" notification is for when you aren't looking: not while the app is on screen (it shows the
         // result itself), and not for a single clip. Something that needs you (a check, a sign-in) is always said.
         val needsYou = stoppedForAuth || needsCheck != null
-        if (needsYou || (!RedGrabApp.inFront && todo.size > 1 && (finishedOk > 0 || progress.failed > 0)))
+        // Nor for clips that came by themselves.
+        if (needsYou || (!RedGrabApp.inFront && todo.size > 1 && todo.any { it.first.id !in own } && (finishedOk > 0 || progress.failed > 0)))
             notifyDone(Notices.done(carried + finishedOk, progress.failed, needsCheck != null, stoppedForAuth))
         if (stoppedForAuth || needsCheck != null) Result.failure() else Result.success()
     }

@@ -97,10 +97,11 @@ fun MainViewModel.downloadSelected() {
     startDownload(ids)
 }
 
-/** "Remove from phone, keep online" for the selection, or for every saved clip that is on RedGifs too: asked first. */
+/** "Remove from phone, keep on RedGifs" for the selection, or for every saved clip that is on RedGifs too: asked first. Not where clips are kept in the cloud only. */
 fun MainViewModel.offloadSelected() { val s = state.value; askOffload(s.originals.filter { it.id in selection && s.canOffload(it) }) }
 fun MainViewModel.offloadAll() { val s = state.value; askOffload(s.originals.filter(s::canOffload)) }
 private fun MainViewModel.askOffload(clips: List<Clip>) {
+    if (keep == Keep.Cloud) return
     if (!signedIn) return say("Sign in to RedGifs first.")
     if (KeepOnline.progress.value.running) { offloadShown = true; return }
     if (clips.isEmpty()) return say("None of them is in your RedGifs likes or collections.")

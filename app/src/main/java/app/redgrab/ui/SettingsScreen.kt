@@ -359,7 +359,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("Space", SettingsGroup.Library, find = "library size space saved clips removed online deleted gone only on this phone check compare formats smaller online only cache cloud free up remove from phone keep online") {
+            Section("Space", SettingsGroup.Library, find = "library size space saved clips removed online deleted gone only on this phone check compare formats smaller online only cache cloud only free up remove from phone keep online in on my cloud redgifs") {
                 Row_(Icons.Default.SdStorage, "%,d clips".format(s.savedCount) + if (s.bytes > 0) " · ${Format.size(s.bytes)}" else "", "Saved on this phone.")
                 // Asks each saved clip's site whether it still has the clip. One that is gone exists only here.
                 val asking by app.redgrab.StillOnline.progress.collectAsStateWithLifecycle()
@@ -378,13 +378,17 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 )
                 // Clips kept online only, and the saved ones that could be: their files leave the phone, each after RedGifs has said it still has the clip.
                 val offloading by app.redgrab.KeepOnline.progress.collectAsStateWithLifecycle()
-                val could = remember(s.clips, s.qualities, s.online, s.failures) { s.originals.filter(s::canOffload) }
+                // (Not where they are kept in the cloud only: there what is on RedGifs only goes to the cloud by itself.)
+                val toCloud = vm.keep == Keep.Cloud
+                val could = remember(s.clips, s.qualities, s.online, s.failures, toCloud) { if (toCloud) emptyList() else s.originals.filter(s::canOffload) }
+                val going = remember(s, toCloud, vm.uploadsPaused, vm.signedIn) { if (toCloud) app.redgrab.CloudFill.said(s, vm.uploadsPaused, vm.signedIn) else "" }
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = { Icon(Icons.Default.Cloud, null) },
-                    headlineContent = { Text("Online only") },
+                    headlineContent = { Text("On RedGifs only") },
                     supportingContent = {
                         Text(if (offloading.running) "Removing from phone: %,d of %,d".format(offloading.done, offloading.total)
+                        else if (toCloud) going
                         else (if (s.keptOnline.size == 1) "1 clip" else "%,d clips".format(s.keptOnline.size)) + if (could.isEmpty()) "" else
                             (if (could.size == 1) " · 1 saved one is on RedGifs too" else " · %,d saved ones are on RedGifs too".format(could.size)) + could.sumOf { s.sizes[it.id] ?: 0L }.let { if (it > 0) " (${Format.size(it)})" else "" })
                     },
@@ -397,16 +401,18 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 if (vm.cloudSignedIn || s.cloudOnly.isNotEmpty()) ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = { Icon(Icons.Default.CloudUpload, null) },
-                    headlineContent = { Text("Cloud only") },
+                    headlineContent = { Text("In my cloud only") },
                     supportingContent = {
                         Text(counted(s.originals.count { it.id in s.cloudOnly }, "clip") + cloudOnlyBytes(s).let { if (it > 0) " · ${Format.size(it)}" else "" } +
                             s.moving.values.let { m -> listOfNotNull(m.count { it }.takeIf { it > 0 }?.let { "%,d to move".format(it) }, m.count { !it }.takeIf { it > 0 }?.let { "%,d to save to the phone".format(it) }) }.joinToString("") { "\n$it" })
                     },
                     trailingContent = {
-                        Row {
+                        @Composable fun Both() {
                             if (s.saved.isNotEmpty()) TextButton(onClick = vm::askAllToCloud) { Text("Free up") }
                             if (s.cloudOnly.isNotEmpty()) TextButton(onClick = { vm.keepAllHere() }) { Text("Save") }
                         }
+                        // In large letters one under the other: side by side they leave the name no room.
+                        if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.4f) Column(horizontalAlignment = Alignment.End) { Both() } else Row { Both() }
                     },
                 )
                 // What was played from the sites, kept for replays: online-only clips are watched from it.
@@ -572,10 +578,11 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         .forEach { (value, label) -> androidx.compose.material3.FilterChip(vm.saveMode == value, { vm.changeSaveMode(value) }, { Text(label) }) }
                 }
                 }
-                Find("save redgifs videos to ask every time phone cloud online only remember this choice") {
+                // (Where clips are kept in the cloud only there is one place; what was chosen here comes back with another mode.)
+                if (vm.keep != Keep.Cloud) Find("save redgifs videos to ask every time phone cloud online on redgifs only remember this choice") {
                 Text("Save RedGifs videos to", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(app.redgrab.SaveWhere.ASK to "Ask every time", app.redgrab.SaveWhere.PHONE to vm.keep.save, app.redgrab.SaveWhere.ONLINE to "Online only")
+                    listOf(app.redgrab.SaveWhere.ASK to "Ask every time", app.redgrab.SaveWhere.PHONE to vm.keep.save, app.redgrab.SaveWhere.ONLINE to "On RedGifs only")
                         .forEach { (value, label) -> androidx.compose.material3.FilterChip(vm.saveWhere == value, { vm.changeSaveWhere(value) }, { Text(label) }) }
                 }
                 }
@@ -1127,7 +1134,7 @@ internal fun SwitchRow(icon: ImageVector, title: String, body: String, checked: 
 /** Where clips are kept: the mode in use, and the choice of another. */
 @Composable
 internal fun ModeRow(vm: MainViewModel) {
-    if (!rowShown("mode phone cloud backup cloud only where clips are kept")) return
+    if (!rowShown("mode phone with cloud backup in my cloud only where clips are kept")) return
     ListItem(
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.clickable { vm.keepShown = true },
