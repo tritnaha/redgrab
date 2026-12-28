@@ -174,18 +174,22 @@ private fun Library.leavePhone(batch: List<Leaving>, folder: String): List<Leavi
 /**
  * Moves the files of the clips [ids] to the cloud: what isn't there yet is sent, and a file is deleted from the phone only
  * once the cloud's own listing names its very checksum. An edited file goes up as itself. What is there already leaves
- * first, so room is made early; cut short anywhere, it goes on from where it is. [sent] is told of each file sent.
+ * first, so room is made early; cut short anywhere, it goes on from where it is. [sent] is told of each file sent. [first]:
+ * sends what is saved meanwhile, between two files.
  */
-internal fun Library.moveToCloud(cloud: ElgigantenCloud, ids: Set<String>, check: () -> Unit, sent: (Long) -> Unit, pause: (Int) -> Long = { 2000L * it }, progress: (String) -> Unit): CloudMoved {
+internal fun Library.moveToCloud(cloud: ElgigantenCloud, ids: Set<String>, check: () -> Unit, sent: (Long) -> Unit, pause: (Int) -> Long = { 2000L * it }, first: NewFirst? = null, progress: (String) -> Unit): CloudMoved {
     val crypt = requireNotNull(cloud.crypt) { "Set a password for ${ElgigantenCloud.NAME} first." }
     settleCloud()
+    val sums = md5Notes()
+    // Everything that is here now: what was waiting before keeps its place behind the move.
+    first?.begin(backupFiles(), sums)
+    val sender = CloudSender(cloud, check, seals(cloud), pause).with(first)
     val other = _state.value.cloudFiles
     val (blocked, files) = filesOf(ids).partition { it.first.path in other }
     val items = files.map { it.first }
     val clips = (files + blocked).associate { it.first.path to it.second }
-    val (lines, unread) = readSums(items, md5Notes(), check, null, crypt, progress)
+    val (lines, unread) = readSums(items, sums, check, null, crypt, sender.between, progress)
     val byPath = items.associateBy { it.path }
-    val sender = CloudSender(cloud, check, seals(cloud), pause)
     val placed = lines.map { it.copy(place = CloudLayout.clip(it.path, it.seal!!.sha256).removePrefix("${CloudLayout.CLIPS}/")) }
     progress("Looking in ${ElgigantenCloud.NAME}")
     val have = if (placed.isEmpty()) emptyMap() else sender.held(placed.map { it.place })

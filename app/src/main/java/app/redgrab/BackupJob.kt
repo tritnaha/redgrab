@@ -306,7 +306,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         } catch (e: Exception) {
             val signIn = e is CloudAuthException && e.message.orEmpty().let { "again" in it || "first" in it }
             val later = e is CloudCut || (e is CloudAuthException && !signIn) || (cloud != null && e is java.net.UnknownHostException)
-            val idle = if (sent > 0) 0 else job.idle + 1
+            val idle = if (sent > 0) 0 else (BackupJob.current(prefs)?.takeIf { it.id == job.id } ?: job).idle + 1
             if (later && idle <= MAX_IDLE) {
                 AppLog.w("${ElgigantenCloud.NAME}: ${e.message}; goes on later")
                 note(job) { it.copy(idle = idle) }
@@ -336,6 +336,10 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         BackupJob.current(prefs)?.takeIf { it.id == job.id }?.let { prefs.backupJob = change(it).toJson() }
     }
 
+    /** What is saved while [job] runs: it isn't counted, but [job] got somewhere with it. */
+    private fun ahead(job: BackupJob.Job, cloud: ElgigantenCloud, check: () -> Unit, progress: (String) -> Unit) =
+        NewFirst(lib, cloud, job.id, check, got = { note(job) { it.copy(idle = 0) } }, progress = progress)
+
     /** [record]: null for files that went up as you saved them; the whole backup that follows has one. */
     private fun end(job: BackupJob.Job, record: BackupRecord?, message: String, restart: Boolean, failed: Boolean = record?.outcome == BackupRecord.Outcome.Failed): Result = synchronized(BackupJob) {
         // Stop was pressed as it finished: that has been recorded already.
@@ -362,8 +366,9 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         return when (job.kind) {
             BackupJob.Kind.Move -> {
                 // What is asked for while this runs has its turn after it.
+                val first = ahead(job, cloud!!, check, progress)
                 val want = if (job.auto) lib.dueToLeave(System.currentTimeMillis()).first else lib.tasks(CloudTask.MOVE).filterTo(HashSet()) { it in lib.state.value.saved }
-                val m = lib.moveToCloud(cloud!!, want, check, sent, progress = progress)
+                val m = lib.moveToCloud(cloud, want, check, sent, first = first, progress = progress)
                 if (job.auto) { if (m.clips == 0) AutoUpload.note(prefs) { it.gaveUp(System.currentTimeMillis()) } }
                 // What couldn't go stays and isn't tried again; what is open goes once it is closed.
                 else lib.dropTasks(CloudTask.MOVE, want.filter { it !in lib.inUse })
@@ -399,15 +404,20 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 val r = base.copy(clips = b.clips, files = b.files, done = b.files - failed.size, sent = b.files - failed.size, bytes = b.bytes, checked = b.files - failed.size, failed = failed)
                 Outcome(r, "Backup ${r.outcome.name.lowercase()} · ${r.result()}", false)
             }
-            BackupJob.Kind.Cloud -> if (!job.list) {
-                val failed = lib.uploadNew(cloud!!, check, sent, progress)
-                AutoUpload.note(prefs) { it.filesDone(System.currentTimeMillis(), failed.mapTo(HashSet()) { f -> f.path }) }
-                Outcome(null, "", false)
-            } else {
+            BackupJob.Kind.Cloud -> {
+                // What is saved from here on doesn't wait for the end of it.
+                val first = ahead(job, cloud!!, check, progress)
+                fun failed(l: List<FileFailed>) = l.mapTo(HashSet()) { it.path } + first.failing
+                if (!job.list) {
+                    val left = lib.uploadNew(cloud, check, sent, first, progress = progress)
+                    AutoUpload.note(prefs) { it.filesDone(System.currentTimeMillis(), failed(left)) }
+                    return Outcome(null, "", false)
+                }
+                // As it is now: with anything saved since, the list isn't this one, and another follows.
                 val mark = lib.listMark(job.withFiles)
-                val b = lib.backupToCloud(cloud!!, job.name, job.withFiles, check, sent = sent, look = !job.auto || System.currentTimeMillis() - prefs.cloudOnlyChecked !in 0..86_400_000L, progress = progress)
+                val b = lib.backupToCloud(cloud, job.name, job.withFiles, check, sent = sent, look = !job.auto || System.currentTimeMillis() - prefs.cloudOnlyChecked !in 0..86_400_000L, first = first, progress = progress)
                 prefs.cloudListDue = false
-                if (job.withFiles == prefs.autoBackupFiles && job.folder == prefs.cloudFolder) AutoUpload.note(prefs) { it.listDone(System.currentTimeMillis(), mark, b.failed.mapTo(HashSet()) { f -> f.path }) }
+                if (job.withFiles == prefs.autoBackupFiles && job.folder == prefs.cloudFolder) AutoUpload.note(prefs) { it.listDone(System.currentTimeMillis(), mark, failed(b.failed)) }
                 // What went up before it was cut short counts too; what arrived damaged doesn't.
                 val r = base.copy(clips = b.clips, files = b.files, done = b.done, sent = job.sent + b.sent, bytes = job.sentBytes + b.sentBytes, checked = b.checked, failed = b.failed)
                 Outcome(r, "Backup ${r.outcome.name.lowercase()} · ${r.result()}", false)

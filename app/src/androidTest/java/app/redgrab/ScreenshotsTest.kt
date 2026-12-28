@@ -3243,14 +3243,14 @@ class ScreenshotsTest {
      * a saved file, a collection, a setting and a follow come back after they were lost, and nothing that is there is
      * replaced; links only, the clip comes back without a file and is kept online, to download when you choose.
      */
-    /** With "Back up as you save" on, a clip that lands on the phone goes up by itself and the list follows; nothing in the cloud is replaced. */
+    /** With "Back up as you save" on, a clip that lands on the phone goes up by itself and the list follows, ahead of the files of a backup that runs; nothing in the cloud is replaced. */
     @Test fun clipsGoUpAsTheyAreSaved() = withApp { scenario, vm, mine ->
         val lib = app.library
         val prefs = lib.prefs
         val folderBefore = prefs.folderUri; val labelBefore = prefs.folderLabel
         val connect = BackupJob.connect
         val stand = CloudStand()
-        val clips = listOf(mine[2], mine[3], mine[5])
+        val clips = listOf(mine[2], mine[3], mine[5], mine[7])
         fun file(c: Clip) = File(PrivateDocs.dir(app), Quality.HD.fileName(c.id))
         fun place(c: Clip) = "RedGrab/files/" + Quality.HD.fileName(c.id)
         val sample = InstrumentationRegistry.getInstrumentation().context.assets.open("detail.mp4").use { it.readBytes() }
@@ -3296,6 +3296,20 @@ class ScreenshotsTest {
             within({ "the backup that was started didn't run: ${how()}" }) { stand.held.keys.any { it.endsWith(" links.zip") } }
             within({ "the clip that waited didn't go up: ${how()}" }) { stand.held.containsKey(place(clips[2])) }
             within({ "it is still said to wait: ${how()}" }) { lib.state.value.cloudWaiting?.isEmpty() == true && prefs.backupJob == null }
+
+            // Saved while a whole backup runs: before the files it still has to send, once, and no part of what it did.
+            stand.held.clear(); stand.uploads.clear(); stand.slow = 6_000
+            scenario.onActivity { vm.cloudBackup(true) }
+            within({ "the whole backup sent nothing: ${how()}" }) { stand.uploads.any { "/files/" in it } }
+            save(clips[3], 4)
+            within({ "the new clip isn't said to go up: ${how()}" }) { vm.backupStatus?.startsWith("Uploading new clips") == true }
+            within({ "the whole backup didn't end: ${how()}" }) { stand.uploads.last().endsWith(" with files.zip") }
+            stand.slow = 0
+            val files = stand.uploads.filter { "/files/" in it }
+            check(files.size == 4 && files.toSet().size == 4 && files.indexOf(place(clips[3])) in 1..2) { "not before the rest, or not once: ${files.indexOf(place(clips[3]))} of ${files.size}" }
+            within({ "the record counts it: ${vm.lastBackup}" }) { vm.lastBackup?.let { it.files == 3 && it.sent == 3 && it.failedCount == 0 } == true }
+            within({ "it is said to wait: ${how()}" }) { lib.state.value.cloudWaiting?.isEmpty() == true && prefs.backupJob == null }
+            check(stand.uploads.count { "/files/" in it } == 4) { "something went up again: ${how()}" }
 
             // Off: nothing more goes up.
             scenario.onActivity { vm.changeAutoBackup(false) }

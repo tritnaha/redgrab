@@ -49,6 +49,8 @@ class Md5Notes(private val file: File) {
     /** [seal] belongs to the password whose [CloudCrypt.id] is [key]. */
     private class Note(val size: Long, val modified: Long, val md5: String, val key: String? = null, val seal: BackupFileLine.Seal? = null)
     private val notes = HashMap<String, Note>()
+    /** The files asked about since these notes were opened: there, whatever list [save] is given. */
+    private val asked = HashSet<String>()
     private var fresh = 0
 
     init {
@@ -63,6 +65,7 @@ class Md5Notes(private val file: File) {
 
     /** [item] as the backup names it, read only when it isn't known as it is now. With [crypt], also what it is once encrypted: read twice for that. */
     fun of(item: BackupItem, crypt: CloudCrypt? = null, progress: (Long) -> Unit = {}): BackupFileLine {
+        asked += item.path
         notes[item.path]?.takeIf { item.modified > 0 && it.modified == item.modified && it.size == item.size && (crypt == null || it.key == crypt.id) }
             ?.let { return BackupFileLine(item.path, it.size, it.md5, seal = if (crypt == null) null else it.seal) }
         var size = 0L
@@ -77,7 +80,7 @@ class Md5Notes(private val file: File) {
 
     /** Writes the notes; with [only], those of files that are still there. */
     fun save(only: Set<String>? = null) {
-        if (only != null) notes.keys.retainAll(only)
+        if (only != null) notes.keys.retainAll { it in only || it in asked }
         val part = File(file.path + ".part")
         runCatching {
             part.bufferedWriter().use { w -> notes.forEach { (k, n) -> w.write("$k\t${n.size}\t${n.modified}\t${n.md5}${n.seal?.let { "\t${n.key}\t${it.sha256}\t${it.md5}" }.orEmpty()}\n") } }
@@ -122,6 +125,9 @@ data class FilesSent(val ok: List<BackupFileLine>, val sent: Int, val bytes: Lon
                      /** Those the cloud's own checksum confirms, by path. */
                      val sure: Set<String> = emptySet())
 
+/** What [CloudSender.send] says it is doing. */
+const val UPLOADING = "Uploading files"
+
 /** Where one part of a longer upload begins and how much there is in all, for its progress. */
 data class SendPart(val files: Int, val bytes: Long, val ofFiles: Int, val ofBytes: Long)
 
@@ -134,13 +140,17 @@ fun stepText(what: String, n: Int, of: Int, done: Long = 0, total: Long = 0): St
     return "$what · ${pct.coerceIn(0, 100)}%\n" + "%,d of %,d".format(n, of) + if (total > 0) "\n${Format.size(done.coerceAtMost(total))} of ${Format.size(total)}" else ""
 }
 
-/** Reads every file's checksum. Returns the files as a backup names them, and those that can't be read. [keep]: the files there are; notes of others are dropped (null: none are). */
-fun readSums(items: List<BackupItem>, notes: Md5Notes, check: () -> Unit, keep: Set<String>? = items.mapTo(HashSet()) { it.path }, crypt: CloudCrypt? = null, progress: (String) -> Unit): Pair<List<BackupFileLine>, List<FileFailed>> {
+/**
+ * Reads every file's checksum. Returns the files as a backup names them, and those that can't be read. [keep]: the files there are;
+ * notes of others are dropped (null: none are). [between]: has its turn before each file, true when it did something ([NewFirst]).
+ */
+fun readSums(items: List<BackupItem>, notes: Md5Notes, check: () -> Unit, keep: Set<String>? = items.mapTo(HashSet()) { it.path }, crypt: CloudCrypt? = null,
+             between: () -> Boolean = { false }, progress: (String) -> Unit): Pair<List<BackupFileLine>, List<FileFailed>> {
     val lines = ArrayList<BackupFileLine>(items.size)
     val failed = ArrayList<FileFailed>()
     for ((i, item) in items.withIndex()) {
         check()
-        if (i % 10 == 0) progress(stepText("Reading files", i + 1, items.size))
+        if (between() || i % 10 == 0) progress(stepText("Reading files", i + 1, items.size))
         try { lines += notes.of(item, crypt) { check() } } catch (e: Exception) {
             check()
             if (!item.gone()) failed += FileFailed(item.path, "Couldn't be read")
@@ -154,6 +164,9 @@ fun readSums(items: List<BackupItem>, notes: Md5Notes, check: () -> Unit, keep: 
 class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> Unit = {}, private val seals: Seals? = null, private val pause: (Int) -> Long = { 2000L * it }) {
     /** What [send] is one part of, for what it says of its progress. */
     var part: SendPart? = null
+    /** Has its turn before each file that [send] sends; [passed] tells of a file that is no longer the one that was listed. */
+    var between: () -> Boolean = { false }
+    var passed: (String) -> Boolean = { false }
 
     /** Waits [ms], unless the work is stopped meanwhile. */
     fun rest(ms: Long) { var left = ms; while (left > 0) { check(); Thread.sleep(left.coerceAtMost(200)); left -= 200 } }
@@ -207,7 +220,10 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
         var bytes = 0L
         for ((i, f) in todo.withIndex()) {
             check()
-            fun told(up: Long) = part.let { p -> if (p == null) stepText("Uploading files", i + 1, todo.size, before + up, total) else stepText("Uploading files", p.files + i + 1, p.ofFiles, p.bytes + before + up, p.ofBytes) }
+            between()
+            // What this was is no longer on the phone.
+            if (passed(f.path)) { dropped += f.path; before += f.bytes; continue }
+            fun told(up: Long) = part.let { p -> if (p == null) stepText(UPLOADING, i + 1, todo.size, before + up, total) else stepText(UPLOADING, p.files + i + 1, p.ofFiles, p.bytes + before + up, p.ofBytes) }
             var shown = told(0)
             progress(shown)
             val item = byPath.getValue(f.path)
@@ -219,6 +235,8 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
                     }
                 }
                 row = 0; count++; bytes += f.bytes
+                // Where it went, for an edit that is made of it meanwhile; it counts only while the cloud's listing confirms it.
+                if (cloud.crypt != null) seals?.note(mapOf(f.md5!! to Seals.At(f.bytes, f.place, f.seal!!.md5)))
                 sent(f.bytes)
             } catch (e: IOException) {
                 check()

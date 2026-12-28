@@ -55,12 +55,15 @@ class CloudHas(private val file: File, private val place: String) {
     /** Whether [i] is there only as its original and settings. */
     fun asNote(i: BackupItem) = note(i)?.how == 'n'
 
-    /** Notes that [there] of [items] are in the cloud, and the originals of [edits]; [listed]: with the settings of those. [all]: nothing else is known any more. */
-    fun note(items: List<BackupItem>, there: Collection<String>, all: Boolean, edits: Collection<String> = emptyList(), listed: Boolean = false) {
-        if (all) notes.clear()
+    /**
+     * Notes that [there] of [items] are in the cloud, and the originals of [edits]; [listed]: with the settings of those. [all]: nothing else is known any more,
+     * [but] of these files: noted while [items] were on their way, perhaps as a newer version, and that stands.
+     */
+    fun note(items: List<BackupItem>, there: Collection<String>, all: Boolean, edits: Collection<String> = emptyList(), listed: Boolean = false, but: Set<String> = emptySet()) {
+        if (all) notes.keys.retainAll(but)
         val ok = there.toHashSet()
         val made = edits.toHashSet()
-        for (i in items) if (i.path in ok) notes[i.path] = Note(i.size, i.modified, 'f') else if (i.path in made) notes[i.path] = Note(i.size, i.modified, if (listed) 'n' else 'e')
+        for (i in items) if (i.path in but && note(i) == null) continue else if (i.path in ok) notes[i.path] = Note(i.size, i.modified, 'f') else if (i.path in made) notes[i.path] = Note(i.size, i.modified, if (listed) 'n' else 'e')
         val part = File(file.path + ".part")
         runCatching {
             part.bufferedWriter().use { w -> w.write("#$place\n"); notes.forEach { (k, n) -> w.write("$k\t${n.size}\t${n.modified}\t${n.how}\n") } }
@@ -155,6 +158,8 @@ object AutoUpload {
     private const val LATER = "auto-upload-later"
     private const val DAILY = "auto-backup"
     @Volatile internal var dirty = false
+    /** Goes up with every change that is noticed: as long as it stands still nothing was saved, and there is nothing to look for. */
+    internal val changes = java.util.concurrent.atomic.AtomicInteger()
     internal val one = Mutex()
     /** What is there unencrypted is replaced over Wi-Fi only; the emulator test has none to wait for. */
     @Volatile internal var encryptWifi = true
@@ -178,6 +183,12 @@ object AutoUpload {
     fun changed(ctx: Context, delayMs: Long = 5_000) {
         val prefs = ctx.library.prefs
         if (!on(prefs) && !encrypting(prefs) && !(prefs.cloudRefresh != null && (prefs.cloudListDue || ctx.library.store.cloudTasks().isNotEmpty()))) return
+        changes.incrementAndGet()
+        look(ctx, delayMs)
+    }
+
+    /** As [changed], where nothing is new: only what is shown and what is due may be another. */
+    internal fun look(ctx: Context, delayMs: Long = 5_000) {
         dirty = true
         enqueue(ctx, NOW, delayMs, ExistingWorkPolicy.KEEP)
     }
@@ -280,7 +291,7 @@ class AutoBackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         AutoUpload.note(prefs) { s -> s.next(now, files, list).also { next = it }.state }
         val n = next!!
         if (n.state.stuck(now) && !prefs.uploadsPaused) { BackupJob.notify(ctx, Notices.BACKUP_WAITING); AutoUpload.note(prefs) { it.copy(told = true) } }
-        // One that runs or waits takes along what is new by then; when it ends, this is looked at again.
+        // One that runs sends what is new before its next file ([NewFirst]); when it ends, this is looked at again.
         BackupJob.current(prefs)?.let { if (it.kind != BackupJob.Kind.Encrypt) return }
         if (prefs.uploadsPaused) return
         // In the cloud only: what is there, and named by a list there, leaves the phone.
@@ -330,19 +341,136 @@ internal fun Library.lookAtCloud(): Set<String> {
 }
 
 /** Notes what a backup found or put in the cloud. */
-internal fun Library.noteInCloud(cloud: ElgigantenCloud, items: List<BackupItem>, there: Collection<String>, all: Boolean, edits: Collection<String> = emptyList(), listed: Boolean = false) =
-    cloudHas(cloud.crypt, cloud.place()).note(items, there, all, edits, listed)
+internal fun Library.noteInCloud(cloud: ElgigantenCloud, items: List<BackupItem>, there: Collection<String>, all: Boolean, edits: Collection<String> = emptyList(), listed: Boolean = false, but: Set<String> = emptySet()) =
+    cloudHas(cloud.crypt, cloud.place()).note(items, there, all, edits, listed, but)
 
-/** Sends the saved files that aren't known to be in the cloud, without a list. */
-internal fun Library.uploadNew(cloud: ElgigantenCloud, check: () -> Unit, sent: (Long) -> Unit, progress: (String) -> Unit): List<FileFailed> {
+/** Sends the saved files that aren't known to be in the cloud, without a list; of them only what [pick] takes. [first]: sends what is saved meanwhile. */
+internal fun Library.uploadNew(cloud: ElgigantenCloud, check: () -> Unit, sent: (Long) -> Unit, first: NewFirst? = null, sums: Md5Notes = md5Notes(),
+                               pick: (List<BackupItem>) -> List<BackupItem> = { it }, progress: (String) -> Unit): List<FileFailed> {
     val has = cloudHas(cloud.crypt, cloud.place()); val old = cloudHasPlain(); val notes = !prefs.uploadEdits
-    val items = forCloud(backupFiles()).filterNot { has.has(it, notes) || old?.has(it, notes) == true }
-    val (r, unread, edits) = sendFiles(cloud, items, null, check, {}, sent, progress)
-    noteInCloud(cloud, items, r.ok.map { it.path }, all = false, edits = edits.map { it.path })
+    val items = pick(forCloud(backupFiles()).filterNot { has.has(it, notes) || old?.has(it, notes) == true })
+    if (items.isEmpty()) return emptyList()
+    val (r, unread, edits) = sendFiles(cloud, items, null, check, {}, sent, first, sums, progress)
+    noteInCloud(cloud, items, r.ok.map { it.path }, all = false, edits = edits.map { it.path }, but = first?.there.orEmpty())
     AppLog.i("Backing up as you save: %,d new, %,d sent (%s), %,d there already, %,d confirmed by checksum, %,d as settings, %,d failed".format(
         items.size, r.sent, Format.size(r.bytes), r.there, r.checked, edits.size, unread.size + r.failed.size))
     return unread + r.failed
 }
+
+/**
+ * What is saved while a backup or a move to the cloud runs: it goes up before the next file of that, by the rules of backing
+ * up as you save, and never cuts one off. It is no part of what runs, which counts and lists what was there when it began;
+ * the list that names the new clips follows by itself. A new clip that fails is tried again later and holds nothing up.
+ * [since]: when what runs was asked for. [now]: the time; the tests set it. [got]: a new one went up, so what runs got somewhere.
+ */
+internal class NewFirst(private val lib: Library, private val cloud: ElgigantenCloud, private val since: Long, private val check: () -> Unit,
+                        private val now: () -> Long = System::currentTimeMillis, private val got: () -> Unit = {}, private val progress: (String) -> Unit) {
+    /** The settings or the connection no longer allow it: what is left waits until they do. */
+    private class NotNow : RuntimeException()
+
+    private var seen = AutoUpload.changes.get()
+    private var begun = emptyMap<String, BackupItem>()
+    private lateinit var sums: Md5Notes
+    /** The files that went up between the others, or are gone again: what runs doesn't have them, or as they were before. */
+    val there = HashSet<String>()
+    /** Files of what runs that are no longer as it knows them: sent in its name, one would arrive wrong, perhaps in the place of the newer version. */
+    private val replaced = HashSet<String>()
+    /** Those that failed the last time. They are tried again from [again] on, later each time. */
+    var failing: Set<String> = emptySet()
+        private set
+    /** Looked again from then on though nothing changed (0 = no need to); before [hold], nothing at all is tried. */
+    private var again = 0L
+    private var hold = 0L
+    private var fails = 0
+
+    /**
+     * What runs is about to take [items], reading them with [notes]. When it was cut short or had to wait, what was saved since is
+     * among them: that goes up now, and is found there when its turn comes.
+     */
+    fun begin(items: List<BackupItem>, notes: Md5Notes) {
+        sums = notes
+        begun = items.associateBy { it.path }
+        val s = lib.state.value
+        val owners = ExportPlan.fileOwners(s)
+        val late = items.filter { i -> owners[i.path]?.let { i.modified >= since || (s.savedAt[it.id] ?: 0) >= since } == true }.mapTo(HashSet()) { it.path }
+        if (late.isEmpty() || !allowed()) return
+        send { all -> onItsOwn(all.filter { it.path in late }) }
+        // They are among the others still, so what runs finds them there and counts them, or tries again what failed.
+        there.clear(); failing = emptySet(); again = 0; hold = 0; fails = 0
+    }
+
+    /**
+     * Between two files. True when it was looked for new ones. Next to nothing as long as nothing changed. What is saved
+     * meanwhile goes too, [TURNS] times at most: what runs gets on, however much is saved.
+     */
+    fun between(): Boolean {
+        var turns = 0
+        while (turns < TURNS && (AutoUpload.changes.get() != seen || (again > 0 && now() >= again)) && now() >= hold && allowed()) { turns++; if (!send(::fresh)) break }
+        return turns > 0
+    }
+
+    /** Whether the file [path] of what runs was replaced meanwhile: that is a new one, and this one can't be sent any more. */
+    fun passed(path: String) = path in replaced
+
+    /** Whether it may go up now, as the settings are at this moment; what runs may have been allowed more. */
+    private fun allowed(): Boolean = lib.prefs.let { p ->
+        AutoUpload.on(p) && p.autoBackupFiles && !p.uploadsPaused && !p.cloudHeld && StorageJob.status.value == null &&
+            p.cloudFolder == cloud.folder && p.crypt?.id == cloud.crypt?.id && (!p.autoBackupWifi || DownloadWorker.networkOk(lib.ctx, wifiOnly = true))
+    }
+
+    /** Of the files that aren't in the cloud, those of clips that weren't there when it began, or not as they are now. */
+    private fun fresh(items: List<BackupItem>): List<BackupItem> {
+        val owners = ExportPlan.fileOwners(lib.state.value)
+        val new = items.filter { i -> i.path in owners && begun[i.path].let { it == null || it.size != i.size || it.modified != i.modified } }
+        new.mapNotNullTo(replaced) { i -> i.path.takeIf { it in begun } }
+        return onItsOwn(new)
+    }
+
+    /** Without the edited copies whose original may be on its way with the others: their settings will do once it is there. */
+    private fun onItsOwn(new: List<BackupItem>): List<BackupItem> {
+        val edits = lib.editNotes(new)
+        return new.filter { i -> edits[i.path].let { r -> r == null || r.file == i.path || begun[r.file]?.size != r.bytes } }
+    }
+
+    /** True when there was something to send, and all of it is there. */
+    private fun send(pick: (List<BackupItem>) -> List<BackupItem>): Boolean {
+        seen = AutoUpload.changes.get()
+        var mine = emptyList<BackupItem>(); var early = false
+        try {
+            val bad = lib.uploadNew(cloud, check, { got() }, sums = sums, pick = { all ->
+                val new = pick(all)
+                // What failed has a time of its own, whatever else changes meanwhile.
+                early = now() < again && new.isNotEmpty() && new.all { it.path in failing }
+                (if (early) emptyList() else new).also { mine = it }
+            }) { p ->
+                if (!p.startsWith(UPLOADING)) return@uploadNew check()
+                if (!allowed()) throw NotNow()
+                progress(p.replaceFirst(UPLOADING, "Uploading new clips"))
+            }
+            if (early) return false
+            failing = bad.mapTo(HashSet()) { it.path }
+            mine.mapNotNullTo(there) { i -> i.path.takeIf { it !in failing } }
+            if (failing.isEmpty()) { again = 0; fails = 0 } else again = now() + AutoState.pause(++fails)
+        } catch (e: Exception) {
+            check()
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            again = now()
+            if (e !is NotNow) {
+                // Without a connection what runs ends soon too, and goes on later.
+                AppLog.w("Backing up as you save: ${e.message}")
+                hold = again + if (e is CloudCut) 30_000L else AutoState.pause(++fails)
+            }
+        }
+        // Shown as being there.
+        if (mine.isNotEmpty()) AutoUpload.look(lib.ctx)
+        return mine.isNotEmpty() && again == 0L
+    }
+
+    private companion object { const val TURNS = 5 }
+}
+
+/** Lets [first] have its turn between the files this sends. */
+internal fun CloudSender.with(first: NewFirst?) = also { if (first != null) { between = first::between; passed = first::passed } }
 
 /**
  * A mark of what a backup's list would say now: another one when a clip, a collection, a setting or a saved file is another.

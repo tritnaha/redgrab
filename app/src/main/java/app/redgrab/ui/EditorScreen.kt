@@ -642,9 +642,10 @@ private fun saveResult(vm: MainViewModel, clip: Clip, out: File, p: EditParams, 
         // The provider may append its own extension; record the real name.
         val realName = doc.name ?: name
         lib.makeThumb(copyId, doc.uri)
+        // Its settings first: once it is listed it may go up, and with them it needn't.
+        recipe?.let { lib.noteEdit(realName, size, it) }
         lib.addCopy(EditCopy(copyId, originalId, realName, p.describe(sourceMs), System.currentTimeMillis(),
             p.lengthMs / 1000.0, hasAudio = clip.hasAudio && !p.mute, width = made?.first ?: 0, height = made?.second ?: 0))
-        recipe?.let { lib.noteEdit(realName, size, it) }
         return "Saved edited copy $realName of $originalId (${p.describe(sourceMs)})"
     } finally {
         out.delete()

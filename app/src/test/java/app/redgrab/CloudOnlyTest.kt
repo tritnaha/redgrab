@@ -363,11 +363,15 @@ private object ElgigantenCloudPaths { fun of(c: ElgigantenCloud, r: CloudOnlyRow
 
 /** The app's own storage as this test environment can speak to it: it asks in a way that Android's document providers no longer answer. */
 class Door(private val docs: PrivateDocs) : android.content.ContentProvider() {
+    /** How often a folder or a file's facts were asked for. */
+    val asked = java.util.concurrent.atomic.AtomicInteger()
+    /** Files that are there and can't be opened. */
+    @Volatile var shut: (String) -> Boolean = { false }
     override fun onCreate() = true
-    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?) = docs.query(uri, projection, android.os.Bundle(), null)
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?) = docs.query(uri, projection, android.os.Bundle(), null).also { asked.incrementAndGet() }
     override fun call(method: String, arg: String?, extras: android.os.Bundle?) = docs.call(method, arg, extras)
     override fun getType(uri: Uri) = docs.getType(uri)
-    override fun openFile(uri: Uri, mode: String) = docs.openFile(uri, mode)
+    override fun openFile(uri: Uri, mode: String) = if (shut(uri.toString())) throw java.io.FileNotFoundException("shut") else docs.openFile(uri, mode)
     override fun insert(uri: Uri, values: android.content.ContentValues?): Uri? = null
     override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
     override fun update(uri: Uri, values: android.content.ContentValues?, selection: String?, args: Array<out String>?) = 0
