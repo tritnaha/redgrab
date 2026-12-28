@@ -124,7 +124,7 @@ fun MainViewModel.openHidden(clip: Clip) {
     val l = discover.leftOut.map { it.clip }
     if (sfw || l.isEmpty()) return
     openOnlinePlayer(l, l.indexOfFirst { it.id == clip.id }.coerceAtLeast(0))
-    player = player?.copy(browsed = false)
+    player = player?.copy(browsed = false, leftOut = true)
 }
 
 /** Doubtful, or out of the list since the clip view was opened from it. */
@@ -166,8 +166,8 @@ internal fun MainViewModel.takeHiddenTags(asked: Boolean = false) {
  */
 internal fun MainViewModel.syncHiddenTags(now: Boolean = false) {
     if (sfw || !prefs.signedIn) return
-    // What RedGifs doesn't have yet (SFW mode was on, or it refused) isn't left for hours.
-    val every = if (HiddenTags.same(prefs.hiddenTags, prefs.hiddenTagsAgreed(tagsAccount()).orEmpty())) TAGS_EVERY_MS else TAGS_AGAIN_MS
+    // What RedGifs doesn't have yet (SFW mode was on, or it refused) isn't left for hours. What it has just not taken is: it would be given the same list over and over.
+    val every = if (prefs.hiddenTagsGone == 0L && HiddenTags.same(prefs.hiddenTags.filter { Evidence.key(it) !in tagsLeft }, prefs.hiddenTagsAgreed(tagsAccount()).orEmpty())) TAGS_EVERY_MS else TAGS_AGAIN_MS
     if (!now && System.currentTimeMillis() - prefs.hiddenTagsAt in 0 until every) return
     if (tagsJob?.isActive == true) { tagsAgain = tagsAgain || now; return }
     tagsJob = viewModelScope.launch {
@@ -175,6 +175,7 @@ internal fun MainViewModel.syncHiddenTags(now: Boolean = false) {
             tagsAgain = false
             val mine = prefs.hiddenTags
             val account = tagsAccount()
+            val gone = prefs.hiddenTagsGone
             val r = withContext(Dispatchers.IO) {
                 runCatching {
                     prefs.hiddenTagsAt = System.currentTimeMillis()
@@ -183,12 +184,13 @@ internal fun MainViewModel.syncHiddenTags(now: Boolean = false) {
                     withRedGifs(getApplication()) { api ->
                         // What was agreed with one account says nothing about another: names would be taken off there.
                         if (tagsAccount() != account) throw java.io.IOException("another account has signed in")
-                        HiddenTags.round(api, mine, prefs.hiddenTagsAgreed(account), names::get)
+                        HiddenTags.round(api, mine, prefs.hiddenTagsAgreed(account), names::get, emptied = gone > 0 && System.currentTimeMillis() - gone !in 0 until TAGS_AGAIN_MS)
                     }
                 }
             }
-            r.onFailure { if (it is CancellationException) throw it; AppLog.w("Hidden tags: not the same as on RedGifs now (they work in the app): ${it.message}") }
+            r.onFailure { if (it is CancellationException) throw it; if (it is HiddenTags.Emptied && gone == 0L) prefs.hiddenTagsGone = System.currentTimeMillis(); AppLog.w("Hidden tags: not the same as on RedGifs now (they work in the app): ${it.message}") }
             val round = r.getOrNull() ?: continue
+            prefs.hiddenTagsGone = 0; tagsLeft = round.left
             // Another account in the meantime: this was not its list.
             if (tagsAccount() != account) continue
             val since = prefs.hiddenTags
@@ -321,7 +323,7 @@ internal fun MainViewModel.relearn() {
         dislikesWaiting = kinds.mapTo(HashSet()) { it.key } - lines.mapTo(HashSet()) { it.key }
         // (It has to know what of the list has been on screen: the rest isn't shown before it was looked at.)
         gate.look(onScreen())
-        gate.judgeBy(lines, shownAnyway)
+        gate.judgeBy(lines, shownAnyway + dislikes.shown)
         done.complete()
         if (viewJob == null && lines.isNotEmpty()) viewJob = viewModelScope.launch {
             // What couldn't be looked at has another chance when the connection is back, or the app.

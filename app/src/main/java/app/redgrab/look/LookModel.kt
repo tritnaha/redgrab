@@ -24,6 +24,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -285,20 +286,25 @@ class LookModelWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
         return ForegroundInfo(12 + half.ordinal, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = BatteryUse.during(BatteryUse.Kind.PictureCheck) { fetch() }
+
+    private suspend fun fetch(): Result {
         if (!LookModel.supported(applicationContext)) return Result.success()
         // Android may refuse this from the background; the download then simply has less time per go.
         runCatching { setForeground(info("")) }
         var shown = 0L
-        val end = LookModel.attempt(applicationContext, half) { percent ->
+        suspend fun attempt() = LookModel.attempt(applicationContext, half) { percent ->
             val now = android.os.SystemClock.elapsedRealtime()
             if (now - shown > 1500) { shown = now; runCatching { setForegroundAsync(info("$percent%")) } }
         }
+        var end = attempt()
+        // Cut off, but it got on: again soon. Android's own waits double each time, whatever came of the one before: with a connection that drops now and then it would be hours.
+        while (end is CheckedFetch.End.Later && LookModel.of(half).idleTries == 0) { delay(SOON_MS); end = attempt() }
         // What stopped it for good is in LookModel's state, with "Try again" beside it; the job itself is over.
         return if (end is CheckedFetch.End.Later && LookModel.of(half).idleTries < LookModel.TRIES) Result.retry() else Result.success()
     }
 
-    companion object { internal const val HALF = "half" }
+    companion object { internal const val HALF = "half"; private const val SOON_MS = 2_000L }
 }
 
 /**
@@ -361,7 +367,7 @@ internal class CheckedFetch(private val http: OkHttpClient, private val address:
     suspend fun right(f: File): Boolean = checksum(f) == sha256
 
     /** Asks for what is missing after [have] and adds it to the part. Null when the answer was taken in, however much of it came. */
-    private suspend fun receive(have: Long, progress: (Long) -> Unit): End? = http.newCall(Request.Builder().url(address)
+    private suspend fun receive(have: Long, progress: (Long) -> Unit): End? = http.newCall(Request.Builder().url(address).tag(Traffic.Kind::class.java, Traffic.Kind.App)
         // As it is: packed on the way it would have another length.
         .header("Accept-Encoding", "identity").apply { if (have > 0) header("Range", "bytes=$have-") }.build()).cancellable { r ->
         val range = r.header("Content-Range")?.takeIf { r.code == 206 }

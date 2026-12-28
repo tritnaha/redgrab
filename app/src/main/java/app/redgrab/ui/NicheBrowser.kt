@@ -140,6 +140,8 @@ fun NicheBrowser(vm: MainViewModel, bottomPad: androidx.compose.ui.unit.Dp) {
 fun ContentPrefsDialog(vm: MainViewModel, firstTime: Boolean = false, onClose: () -> Unit) {
     var chosen by remember { mutableStateOf(vm.contentPrefs) }
     val open = ContentPrefs.unfiltered(chosen)
+    // "Judge clips" was opened from the list over this: its page is part of the screen, and would lie under the question.
+    LaunchedEffect(vm.judging != null) { if (vm.judging != null) onClose() }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(if (firstTime) "What do you want to see?" else "Show") },

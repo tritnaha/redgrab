@@ -112,6 +112,9 @@ import app.redgrab.MainViewModel
 import app.redgrab.RedditLoginActivity
 import app.redgrab.Updater
 
+/** "Hide the buttons after": ms, 0 for never. */
+internal val HIDE_AFTER = listOf(1_500 to "1.5 s", 2_500 to "2.5 s", 5_000 to "5 s", 0 to "Never")
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Unit, logHasErrors: Boolean) {
@@ -645,8 +648,11 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     "Upright clips are cropped to fit, wide ones shown whole.",
                     vm.playerFill, onChange = vm::changePlayerFill)
                 Text("Hide the buttons after", fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    listOf(1_500 to "1.5 s", 2_500 to "2.5 s", 5_000 to "5 s", 0 to "Never").forEachIndexed { i, (ms, label) ->
+                // (With large letters four in a row are too narrow for their words.)
+                if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HIDE_AFTER.forEach { (ms, label) -> androidx.compose.material3.FilterChip(vm.hideButtonsMs == ms, { vm.changeHideButtons(ms) }, { Text(label) }) }
+                } else SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    HIDE_AFTER.forEachIndexed { i, (ms, label) ->
                         SegmentedButton(vm.hideButtonsMs == ms, { vm.changeHideButtons(ms) }, SegmentedButtonDefaults.itemShape(i, 4)) { Text(label) }
                     }
                 }

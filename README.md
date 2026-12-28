@@ -144,7 +144,7 @@ Needs JDK 17 or later and the Android SDK (platform 37).
 - The APK lands in `app/build/outputs/apk/`.
 - A release build is signed with `signing/release.keystore` if that file exists, otherwise with the local debug key. The key is not in the repository.
 - `-PsideBySide` builds a separate "RedGrab test" app that installs next to the normal one.
-- Release builds leave out unused code and resources (about 7 MB); names are not obfuscated. `-PnoShrink` builds it whole.
+- Release builds leave out unused code and resources (about 15 MB, half of it the picture check's library); names are not obfuscated. `-PnoShrink` builds it whole.
 
 ### Tests
 

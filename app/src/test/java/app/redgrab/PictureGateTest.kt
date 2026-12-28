@@ -34,13 +34,13 @@ class PictureGateTest {
         val asked = ArrayList<String>(); val filmed = ArrayList<String>()
         var atOnce = 0; var most = 0
         /** So many ms for each answer. */
-        var slow = 0L
+        var slow = 0L; var slowFilms = 0L; val late = HashMap<String, Long>()
         override suspend fun picture(c: Clip): FloatArray? {
             asked += c.id; atOnce++; most = maxOf(most, atOnce)
-            try { held?.await(); if (slow > 0) delay(slow) } finally { atOnce-- }
+            try { held?.await(); (slow + (late[c.id] ?: 0)).let { if (it > 0) delay(it) } } finally { atOnce-- }
             return score.getOrDefault(c.id, 0f).takeIf { !it.isNaN() }?.let { floatArrayOf(it) }
         }
-        override suspend fun moments(c: Clip): List<FloatArray> { filmed += c.id; return films[c.id].orEmpty().map { floatArrayOf(it) } }
+        override suspend fun moments(c: Clip): List<FloatArray> { filmed += c.id; if (slowFilms > 0) delay(slowFilms); return films[c.id].orEmpty().map { floatArrayOf(it) } }
         override suspend fun sentence(s: String): FloatArray? = null
     }
 
@@ -107,6 +107,45 @@ class PictureGateTest {
         assertEquals("hidden: Black men", of("c2")); assertEquals(setOf("c50"), gone.keys)
         // Come back to: plain until it is looked at, then gone.
         visible = listOf("c2", "c3", "c4"); look(); pass(1_000); assertTrue("c3" in gone)
+    }
+
+    /** The video says so a while after the picture: by then the ones beside it are there to see. */
+    @Test fun whatStandsBeforeClipsThatAreThereToSeeIsShutInItsPlace() {
+        for (c in listOf("c1", "c5")) { eye.score[c] = 1.5f; eye.films[c] = listOf(6f, 6f, 6f) }; eye.score["c3"] = 5f
+        eye.held = CompletableDeferred(); eye.slowFilms = 800; begin(line()); visible = (0..5).map { "c$it" }; look()
+        eye.held!!.complete(Unit); eye.held = null; pass(600); assertEquals(setOf("c3"), gone.keys); assertEquals(listOf("fine", "waiting", "fine", "fine", "waiting"), listOf("c0", "c1", "c2", "c4", "c5").map(::of)); pass(2_000)
+        // (Nothing on screen comes after the last one, and the third was known before any was shown.)
+        assertEquals("hidden: Black men", of("c1")); assertEquals(setOf("c3", "c5"), gone.keys); assertEquals("fine", of("c4"))
+    }
+
+    @Test fun nothingIsShownWhileTheListIsAboutToCloseUp() {
+        eye.score += mapOf("c0" to 5f); begin(line()); pass(100)
+        assertEquals("shown now it would move in a moment", listOf("waiting", "waiting"), listOf("c1", "c2").map(::of)); assertTrue(gone.isEmpty())
+        gate.show("c2"); assertEquals("fine", of("c2")); gate.unshow("c2")
+        pass(1_000); assertEquals(setOf("c0"), gone.keys); assertEquals(listOf("fine", "fine"), listOf("c1", "c2").map(::of))
+    }
+
+    /** A preview that comes sooner than the one before it. It isn't waited for long, though. */
+    @Test fun whatIsKnownSoonerThanTheOneBeforeItWaitsAMoment() {
+        eye.score["c0"] = 5f; eye.late["c0"] = 200; eye.held = CompletableDeferred(); begin(line()); eye.held!!.complete(Unit); eye.held = null; pass(150); assertEquals(listOf("waiting", "waiting"), listOf("c1", "c2").map(::of))
+        pass(600); assertEquals(setOf("c0"), gone.keys); assertEquals(listOf("fine", "fine"), listOf("c1", "c2").map(::of))
+        eye.score["c60"] = 5f; eye.late["c60"] = 3_000; visible = listOf("c60", "c61", "c62"); look(); pass(300); assertEquals(listOf("waiting", "fine", "fine"), visible.map(::of))
+        pass(4_000); assertEquals("hidden: Black men", of("c60"))
+    }
+
+    /** The same list loaded once more: what went from it is in it again, and what is in view is still told from before. */
+    @Test fun whatIsTakenOutGoesAgainWhenTheListIsLoadedAgain() {
+        val all = items; eye.score += mapOf("c1" to 5f, "c3" to 5f); begin(line()); pass(1_000); assertEquals(setOf("c1", "c3"), gone.keys)
+        visible = listOf("c0", "c2", "c4"); look(); gone.clear()
+        gate.reset(); items = all; gate.expect(items); look(); pass(100); visible = listOf("c0", "c1", "c2"); look(); pass(1_000)
+        assertEquals(setOf("c1", "c3"), gone.keys); assertEquals(listOf("fine", "fine", "fine"), listOf("c0", "c2", "c4").map(::of))
+    }
+
+    @Test fun whatWaitsForTheListToCloseUpIsNotForgottenByANewDescription() {
+        eye.score += mapOf("c0" to 5f); begin(line()); pass(100); gate.judgeBy(listOf(line(), line(DislikeWords.INTERRACIAL, w = .1f)), emptySet())
+        assertEquals("waiting", of("c1")); pass(1_000); assertEquals(setOf("c0"), gone.keys); assertEquals(listOf("fine", "fine"), listOf("c1", "c2").map(::of))
+        // Nor by a list that is left in the middle of it: the clip view goes on with its clip.
+        eye.score += mapOf("c50" to 5f); eye.score += mapOf("c51" to 0f); visible = listOf("c50", "c51"); look(); gate.reset(keep = listOf("c51")); visible = emptyList(); open = listOf("c51"); look(); pass(1_000); assertEquals("fine", of("c51"))
     }
 
     /** Judged ahead of the scroll and passed before the list closes up: taken out then, it would move the clips on screen. */

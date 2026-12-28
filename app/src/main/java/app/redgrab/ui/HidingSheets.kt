@@ -1,5 +1,6 @@
 package app.redgrab.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -107,7 +108,7 @@ import kotlinx.coroutines.withContext
 
 /** The two lists of what is hidden online: what was disliked, and the tags. */
 enum class Hides(val title: String, internal val icon: ImageVector, internal val find: String) {
-    Dislikes("Dislikes", Icons.Default.ThumbDown, "dislikes disliked hidden kinds of clips creators picture check download remove file judge clips results"),
+    Dislikes("Dislikes", Icons.Default.ThumbDown, "dislikes disliked hidden hide hiding kinds of clips creators black men women interracial men only own words blur blurred not checked wrong picture check model download remove file judge clips results"),
     Tags("Hidden tags", Icons.Default.Tag, "hidden tags hide tag block blocked tags redgifs"),
 }
 
@@ -157,14 +158,15 @@ private fun Sheet(title: String, onClose: () -> Unit, content: @Composable () ->
 private fun DislikesSheet(vm: MainViewModel) {
     val all = vm.dislikes.list
     var asked by remember { mutableStateOf<Question?>(null) }
+    val once = rememberOnce()
     Sheet(Hides.Dislikes.title, { vm.hidingShown = null }) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            if (all.isEmpty()) Text("None yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+            if (all.isEmpty()) Text("None yet. Dislike an online clip to add one.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
             all.filter { it.what !is Disliked.One }.forEach { d ->
                 DislikeRow(d, waits = d.key in vm.dislikesWaiting, onSwitch = { vm.switchDislike(d.key, it) }) {
                     // What it has learned is gone with it: that is asked about. A creator is hidden again with a tap.
                     if (d.disliked.size + d.wrong.size > 1) asked = Question("Delete \"${d.label}\"?", "What it learned from ${counted(d.disliked.size + d.wrong.size, "clip")} goes too.", "Delete") { vm.deleteDislike(d.key) }
-                    else vm.deleteDislike(d.key)
+                    else once { vm.deleteDislike(d.key) }
                 }
             }
             // Clips hidden for themselves have no name to list them by.
@@ -242,6 +244,10 @@ private fun PictureCheckRow(own: Boolean, ask: (Question) -> Unit) {
     )
 }
 
+/** For lists whose rows go with a tap: the next one is in its place at once, and the second tap of a double one is not for that. */
+@Composable
+private fun rememberOnce(): (() -> Unit) -> Unit = remember { var last = -GLANCE_MS; { act -> SystemClock.uptimeMillis().let { if (it - last >= GLANCE_MS) { last = it; act() } } } }
+
 /** The hidden tags: add one, take one off, and whether RedGifs' "Blocked tags" are the same. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -253,6 +259,7 @@ private fun HiddenTagsSheet(vm: MainViewModel) {
     val offered = remember(typed, known, held) { if (typed.trim().length < 2) emptyList() else Suggest.rank(known, typed, 12).filter { Evidence.key(it.name) !in held }.take(6) }
     val new = HiddenTags.tidy(listOf(typed)).firstOrNull()?.takeIf { Evidence.key(it) !in held }
     val add = { new?.let { vm.hideTag(it) }; typed = "" }
+    val once = rememberOnce()
     Sheet(Hides.Tags.title, { vm.hidingShown = null }) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Column(Modifier.padding(horizontal = 20.dp)) {
@@ -264,7 +271,7 @@ private fun HiddenTagsSheet(vm: MainViewModel) {
                 } }
                 if (vm.hiddenTags.isEmpty()) Quiet("None yet.", Modifier.padding(vertical = 8.dp))
                 else CompactTouch { FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    vm.hiddenTags.forEach { t -> Taken("#$t") { vm.unhideTag(t) } }
+                    vm.hiddenTags.forEach { t -> Taken("#$t") { once { vm.unhideTag(t) } } }
                 } }
             }
             HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 4.dp))
@@ -300,6 +307,7 @@ internal fun HiddenHereSheet(vm: MainViewModel, onFilter: () -> Unit, onClose: (
     val reasons = remember(all) { all.groupingBy { it.why.text }.eachCount().entries.sortedByDescending { it.value } }
     var only by remember { mutableStateOf<String?>(null) }
     val shown = remember(all, only) { all.filter { only == null || it.why.text == only }.ifEmpty { all } }
+    val once = rememberOnce()
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(bottom = 12.dp).navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -313,7 +321,7 @@ internal fun HiddenHereSheet(vm: MainViewModel, onFilter: () -> Unit, onClose: (
             }
             if (all.isEmpty()) Text("Nothing hidden.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
             LazyColumn(Modifier.weight(1f, fill = false)) {
-                items(shown, key = { it.clip.id }) { o -> HiddenRow(o, onOpen = { onClose(); vm.openHidden(o.clip) }) { vm.showAnyway(o.clip) } }
+                items(shown, key = { it.clip.id }) { o -> HiddenRow(o, onOpen = { onClose(); vm.openHidden(o.clip) }) { once { vm.showAnyway(o.clip) } } }
             }
         }
     }
@@ -335,10 +343,10 @@ private fun HiddenRow(o: LeftOut, onOpen: () -> Unit, onShow: () -> Unit) =
 /** What to call a clip in a list: who made it, else what it says it is, else its site. */
 private fun Clip.name(): String = user.ifBlank { description.lineSequence().firstOrNull { it.isNotBlank() } ?: tags.firstOrNull()?.let { "#$it" } ?: OnlineSource.of(id).label }
 
-/** Over the blurred picture of a clip that may be of a kind you don't want: which kind. [small]: there is no room for words. */
+/** Over the blurred picture of a clip that may be of a kind you don't want, dark enough to read on a bright one: which kind. [small]: there is no room for words. */
 @Composable
 internal fun BoxScope.Veil(why: String, small: Boolean) {
-    Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).padding(4.dp).clearAndSetSemantics { contentDescription = "Blurred: $why" },
+    Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.58f)).padding(4.dp).clearAndSetSemantics { contentDescription = "Blurred: $why" },
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(Icons.Default.VisibilityOff, null, tint = Color.White, modifier = Modifier.size(if (small) 16.dp else 20.dp))
         if (!small) Text(why, color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 2,

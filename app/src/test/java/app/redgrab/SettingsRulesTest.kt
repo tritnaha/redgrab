@@ -80,12 +80,12 @@ class SettingsRulesTest {
 
     /** Four values at most stand in one segmented row: on a phone a fifth doesn't fit. */
     @Test fun aSegmentedRowHasAtMostFourValues() {
-        assertTrue(StreamCache.SIZES_MB.size <= 4); assertTrue(ListLayout.entries.size <= 4)
+        assertTrue(StreamCache.SIZES_MB.size <= 4); assertTrue(ListLayout.entries.size <= 4); assertEquals(4, app.redgrab.ui.HIDE_AFTER.size)
         var seen = 0
         for (code in pages.values) for (row in code.split("SingleChoiceSegmentedButtonRow(").drop(1)) {
             seen++
-            // (The two lists that stand elsewhere are counted above.)
-            if (Regex("""StreamCache\.SIZES_MB|ListLayout\.entries""").containsMatchIn(row.substringBefore("SegmentedButton("))) continue
+            // (The lists that stand elsewhere are counted above.)
+            if (Regex("""StreamCache\.SIZES_MB|ListLayout\.entries|HIDE_AFTER""").containsMatchIn(row.substringBefore("SegmentedButton("))) continue
             val values = calls(row, "listOf").first()
             assertTrue("a row with ${values.size} values: $values", values.size in 2..4)
             val said = Regex("""itemShape\(\w+, ([\w.]+)\)""").find(row)!!.groupValues[1]

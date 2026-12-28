@@ -581,10 +581,10 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         if (!firstFrame && imageUri == null && !shut && !left) {
             AsyncImage(thumbModel(s, vm.library, clip), null, contentScale = scale, modifier = Modifier.fillMaxSize())
         }
-        // Over whatever the video would show: nothing while it is looked at, a blurred picture when it is doubtful.
+        // Over whatever the video would show: nothing while it is looked at, a blurred picture when it is doubtful (dark enough for the words on it, however bright it is).
         if (shut || left) Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0E))) {
             if (!shut) AsyncImage(thumbModel(s, vm.library, clip), null, contentScale = scale, modifier = Modifier.fillMaxSize())
-            else if (check != ClipCheck.Waiting) AsyncImage(thumbModel(s, vm.library, clip), null, contentScale = scale, modifier = Modifier.fillMaxSize().blur(36.dp), alpha = 0.6f)
+            else if (check != ClipCheck.Waiting) AsyncImage(thumbModel(s, vm.library, clip), null, contentScale = scale, modifier = Modifier.fillMaxSize().blur(36.dp), alpha = 0.33f)
         }
       }
 
@@ -636,7 +636,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
 
         if (shut && check != ClipCheck.Waiting) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(check.why?.text.orEmpty(), color = Color.White, fontWeight = FontWeight.SemiBold)
-            PillButton(Icons.Default.Visibility, "Show it", Color.White.copy(alpha = 0.22f)) { vm.showAnyway(clip) }
+            PillButton(Icons.Default.Visibility, "Show it", Color.White.copy(alpha = 0.15f)) { vm.showAnyway(clip) }
         } else if (shut || buffering && error == null) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(48.dp).then(if (shut) Modifier.semantics { contentDescription = "Not looked at yet" } else Modifier), color = Color.White, strokeWidth = 3.dp)
         }
@@ -911,11 +911,11 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.DeleteOutline, "Delete edited copy", tint = Color.White) }
                     } else {
                         // From an online list: what about it you don't want to see. A clip you saved is yours; it isn't asked about.
-                        if (session.browsed && !saved && vm.canDislike(clip)) IconButton(onClick = { vm.askDislike(clip) }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {
+                        if (session.browsed && !s.has(clip.id) && vm.canDislike(clip)) IconButton(onClick = { vm.askDislike(clip) }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {
                             Icon(Icons.Default.ThumbDown, "Dislike", tint = Color.White)
                         }
                         // Opened from what was hidden ([openHidden]): it was wrong about this one.
-                        if (!session.browsed && clip.id in vm.discover.out) IconButton(onClick = { vm.showAnyway(clip); vm.say("Back in the list") }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {
+                        if (session.leftOut && clip.id in vm.discover.out) IconButton(onClick = { vm.showAnyway(clip); vm.say("Back in the list") }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {
                             Icon(Icons.Default.Visibility, "Show in the list", tint = Color.White)
                         }
                         // Related: RedGifs' own "more like this" list for the clip, shown in Discover.

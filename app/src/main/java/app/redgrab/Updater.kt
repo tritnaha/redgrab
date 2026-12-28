@@ -142,7 +142,7 @@ object Updater {
                 _state.value = State.Downloading(r, 0)
                 val http = RedGifsApi.clientFor(ctx.userAgent)
                 // The asset's API address answers with the file itself when asked for "octet-stream".
-                http.newCall(request(r.assetUrl, "application/octet-stream").build()).execute().use { resp ->
+                http.newCall(request(r.assetUrl, "application/octet-stream").tag(Traffic.Kind::class.java, Traffic.Kind.App).build()).execute().use { resp ->
                     if (!resp.isSuccessful) throw HttpException(resp.code, explain(resp.code))
                     val part = File(out.path + ".part")
                     part.outputStream().use { o ->

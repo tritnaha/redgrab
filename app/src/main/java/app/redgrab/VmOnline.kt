@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 // The Online tab: feeds, search, suggestions, niches, the content filter, Reddit. Part of MainViewModel, kept in a file of its own.
@@ -311,11 +312,14 @@ private fun MainViewModel.keepContentPrefs(allowed: Set<String>): Boolean {
 /** Stores the content filter on your RedGifs account if it doesn't have it yet; [then] whether that worked or not. */
 internal fun MainViewModel.sendContentPrefs(then: () -> Unit = {}) {
     if (!prefs.contentPrefsUnsent || !prefs.signedIn) return then()
-    val now = prefs.contentPrefs
     viewModelScope.launch {
-        withContext(Dispatchers.IO) { runCatching { withRedGifs(getApplication()) { it.setAccountPrefs(ContentPrefs.ALL.filter { p -> p in now }) } } }
-            .onSuccess { if (prefs.contentPrefs == now) prefs.contentPrefsUnsent = false }
-            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; AppLog.w("Preferences not stored on RedGifs (they still apply in the app): ${it.message}") }
+        // One at a time: of two on their way at once the older one may be the last to get there. (Changed twice meanwhile, the next one has it all.)
+        contentPrefsTurn.withLock {
+            val now = prefs.contentPrefs
+            if (prefs.contentPrefsUnsent) withContext(Dispatchers.IO) { runCatching { withRedGifs(getApplication()) { it.setAccountPrefs(ContentPrefs.ALL.filter { p -> p in now }) } } }
+                .onSuccess { if (prefs.contentPrefs == now) prefs.contentPrefsUnsent = false }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; AppLog.w("Preferences not stored on RedGifs (they still apply in the app): ${it.message}") }
+        }
         then()
     }
 }

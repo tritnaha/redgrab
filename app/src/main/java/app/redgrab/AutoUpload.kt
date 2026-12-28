@@ -474,12 +474,12 @@ internal fun CloudSender.with(first: NewFirst?) = also { if (first != null) { be
 
 /**
  * A mark of what a backup's list would say now: another one when a clip, a collection, a setting or a saved file is another.
- * What changes with every look at the app (history, counts, searches) doesn't count; it goes along with the next list.
+ * What changes with every look at the app (history, counts, searches, what the dislikes learn) doesn't count; it goes along with the next list.
  */
 internal fun Library.listMark(withFiles: Boolean): String {
     val d = backupData(withFiles)
     val values = d.values.filterKeys { k -> k != "history" && !k.startsWith("recent.") && !k.startsWith("creatorSeen.") }.toSortedMap()
-    val list = Backup.toJson(d.copy(made = 0, build = 0, shown = emptyList(), events = emptyList(), syncs = emptyList(), values = values))
+    val list = Backup.toJson(d.copy(made = 0, build = 0, shown = emptyList(), events = emptyList(), syncs = emptyList(), values = values, dislikes = d.dislikes.unlearned()))
     val files = if (withFiles) forCloud(backupFiles()).map { "${it.path}\t${it.size}\t${it.modified}" }.sorted().joinToString("\n") else ""
     return ElgigantenCloud.md5((list + "\n" + files + "\n" + prefs.uploadEdits + prefs.crypt?.id.orEmpty()).byteInputStream())
 }

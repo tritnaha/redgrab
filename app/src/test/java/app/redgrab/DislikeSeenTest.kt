@@ -1,0 +1,212 @@
+package app.redgrab
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
+import app.redgrab.ui.DiscoverScreen
+import app.redgrab.ui.DislikeSheet
+import app.redgrab.ui.Hides
+import app.redgrab.ui.HidingSheet
+import app.redgrab.ui.PlayerScreen
+import app.redgrab.ui.SettingsGroup
+import app.redgrab.ui.SettingsScreen
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import kotlin.math.sqrt
+
+/** What "Dislike" is like to look at, on the real screens with made-up clips: nothing moves under your eyes, what is said can be read, and what you had shown stays. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], application = RedGrabApp::class, qualifiers = LookPhone.UPRIGHT)
+class DislikeSeenTest {
+    private val app get() = RuntimeEnvironment.getApplication() as RedGrabApp
+    private lateinit var vm: MainViewModel
+    private var phone: LookPhone? = null
+    private val feed = Feed.EromeSearch("quiet hills")
+    private val picture get() = LookModel.of(LookHalf.Picture).now
+    private val words get() = LookModel.of(LookHalf.Words).now
+    private val heads by lazy { LookHeads.read(app.assets.open(LookHeads.NUMBERS).readBytes(), app.assets.open(LookHeads.ABOUT).reader().readText()) }
+
+    private fun scoring(z: (Cuts) -> Float): FloatArray {
+        val l = heads.trained(DislikeWords.BLACK_MAN)!!; val long = sqrt(l.w.sumOf { it.toDouble() * it })
+        val a = DoubleArray(512) { l.w[it] / long }
+        val b = DoubleArray(512) { ((it * 7919) % 13 - 6).toDouble() }; val along = b.indices.sumOf { b[it] * a[it] }; for (i in b.indices) b[i] -= along * a[i]
+        val wide = sqrt(b.sumOf { it * it }); val c = ((z(l.cuts) + l.offset) / long).coerceIn(-1.0, 1.0); val s = sqrt(1 - c * c)
+        return FloatArray(512) { (c * a[it] + s * b[it] / wide).toFloat() }
+    }
+
+    /** What each made-up clip is. The model takes one picture at a time, [LOOK] ms each; what it needs from the network takes a while as well. */
+    private enum class Is { Fine, Sure, FilmFine, FilmSure, FilmDoubt }
+    private fun kind(id: String): Is = when (id.removePrefix("er-look").toInt() % 20) { 2, 9, 14 -> Is.Sure; 4, 17 -> Is.FilmSure; 7 -> Is.FilmDoubt; 0, 11, 15, 19 -> Is.FilmFine; else -> Is.Fine }
+    private val turn = Mutex(); private var looks = 0
+    private val slow = object : Looker {
+        val stills = HashMap<String, FloatArray>(); val films = HashMap<String, List<FloatArray>>()
+        override suspend fun picture(c: Clip): FloatArray? = stills[c.id] ?: run {
+            delay(150); turn.withLock { delay(LOOK); looks++ }
+            scoring { when (kind(c.id)) { Is.Fine -> it.no - 1; Is.Sure -> it.sure + .5f; else -> (it.doubt + it.sure) / 2 } }.also { stills[c.id] = it }
+        }
+        override suspend fun moments(c: Clip): List<FloatArray> = films[c.id] ?: run {
+            delay(900)
+            List(3) { turn.withLock { delay(LOOK); looks++ }; scoring { when (kind(c.id)) { Is.FilmSure -> it.sure2 + 1; Is.FilmDoubt -> (it.doubt2 + it.sure2) / 2; else -> it.doubt2 - 4 } } }.also { films[c.id] = it }
+        }
+        override suspend fun sentence(s: String): FloatArray? = null
+    }
+
+    private fun hills(i: Int, bright: Boolean = false): String {
+        val f = File(app.cacheDir, "seen$i$bright.png"); val b = Bitmap.createBitmap(240, 426, Bitmap.Config.ARGB_8888); val c = Canvas(b); val p = Paint(Paint.ANTI_ALIAS_FLAG); val hue = i * 47f % 360
+        fun hsv(h: Float, s: Float, v: Float) = Color.HSVToColor(floatArrayOf((h + 360) % 360, s, v))
+        if (bright) c.drawColor(0xFFFBF7F2.toInt()) else {
+            p.shader = LinearGradient(0f, 0f, 0f, 300f, hsv(hue, .5f, .9f), hsv(hue + 40, .3f, 1f), Shader.TileMode.CLAMP); c.drawRect(0f, 0f, 240f, 426f, p); p.shader = null
+            repeat(3) { l -> p.color = hsv(hue + 180, .5f, .55f - l * .13f); c.drawOval(-130f + l * 80, 220f + l * 60, 300f + l * 80, 600f, p) }
+        }
+        p.color = if (bright) 0xFFD9D2C8.toInt() else Color.WHITE; p.textSize = 90f; c.drawText("$i", 60f, 140f, p)
+        f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return "file://${f.path}"
+    }
+    private fun clip(i: Int, bright: Boolean = false) = Clip(id = "er-look$i", hd = "https://x.invalid/$i.gif", sd = null, thumb = hills(i, bright), duration = 5.0, width = 1080, height = 1920, hasAudio = true,
+        user = "somebody$i", created = 1L + i, sources = emptySet(), tags = listOf("Quiet hills", "Morning light"))
+
+    @Before fun begin() {
+        Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).copyPixelsToBuffer(java.nio.ByteBuffer.allocateDirect(16))
+        LookModel.state(app); LookModel.state(app, LookHalf.Words); picture.value = LookModel.State.Missing; words.value = LookModel.State.Missing
+        vm = MainViewModel(app); vm.offline = false
+    }
+    @After fun close() {
+        vm.disliking = null; vm.hidingShown = null; vm.player = null; phone?.pass(100); phone?.close(); PictureCheck.forTests = null; picture.value = LookModel.State.Missing; words.value = LookModel.State.Missing
+        vm.gate.stop(); vm.learnJob?.cancel(); vm.viewJob?.cancel(); vm.modelJob?.cancel(); vm.tagsJob?.cancel()
+    }
+
+    private fun list(clips: List<Clip>) { vm.pageCache.put(vm.pageCache.key(feed, OnlineOrder.Trending, 1, null, vm.pageSalt(vm.discover.copy(feed = feed))), OnlinePage(clips, 1, 1)) }
+    private fun all(): List<SemanticsNode> {
+        val g = Class.forName("android.view.WindowManagerGlobal").let { c -> c.getMethod("getInstance").invoke(null).let { i -> c.getDeclaredField("mViews").apply { isAccessible = true }.get(i) } } as List<*>
+        fun roots(v: View): List<RootForTest> = if (v is RootForTest) listOf(v) else (v as? ViewGroup)?.let { p -> (0 until p.childCount).flatMap { roots(p.getChildAt(it)) } }.orEmpty()
+        return g.reversed().flatMap { roots(it as View) }.flatMap { r -> r.measureAndLayoutForTest(); r.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true) }
+    }
+    private fun SemanticsNode.words() = config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+    private fun words() = all().flatMap { it.words() }
+
+    /** Where each clip that is openly there stands on screen. */
+    private fun there(): Map<String, Pair<Int, Int>> = vm.onlineGrid.layoutInfo.visibleItemsInfo.mapNotNull { i -> (i.key as? String)?.takeIf { vm.gate.judged(it) && vm.gate.check(it) == ClipCheck.Fine }?.let { it to (i.offset.x to i.offset.y) } }.toMap()
+
+    /** "Newest" with "Unseen", a phone that takes 0.3 s a look: nobody touches it, and no clip that is there to see moves. */
+    @Test fun whatIsShownStaysWhereItIsWhileTheRestIsLookedAt() {
+        PictureCheck.forTests = slow
+        vm.prefs.unseenOnly = true; vm.unseenOnly = true
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(DislikeWords.of(DislikeWords.BLACK_MAN)), 1)) }; vm.takeDislikes()
+        list(List(40, ::clip))
+        phone = LookPhone(LookPhone.UPRIGHT).also { it.show(vm) { DiscoverScreen(vm, {}, {}) } }
+        repeat(80) { phone!!.pass(25); if (vm.gate.on) return@repeat; Thread.sleep(10) }
+        vm.openFeed(feed, OnlineOrder.Trending)
+        repeat(200) { if (vm.discover.loaded.isEmpty()) { phone!!.pass(1); Thread.sleep(10) } }
+        var before = there(); var last = before; val moved = ArrayList<String>()
+        fun seen() = vm.onlineGrid.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.filter { it.startsWith("er-") }
+        for (t in 1..150) {
+            phone!!.pass(100); all()
+            val now = there(); val n = now.keys.intersect(before.keys).filter { now[it] != before[it] }
+            if (n.isNotEmpty()) moved += "at ${t / 10.0} s: ${n.size} of the ${before.size} that were there to see"
+            // (Shown just now, at the place it had until then, it may not have been drawn yet.)
+            before = now.filterKeys { it in last }; last = now
+        }
+        assertTrue("not all are looked at", seen().none { vm.gate.check(it) == ClipCheck.Waiting }); assertTrue("nothing went", vm.discover.hidden >= 3)
+        // What the first look was sure of is gone; only what took the second one is shut in its place.
+        assertTrue("${seen()}", seen().none { kind(it) == Is.Sure })
+        assertEquals("clips that were there to see have moved", emptyList<String>(), moved)
+    }
+
+    private fun lin(v: Int): Double {
+        val x = v / 255.0
+        return if (x <= 0.04045) x / 12.92 else Math.pow((x + 0.055) / 1.055, 2.4)
+    }
+    private fun light(c: Int): Double = 0.2126 * lin(Color.red(c)) + 0.7152 * lin(Color.green(c)) + 0.0722 * lin(Color.blue(c))
+    private fun contrast(a: Int, b: Int): Double { val x = light(a); val y = light(b); return (maxOf(x, y) + 0.05) / (minOf(x, y) + 0.05) }
+
+    /** White words over the blurred picture of a bright clip: in the list, and in the clip view. */
+    @Test fun theReasonCanBeReadOverABrightClip() {
+        PictureCheck.forTests = object : Looker {
+            override suspend fun picture(c: Clip) = scoring { (it.doubt + it.sure) / 2 }
+            override suspend fun moments(c: Clip): List<FloatArray> = emptyList()
+            override suspend fun sentence(s: String): FloatArray? = null
+        }
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(DislikeWords.of(DislikeWords.BLACK_MAN)), 1)) }; vm.takeDislikes()
+        list(List(9) { clip(it, bright = true) })
+        phone = LookPhone(LookPhone.UPRIGHT).also { it.show(vm) { DiscoverScreen(vm, {}, {}); vm.player?.let { PlayerScreen(vm, it) } } }
+        vm.openFeed(feed, OnlineOrder.Trending)
+        repeat(200) { if (vm.checkOf(clip0) !is ClipCheck.Doubtful) { phone!!.pass(25); Thread.sleep(10) } }
+        fun behind(name: String, x: Float, y: Float) = contrast(Color.WHITE, BitmapFactory.decodeFile("build/looks/$name.png").getPixel(x.toInt(), y.toInt()))
+        // In the clip view: between the word and the button under it, and inside the button. In the list (drawn after it: its pictures are loaded by then): the tile's middle, beside the word.
+        vm.openOnlinePlayer(vm.discover.items, 0); repeat(60) { phone!!.pass(25); Thread.sleep(15) }; phone!!.draw("dislike-bright-clip")
+        val button = all().first { "Show it" in it.words() }.boundsInRoot
+        val open = behind("dislike-bright-clip", button.center.x, button.top - 6f)
+        val press = behind("dislike-bright-clip", button.left + button.width * .06f, button.center.y)
+        vm.player = null; repeat(60) { phone!!.pass(25); Thread.sleep(15) }; phone!!.draw("dislike-bright-list")
+        val tile = all().first { "Blurred: Black men" in it.words() }.boundsInRoot
+        val inList = behind("dislike-bright-list", tile.left + tile.width * .08f, tile.center.y)
+        assertTrue("reason in the list %.2f, in the clip view %.2f, button %.2f".format(inList, open, press), minOf(inList, open, press) >= 4.5)
+    }
+    private val clip0 by lazy { clip(0, true) }
+
+    /** What one would type to find it. */
+    @Test fun theSettingsSearchFindsWhatDislikeIsMadeOf() {
+        PictureCheck.forTests = slow
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(DislikeWords.of(DislikeWords.BLACK_MAN)), 1)) }; vm.takeDislikes()
+        phone = LookPhone(LookPhone.UPRIGHT).also { it.show(vm) { SettingsScreen(vm, {}, {}, false) } }
+        val missed = listOf("dislike", "hide", "hide clips", "black men", "men only", "interracial", "blur", "blurred", "not checked", "judge", "picture check", "model", "remove file", "download", "blocked tags", "wrong", "creator").filter { q ->
+            vm.settingsQuery = q; phone!!.pass(600); "Dislikes" !in words() && !(q == "blocked tags" && "Hidden tags" in words()) }
+        assertEquals(emptyList<String>(), missed)
+    }
+
+    /** A clip two descriptions have something against, brought back by hand: it stays back after the app was started anew. */
+    @Test fun whatWasShownAgainStaysAfterARestart() {
+        val a = heads.trained(DislikeWords.BLACK_MAN)!!; val b = heads.trained(DislikeWords.INTERRACIAL)!!
+        fun long(l: LookLine) = sqrt(l.w.sumOf { it.toDouble() * it })
+        val both = DoubleArray(512) { a.w[it] / long(a) + b.w[it] / long(b) }; val wide = sqrt(both.sumOf { it * it }); val v = FloatArray(512) { (both[it] / wide).toFloat() }
+        PictureCheck.forTests = object : Looker {
+            override suspend fun picture(c: Clip) = if (c.id == "er-look2") v else scoring { it.no - 1 }
+            override suspend fun moments(c: Clip): List<FloatArray> = emptyList()
+            override suspend fun sentence(s: String): FloatArray? = null
+        }
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(DislikeWords.of(DislikeWords.BLACK_MAN)), 1)).with(Dislike(Disliked.Kind(DislikeWords.of(DislikeWords.INTERRACIAL)), 1)) }; vm.takeDislikes()
+        list(List(12, ::clip))
+        fun until(what: () -> Boolean) = repeat(300) { if (!what()) { phone!!.pass(25); Thread.sleep(10) } }
+        phone = LookPhone(LookPhone.UPRIGHT).also { it.show(vm) { DiscoverScreen(vm, {}, {}) } }
+        repeat(80) { phone!!.pass(25); Thread.sleep(5) }
+        vm.openFeed(feed, OnlineOrder.Trending); until { "er-look2" in vm.discover.out }
+        vm.showAnyway(vm.discover.leftOut.first { it.clip.id == "er-look2" }.clip); phone!!.pass(1_500); until { vm.discover.items.any { it.id == "er-look2" } }
+        assertTrue("it is back", vm.discover.items.any { it.id == "er-look2" })
+        // The app is started anew.
+        val old = vm; phone!!.close(); old.gate.stop(); old.learnJob?.cancel(); old.viewJob?.cancel(); old.modelJob?.cancel()
+        vm = MainViewModel(app); vm.offline = false; list(List(12, ::clip))
+        phone = LookPhone(LookPhone.UPRIGHT).also { it.show(vm) { DiscoverScreen(vm, {}, {}) } }
+        repeat(80) { phone!!.pass(25); Thread.sleep(5) }
+        vm.openFeed(feed, OnlineOrder.Trending); until { vm.discover.items.isNotEmpty() && vm.discover.items.all { vm.gate.judged(it.id) } && vm.discover.items.none { vm.checkOf(it) == ClipCheck.Waiting } }
+        phone!!.pass(1_500)
+        assertEquals("hidden again after a restart by", null, vm.discover.out["er-look2"]?.text)
+    }
+
+    private companion object { const val LOOK = 300L }
+}

@@ -186,6 +186,8 @@ fun DislikeSheet(vm: MainViewModel, d: DislikeDraft) {
                 TextButton(onClick = close) { Text("Cancel") }
                 Spacer(Modifier.width(8.dp))
                 Button(enabled = d.any, onClick = {
+                    // (Pressed twice before the sheet is gone: "Undo" would lead back to the first time.)
+                    if (vm.disliking !== d || d.sent) return@Button
                     val wants = if (can) d.wants else emptyList()
                     vm.dislike(d.clip, wants, d.creator, d.onlyThis, d.tags.toList(), if (can) d.labelsOff else emptyList())
                     val own = wants.any { it.concept == null }

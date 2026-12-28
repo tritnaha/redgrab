@@ -12,11 +12,11 @@ import java.util.concurrent.atomic.AtomicLongArray
 
 /**
  * How much the app downloads, by kind: lists and pages (the sites' answers: likes, collections, feeds, searches),
- * pictures (thumbnails), and clips (played or saved). Counted as it arrives over the network, before it is unpacked;
+ * pictures (thumbnails), clips (played or saved), and the app's own files (updates, the picture check). Counted as it arrives over the network, before it is unpacked;
  * what comes from a cache on the phone isn't counted. Kept across restarts until it is reset.
  */
 object Traffic {
-    enum class Kind(val label: String) { Lists("Lists and pages"), Pictures("Pictures"), Clips("Clips") }
+    enum class Kind(val label: String) { Lists("Lists and pages"), Pictures("Pictures"), Clips("Clips"), App("App files") }
 
     private val bytes = AtomicLongArray(Kind.entries.size)
     private val calls = AtomicLongArray(Kind.entries.size)
@@ -55,7 +55,8 @@ object Traffic {
     val interceptor = Interceptor { chain ->
         val r = chain.proceed(chain.request())
         val body = r.body ?: return@Interceptor r.also { add(Kind.Lists, 0, call = true) }
-        val kind = kindOf(r.header("Content-Type"), chain.request().url.encodedPath)
+        // (A file of the app's own is asked for with its kind: by what comes it would be a clip.)
+        val kind = chain.request().tag(Kind::class.java) ?: kindOf(r.header("Content-Type"), chain.request().url.encodedPath)
         add(kind, 0, call = true)
         val counted = object : ForwardingSource(body.source()) {
             override fun read(sink: Buffer, byteCount: Long): Long = super.read(sink, byteCount).also { if (it > 0) add(kind, it, call = false) }

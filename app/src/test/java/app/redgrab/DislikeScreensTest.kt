@@ -343,7 +343,7 @@ class DislikeScreensTest {
         press("Delete @somebody0"); assertTrue(vm.dislikes.creators.isEmpty())
         fun ones() = vm.dislikes.list.count { it.what is Disliked.One }
         press("Show single clips again"); assertEquals("before the question was answered", 1, ones()); press("Show"); assertEquals(0, ones())
-        press("Delete Black men"); assertTrue(vm.dislikes.isEmpty); assertNotNull(saying("None yet."))
+        press("Delete Black men"); assertTrue(vm.dislikes.isEmpty); assertNotNull(saying("None yet. Dislike an online clip to add one."))
         vm.hidingShown = null; pass(600)
         press("Hidden tags"); assertNotNull(saying("Same as RedGifs' blocked tags")); assertNotNull(saying("Needs the RedGifs sign-in"))
         press("Remove #hills2"); assertTrue(vm.hiddenTags.isEmpty()); until("not back") { ids() == (0..8).toList() }

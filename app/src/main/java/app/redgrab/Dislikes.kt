@@ -108,6 +108,12 @@ data class Dislikes(val list: List<Dislike> = emptyList()) {
     /** Every clip that was ever disliked, whatever is switched on now: none of them speaks for what you like ([Taste]). */
     val said: Set<String> by lazy { list.flatMapTo(HashSet()) { d -> d.disliked.map { it.clip } + listOfNotNull((d.what as? Disliked.One)?.clip) } }
 
+    /** Clips you had shown although a description was against them: you want to see them, so no other one hides them by their picture either. (Disliked since, one is in [clips].) */
+    val shown: Set<String> by lazy { list.flatMapTo(HashSet()) { d -> d.wrong.map { it.clip } } }
+
+    /** Without what the descriptions have learned: what you chose yourself, and which clips are hidden for it. */
+    fun unlearned() = Dislikes(list.map { d -> d.copy(disliked = d.disliked.map { Example(it.clip, it.at) }, wrong = emptyList(), said = null) })
+
     /** [d] in place of the one of the same kind, or first. */
     fun with(d: Dislike) = Dislikes(if (this[d.key] != null) list.map { if (it.key == d.key) d else it } else listOf(d) + list)
     fun without(key: String) = if (this[key] == null) this else Dislikes(list.filter { it.key != key })

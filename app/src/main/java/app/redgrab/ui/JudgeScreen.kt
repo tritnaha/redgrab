@@ -167,7 +167,7 @@ private fun Showing(vm: MainViewModel, j: Judging, onSignIn: () -> Unit, modifie
         c != null -> key(c.id) {
             Box(Modifier.aspectRatio(c.shape()).clip(RoundedCornerShape(look.corner ?: 8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                 AsyncImage(c.thumb, "The clip", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-                VideoPreview(vm, c, allowStream = true, Modifier.fillMaxSize())
+                VideoPreview(vm, c, allowStream = true, Modifier.fillMaxSize(), stepsAside = false)
             }
         }
         j.error != null -> Wrong(vm, j, onSignIn, Modifier)
@@ -199,7 +199,8 @@ private fun Answers(j: Judging, all: Judgements, modifier: Modifier) {
         }
     }
 }
-private const val GLANCE_MS = 300L
+/** A second tap that comes sooner than this was meant for what stood there before. */
+internal const val GLANCE_MS = 300L
 
 /** How the check did, kind by kind: how many of the clips it hides, and how many with those it blurs. */
 @Composable

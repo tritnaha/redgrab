@@ -467,6 +467,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- what to show: content preferences ------------------------------------------------
 
+    internal val contentPrefsTurn = kotlinx.coroutines.sync.Mutex()
     var contentPrefs by mutableStateOf(prefs.contentPrefs)
         internal set
 
@@ -510,6 +511,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal var viewJob: kotlinx.coroutines.Job? = null
     internal var tagsJob: kotlinx.coroutines.Job? = null
     internal var tagsAgain = false
+    /** Hidden tags that RedGifs was given and didn't take, in this run of the app ([Evidence.key]). */
+    internal var tagsLeft = emptySet<String>()
 
     // ---- niches: browse, search, follow -----------------------------------------------------
 

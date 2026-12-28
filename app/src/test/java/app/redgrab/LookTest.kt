@@ -312,6 +312,28 @@ class LookTest {
         }
     }
 
+    /** Android's reader, with a video it can read: it reads here and there. */
+    @Implements(MediaMetadataRetriever::class) class Reads {
+        @Implementation protected fun setDataSource(s: MediaDataSource) { val b = ByteArray(1000); for (i in 0..3) s.readAt(i * 200_000L, b, 0, 1000) }
+        @Implementation protected fun extractMetadata(k: Int): String? = when (k) { 9 -> "10000"; 18 -> "50"; 19 -> "40"; else -> null }
+        @Implementation protected fun getFrameAtTime(t: Long, o: Int, p: MediaMetadataRetriever.BitmapParams): Bitmap = Bitmap.createBitmap(50, 40, Bitmap.Config.ARGB_8888)
+        @Implementation protected fun release() {}
+    }
+
+    /** While there is no room for the model, a video isn't fetched: what came would be of no use, and it would be fetched again. */
+    @Test @Config(shadows = [Reads::class]) fun withoutRoomForTheModelNoVideoIsRead() = runBlocking {
+        val film = ByteArray(1_000_000)
+        LocalServer(false) { a -> val (f, t) = a.headers.getValue("range").removePrefix("bytes=").split('-').map { it.toInt() }; Answer(206, film.copyOfRange(f, minOf(t + 1, film.size)), mapOf("Content-Range" to "bytes $f-${minOf(t, film.size - 1)}/${film.size}")) }.use { s ->
+            val c = clip("a", null, sd = s.at("127.0.0.1")); var room = false
+            val l = PhoneLooker(app, scope, LookNet<FloatArray>(scope, { File("there") }, { says { floatArrayOf(1f) } }, { room }, none), net(says { error("not asked for") })) { true }
+            repeat(5) { assertEquals(0, l.moments(c).size) }
+            assertEquals("the video was read although nothing could be looked at", 0, s.asked.size)
+            room = true; assertEquals(3, l.moments(c).size)
+            // Open already: it needs no more room.
+            room = false; assertEquals(3, l.moments(clip("b", null, sd = s.at("127.0.0.1"))).size)
+        }
+    }
+
     @Test fun leavingTheScreenAndComingBack() = runBlocking {
         LookModel.restartForTests(library = true); zeros(File(look, PICTURE), LookModel.BYTES)
         shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 4L shl 30; threshold = 1 })

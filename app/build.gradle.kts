@@ -82,8 +82,8 @@ android {
 
     buildTypes {
         release {
-            // Code and resources the app never uses are removed (most of the icon set, for one): about 6.5 MB
-            // instead of 18. Names are kept, so logs and crash reports stay readable. -PnoShrink builds it whole.
+            // Code and resources the app never uses are removed (most of the icon set, for one): about 15 MB,
+            // 7 of them the picture check's library. Names are kept, so logs and crash reports stay readable. -PnoShrink builds it whole.
             val shrink = !project.hasProperty("noShrink")
             isMinifyEnabled = shrink
             isShrinkResources = shrink

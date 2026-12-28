@@ -85,11 +85,13 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
         var vain = 0; var rest = 0L
         /** When it was asked about, how long it has been looked at since, and whether any of that was a while in coming: what is remembered from before says nothing about how fast this is. */
         var asked = 0L; var spent = 0L; var took = false
+        /** Nothing against it, and shown as soon as the list has closed up ([sweep]). */
+        var opens = false
         /** The descriptions its picture is needed for, worked out once for [of] in a round. */
         var by: List<KindLine>? = null; var of: Clip? = null
 
         /** To be looked at as if it never had been. What is said of it stays until then. */
-        fun anew() { round = 0; film = false; vain = 0; rest = 0; asked = 0; by = null }
+        fun anew() { round = 0; film = false; vain = 0; rest = 0; asked = 0; by = null; opens = false }
     }
 
     /** A clip that is being looked at now, since [from]. */
@@ -144,7 +146,7 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
     }
 
     /** You want to see this one whatever it is. */
-    fun show(id: String) { shown = shown + id; marks[id]?.check = ClipCheck.Fine; going -= id }
+    fun show(id: String) { shown = shown + id; marks[id]?.run { check = ClipCheck.Fine; opens = false }; going -= id }
 
     /** Not any more: like one that was never looked at. */
     fun unshow(id: String) { shown = shown - id; marks[id]?.run { anew(); check = ClipCheck.Waiting } }
@@ -165,7 +167,9 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
     fun look(v: View) { view = v; pump() }
 
     private fun all() = if (view.picks.isEmpty()) view.items else view.items + view.picks
-    private fun lastInView(): Int { val v = view.visible.toHashSet(); return if (v.isEmpty()) -1 else all().indexOfLast { it.id in v } }
+    /** From the first of [all] in view to the last. (One between them that isn't is about to be: the list was just filled anew.) */
+    private fun inView(all: List<Clip>): IntRange { val v = view.visible.toHashSet(); return all.indexOfFirst { it.id in v }..all.indexOfLast { it.id in v } }
+    private fun lastInView(): Int = inView(all()).last
 
     /** (A picture that is in memory is judged at once, which asks for the next one: a round, not a call within a call.) */
     private fun pump() {
@@ -182,10 +186,10 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
      * one of them waits, nothing further down is begun, but for a single one when there is nothing else to load.
      */
     private fun fill() {
-        val all = all(); val last = lastInView(); val seen = view.visible.toHashSet()
+        val all = all(); val seen = inView(all); val last = seen.last
         val order = LinkedHashMap<String, Clip>()
         for (c in view.open) order[c.id] = c
-        if (seen.isNotEmpty()) for (c in all) if (c.id in seen) order.putIfAbsent(c.id, c)
+        if (last >= 0) for (i in seen) order.putIfAbsent(all[i].id, all[i])
         val near = order.size; val again = order.values.filter { c -> (marks[c.id]?.vain ?: 0) > 0 && c !== view.open.firstOrNull() }
         for (c in again) { order -= c.id; order[c.id] = c }
         for (i in last + 1..minOf(last + AHEAD, all.lastIndex)) order.putIfAbsent(all[i].id, all[i])
@@ -252,17 +256,29 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
         // (Shown by you while it was being looked at.)
         val verdict = if (c.id in shown) ClipCheck.Fine else found
         m.round = round
-        if (verdict !is ClipCheck.Hidden || !mayGo(c.id, m)) { going -= c.id; if (verdict is ClipCheck.Hidden) shut(c.id, m, verdict) else m.check = verdict; return }
-        going[c.id] = verdict.why
+        if (verdict !is ClipCheck.Hidden || !mayGo(c.id, m)) {
+            going -= c.id
+            if (verdict is ClipCheck.Hidden) shut(c.id, m, verdict)
+            else if (m.check == ClipCheck.Waiting && verdict == ClipCheck.Fine && c.id !in shown && (going.isNotEmpty() || overtook(c.id))) { m.opens = true; sweep() } else m.check = verdict
+            return
+        }
+        going[c.id] = verdict.why; sweep()
+    }
+
+    /** Shown now it would move in a moment, or keep one before it in its place that should go: that one is being looked at, and the list closes up without it. */
+    private fun overtook(id: String): Boolean { val all = all(); val seen = inView(all); val at = all.indexOfFirst { it.id == id }; return at in seen && (seen.first until at).any { working[all[it].id]?.film == false } }
+
+    private fun sweep() {
         // Several at once: the list closes up now and then instead of at every clip.
         if (sweep?.isActive != true) sweep = run { delay(SWEEP_MS); sweep = null; clear() }
     }
 
-    /** Taken out is what comes after the clips on screen, and what is still a plain tile there. Anything above would move the ones you look at. */
+    /** Taken out is what comes after the clips on screen, and what is still a plain tile there with none after it that is shown already. Anything else would move the ones you look at. */
     private fun mayGo(id: String, m: Mark): Boolean {
         if (id == view.open.firstOrNull()?.id) return false
-        val at = all().indexOfFirst { it.id == id }
-        return at > lastInView() || id in view.visible && m.check == ClipCheck.Waiting
+        val all = all(); val at = all.indexOfFirst { it.id == id }
+        val seen = inView(all)
+        return at > seen.last || at >= 0 && at in seen && m.check == ClipCheck.Waiting && (at + 1..seen.last).none { check(all[it].id) == ClipCheck.Fine }
     }
 
     /** Stays, blurred. Gone from the list and the clip view by itself meanwhile, it wasn't seen: it is looked at when it comes back, and goes then. */
@@ -274,6 +290,7 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
         val out = LinkedHashMap<String, Why>()
         for ((id, why) in going) { val m = marks[id] ?: continue; if (mayGo(id, m)) out[id] = why else shut(id, m, ClipCheck.Hidden(why)) }
         going.clear()
+        for (m in marks.values) if (m.opens) { m.opens = false; m.check = ClipCheck.Fine }
         // (One that comes back, or stays because its description was switched off just now, is looked at first.)
         for (id in out.keys) marks[id]?.run { anew(); check = ClipCheck.Waiting }
         if (out.isNotEmpty()) takeOut(out)

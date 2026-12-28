@@ -179,4 +179,6 @@ data class PlayerSession(val ids: List<String>, val index: Int,
                          /** Another version of the current clip picked to be shown in its place (its original, or one of its edited copies), by ID. */
                          val version: String? = null,
                          /** Opened from an online list: a clip in it that is doubtful is passed over. */
-                         val browsed: Boolean = false)
+                         val browsed: Boolean = false,
+                         /** Opened from what the online list leaves out ([openHidden]): each can be put back in it. */
+                         val leftOut: Boolean = false)

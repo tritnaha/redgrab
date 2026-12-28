@@ -219,13 +219,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 // What is on screen, for the battery figures.
-                val showing = when {
-                    AppLock.locked -> BatteryUse.Kind.Screens
-                    vm.editing != null -> BatteryUse.Kind.Editor
-                    vm.player != null -> BatteryUse.Kind.Clip
-                    gridTab -> BatteryUse.Kind.Still
-                    else -> BatteryUse.Kind.Screens
-                }
+                val showing = vm.showing(gridTab)
                 LaunchedEffect(showing) { BatteryUse.screen(showing) }
                 // Full-screen player on top of everything. Tapping a tag/performer in it jumps to Library.
                 vm.deleteRequest?.let { DeleteScreen(vm, it) }
@@ -344,4 +338,13 @@ class MainActivity : ComponentActivity() {
         AutoUpload.changed(this)
         super.onStop()
     }
+}
+
+/** What is on screen, for the battery figures. [grid]: the open tab is a list of clips. "Judge clips" counts as one, wherever it was opened from: a clip moves there too. */
+internal fun MainViewModel.showing(grid: Boolean): BatteryUse.Kind = when {
+    AppLock.locked -> BatteryUse.Kind.Screens
+    editing != null -> BatteryUse.Kind.Editor
+    player != null -> BatteryUse.Kind.Clip
+    judging != null || grid -> BatteryUse.Kind.Still
+    else -> BatteryUse.Kind.Screens
 }

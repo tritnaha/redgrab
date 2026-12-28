@@ -325,6 +325,8 @@ class Prefs(context: Context) : RedditStore, CloudStore {
     var hiddenTags: List<String> by lines("hiddenTags")
     /** When RedGifs was last asked for its "Blocked tags" (epoch millis). */
     var hiddenTagsAt: Long by long("hiddenTagsAt")
+    /** Since when RedGifs has said that none are left of those it had, which isn't believed at once (epoch millis); 0: it doesn't. */
+    var hiddenTagsGone: Long by long("hiddenTagsGone")
     /** What the RedGifs account [account] held of them when both were last the same; null for another account, or before the first time. */
     fun hiddenTagsAgreed(account: String): List<String>? =
         sp.getString("hiddenTagsAgreed", null)?.split('\n')?.takeIf { it[0] == account }?.drop(1)?.filter { it.isNotBlank() }

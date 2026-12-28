@@ -179,7 +179,7 @@ internal class LookNet<Q>(private val scope: CoroutineScope, private val file: (
         fun refuse()
     }
 
-    private var engine: LookEngine<Q>? = null
+    @Volatile private var engine: LookEngine<Q>? = null
     private var idle: Job? = null
     /** Whether [Guard.survived] has been said of the model that is open. */
     private var proven = false
@@ -187,8 +187,10 @@ internal class LookNet<Q>(private val scope: CoroutineScope, private val file: (
     @Volatile private var notBefore = System.nanoTime()
     private var short = false
     @Volatile private var off = false
-    /** Just failed: nothing is worth fetching for it now. */
+    /** Just failed. */
     val resting: Boolean get() = off || System.nanoTime() - notBefore < 0
+    /** Whether anything is worth fetching for it now: not while it rests, nor where there is no room to open it. */
+    val able: Boolean get() = !resting && (engine != null || roomy())
 
     /** Waits for [awake] first: while the app is away nothing is opened. */
     suspend fun run(q: Q): FloatArray? = withContext(Dispatchers.IO) {
@@ -279,7 +281,7 @@ internal class PhoneLooker(private val ctx: Context, private val scope: Coroutin
         if (address == null || !ready(LookHalf.Picture)) emptyList()
         else filmed.of(c.id) { films[c.id] ?: reads.withPermit {
             net.awake()
-            if (net.resting || vain[c.id]?.let { System.nanoTime() - it < AGAIN } == true) return@withPermit emptyList()
+            if (!net.able || vain[c.id]?.let { System.nanoTime() - it < AGAIN } == true) return@withPermit emptyList()
             val seen = frames(address, c.duration, inVain = { vain[c.id] = System.nanoTime() })
             val out = ArrayList<FloatArray>()
             var before: Bitmap? = null

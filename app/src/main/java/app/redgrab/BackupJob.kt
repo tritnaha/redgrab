@@ -339,7 +339,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 
     /** What is saved while [job] runs: it isn't counted, but [job] got somewhere with it. */
     private fun ahead(job: BackupJob.Job, cloud: ElgigantenCloud, check: () -> Unit, progress: (String) -> Unit) =
-        NewFirst(lib, cloud, job.id, check, got = { note(job) { it.copy(idle = 0) } }, progress = progress)
+        NewFirst(lib, cloud, job.id, check, got = { BatteryUse.did(BatteryUse.Kind.Backup); note(job) { it.copy(idle = 0) } }, progress = progress)
 
     /** [record]: null for files that went up as you saved them; the whole backup that follows has one. */
     private fun end(job: BackupJob.Job, record: BackupRecord?, message: String, restart: Boolean, failed: Boolean = record?.outcome == BackupRecord.Outcome.Failed): Result = synchronized(BackupJob) {

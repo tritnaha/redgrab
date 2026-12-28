@@ -6,8 +6,6 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import android.os.Looper
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -24,15 +22,11 @@ import app.redgrab.ui.HiddenHereSheet
 import app.redgrab.ui.Hides
 import app.redgrab.ui.HidingSheet
 import app.redgrab.ui.PlayerScreen
-import app.redgrab.ui.RedGrabTheme
 import app.redgrab.ui.SettingsGroup
 import app.redgrab.ui.SettingsScreen
-import app.redgrab.ui.askDislike
-import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -49,13 +43,12 @@ import kotlin.math.sqrt
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], application = RedGrabApp::class, qualifiers = "w412dp-h915dp-420dpi")
+@Config(sdk = [36], application = RedGrabApp::class, qualifiers = LookPhone.UPRIGHT)
 class DislikeLookTest {
     companion object {
         @org.junit.BeforeClass @JvmStatic fun onlyWhenAskedFor() = assumeTrue("LOOKS isn't set", System.getenv("LOOKS") != null)
     }
 
-    @get:org.junit.Rule val noRoute = NoRoute()
     private lateinit var vm: MainViewModel
     private lateinit var app: RedGrabApp
     private val feed = Feed.EromeSearch("quiet hills")
@@ -96,12 +89,10 @@ class DislikeLookTest {
         user = user, created = 1L + i, sources = emptySet(), tags = listOf("Quiet hills", "Morning light", "Walking", "Outdoors", "A longer tag with words"))
 
     private fun idle(ms: Long = 1) = shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
-    private fun until(what: String, ok: () -> Boolean) { repeat(400) { idle(); if (ok()) return; Thread.sleep(25) }; error(what) }
+    private fun until(what: String, ok: () -> Boolean) { repeat(400) { androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); idle(); if (ok()) return; Thread.sleep(25) }; error(what) }
 
     @Test fun whatBelongsToDislike() {
-        System.setProperty("roborazzi.test.record", "true")
         app = RuntimeEnvironment.getApplication() as RedGrabApp
-        shadowOf(app.packageManager).addActivityIfNotPresent(android.content.ComponentName(app, ComponentActivity::class.java))
         // Before anything runs beside the test: the computer's stand-in for Android's graphics looks up its classes the first time a
         // buffer is handed to it, and now and then doesn't find them from the thread that decodes a picture.
         Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).let { b -> b.copyPixelsToBuffer(java.nio.ByteBuffer.allocateDirect(b.byteCount)); b.copyPixelsToBuffer(java.nio.IntBuffer.allocate(4)) }
@@ -115,33 +106,24 @@ class DislikeLookTest {
         vm.openFeed(feed, OnlineOrder.Trending)
         until("the list isn't there") { vm.discover.loaded.isNotEmpty() && vm.gate.on }
 
-        var activity: ComponentActivity? = null
+        var phone: LookPhone? = null
         fun show(font: Float, content: @androidx.compose.runtime.Composable () -> Unit) {
-            activity?.finish()
-            RuntimeEnvironment.setFontScale(font)
-            activity = Robolectric.buildActivity(ComponentActivity::class.java).also { it.get().setTheme(android.R.style.Theme_Material_NoActionBar) }.setup().get().also { a ->
-                a.setContent { RedGrabTheme(vm.themeId) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    content()
-                    vm.disliking?.let { DislikeSheet(vm, it) }
-                    vm.hidingShown?.let { HidingSheet(vm, it) }
-                } } }
-            }
+            phone?.close()
+            phone = LookPhone(LookPhone.UPRIGHT, font).also { p -> p.show(vm) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                content()
+                vm.disliking?.let { DislikeSheet(vm, it) }
+                vm.hidingShown?.let { HidingSheet(vm, it) }
+            } } }
         }
-        fun draw(name: String, set: () -> Unit = {}) {
-            set()
-            vm.offline = false
-            repeat(10) { idle(300); Thread.sleep(100) }
-            captureScreenRoboImage("build/looks/dislike-$name.png")
-        }
+        // (Three times: a picture is asked for when its tile is first drawn, and is there a moment later.)
+        fun draw(name: String, set: () -> Unit = {}) { set(); vm.offline = false; repeat(3) { phone!!.draw("dislike-$name") } }
         val online: @androidx.compose.runtime.Composable () -> Unit = { DiscoverScreen(vm, {}, {}) }
         val picture = LookModel.of(LookHalf.Picture).now; val words = LookModel.of(LookHalf.Words).now
         val want = DislikeWords.of(DislikeWords.BLACK_MAN)
 
         // With two that are still being looked at.
         show(1f, online)
-        vm.offline = false
-        repeat(40) { idle(20); Thread.sleep(25) }
-        captureScreenRoboImage("build/looks/dislike-tiles.png")
+        draw("tiles")
         println("LOOK: " + vm.discover.items.joinToString { "${it.user} ${vm.checkOf(it)}" })
         for (t in listOf("spines", "contact", "house", "atlas")) draw("tiles-$t") { vm.changeTheme(t) }
         vm.changeTheme("redgrab")
@@ -153,7 +135,7 @@ class DislikeLookTest {
         vm.onlinePicked = emptySet()
 
         // Nothing came of those two.
-        held.complete(Unit); idle(100)
+        held.complete(Unit)
         draw("tiles-not-checked")
         draw("tiles-not-checked-5-wide") { vm.changeColumns(5) }
         vm.changeColumns(3)
@@ -195,7 +177,6 @@ class DislikeLookTest {
         // What was hidden in this list, and the filter it is a part of.
         show(1f) { DiscoverScreen(vm, {}, {}); over?.invoke() }
         draw("hidden") { over = { HiddenHereSheet(vm, {}, {}) } }
-        draw("hidden") // (its small picture comes a moment later)
         draw("filter") { over = { ContentPrefsDialog(vm) {} } }
         over = null
 
@@ -222,12 +203,15 @@ class DislikeLookTest {
             draw(if (font > 1) "clip-large-font" else "clip") { vm.openOnlinePlayer(vm.discover.items, 0) }
         }
         draw("clip-blurred") { vm.player = vm.player?.let { p -> p.copy(index = p.ids.indexOf(clips[1].id).coerceAtLeast(0)) } }
-        // The fullest row of buttons with the largest letters. (One that is still being looked at is drawn by DislikeScreensTest: its
-        // spinner makes the clock here run away.)
+        // The fullest row of buttons with the largest letters. (One that is still being looked at is drawn by DislikeScreensTest.)
         show(2f) { vm.player?.let { PlayerScreen(vm, it) } }
         draw("clip-largest-font") { clips[0].copy(id = "quiethills").let { c -> vm.player = PlayerSession(listOf(c.id), 0, mapOf(c.id to c), browsed = true) } }
         vm.player = null
-        held.complete(Unit)
+        // Nothing disliked yet.
+        vm.library.dislikes.change { Dislikes() }; vm.takeDislikes()
+        show(2f) { SettingsScreen(vm, {}, {}, false) }
+        draw("list-empty-large-font") { vm.hidingShown = Hides.Dislikes }
+        vm.hidingShown = null; phone?.close()
         PictureCheck.forTests = null
         picture.value = LookModel.State.Missing; words.value = LookModel.State.Missing
     }

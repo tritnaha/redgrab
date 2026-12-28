@@ -188,11 +188,12 @@ fun isPreviewing(moving: State<Set<String>>, id: String): Boolean {
  * A muted, looping preview drawn over a tile's still image. Saved clips play from the phone:
  * their small preview copy when one has been made (see [PreviewMaker]), else their own file (SD
  * if there is one, since it's lighter). Unsaved ones stream their SD version when [allowStream]
- * is on. Fades in once the first frame is ready, so there's never a black flash.
+ * is on. Fades in once the first frame is ready, so there's never a black flash. [stepsAside]: false for one that is
+ * looked at by itself, like the clip view's: it plays on beside a conversion, which doesn't wait for it (see [app.redgrab.Codecs]).
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun VideoPreview(vm: MainViewModel, clip: Clip, allowStream: Boolean, modifier: Modifier = Modifier) {
+fun VideoPreview(vm: MainViewModel, clip: Clip, allowStream: Boolean, modifier: Modifier = Modifier, stepsAside: Boolean = true) {
     if (clip.isImage) {
         // GIF/WebP: the image loader animates it; no video decoder needed.
         var uri by remember(clip.id) { mutableStateOf<Uri?>(null) }
@@ -265,7 +266,7 @@ fun VideoPreview(vm: MainViewModel, clip: Clip, allowStream: Boolean, modifier: 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(exo, lifecycle) {
         // Counted from here to the release below: a conversion waits until no preview holds a decoder (see Codecs).
-        app.redgrab.Codecs.previews.incrementAndGet()
+        if (stepsAside) app.redgrab.Codecs.previews.incrementAndGet()
         val obs = LifecycleEventObserver { _, ev ->
             when (ev) {
                 Lifecycle.Event.ON_STOP -> exo.pause()
@@ -274,7 +275,7 @@ fun VideoPreview(vm: MainViewModel, clip: Clip, allowStream: Boolean, modifier: 
             }
         }
         lifecycle.addObserver(obs)
-        onDispose { lifecycle.removeObserver(obs); exo.release(); app.redgrab.Codecs.previews.decrementAndGet() }
+        onDispose { lifecycle.removeObserver(obs); exo.release(); if (stepsAside) app.redgrab.Codecs.previews.decrementAndGet() }
     }
 
     AndroidView(

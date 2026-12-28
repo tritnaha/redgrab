@@ -479,4 +479,16 @@ class NewFirstTest {
         repeat(100) { assertFalse(f.between()) }
         assertEquals(once, door.asked.get()); assertTrue(stand.uploads.isEmpty())
     }
+
+    /** The battery page counts what went up: also the clip that went ahead of the others. */
+    @Test fun whatWentAheadIsCountedAsSentToo() {
+        before()
+        val m = object : Meters { override fun awake() = System.nanoTime() / 1_000_000; override fun elapsed() = awake(); override fun cpu() = 0L; override fun threadCpu() = 0L; override fun today() = 20_000L }
+        val b = BatteryBook(m); b.look(PhoneState(false, 80, 3_000_000L, null, 'w', true)); BatteryUse.book = b
+        try {
+            job(); during(2) { saveNow("new") }; run()
+            assertEquals(11, up().size)
+            assertEquals(11L, b.table(1).lines.first { it.kind == BatteryUse.Kind.Backup }.done)
+        } finally { BatteryUse.book = null }
+    }
 }
