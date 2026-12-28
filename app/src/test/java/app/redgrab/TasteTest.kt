@@ -212,4 +212,14 @@ class TasteTest {
         assertTrue(picks.none { it.clip.id in setOf("b0", "c0", "b1") })
         assertTrue(picks.take(6).all { it.clip.id.startsWith("b") })
     }
+
+    @Test
+    fun whatYouDislikedSpeaksForNothing() {
+        fun row(id: String, opened: Int) = ShownRow(id, now, now, 3, opened, 2, "maker-$id", "beach", "")
+        val saved = listOf(clip("s1", "ann", listOf("city")), clip("s2", "ann", listOf("city")))
+        fun liked(vararg disliked: String) = Taste.events(saved, emptyMap(), listOf(row("o1", 4), row("o2", 4), row("o3", 0)), now, disliked.toSet()).map { it.liked }
+        assertEquals(listOf(1.0, 1.0, .8, .8, .0), liked())
+        // Opened to see what it was, and disliked: passed over, not opened. A saved one too.
+        assertEquals(listOf(1.0, .0, .0, .8, .0), liked("o1", "s2", "o3"))
+    }
 }

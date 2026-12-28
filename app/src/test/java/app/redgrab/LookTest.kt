@@ -1,0 +1,600 @@
+package app.redgrab
+
+import android.app.ActivityManager
+import android.content.Context
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.media.MediaDataSource
+import android.media.MediaMetadataRetriever
+import androidx.concurrent.futures.CallbackToFutureAdapter
+import androidx.work.Configuration
+import androidx.work.Data
+import androidx.work.ForegroundUpdater
+import androidx.work.ListenableWorker
+import androidx.work.WorkManager
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import androidx.work.impl.WorkManagerImpl
+import androidx.work.impl.utils.taskexecutor.SerialExecutor
+import androidx.work.impl.utils.taskexecutor.TaskExecutor
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowMediaMetadataRetriever
+import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.math.abs
+
+/** The picture check around the model itself, which has a stand-in here: when it is opened and closed, and what happens when something is missing. */
+class LookNetTest {
+    /** Stands in for the opened model: answers after [ms], and counts. */
+    private class Fake(val ms: Long = 0, val said: () -> FloatArray = { floatArrayOf(3f, 4f) }) : LookEngine<LongArray> {
+        val at = AtomicInteger(); @Volatile var most = 0; @Volatile var closed = false; @Volatile var closedWhileBusy = false; val threads = HashSet<Long>()
+        override fun run(q: LongArray): FloatArray {
+            check(!closed); most = maxOf(most, at.incrementAndGet()); synchronized(threads) { threads += Thread.currentThread().id }
+            try { if (ms > 0) Thread.sleep(ms); return said() } finally { at.decrementAndGet() }
+        }
+        override fun close() { closed = true; if (at.get() > 0) closedWhileBusy = true }
+    }
+
+    private class Marks(var sound: Boolean = true) : LookNet.Guard {
+        val said = java.util.Collections.synchronizedList(ArrayList<String>())
+        override fun opening() { said += "opening" }
+        override fun survived() { said += "survived" }
+        override suspend fun sound(): Boolean { said += "sound?"; return sound }
+        override fun refuse() { said += "refuse" }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val file = File("there")
+    private val ids = longArrayOf(1, 2)
+    private suspend fun LookNet<LongArray>.ask() = run(ids)
+
+    @Test fun oneAtATimeAndNotOnTheThreadThatAsks() = runBlocking {
+        val opened = ArrayList<Fake>(); val g = Marks()
+        val net = LookNet(scope, { file }, { Fake(5).also { opened += it } }, { true }, g)
+        val all = List(30) { async(Dispatchers.Default) { net.ask() } }.awaitAll()
+        assertEquals(1, opened.size); assertEquals(1, opened[0].most)
+        val here = Thread.currentThread().id; net.ask(); assertFalse(here in opened[0].threads)
+        // Of length one, whatever the model says.
+        for (v in all) assertArrayEquals(floatArrayOf(.6f, .8f), v, 1e-6f)
+        assertEquals(listOf("opening", "survived"), g.said)
+    }
+
+    @Test fun closedAfterAWhileWithoutWorkAndOpenedAgain() = runBlocking {
+        val opened = ArrayList<Fake>()
+        val net = LookNet(scope, { file }, { Fake().also { opened += it } }, { true }, Marks(), idleMs = 700)
+        // Work that keeps coming keeps it open.
+        repeat(12) { assertNotNull(net.ask()); delay(100) }
+        assertEquals(1, opened.size); assertFalse(opened[0].closed)
+        repeat(100) { if (!opened[0].closed) delay(50) }; assertTrue(opened[0].closed)
+        assertNotNull(net.ask()); assertEquals(2, opened.size)
+    }
+
+    @Test fun closingWaitsForThePictureInHand() = runBlocking {
+        val opened = ArrayList<Fake>()
+        val net = LookNet(scope, { file }, { Fake(200).also { opened += it } }, { true }, Marks())
+        val run = async(Dispatchers.Default) { net.ask() }
+        while (opened.isEmpty() || opened[0].at.get() == 0) delay(5)
+        net.close()
+        assertTrue(opened[0].closed); assertFalse(opened[0].closedWhileBusy); assertNotNull(run.await())
+        net.close() // Closed already: nothing to do.
+    }
+
+    @Test fun withoutTheFileOrTheRoomItIsNotOpened() = runBlocking {
+        val g = Marks(); val opens = AtomicInteger(); var there: File? = null; var roomy = false
+        val net = LookNet(scope, { there }, { opens.incrementAndGet(); Fake() }, { roomy }, g)
+        assertNull(net.ask()); there = file; assertNull(net.ask())
+        assertEquals(0, opens.get()); assertTrue(g.said.isEmpty())
+        roomy = true; assertNotNull(net.ask()) // No harm done: it works as soon as both are there.
+    }
+
+    @Test fun aLibraryThatDoesNotStartTurnsItOff() = runBlocking {
+        for (e in listOf(UnsatisfiedLinkError(), NoClassDefFoundError(), ExceptionInInitializerError())) {
+            val g = Marks(); val opens = AtomicInteger()
+            val net = LookNet<LongArray>(scope, { file }, { opens.incrementAndGet(); throw e }, { true }, g, restMs = 0)
+            repeat(3) { assertNull(net.ask()) }
+            assertEquals(1, opens.get()); assertEquals(listOf("opening", "survived", "refuse"), g.said)
+        }
+    }
+
+    @Test fun aDamagedFileIsNotHeldAgainstTheNextOne() = runBlocking {
+        val g = Marks(sound = false); var bad = true; var there: File? = file
+        val net = LookNet(scope, { there }, { if (bad) error("not a model") else Fake() }, { true }, g)
+        assertNull(net.ask()); assertEquals(listOf("opening", "survived", "sound?"), g.said)
+        there = null; assertNull(net.ask())
+        there = file; bad = false; assertNotNull(net.ask())
+    }
+
+    @Test fun shortOfMemoryItRestsAndTriesAgain() = runBlocking {
+        val g = Marks(); val opens = AtomicInteger(); var full = true
+        val net = LookNet(scope, { file }, { opens.incrementAndGet(); if (full) throw OutOfMemoryError() else Fake() }, { true }, g, restMs = 200)
+        assertNull(net.ask()); full = false; assertNull(net.ask()); assertEquals("Not at once", 1, opens.get())
+        delay(300); assertNotNull(net.ask())
+        // However often: it never turns the check off.
+        val never = LookNet<LongArray>(scope, { file }, { opens.incrementAndGet(); throw OutOfMemoryError() }, { true }, g, restMs = 0)
+        repeat(6) { assertNull(never.ask()) }; assertEquals(8, opens.get()); assertFalse("refuse" in g.said)
+    }
+
+    @Test fun aFailureInUseClosesItAndThreeInARowTurnItOff() = runBlocking {
+        val g = Marks(); val opened = ArrayList<Fake>(); var bad = true
+        val net = LookNet(scope, { file }, { Fake(said = { if (bad) error("bad") else floatArrayOf(1f) }).also { opened += it } }, { true }, g, restMs = 0)
+        repeat(2) { assertNull(net.ask()) }
+        assertEquals("An error is no crash", listOf("opening", "survived", "opening", "survived"), g.said)
+        assertTrue(opened.all { it.closed }); bad = false; assertNotNull(net.ask()); bad = true
+        repeat(2) { assertNull(net.ask()) }; assertFalse("A success in between starts the count again", "refuse" in g.said)
+        assertNull(net.ask()); assertTrue("refuse" in g.said)
+        val n = opened.size; bad = false; assertNull(net.ask()); assertEquals(n, opened.size)
+    }
+
+    @Test fun anAnswerThatIsNoneIsNull() = runBlocking {
+        for (v in listOf(FloatArray(4), floatArrayOf(Float.NaN, 1f), floatArrayOf(Float.POSITIVE_INFINITY)))
+            assertNull(LookNet(scope, { file }, { Fake(said = { v }) }, { true }, Marks()).ask())
+    }
+
+    @Test fun aCheckOfTheFileIsFinishedWhoeverStopsWaiting() = runBlocking {
+        val opens = AtomicInteger(); val checked = AtomicInteger()
+        val g = object : LookNet.Guard { override fun opening() {}; override fun survived() {}; override fun refuse() {}; override suspend fun sound(): Boolean { delay(200); checked.incrementAndGet(); return true } }
+        val net = LookNet<LongArray>(scope, { file }, { opens.incrementAndGet(); error("not now") }, { true }, g)
+        repeat(3) { val j = launch(Dispatchers.Default) { net.ask() }; while (opens.get() == 0) delay(5); delay(50); j.cancelAndJoin() }
+        assertEquals("Opened once, checked once, and then it rests", 1 to 1, opens.get() to checked.get()); assertTrue(net.resting)
+    }
+
+    @Test fun offTheScreenItWaitsInsteadOfOpeningAgain() = runBlocking {
+        val shown = MutableStateFlow(true); val opened = ArrayList<Fake>()
+        val net = LookNet(scope, { file }, { Fake(10).also { opened += it } }, { true }, Marks(), { shown.first { it } })
+        assertNotNull(net.ask()); shown.value = false; net.close()
+        val rest = List(10) { async(Dispatchers.Default) { net.ask() } }
+        delay(300); assertEquals(1, opened.size); assertTrue(rest.none { it.isCompleted })
+        shown.value = true; assertTrue(withTimeout(5000) { rest.awaitAll() }.all { it != null }); assertEquals(2, opened.size)
+    }
+
+    @Test fun whoStopsWaitingIsLetGo() = runBlocking {
+        val net = LookNet(scope, { file }, { Fake(100) }, { true }, Marks())
+        val jobs = List(20) { launch(Dispatchers.Default) { net.ask() } }
+        delay(50); jobs.forEach { it.cancel() }
+        val from = System.nanoTime(); assertNotNull(net.ask())
+        assertTrue("The others' turns are gone", System.nanoTime() - from < 1_500_000_000)
+    }
+}
+
+/** The same with Android around it: the app's own picture loader, made-up pictures. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], application = RedGrabApp::class)
+class LookTest {
+    private val app get() = RuntimeEnvironment.getApplication() as RedGrabApp
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // (With the app off the screen nothing is looked at.)
+    @Before fun onScreen() { RedGrabApp.inFront = true }
+    @After fun offScreen() { RedGrabApp.inFront = false }
+    private fun clip(id: String, thumb: String?, hd: String? = null, sd: String? = null) = Clip(id = id, hd = hd, sd = sd, thumb = thumb, duration = 5.0, width = 1, height = 1, hasAudio = false, user = "maker", created = 0, sources = emptySet())
+
+    private class Heard<Q> : LookEngine<Q> {
+        val asked: MutableList<Q> = java.util.Collections.synchronizedList(ArrayList<Q>())
+        override fun run(q: Q): FloatArray { asked += q; return floatArrayOf(0f, 2f) }
+        override fun close() {}
+    }
+    /** Answers as [answer] says. */
+    private fun <Q> says(answer: () -> FloatArray) = object : LookEngine<Q> { override fun run(q: Q) = answer(); override fun close() {} }
+    private val none = object : LookNet.Guard { override fun opening() {}; override fun survived() {}; override suspend fun sound() = true; override fun refuse() {} }
+    private fun <Q> net(e: LookEngine<Q>, restMs: Long = 30_000) = LookNet(scope, { File("there") }, { e }, { true }, none, restMs = restMs)
+    private fun looker(e: LookEngine<FloatArray>, words: LookEngine<LongArray> = says { error("not asked for") }, restMs: Long = 30_000) = PhoneLooker(app, scope, net(e, restMs), net(words)) { true }
+
+    private fun drawn(w: Int, h: Int): Pair<IntArray, String> {
+        val px = IntArray(w * h) { val x = it % w; val y = it / w; (0xff shl 24) or ((x * 255 / w) shl 16) or ((y * 255 / h) shl 8) or ((x + y) % 256) }
+        val f = File.createTempFile("look", ".png", app.cacheDir)
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { setPixels(px, 0, w, 0, 0, w, h) }
+        f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return px to "file://${f.path}"
+    }
+
+    @Test fun thePreviewReachesTheModelUntouched() = runBlocking {
+        val e = Heard<FloatArray>(); val l = looker(e)
+        val (px, at) = drawn(480, 270)
+        assertArrayEquals(floatArrayOf(0f, 1f), l.picture(clip("a", at)), 0f)
+        assertArrayEquals(Squash.toInput(px, 480, 270), e.asked.single(), 0f)
+        // Seen before: neither loaded nor judged again.
+        File(at.removePrefix("file://")).delete()
+        assertNotNull(l.picture(clip("a", at))); assertEquals(1, e.asked.size)
+        // Nothing to look at.
+        assertNull(l.picture(clip("b", at))); assertNull(l.picture(clip("c", null)))
+        assertEquals(emptyList<FloatArray>(), l.moments(clip("d", null, hd = "https://example.net/a.jpg"))); assertEquals(1, e.asked.size)
+    }
+
+    @Test fun aHugePictureIsReadSmaller() = runBlocking {
+        val e = Heard<FloatArray>(); val l = looker(e)
+        val (px, at) = drawn(3200, 1800)
+        assertNotNull(l.picture(clip("a", at)))
+        // The same picture all the same: close to what the whole of it gives.
+        val whole = Squash.toInput(px, 3200, 1800); val got = e.asked.single()!!
+        val n = Squash.SIDE * Squash.SIDE // red and green; blue is a pattern as fine as the pixels
+        val off = (0 until 2 * n).map { abs(whole[it] - got[it]) }.average()
+        assertTrue("$off", off < .02)
+    }
+
+    private fun pngs() = LocalServer(false) { Thread.sleep(100); Answer(200, File(drawn(300, 200).second.removePrefix("file://")).readBytes(), mapOf("Content-Type" to "image/png")) }
+
+    @Test fun aPreviewIsFetchedOnceWhoeverAsksForIt() = runBlocking {
+        pngs().use { s ->
+            val e = Heard<FloatArray>(); val l = looker(e); val c = clip("a", s.at("127.0.0.1"))
+            assertTrue(List(4) { async(Dispatchers.Default) { l.picture(c) } }.awaitAll().all { it != null })
+            assertEquals("Looked at once", 1, e.asked.size); assertEquals(1, s.asked.size)
+            // The tile that shows it afterwards has it from the phone.
+            assertTrue(SingletonImageLoader.get(app).execute(ImageRequest.Builder(app).data(c.thumb).size(100).build()) is SuccessResult); assertEquals(1, s.asked.size)
+            // Who comes second isn't let down when the first leaves.
+            val d = clip("d", s.at("127.0.0.1") + "/d"); val first = launch(Dispatchers.Default) { l.picture(d) }
+            while (s.asked.size < 2) delay(5)
+            val second = async(Dispatchers.Default) { l.picture(d) }; delay(30); first.cancel(); assertNotNull(second.await())
+        }
+    }
+
+    private fun filmed(vararg at: Long) {
+        ShadowMediaMetadataRetriever.addMetadata("MediaDataSource", MediaMetadataRetriever.METADATA_KEY_DURATION, "10000")
+        for ((i, t) in at.withIndex()) ShadowMediaMetadataRetriever.addFrame("MediaDataSource", t, Bitmap.createBitmap(50, 40, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff000000.toInt() + 60 * i) })
+    }
+
+    @Test fun theMomentsOfAVideo() = runBlocking {
+        filmed(1_200_000, 3_700_000, 6_200_000)
+        val c = clip("a", null, sd = "https://example.net/a.mp4"); val e = Heard<FloatArray>(); val l = looker(e)
+        assertEquals(3, l.moments(c).size); assertEquals(3, e.asked.size)
+        assertArrayEquals(Squash.toInput(IntArray(2000) { 0xff000000.toInt() + 60 }, 50, 40), e.asked[1], 0f)
+        l.moments(c); assertEquals("Seen before", 3, e.asked.size)
+        // The model fails at the second one. That is no reason to go by the first alone from then on.
+        val n = AtomicInteger(); val m = looker(says { if (n.incrementAndGet() == 2) error("once") else floatArrayOf(1f) }, restMs = 0)
+        assertEquals(1, m.moments(c).size); assertEquals(3, m.moments(c).size)
+    }
+
+    /** Android's reader with a video it can make nothing of: it reads here and there and gives up. */
+    @Implements(MediaMetadataRetriever::class) class GivesUp {
+        @Implementation protected fun setDataSource(s: MediaDataSource) { val b = ByteArray(1000); for (i in 0..3) s.readAt(i * 200_000L, b, 0, 1000); throw RuntimeException("not a video") }
+    }
+
+    @Test @Config(shadows = [GivesUp::class]) fun aVideoIsNotReadInVainTwice() = runBlocking {
+        val film = ByteArray(1_000_000)
+        LocalServer(false) { a -> val (f, t) = a.headers.getValue("range").removePrefix("bytes=").split('-').map { it.toInt() }; Answer(206, film.copyOfRange(f, minOf(t + 1, film.size)), mapOf("Content-Range" to "bytes $f-${minOf(t, film.size - 1)}/${film.size}")) }.use { s ->
+            val c = clip("a", null, sd = s.at("127.0.0.1"))
+            // Not at all while the model can't be used: what came would be of no use.
+            var bad = true; val l = looker(says { if (bad) error("bad") else floatArrayOf(1f) }, restMs = 1000)
+            assertNull(l.picture(clip("b", drawn(50, 50).second))); assertEquals(0, l.moments(c).size); assertEquals(0, s.asked.size)
+            bad = false; delay(1100)
+            assertEquals(0, l.moments(c).size); assertEquals(4, s.asked.size)
+            assertEquals(0, l.moments(c).size); assertEquals(4, s.asked.size)
+        }
+    }
+
+    @Test fun leavingTheScreenAndComingBack() = runBlocking {
+        LookModel.restartForTests(library = true); zeros(File(look, PICTURE), LookModel.BYTES)
+        shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 4L shl 30; threshold = 1 })
+        val opened = AtomicInteger(); val closed = AtomicInteger()
+        PictureCheck.restartForTests { opened.incrementAndGet(); object : LookEngine<FloatArray> { override fun run(q: FloatArray) = floatArrayOf(1f); override fun close() { closed.incrementAndGet() } } }
+        try {
+            // Asked for the first time with the app away, as when the model has come meanwhile.
+            val at = drawn(60, 50).second; RedGrabApp.inFront = false
+            val l = PictureCheck.of(app); val a = async(Dispatchers.Default) { l.picture(clip("a", at)) }
+            delay(300); assertFalse(a.isCompleted); assertEquals(0, opened.get())
+            RedGrabApp.inFront = true; assertNotNull(withTimeout(5000) { a.await() }); assertEquals(1, opened.get())
+            // Left, and Android says nothing of it: it doesn't while a download or a backup goes on.
+            RedGrabApp.inFront = false
+            repeat(100) { if (closed.get() == 0) delay(20) }; assertEquals(1, closed.get())
+            val b = async(Dispatchers.Default) { l.picture(clip("b", at)) }
+            delay(300); assertFalse(b.isCompleted); assertEquals(1, opened.get())
+            RedGrabApp.inFront = true
+            assertNotNull(withTimeout(5000) { b.await() }); assertEquals(2, opened.get())
+            // Said late, with the app on the screen again: closed, and nobody is kept waiting.
+            app.onTrimMemory(20); repeat(100) { if (closed.get() == 1) delay(20) }; assertEquals(2, closed.get())
+            assertNotNull(withTimeout(5000) { l.picture(clip("c", at)) })
+            // Too little memory left to open it.
+            PictureCheck.close(); shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 200L shl 20; threshold = 1 })
+            assertNull(l.picture(clip("d", at)))
+        } finally { PictureCheck.restartForTests(); look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    @Test fun aSentenceGoesInAsNumbers() = runBlocking {
+        val e = Heard<LongArray>(); val l = looker(says { error("not asked for") }, e)
+        assertNotNull(l.sentence("a dog")); assertNotNull(l.sentence("a dog"))
+        assertEquals(listOf(49406L, 320L, 1929L, 49407L), e.asked.single().toList())
+    }
+
+    @Test fun withoutTheLibraryNothingHappensAndNothingIsFetched() = runBlocking {
+        LookModel.restartForTests(library = false) // a phone with another processor
+        assertFalse(LookModel.supported(app)); assertFalse(PictureCheck.ready(app))
+        assertEquals(LookModel.State.Unsupported, LookModel.state(app).value)
+        LookModel.start(app)
+        assertEquals(LookModel.State.Unsupported, LookModel.state(app).value)
+        val l = PictureCheck.of(app)
+        assertNull(l.picture(clip("a", drawn(50, 50).second))); assertNull(l.sentence("a dog")); assertEquals(emptyList<FloatArray>(), l.moments(clip("a", null, hd = "https://example.net/a.mp4")))
+        app.onTrimMemory(80); PictureCheck.close(); LookModel.remove(app)
+        assertEquals(0L, LookModel.bytes(app)); assertEquals(LookModel.State.Unsupported, LookModel.state(app).value)
+        PictureCheck.forTests = object : Looker { override suspend fun picture(c: Clip) = null; override suspend fun moments(c: Clip) = emptyList<FloatArray>(); override suspend fun sentence(s: String) = null }
+        try { assertTrue(PictureCheck.ready(app)); assertTrue(PictureCheck.of(app) === PictureCheck.forTests) } finally { PictureCheck.forTests = null }
+    }
+
+    private val PICTURE = "picture-2b7bfbf6.onnx"; private val WORDS = "words-4a94af0d.onnx"
+    private val look get() = File(app.noBackupFilesDir, "look").apply { mkdirs() }
+    private fun zeros(f: File, n: Long) = java.io.RandomAccessFile(f, "rw").use { it.setLength(n) }
+
+    @Test fun theStateFollowsTheDownload() = runBlocking {
+        LookModel.restartForTests(library = true)
+        val state = LookModel.state(app); assertEquals(LookModel.State.Missing, state.value)
+        // A file of nothing but zeros that is there except for its end.
+        val end = 1000L; val whole = MessageDigest.getInstance("SHA-256").let { d -> val b = ByteArray(1 shl 20); var n = LookModel.BYTES; while (n > 0) { val k = minOf(n, b.size.toLong()); d.update(b, 0, k.toInt()); n -= k }; d.digest().joinToString("") { "%02x".format(it) } }
+        var code = 503
+        val http = OkHttpClient.Builder().addInterceptor { c ->
+            assertEquals("bytes=${LookModel.BYTES - end}-", c.request().header("Range"))
+            Response.Builder().request(c.request()).protocol(Protocol.HTTP_1_1).code(code).message("x").header("Content-Range", "bytes ${LookModel.BYTES - end}-${LookModel.BYTES - 1}/${LookModel.BYTES}").body(ByteArray(if (code == 206) end.toInt() else 0).toResponseBody()).build()
+        }.build()
+        var name = ""
+        LookModel.fetcherForTests = { f -> name = f.name; look; zeros(File(f.path + ".part"), LookModel.BYTES - end); CheckedFetch(http, "https://example.net/file", LookModel.BYTES, whole, f) { Long.MAX_VALUE } }
+        try {
+            repeat(LookModel.TRIES - 1) { LookModel.attempt(app) {}; assertEquals(LookModel.State.Waiting, state.value) }
+            LookModel.attempt(app) {}; assertEquals(LookModel.State.Failed("Couldn't be downloaded"), state.value)
+            code = 403; LookModel.attempt(app) {}; assertEquals(LookModel.State.Failed("The server refused it (HTTP 403)"), state.value)
+            assertNull(LookModel.file(app)); assertFalse(PictureCheck.ready(app)); assertEquals("Shown in Settings, unfinished as it is", LookModel.BYTES - end, LookModel.bytes(app))
+            code = 206; val heard = ArrayList<Int>()
+            assertEquals(CheckedFetch.End.Done, LookModel.attempt(app) { heard += it })
+            assertEquals(LookModel.State.Ready, state.value); assertEquals(100, heard.last()); assertEquals(name, LookModel.file(app)!!.name)
+            assertTrue(PictureCheck.ready(app)); assertEquals(LookModel.BYTES, LookModel.bytes(app))
+            LookModel.start(app); assertEquals("There is nothing to start", LookModel.State.Ready, state.value)
+            LookModel.restartForTests(library = true); assertEquals(LookModel.State.Ready, LookModel.state(app).value)
+            LookModel.remove(app)
+            assertEquals(LookModel.State.Missing, state.value); assertEquals(0L, LookModel.bytes(app)); assertFalse(PictureCheck.ready(app))
+        } finally { LookModel.fetcherForTests = null; LookModel.restartForTests(library = false) }
+    }
+
+    /** A fetch that finds a file of nothing but zeros there except for its last [end] bytes, and gets those. */
+    private fun almostThere(end: Int = 1000) = { f: File ->
+        val size = LookHalf.entries.single { it.file == f.name }.bytes
+        val whole = MessageDigest.getInstance("SHA-256").let { d -> val b = ByteArray(1 shl 20); var n = size; while (n > 0) { val k = minOf(n, b.size.toLong()); d.update(b, 0, k.toInt()); n -= k }; d.digest().joinToString("") { "%02x".format(it) } }
+        val http = OkHttpClient.Builder().addInterceptor { c ->
+            Response.Builder().request(c.request()).protocol(Protocol.HTTP_1_1).code(206).message("x").header("Content-Range", "bytes ${size - end}-${size - 1}/$size").body(ByteArray(end).toResponseBody()).build()
+        }.build()
+        look; File(f.path + ".part").let { it.delete(); zeros(it, size - end) }; CheckedFetch(http, "https://example.net/file", size, whole, f) { Long.MAX_VALUE }
+    }
+
+    @Test fun eachHalfIsFetchedByItselfAndLeavesTheOtherAlone() = runBlocking {
+        LookModel.restartForTests(library = true)
+        val picture = LookModel.state(app); val words = LookModel.state(app, LookHalf.Words)
+        LookModel.fetcherForTests = almostThere()
+        try {
+            // The picture half is half there; a file of an older version of the app, and what it left, are of no use to anybody.
+            File(look, PICTURE + ".part").writeText("the beginning"); val mark = File(look, "picture-opening").apply { writeText("1") }
+            val older = listOf("model-05d070c8.onnx", "model-05d070c8.onnx.part", "opening", "words-00000000.onnx").map { File(look, it).apply { writeText("older") } }
+            var first: LookModel.State? = null
+            assertEquals(CheckedFetch.End.Done, LookModel.attempt(app, LookHalf.Words) { if (first == null) first = words.value })
+            assertEquals("Of its own size", LookHalf.Words.bytes, (first as LookModel.State.Fetching).whole); assertEquals(99, (first as LookModel.State.Fetching).percent)
+            assertEquals(LookModel.State.Ready, words.value); assertEquals(LookModel.State.Missing, picture.value)
+            assertEquals(WORDS, LookModel.file(app, LookHalf.Words)!!.name); assertNull(LookModel.file(app)); assertFalse("Words alone are no picture check", PictureCheck.ready(app))
+            assertEquals("the beginning", File(look, PICTURE + ".part").readText()); assertTrue(mark.exists()); assertTrue(older.none { it.exists() })
+            assertEquals(CheckedFetch.End.Done, LookModel.attempt(app) {})
+            assertEquals(LookModel.State.Ready, picture.value); assertTrue(PictureCheck.ready(app)); assertNotNull(LookModel.file(app, LookHalf.Words))
+            assertTrue(mark.delete()); assertEquals(LookHalf.entries.sumOf { it.bytes }, LookModel.bytes(app))
+            // One that is damaged goes alone, and one that doesn't work is off alone.
+            assertFalse(LookModel.guard(app, LookHalf.Words).let { LookModel.fetcherForTests = null; it.sound() })
+            assertEquals(LookModel.State.Failed("The file was damaged"), words.value); assertTrue(PictureCheck.ready(app)); assertEquals(LookModel.BYTES, LookModel.bytes(app))
+            LookModel.guard(app, LookHalf.Words).refuse(); assertEquals(LookModel.State.Unsupported, words.value); assertTrue(LookModel.supported(app)); assertTrue(PictureCheck.ready(app))
+            LookModel.restartForTests(library = true); LookModel.state(app); LookModel.state(app, LookHalf.Words)
+            zeros(File(look, WORDS), LookHalf.Words.bytes); LookModel.remove(app)
+            assertEquals(0L, LookModel.bytes(app)); assertEquals(LookModel.State.Missing, picture.value); assertEquals(LookModel.State.Missing, words.value)
+        } finally { LookModel.fetcherForTests = null; look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    @Test fun theFirstSentenceHasTheWordsFetched() = runBlocking {
+        LookModel.restartForTests(library = true); val words = LookModel.state(app, LookHalf.Words)
+        try {
+            runCatching { WorkManager.initialize(app, Configuration.Builder().build()) }
+            PictureCheck.restartForTests(words = { says { floatArrayOf(3f, 4f) } }, picture = { says { floatArrayOf(1f) } })
+            shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 4L shl 30; threshold = 1 })
+            val l = PictureCheck.of(app)
+            assertNull(l.sentence("a dog")); assertEquals("Nobody asked for the picture check", LookModel.State.Missing, words.value)
+            zeros(File(look, PICTURE), LookModel.BYTES); LookModel.start(app); assertEquals(LookModel.State.Ready, LookModel.state(app).value)
+            assertNotNull(l.picture(clip("a", drawn(60, 50).second))); assertEquals("Pictures don't need them", LookModel.State.Missing, words.value)
+            assertNull(l.sentence("a dog")); assertEquals(LookModel.State.Waiting, words.value)
+            zeros(File(look, WORDS), LookHalf.Words.bytes)
+            assertArrayEquals(floatArrayOf(.6f, .8f), l.sentence("a dog"), 1e-6f)
+        } finally { LookModel.remove(app); PictureCheck.restartForTests(); look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    @Test fun theTwoHalvesTakeTurnsAndFailApart() = runBlocking {
+        LookModel.restartForTests(library = true); val words = LookModel.state(app, LookHalf.Words)
+        zeros(File(look, PICTURE), LookModel.BYTES); zeros(File(look, WORDS), LookHalf.Words.bytes)
+        shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 4L shl 30; threshold = 1 })
+        val at = AtomicInteger(); val most = AtomicInteger(); val open = AtomicInteger(); var bad = false
+        fun <Q> slow() = object : LookEngine<Q> {
+            init { open.incrementAndGet() }
+            override fun run(q: Q): FloatArray { most.accumulateAndGet(at.incrementAndGet(), ::maxOf); Thread.sleep(40); at.decrementAndGet(); return floatArrayOf(1f) }
+            override fun close() { open.decrementAndGet() }
+        }
+        PictureCheck.restartForTests(words = { if (bad) error("not a model") else slow() }) { slow() }
+        try {
+            runCatching { WorkManager.initialize(app, Configuration.Builder().build()) }
+            val l = PictureCheck.of(app); val thumb = drawn(60, 50).second
+            assertTrue(List(8) { i -> async(Dispatchers.Default) { if (i % 2 == 0) l.sentence("$i") else l.picture(clip("$i", thumb)) } }.awaitAll().all { it != null })
+            assertEquals("One at a time, whichever half it is", 1, most.get()); assertEquals(2, open.get())
+            PictureCheck.close(); assertEquals("Both let go of their memory", 0, open.get())
+            // The words turn out to be damaged: they go, and pictures are looked at as before.
+            bad = true; assertNull(l.sentence("a dog")); assertEquals(LookModel.State.Failed("The file was damaged"), words.value)
+            assertEquals(LookModel.BYTES, LookModel.bytes(app)); assertNotNull(l.picture(clip("a", thumb)))
+            assertNull(l.sentence("a dog")); assertTrue("Fetched again when that is asked for, not by itself", words.value is LookModel.State.Failed)
+            LookModel.start(app); assertEquals(LookModel.State.Waiting, words.value)
+        } finally { LookModel.remove(app); PictureCheck.restartForTests(); look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    @Test fun oneTryAgainForBoth() = runBlocking {
+        LookModel.restartForTests(library = true); val words = LookModel.state(app, LookHalf.Words)
+        try {
+            runCatching { WorkManager.initialize(app, Configuration.Builder().build()) }
+            LookModel.fetcherForTests = { f -> CheckedFetch(LookModel.plainClient(), "http://127.0.0.1:1/file", LookHalf.Words.bytes, "00", f) { 0 } }
+            LookModel.attempt(app, LookHalf.Words) {}; assertTrue(words.value is LookModel.State.Failed)
+            LookModel.wordsWanted(app); assertTrue("Not over and over by itself", words.value is LookModel.State.Failed)
+            zeros(File(look, PICTURE), LookModel.BYTES); LookModel.start(app); assertEquals(LookModel.State.Waiting, words.value)
+        } finally { LookModel.fetcherForTests = null; LookModel.remove(app); look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    private val numbers = java.util.concurrent.CopyOnWriteArraySet<Int>()
+    /** The background job as Android starts it; [notice] is told when it asks for its notification, whose number is kept in [numbers]. */
+    private fun job(data: Data = Data.EMPTY, notice: (CallbackToFutureAdapter.Completer<Void>) -> Unit = { it.set(null) }): LookModelWorker {
+        val here = Executor { it.run() }
+        val tasks = object : TaskExecutor { override fun getMainThreadExecutor() = here; override fun getSerialTaskExecutor() = object : SerialExecutor { override fun execute(r: Runnable) = r.run(); override fun hasPendingTasks() = false } }
+        val none = object : WorkerFactory() { override fun createWorker(c: Context, n: String, p: WorkerParameters): ListenableWorker? = null }
+        val shown = ForegroundUpdater { _, _, i -> assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC, i.foregroundServiceType); numbers += i.notificationId; CallbackToFutureAdapter.getFuture { c -> notice(c); "notice" } }
+        return LookModelWorker(app, WorkerParameters(UUID.randomUUID(), data, emptyList(), WorkerParameters.RuntimeExtras(), 0, 0, here, EmptyCoroutineContext, tasks, none, { _, _, _ -> error("not used") }, shown))
+    }
+
+    @Test fun theJobTriesAgainForAWhileAndThenStops() = runBlocking {
+        LookModel.restartForTests(library = true); val state = LookModel.state(app); val words = androidx.work.workDataOf(LookModelWorker.HALF to "Words")
+        // Nobody listens there.
+        LookModel.fetcherForTests = { f -> CheckedFetch(LookModel.plainClient(), "https://127.0.0.1:1/file", LookModel.BYTES, "00", f) { Long.MAX_VALUE } }
+        try {
+            // Android may refuse the notification; the download goes on without.
+            repeat(LookModel.TRIES - 1) { i -> assertEquals(ListenableWorker.Result.retry(), job { if (i % 2 == 0) it.setException(IllegalStateException()) else it.set(null) }.doWork()); assertEquals(LookModel.State.Waiting, state.value) }
+            assertEquals(ListenableWorker.Result.success(), job().doWork()); assertEquals(LookModel.State.Failed("Couldn't be downloaded"), state.value)
+            assertEquals("The other half's tries are its own", ListenableWorker.Result.retry(), job(words).doWork()); assertEquals("And so is its notification", 2, numbers.size)
+            // Removed while a job is about to begin: the job has no say any more.
+            var held: CallbackToFutureAdapter.Completer<Void>? = null
+            val j = launch(Dispatchers.Default) { job { held = it }.doWork() }
+            while (held == null) delay(5)
+            LookModel.remove(app); j.cancel(); j.join()
+            assertEquals(LookModel.State.Missing, state.value); assertEquals(0L, LookModel.bytes(app))
+        } finally { LookModel.fetcherForTests = null; LookModel.restartForTests(library = false) }
+    }
+
+    @Test fun theJobFetchesTheHalfItIsToldTo() = runBlocking {
+        LookModel.restartForTests(library = true); LookModel.fetcherForTests = almostThere()
+        try {
+            assertEquals(ListenableWorker.Result.success(), job(androidx.work.workDataOf(LookModelWorker.HALF to "Words")).doWork())
+            assertEquals(LookModel.State.Ready, LookModel.state(app, LookHalf.Words).value); assertEquals(LookModel.State.Missing, LookModel.state(app).value)
+            assertEquals(ListenableWorker.Result.success(), job().doWork()); assertEquals(LookModel.State.Ready, LookModel.state(app).value)
+        } finally { LookModel.fetcherForTests = null; LookModel.remove(app); LookModel.restartForTests(library = false) }
+    }
+
+    @Test fun removingIsFinishedWhoeverStopsWaiting() = runBlocking {
+        LookModel.restartForTests(library = true); val state = LookModel.state(app)
+        // On its way, from a server that says nothing.
+        val s = LocalServer(true) { Answer(200, announced = LookModel.BYTES.toInt(), hang = true) }
+        val http = LookModel.plainClient().newBuilder().proxy(java.net.Proxy.NO_PROXY).sslSocketFactory(LookModelTest.tls.socketFactory, LookModelTest.trust).build()
+        LookModel.fetcherForTests = { f -> CheckedFetch(http, s.at("localhost"), LookModel.BYTES, "00", f) { Long.MAX_VALUE } }
+        try {
+            look; File(look, PICTURE + ".part").writeText("the beginning")
+            val download = launch(Dispatchers.Default) { LookModel.attempt(app) {} }
+            while (s.asked.isEmpty()) delay(5)
+            // Settings is left at once.
+            val remove = launch(Dispatchers.Default) { LookModel.remove(app) }; delay(300); remove.cancel()
+            download.cancel(); download.join(); remove.join()
+            assertEquals(LookModel.State.Missing, state.value); assertEquals(0L, LookModel.bytes(app))
+        } finally { s.close(); LookModel.fetcherForTests = null; LookModel.restartForTests(library = false) }
+    }
+
+    @Test fun removingWaitsUntilNoJobCanBegin() = runBlocking {
+        LookModel.restartForTests(library = true)
+        try {
+            runCatching { WorkManager.initialize(app, Configuration.Builder().build()) }
+            for (h in LookHalf.entries) { LookModel.start(app, h); assertEquals(LookModel.State.Waiting, LookModel.state(app, h).value) }
+            val jobs = WorkManager.getInstance(app) as WorkManagerImpl
+            val dao = jobs.workDatabase.workSpecDao()
+            // Behind what the list still has to do.
+            suspend fun listed(name: String) = withContext(jobs.workTaskExecutor.taskCoroutineDispatcher) { dao.getWorkSpecIdAndStatesForName(name).map { dao.getWorkSpec(it.id)!! } }
+            // Asked again while it waits for its next try, which may be hours away: a new job in its place.
+            val waiting = listed("look-model").single().id; LookModel.start(app); assertFalse(waiting == listed("look-model").single().id)
+            // Android's list of jobs has other work to do first.
+            jobs.workTaskExecutor.serialTaskExecutor.execute { Thread.sleep(700) }
+            LookModel.remove(app)
+            for ((h, name) in listOf(LookHalf.Picture to "look-model", LookHalf.Words to "look-words")) {
+                val left = listed(name)
+                assertEquals("A job each, told which half it is for", listOf(h.name), left.map { it.input.getString(LookModelWorker.HALF) })
+                assertTrue(left.all { it.state.isFinished }); assertEquals(LookModel.State.Missing, LookModel.state(app, h).value)
+            }
+        } finally { LookModel.restartForTests(library = false) }
+    }
+
+    @Test fun removingRightAfterTheStartLeavesNothingWaiting() = runBlocking {
+        try {
+            runCatching { WorkManager.initialize(app, Configuration.Builder().build()) }
+            // Whether it was asked for before the app was last closed is still being looked up then. Many times: it was wrong one time in fourteen.
+            repeat(60) {
+                LookModel.restartForTests(library = true); for (h in LookHalf.entries) LookModel.start(app, h)
+                LookModel.remove(app); delay(20)
+                for (h in LookHalf.entries) assertEquals("Round $it", LookModel.State.Missing, LookModel.state(app, h).value)
+            }
+        } finally { LookModel.restartForTests(library = false) }
+    }
+
+    @Test fun somethingUnforeseenDoesNotLeaveItAtDownloading() = runBlocking {
+        LookModel.restartForTests(library = true); val state = LookModel.state(app)
+        LookModel.fetcherForTests = { f -> look; zeros(File(f.path + ".part"), LookModel.BYTES); CheckedFetch(LookModel.plainClient(), "https://127.0.0.1:1/file", LookModel.BYTES, "00", f) { Long.MAX_VALUE } }
+        try {
+            assertEquals(CheckedFetch.End.Stop("Couldn't be downloaded"), LookModel.attempt(app) { error("unforeseen") })
+            assertEquals(LookModel.State.Failed("Couldn't be downloaded"), state.value)
+        } finally { LookModel.fetcherForTests = null; LookModel.remove(app); LookModel.restartForTests(library = false) }
+    }
+
+    @Test fun aCheckThatIsCutShortCostsNoFile() = runBlocking {
+        try {
+            LookModel.restartForTests(library = true); val f = File(look, PICTURE); zeros(f, LookModel.BYTES); val state = LookModel.state(app)
+            val g = LookModel.guard(app)
+            val j = launch(Dispatchers.Default) { g.sound(); fail("It was finished before it could be stopped") }
+            delay(30); j.cancelAndJoin()
+            assertEquals(LookModel.BYTES, f.length()); assertEquals(LookModel.State.Ready, state.value)
+        } finally { look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    @Test fun aLibraryThatClosesTheAppIsLeftAloneUntilYouAsk() = runBlocking {
+        try {
+            LookModel.restartForTests(library = true)
+            val f = File(look, PICTURE); zeros(f, LookModel.BYTES)
+            assertEquals(f, LookModel.file(app))
+            val g = LookModel.guard(app)
+            // Once may be anything. While it is being tried, others aren't told that it is off.
+            g.opening(); LookModel.restartForTests(library = true); assertEquals(LookModel.State.Ready, LookModel.state(app).value); g.opening(); assertEquals(f, LookModel.file(app))
+            // Twice in a row isn't.
+            LookModel.restartForTests(library = true)
+            assertEquals(LookModel.State.Failed("It made the app close"), LookModel.state(app).value); assertNull(LookModel.file(app)); assertFalse(PictureCheck.ready(app))
+            LookModel.start(app)
+            assertEquals(LookModel.State.Ready, LookModel.state(app).value); assertEquals(f, LookModel.file(app))
+            // And one that works leaves no trace.
+            g.opening(); g.survived(); assertEquals(LookModel.BYTES, LookModel.bytes(app))
+            // This file has the right length and nothing in it: found out when it can't be opened, and gone.
+            assertFalse(g.sound())
+            assertEquals(LookModel.State.Failed("The file was damaged"), LookModel.state(app).value); assertEquals(0L, LookModel.bytes(app))
+        } finally { look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+}

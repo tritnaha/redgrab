@@ -1,0 +1,486 @@
+package app.redgrab
+
+import android.os.Looper
+import app.redgrab.ui.pageAt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlin.math.sqrt
+
+/**
+ * Dislikes and hidden tags in the app's own view model, on the computer. Pages come from what the app keeps of pages, or from a stand-in
+ * for RedGifs; what the picture check sees is made up from the trained lines themselves, so that any numbers they come with will do.
+ */
+@OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = RedGrabApp::class)
+class VmDislikeTest {
+    private val app get() = RuntimeEnvironment.getApplication() as RedGrabApp
+    private lateinit var vm: MainViewModel
+    private val feed = Feed.EromeSearch("quiet hills")
+
+    /** RedGifs, as far as it is asked here. */
+    private val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private val sent = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
+    @Volatile private var blocked = listOf<String>()
+    @Volatile private var refuses = false
+    @Volatile private var gifs = mapOf<String, JSONObject>()
+    /** While it is there, RedGifs' stand-in keeps its answer: a quick one comes before the next line of the test. */
+    @Volatile private var held: java.util.concurrent.CountDownLatch? = null
+    private fun signIn(name: String = "u1") {
+        redGifsClientForTests = OkHttpClient.Builder().addInterceptor { chain ->
+            held?.await(5, TimeUnit.SECONDS)
+            val req = chain.request(); asked += "${req.method} ${req.url.encodedPath}"
+            val path = req.url.encodedPath
+            val body = when {
+                req.method == "PATCH" -> JSONObject(Buffer().also { req.body!!.writeTo(it) }.readUtf8()).let { o ->
+                    if (!refuses) { sent += o; o.getJSONArray("operations").getJSONObject(0).let { if (it.getString("path") == "/blocked_tags") blocked = it.getJSONArray("value").strings() } }; "{}" }
+                path == "/v1/me" -> JSONObject().put("username", name).put("blockedTags", JSONArray(blocked)).toString()
+                path.startsWith("/v2/gifs/") -> gifs[path.removePrefix("/v2/gifs/")]?.let { JSONObject().put("gif", it).toString() } ?: "{}"
+                path == "/v2/niches/search" -> """{"page":1,"pages":1,"total":2,"niches":[{"id":"hats","name":"Hats","gifs":5,"subscribers":9},{"id":"rain","name":"Rain","gifs":5,"subscribers":9}]}"""
+                else -> "{}"
+            }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(if (refuses && req.method == "PATCH") 400 else 200).message("x").body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        vm.prefs.token = "h." + java.util.Base64.getUrlEncoder().encodeToString("""{"sub":"$name"}""".toByteArray()) + ".s"
+        vm.prefs.userAgent = "TestBrowser/1.0"; vm.prefs.tokenExp = System.currentTimeMillis() / 1000 + 86_400
+        vm.signedIn = true
+    }
+
+    private val eye = object : Looker {
+        val sees = HashMap<String, FloatArray>(); val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        var words = false; var blind = setOf<String>()
+        /** Nobody answers until this is open. */
+        @Volatile var held: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+        override suspend fun picture(c: Clip): FloatArray? { asked += c.id; held?.await(); return if (c.id in blind) null else sees[c.id] ?: plain }
+        override suspend fun moments(c: Clip): List<FloatArray> = emptyList()
+        override suspend fun sentence(s: String): FloatArray? { asked += s; return if (words) FloatArray(512).also { it[3] = 1f } else null }
+    }
+    private val heads by lazy { LookHeads.read(app.assets.open(LookHeads.NUMBERS).readBytes(), app.assets.open(LookHeads.ABOUT).reader().readText()) }
+    /** A picture that scores [z] on the line for [concept]. */
+    private fun scoring(concept: String, z: (Cuts) -> Float): FloatArray {
+        val l = heads.trained(concept)!!; val long = sqrt(l.w.sumOf { it.toDouble() * it })
+        val a = DoubleArray(512) { l.w[it] / long }
+        val b = DoubleArray(512) { ((it * 7919) % 13 - 6).toDouble() }; val along = b.indices.sumOf { b[it] * a[it] }; for (i in b.indices) b[i] -= along * a[i]
+        val wide = sqrt(b.sumOf { it * it }); val c = ((z(l.cuts) + l.offset) / long).coerceIn(-1.0, 1.0); val s = sqrt(1 - c * c)
+        return FloatArray(512) { (c * a[it] + s * b[it] / wide).toFloat() }
+    }
+    private val plain by lazy { scoring(DislikeWords.BLACK_MAN) { it.no - 2 } }
+    private val sure by lazy { scoring(DislikeWords.BLACK_MAN) { it.sure + .5f } }
+    private val unsure by lazy { scoring(DislikeWords.BLACK_MAN) { (it.doubt + it.sure) / 2 } }
+    private val blackMen = DislikeWords.of(DislikeWords.BLACK_MAN)
+
+    @get:org.junit.Rule val noRoute = NoRoute()
+    @Before fun open() { vm = MainViewModel(app); idle() }
+    @After fun close() {
+        PictureCheck.forTests = null; vm.gate.stop(); vm.learnJob?.cancel(); vm.viewJob?.cancel(); vm.modelJob?.cancel(); vm.tagsJob?.cancel()
+        // (Not taken away but shut: what this view model still asks for afterwards must not reach the site.)
+        redGifsClientForTests = OkHttpClient.Builder().addInterceptor { throw java.io.IOException("shut") }.build()
+    }
+
+    private fun idle(ms: Long = 1) = shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
+    private fun until(what: String, ok: () -> Boolean) { repeat(400) { idle(); if (ok()) return; Thread.sleep(25) }; error("$what: ${ids()} · ${vm.discover.error} · ${vm.player?.ids} · ${vm.dislikes}") }
+    private fun ids() = vm.discover.items.joinToString(" ") { it.id.removePrefix("er-") }
+    private fun shown(w: String) = until("not $w") { ids() == w && !vm.discover.loading }
+    private fun clip(id: String, user: String = "", vararg tags: String) = Clip(id = id, hd = "https://x.invalid/$id.mp4", sd = null, thumb = "https://x.invalid/$id.jpg", duration = 5.0, width = 90, height = 160,
+        hasAudio = false, user = user, created = 1, sources = emptySet(), tags = tags.toList())
+    private fun e(id: String, user: String = "", vararg tags: String) = clip("er-$id", user, *tags)
+    private fun page(n: Int, clips: List<Clip>, pages: Int = 1, f: Feed = feed) = vm.pageCache.put(vm.pageCache.key(f, OnlineOrder.Trending, n, null, vm.pageSalt(vm.discover.copy(feed = f))), OnlinePage(clips, n, pages))
+    private fun list(vararg c: Clip, f: Feed = feed) { page(1, c.toList(), f = f); vm.openFeed(f, OnlineOrder.Trending) }
+    private fun on(id: String) = vm.discover.loaded.first { it.id == "er-$id" }
+    private fun stored() = DislikeStore(File(app.filesDir, "dislikes.json")).now()
+
+    @Test fun withoutAnythingHiddenNothingIsDone() {
+        PictureCheck.forTests = eye
+        list(e("a"), e("b")); shown("a b"); idle(5_000)
+        assertFalse(vm.gate.on); assertTrue(eye.asked.isEmpty()); assertNull(vm.viewJob); assertNull(vm.modelJob); assertNull(vm.learnJob)
+        assertFalse(File(app.filesDir, "dislikes.json").exists())
+        assertEquals(LookModel.State.Missing::class, (LookModel.state(app).value.takeIf { it is LookModel.State.Missing } ?: LookModel.State.Missing)::class)
+        vm.noteShown(vm.discover.items); until("not noted") { vm.library.seen.size == 2 }
+    }
+
+    @Test fun aCreatorGoesAndUndoBringsTheClipsBack() {
+        list(e("a", "ann"), e("b", "bob"), e("c", "Ann"), e("d")); shown("a b c d")
+        vm.openOnlinePlayer(vm.discover.items, 2)
+        vm.dislike(on("c"), creator = true)
+        assertEquals("b d", ids()); assertEquals(2, vm.discover.hidden); assertEquals(listOf("@Ann", "@Ann"), vm.discover.leftOut.map { it.why.text })
+        // The clip view goes on with the next one.
+        assertEquals(listOf("er-b", "er-d") to 1, vm.player!!.ids to vm.player!!.index)
+        vm.undoDislike()
+        assertEquals("a b c d", ids()); assertEquals(0, vm.discover.hidden); assertEquals("er-c", vm.player!!.run { ids[index] }); assertTrue(vm.dislikes.isEmpty)
+        vm.undoDislike(); assertEquals("only the last one, once", "a b c d", ids())
+        // Only this clip, and stored.
+        vm.closePlayer(); vm.dislike(on("a"), onlyThis = true); assertEquals("b c d", ids())
+        until("not stored") { stored().clips.keys == setOf("er-a") }
+        // The next list, and a new start of the app, leave it out from the beginning.
+        val vm2 = MainViewModel(app); until("not read") { !vm2.dislikes.isEmpty }
+        vm.openFeed(feed); shown("b c d")
+        // What was hidden can be opened, and shown again: the list has it back.
+        vm.openHidden(on("a")); assertEquals(listOf("er-a"), vm.player!!.ids); assertEquals(ClipCheck.Fine, vm.checkOpen(on("a")))
+        vm.showAnyway(on("a")); assertEquals("a b c d", ids()); assertTrue(vm.dislikes.isEmpty)
+        // Nothing said, nothing hidden; too wide words are nothing said.
+        vm.dislike(on("a"), wants = listOf(Want(null, "women"))); vm.dislike(on("a")); assertTrue(vm.dislikes.isEmpty && ids() == "a b c d")
+    }
+
+    @Test fun aHiddenTagIsHiddenOnEverySiteButWhereItWasAskedFor() {
+        list(e("a", "", "Tall Hats"), e("b", "", "hat"), e("c", "", "tall-hats", "Rain")); shown("a b c")
+        vm.hideTag("tall hats"); assertEquals("b", ids()); assertEquals(listOf("tall hats"), vm.prefs.hiddenTags); assertTrue(vm.isHiddenTag("TallHats"))
+        assertEquals(setOf("#tall hats"), vm.discover.leftOut.map { it.why.text }.toSet())
+        // At load, too.
+        vm.openFeed(feed); shown("b"); assertEquals(2, vm.discover.hidden)
+        val own = Feed.EromeSearch("tall hats"); list(e("x", "", "Tall Hats"), e("y", "", "Tall Hats", "Rain"), f = own); shown("x y")
+        assertEquals(listOf(Hiding("#tall hats", tag = "tall hats")), vm.hiddenButOpened())
+        vm.hideTag("rain"); assertEquals("x", ids())
+        vm.showAgain(vm.hiddenButOpened().single()); assertEquals(listOf("rain"), vm.hiddenTags); assertTrue(vm.hiddenButOpened().isEmpty())
+        vm.unhideTag("RAIN"); assertEquals("x y", ids()); assertTrue(vm.prefs.hiddenTags.isEmpty())
+        // From what is stored: something added elsewhere in the meantime isn't lost.
+        vm.prefs.hiddenTags = listOf("Snow"); vm.hideTag("Fog"); assertEquals(listOf("Snow", "Fog"), vm.hiddenTags)
+        // By the way of the sheet, with its undo.
+        vm.dislike(on("x"), tags = listOf("Tall Hats", "snow")); assertEquals(listOf("Snow", "Fog", "Tall Hats"), vm.hiddenTags)
+        vm.undoDislike(); assertEquals(listOf("Snow", "Fog"), vm.hiddenTags)
+    }
+
+    @Test fun aDescriptionGoesByThePicture() {
+        PictureCheck.forTests = eye
+        // (The disliked one can't be looked at yet: the line is the trained one as it is.)
+        eye.sees += mapOf("er-c" to sure, "er-d" to unsure, "er-e" to sure, "er-f" to unsure); eye.blind = setOf("er-b")
+        // The words say otherwise everywhere: they count for nothing here.
+        list(e("a", "", "BBC"), e("b"), e("c", "", "Rain"), e("d"), e("e"), e("f"), e("g")); shown("a b c d e f g")
+        vm.dislike(on("b"), wants = listOf(blackMen))
+        assertEquals("a c d e f g", ids())
+        until("not looked at") { ids() == "a d f g" && vm.checkOf(on("d")) is ClipCheck.Doubtful && vm.checkOf(on("f")) is ClipCheck.Doubtful }
+        assertEquals("Black men", (vm.checkOf(on("d")) as ClipCheck.Doubtful).why.text); assertEquals(ClipCheck.Fine, vm.checkOf(on("a")))
+        assertEquals(setOf("er-b" to Why.Kind.Clip, "er-c" to Why.Kind.Picture, "er-e" to Why.Kind.Picture), vm.discover.leftOut.map { it.clip.id to it.why.kind }.toSet())
+        assertTrue(vm.dislikesWaiting.isEmpty())
+        until("not stored") { !stored().isEmpty }; assertNull(stored().list.single().disliked.single().v)
+        // Swiping goes past the doubtful ones, both ways; they aren't noted as shown.
+        vm.openOnlinePlayer(vm.discover.items, 0); assertEquals(3, vm.nextInPlayer(1)); vm.movePlayer(1); assertEquals("er-g", vm.player!!.run { ids[index] }); assertNull(vm.nextInPlayer(1))
+        vm.movePlayer(1); assertEquals(3, vm.player!!.index); vm.movePlayer(-1); assertEquals(0, vm.player!!.index); vm.closePlayer()
+        vm.noteShown(vm.discover.items); until("not noted") { vm.library.seen.size == 2 }
+        // Shown anyway: it was wrong about that one, and only that one is shown.
+        vm.showAnyway(on("d")); assertEquals(ClipCheck.Fine, vm.checkOf(on("d"))); assertEquals(listOf("er-d"), vm.dislikes.list.single().wrong.map { it.clip })
+        until("not learned") { vm.dislikes.list.single().wrong.single().v != null }; idle(1_000); assertEquals(ClipCheck.Fine, vm.checkOf(on("d")))
+        // One that was taken out, too: it is back in its place.
+        vm.showAnyway(on("c")); assertEquals("a c d f g", ids())
+        // Off: everything is there again, and nothing is asked.
+        vm.switchDislike(vm.dislikes.list.single().key, false); assertEquals("a b c d e f g", ids()); assertFalse(vm.gate.on)
+        val n = eye.asked.size; vm.openFeed(feed); shown("a b c d e f g"); idle(5_000); assertEquals(n, eye.asked.size)
+        // On again, with what it had learned: the clip it was said of is out at once.
+        vm.switchDislike(vm.dislikes.list.single().key, true); assertFalse("er-b" in vm.discover.items.map { it.id })
+        vm.deleteDislike(vm.dislikes.list.single().key); assertTrue(vm.dislikes.isEmpty && ids().contains("b"))
+        // What the picture of a disliked clip is like is kept with the rule, so that it can be learned from: also when it can only be looked at later.
+        vm.dislike(on("b"), wants = listOf(blackMen)); idle(500); assertNull(vm.dislikes.list.single().disliked.single().v)
+        eye.blind = emptySet(); vm.relearn(); until("no picture kept") { !stored().isEmpty && stored().list.single().disliked.single().let { it.clip == "er-b" && it.v != null } }
+    }
+
+    @Test fun aSavedOrOwnListIsLeftAlone() {
+        PictureCheck.forTests = eye; signIn()
+        eye.sees["er-a"] = sure; eye.sees["rg1"] = sure
+        val own = Feed.Collection("abc", "Mine"); list(clip("rg1", "ann", "Rain"), clip("rg2", "ann"), f = own); until("not there") { vm.discover.items.size == 2 }
+        vm.hideTag("rain"); vm.dislike(vm.discover.items[1], wants = listOf(blackMen), creator = true)
+        idle(2_000); Thread.sleep(200); idle(2_000)
+        assertEquals("rg1 rg2", ids()); assertEquals(0, vm.discover.hidden); assertFalse("rg1" in eye.asked)
+        // Opened from the Saved side nothing is passed over or checked, whatever the online list thinks of the clip.
+        vm.openPlayer(vm.discover.items, 0); assertEquals(1, vm.nextInPlayer(1)); assertEquals(ClipCheck.Fine, vm.checkOpen(vm.discover.items[0]))
+    }
+
+    @Test fun ownWordsWaitForTheWordsHalf() {
+        PictureCheck.forTests = eye
+        list(e("a"), e("b")); shown("a b")
+        vm.dislike(on("a"), wants = listOf(Want(null, "tall hats")))
+        assertEquals("b", ids())
+        until("not waiting") { vm.dislikesWaiting == setOf("words:tall hats") && eye.asked.any { "tall hats" in it } }
+        assertFalse("nothing to judge by yet, so nothing is plain", vm.gate.on); assertNull(vm.dislikes.list.single().said)
+        // There now: asked again after a while, kept, and never asked again.
+        eye.words = true; idle(61_000); until("still waiting") { vm.dislikesWaiting.isEmpty() && vm.gate.on }
+        until("not stored") { stored().list.single().said != null }
+        val n = eye.asked.count { "tall hats" in it }; vm.relearn(); idle(2_000); Thread.sleep(200); idle(2_000); assertEquals(n, eye.asked.count { "tall hats" in it })
+    }
+
+    @Test fun withoutThePictureCheckADescriptionWaits() {
+        list(e("a"), e("b")); shown("a b")
+        vm.dislike(on("a"), wants = listOf(blackMen)); assertEquals("b", ids())
+        until("not waiting") { vm.dislikesWaiting == setOf("kind:black man") }
+        assertFalse(vm.gate.on); assertEquals(ClipCheck.Fine, vm.checkOf(on("b")))
+    }
+
+    /** "Remove file" is meant: the next start of the app doesn't fetch it again by itself. The next new description does. */
+    @Test fun aFileRemovedByHandStaysAway() {
+        fun fresh() { LookModel.restartForTests(library = true) }
+        fun now() = LookModel.state(app).value
+        fun start(): MainViewModel { fresh(); return MainViewModel(app).also { v -> until("not read") { v.dislikes.kinds.isNotEmpty() }; idle(200) } }
+        try {
+            runCatching { androidx.work.WorkManager.initialize(app, androidx.work.Configuration.Builder().build()) }
+            LookModel.fetcherForTests = { f -> CheckedFetch(OkHttpClient(), "https://127.0.0.1:9/", LookModel.BYTES, "", f) { Long.MAX_VALUE } }
+            fresh(); list(e("a"), e("b")); shown("a b"); assertEquals(LookModel.State.Missing, now())
+            vm.dislike(on("a"), wants = listOf(blackMen)); assertTrue("not asked for", now() != LookModel.State.Missing)
+            start(); assertTrue("Never fetched, so it is asked for again", now() != LookModel.State.Missing)
+            asked { LookModel.remove(app) }; assertEquals(LookModel.State.Missing, now()); assertEquals(0L, LookModel.bytes(app))
+            val v = start(); assertEquals(LookModel.State.Missing, now())
+            v.dislike(on("b"), wants = listOf(DislikeWords.of(DislikeWords.INTERRACIAL))); assertTrue("not asked for", now() != LookModel.State.Missing)
+            start(); assertTrue(now() != LookModel.State.Missing)
+        } finally { asked { LookModel.remove(app) }; LookModel.fetcherForTests = null; File(app.noBackupFilesDir, "look").deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    @Test fun pagesWithNothingLeftAreGonePastAFewTimes() {
+        vm.hideTag("rain")
+        (1..20).forEach { page(it, listOf(e("p$it", "", "Rain")), pages = 20) }; page(16, listOf(e("last")), pages = 20)
+        vm.openFeed(feed, OnlineOrder.Trending); until("didn't stop") { vm.discover.page == EMPTY_PAGES && !vm.discover.loading }
+        idle(100); Thread.sleep(100); idle(100); assertEquals(EMPTY_PAGES, vm.discover.page); assertEquals(EMPTY_PAGES, vm.discover.hidden)
+        // The scroll that comes to rest at the end asks no further; asked for by hand it goes on for as long again.
+        vm.loadMoreDiscover(byScroll = true); assertFalse(vm.discover.loading)
+        vm.loadMoreDiscover(); until("didn't go on") { vm.discover.page == 2 * EMPTY_PAGES && !vm.discover.loading }
+        vm.loadMoreDiscover(); shown("last"); assertEquals(16, vm.discover.page)
+        assertEquals("the page it is on is the site's", 16, pageAt(0, vm.discover.pageStarts, 1))
+        // Another list starts counting anew.
+        vm.openFeed(feed, OnlineOrder.Trending); until("didn't start again") { vm.discover.page == EMPTY_PAGES && !vm.discover.loading }
+    }
+
+    @Test fun backToAClipGoesByWhatIsHiddenNow() {
+        list(e("a", "ann", "Rain"), e("b", "bob"), e("c", "cid")); shown("a b c")
+        vm.openOnlinePlayer(vm.discover.items, 0)
+        vm.fromPlayer { vm.closePlayer(); page(1, listOf(e("z")), f = Feed.EromeUser("ann")); vm.openFeed(Feed.EromeUser("ann"), OnlineOrder.Trending) }; shown("z")
+        vm.hideTag("Rain"); vm.backToClip()
+        assertEquals("b c", ids()); assertEquals("er-b", vm.player!!.run { ids[index] })
+        // And the other way round: what was hidden when the list was left, and isn't any more, is back.
+        vm.fromPlayer { vm.closePlayer(); vm.openFeed(Feed.EromeUser("ann"), OnlineOrder.Trending) }; shown("z")
+        vm.unhideTag("Rain"); vm.backToClip(); assertEquals("a b c", ids()); assertEquals("er-b", vm.player!!.run { ids[index] })
+    }
+
+    private fun gif(id: String, vararg labels: String) = JSONObject().put("id", id).put("urls", JSONObject().put("hd", "https://x.invalid/$id.mp4").put("thumbnail", "https://x.invalid/$id.jpg"))
+        .put("duration", 5).put("width", 90).put("height", 160).put("userName", "ann").put("createDate", 1).put("sexuality", JSONArray(labels.toList())).put("tags", JSONArray(listOf("Rain")))
+    private fun <T> asked(what: suspend () -> T): T { val r = GlobalScope.async(Dispatchers.IO) { what() }; until("no answer") { r.isCompleted }; return runBlocking { r.await() } }
+
+    @Test fun aClipFoundOnRedditIsJudgedOnceItsLabelsAreKnown() {
+        signIn(); gifs = mapOf("rg1" to gif("rg1", "gay"), "rg2" to gif("rg2", "straight"), "rg3" to gif("rg3", "straight"))
+        fun bare(id: String) = clip(id).copy(hd = null, tags = listOf("somesub"))
+        list(bare("rg1"), bare("rg2"), bare("rg3")); shown("rg1 rg2 rg3")
+        vm.openOnlinePlayer(vm.discover.items, 0)
+        // To be saved: never refused.
+        assertEquals("https://x.invalid/rg1.mp4", asked { vm.resolveOnline(vm.discover.items[0], save = true) }?.hd); assertEquals("rg1 rg2 rg3", ids())
+        // To be played: the content filter has something to say about it now.
+        assertNull(asked { vm.resolveOnline(bare("rg1")) }); assertEquals("rg2 rg3", ids()); assertEquals("rg2", vm.player!!.run { ids[index] }); assertEquals("Content filter", vm.discover.leftOut.single().why.text)
+        assertEquals("ann", asked { vm.resolveOnline(bare("rg2")) }?.user); assertEquals("rg2 rg3", ids())
+        // A hidden tag as well.
+        vm.hideTag("rain"); assertEquals("rg3", ids()); assertNull(asked { vm.resolveOnline(bare("rg3")) }); assertEquals("", ids()); assertNull(vm.player)
+    }
+
+    @Test fun aLaterPageBringsTheLabelsOfABareClip() {
+        page(1, listOf(clip("rg1").copy(hd = null), e("b")), pages = 2); page(2, listOf(clip("rg1").copy(sexuality = listOf("gay")), e("c")), pages = 2)
+        vm.openFeed(feed, OnlineOrder.Trending); shown("rg1 b"); vm.loadMoreDiscover(); shown("b c"); assertEquals(listOf("rg1"), vm.discover.leftOut.map { it.clip.id }); assertEquals(listOf(0, 1), vm.discover.pageStarts)
+    }
+
+    @Test fun hiddenTagsAndRedGifsAreKeptTheSame() {
+        signIn(); blocked = listOf("Snow"); vm.searchIndex.store(listOf(Known("Tall Hats", 5)), emptyList())
+        list(e("a", "", "Snow"), e("b")); shown("a b")
+        vm.hideTag("tall-hats"); until("not the same") { vm.hiddenTags.toSet() == setOf("tall-hats", "Snow") && blocked == listOf("Snow", "Tall Hats") && vm.tagsJob?.isActive == false }
+        assertEquals("b", ids())
+        assertEquals("only the list is ever sent", setOf("/blocked_tags"), sent.map { it.getJSONArray("operations").let { o -> assertEquals(1, o.length()); o.getJSONObject(0).getString("path") } }.toSet())
+        // Taken off on the site: gone here with the next look, which isn't before a few hours are over.
+        blocked = listOf("Tall Hats"); vm.syncHiddenTags(); idle(50); assertTrue(vm.isHiddenTag("snow"))
+        vm.prefs.hiddenTagsAt = 1; vm.syncHiddenTags(); until("still there") { !vm.isHiddenTag("snow") && vm.tagsJob?.isActive == false }; assertEquals("a b", ids())
+        // Refused: it works here all the same, and goes there with the next sign-in.
+        refuses = true; vm.hideTag("Rain"); until("not refused") { vm.tagsJob?.isActive == false }; assertTrue(vm.isHiddenTag("rain")); assertEquals(listOf("Tall Hats"), blocked)
+        refuses = false; vm.afterSignIn(); until("not sent") { blocked == listOf("Tall Hats", "Rain") && vm.tagsJob?.isActive == false }
+        // Another account never had what this one had: nothing is taken for "taken off there".
+        signIn("u2"); blocked = listOf("Fog"); vm.afterSignIn(); until("not added") { vm.hiddenTags.size == 3 && blocked.size == 3 && vm.tagsJob?.isActive == false }
+        // Signed out, and in SFW mode, nothing is asked.
+        val n = asked.size; fun quiet() { until("busy") { vm.tagsJob?.isActive != true }; assertEquals(n, asked.size) }
+        vm.sfw = true; vm.hideTag("Sun"); quiet(); vm.sfw = false; vm.prefs.token = null; vm.hideTag("Moon"); quiet(); assertEquals(5, vm.hiddenTags.size)
+        assertFalse("nothing disliked is ever sent", sent.any { "ann" in it.toString() })
+    }
+
+    @Test fun theContentFilterGoesToTheAccountWhenItCan() {
+        signIn(); vm.prefs.token = null; val all = ContentPrefs.ALL.toSet()
+        vm.changeContentPrefs(all); idle(100); assertTrue(sent.isEmpty()); assertTrue(vm.prefs.contentPrefsUnsent)
+        signIn(); vm.afterSignIn(); until("not sent") { sent.any { "preferences" in it.toString() } && !vm.prefs.contentPrefsUnsent }
+        assertEquals(ContentPrefs.ALL, sent.first { "preferences" in it.toString() }.getJSONArray("operations").getJSONObject(0).getJSONArray("value").strings())
+        val n = sent.size; vm.afterSignIn(); idle(200); Thread.sleep(200); idle(); assertEquals("once is enough", n, sent.count { "preferences" in it.toString() } + sent.count { "blocked_tags" in it.toString() })
+    }
+
+    @Test fun nichesAndSuggestionsLeaveOutHiddenNames() {
+        signIn(); vm.openNicheBrowser(); fun names() = vm.nicheBrowse?.items?.joinToString(" ") { it.name }
+        until("no niches") { names() == "Hats Rain" }
+        vm.closeNicheBrowser(); vm.hideTag("hats"); assertEquals("Rain", names())
+        // Shown again while the list was closed: read anew when it opens. So it is after another content filter.
+        vm.unhideTag("hats"); vm.openNicheBrowser(); until("not read anew") { names() == "Hats Rain" }
+        fun reads() = asked.count { it.endsWith("/niches/search") }
+        val n = reads(); vm.closeNicheBrowser(); vm.openNicheBrowser(); idle(50); assertEquals("nothing changed: kept as it was", n, reads())
+        vm.closeNicheBrowser(); vm.changeContentPrefs(ContentPrefs.ALL.toSet()); vm.openNicheBrowser(); until("kept under the old filter") { reads() > n && names() == "Hats Rain" }
+        vm.searchIndex.store(listOf(Known("Hats", 5), Known("Hatstand", 3)), listOf(Known("Hats", 4, "hats", emptyList())))
+        vm.discover = vm.discover.copy(feed = Feed.Search("x"))
+        vm.suggest("hats"); val before = vm.suggestions.map { it.label }; assertTrue("$before", "Hats" in before)
+        vm.hideTag("HATS"); vm.suggest("hats"); assertEquals(listOf("Hatstand"), vm.suggestions.map { it.label })
+    }
+
+    @Test fun aBackupBringsThemBack() {
+        list(e("a", "ann"), e("b", "bob"), e("c")); shown("a b c")
+        vm.dislike(on("a"), creator = true); vm.prefs.hiddenTags = listOf("Rain"); vm.takeHiddenTags()
+        val data = Backup.fromJson(Backup.toJson(vm.library.backupData(false)))
+        assertEquals(vm.dislikes, data.dislikes); assertEquals("Rain", data.values["hiddenTags"])
+        vm.deleteDislike(vm.dislikes.list.single().key); vm.dislike(on("b"), creator = true); vm.prefs.hiddenTags = listOf("r-ain", "Fog")
+        // What a restore does with them, on its own thread; the screen follows.
+        asked { vm.library.prefs.restoreValues(data.values, settings = false, follows = true); vm.library.dislikes.change { Dislikes.merge(it, data.dislikes) } }
+        until("not merged") { vm.dislikes.creators.size == 2 && ids() == "c" }; assertEquals(listOf("r-ain", "Fog"), vm.prefs.hiddenTags)
+    }
+
+    /** The very first description, under a list that is there: what is further down isn't shown before it was looked at. */
+    @Test fun whatIsFurtherDownWaitsWhenTheFirstDescriptionComes() {
+        PictureCheck.forTests = eye; eye.held = kotlinx.coroutines.CompletableDeferred(); eye.sees["er-c"] = sure; eye.blind = setOf("er-a")
+        list(e("a"), e("b"), e("c")); shown("a b c")
+        vm.dislike(on("a"), wants = listOf(blackMen)); until("not on") { vm.gate.on }
+        assertEquals(listOf(ClipCheck.Waiting, ClipCheck.Waiting), listOf("b", "c").map { vm.checkOf(on(it)) })
+        eye.held!!.complete(Unit); eye.held = null; until("not looked at") { ids() == "b" && vm.checkOf(on("b")) == ClipCheck.Fine }
+        // A clip that comes back, because a tag isn't hidden any more, is looked at first like any other.
+        vm.hideTag("rain"); list(e("d", "", "Rain"), e("e")); shown("e"); until("not looked at") { vm.checkOf(on("e")) == ClipCheck.Fine }
+        eye.sees["er-d"] = sure; eye.held = kotlinx.coroutines.CompletableDeferred(); vm.unhideTag("rain")
+        assertEquals("d e", ids()); assertEquals(ClipCheck.Waiting, vm.checkOf(on("d"))); assertEquals(ClipCheck.Fine, vm.checkOf(on("e")))
+        eye.held!!.complete(Unit); eye.held = null; until("still there") { ids() == "e" }
+        // One you have shown isn't plain again, and stays.
+        vm.showAnyway(on("d")); assertEquals("d e", ids()); assertEquals(ClipCheck.Fine, vm.checkOf(on("d"))); idle(1_000); assertEquals("d e", ids())
+    }
+
+    /** In SFW mode nothing comes from any site: not the pictures of clips a description still has to learn from either. */
+    @Test fun nothingIsLookedAtInSfwMode() {
+        PictureCheck.forTests = eye; vm.changeSfw(true)
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(blackMen), 1, disliked = listOf(Example("er-x", 1, thumb = "https://x.invalid/er-x.jpg")))) }
+        until("not ready") { vm.gate.on }; idle(1_000); Thread.sleep(100); idle(1_000)
+        assertTrue("${eye.asked}", eye.asked.isEmpty())
+        vm.changeSfw(false); until("not learned") { vm.dislikes.list.single().disliked.single().v != null }
+    }
+
+    /** RedGifs' list comes while a clip is open that has one of its tags: the list behind goes by it, the clip you watch stays until you leave it. */
+    @Test fun theOpenClipStaysWhenRedGifsBringsATag() {
+        signIn(); blocked = listOf("Snow"); list(e("a"), e("b", "", "Snow"), e("c"), e("d", "", "Snow")); shown("a b c d")
+        vm.openOnlinePlayer(vm.discover.items, 1); vm.syncHiddenTags(now = true)
+        until("not hidden") { vm.isHiddenTag("snow") && vm.tagsJob?.isActive == false }; assertEquals("a c", ids())
+        fun open() = vm.player!!.run { ids[index] }
+        assertEquals("er-b", open()); assertEquals(listOf("er-a", "er-b", "er-c"), vm.player!!.ids)
+        // Something else that goes doesn't take it along.
+        vm.takeOut(emptyMap()); assertEquals("er-b", open())
+        vm.movePlayer(1); assertEquals("er-c", open()); assertEquals("not back to it", 0, vm.nextInPlayer(-1)); vm.movePlayer(-1); assertEquals("er-a", open())
+        // Hidden by yourself it does make way.
+        vm.dislike(on("a"), onlyThis = true); assertEquals("er-c", open()); assertEquals(listOf("er-c"), vm.player!!.ids)
+    }
+
+    /** Undo takes back that one dislike, not what was said since, nor before. */
+    @Test fun undoLeavesTheRestAlone() {
+        PictureCheck.forTests = eye; eye.sees["er-c"] = unsure
+        list(e("a"), e("b"), e("c"), e("d", "", "Rain")); shown("a b c d")
+        vm.dislike(on("a"), wants = listOf(blackMen)); until("not looked at") { vm.checkOf(on("c")) is ClipCheck.Doubtful }
+        vm.dislike(on("b"), wants = listOf(blackMen)); until("not looked at") { vm.checkOf(on("c")) is ClipCheck.Doubtful }
+        vm.showAnyway(on("c")); vm.undoDislike()
+        assertEquals("b c d", ids()); assertEquals(listOf("er-a") to listOf("er-c"), vm.dislikes.list.single().run { disliked.map { it.clip } to wrong.map { it.clip } })
+        // One you had shown although its tag is hidden is there again.
+        vm.hideTag("rain"); assertEquals("b c", ids()); vm.showAnyway(on("d")); assertEquals("b c d", ids())
+        vm.dislike(on("d"), onlyThis = true); assertEquals("b c", ids()); vm.undoDislike(); assertEquals("b c d", ids())
+        // A clip the description had been wrong about, then disliked for it all the same, and back.
+        vm.dislike(on("c"), wants = listOf(blackMen)); assertEquals("b d", ids()); vm.undoDislike(); assertEquals(listOf("er-c"), vm.dislikes.list.single().wrong.map { it.clip }); assertEquals("b c d", ids())
+    }
+
+    /** A sign-in to another account while the first one's list is on its way: what was agreed with the one says nothing about the other. */
+    @Test fun anotherAccountInTheMiddleOfARoundLosesNothing() {
+        signIn("u1"); vm.hideTag("Fog"); until("not sent") { blocked == listOf("Fog") && vm.tagsJob?.isActive == false }
+        synchronized(vm.searchIndex) {
+            vm.unhideTag("Fog"); Thread.sleep(200)
+            signIn("u2"); blocked = listOf("Fog", "Sun"); vm.afterSignIn()
+        }
+        until("not read") { vm.hiddenTags.toSet() == setOf("Fog", "Sun") && vm.tagsJob?.isActive == false }
+        assertEquals(listOf("Fog", "Sun"), blocked)
+        // SFW mode switched on meanwhile: the round after it waits.
+        synchronized(vm.searchIndex) { vm.hideTag("Rain"); vm.hideTag("Snow"); vm.sfw = true }
+        until("not stopped") { vm.tagsJob?.isActive == false }; val n = asked.size; idle(500); assertEquals(n, asked.size); assertTrue("Snow" !in blocked); vm.sfw = false
+    }
+
+    /** The picture check empties one page after the other: gone past a few times, then only by hand. */
+    @Test fun pagesThePictureCheckEmptiesDontGoOnForEver() {
+        PictureCheck.forTests = eye
+        (1..20).forEach { n -> page(n, listOf(e("p$n"), e("q$n")), pages = 20); eye.sees["er-p$n"] = sure; eye.sees["er-q$n"] = sure }
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(blackMen), 1)) }; until("not ready") { vm.gate.on }
+        vm.openFeed(feed, OnlineOrder.Trending); until("didn't stop") { idle(100); vm.discover.page == EMPTY_PAGES && vm.discover.items.isEmpty() && !vm.discover.loading }
+        idle(5_000); Thread.sleep(200); idle(5_000); assertEquals(EMPTY_PAGES, vm.discover.page); assertEquals(2 * EMPTY_PAGES, vm.discover.hidden)
+        vm.loadMoreDiscover(); until("didn't go on") { idle(100); vm.discover.page == 2 * EMPTY_PAGES && vm.discover.items.isEmpty() && !vm.discover.loading }
+    }
+
+    /** "For you" is asked for anew once RedGifs knows the filter; not under a clip that is open. */
+    @Test fun anotherContentFilterDoesntReloadUnderAnOpenClip() {
+        signIn(); val f = Feed.ForYou; list(clip("rg1").copy(sexuality = listOf("straight")), clip("rg2").copy(sexuality = listOf("lesbian")), f = f); shown("rg1 rg2"); val at = vm.discover.openedAt
+        vm.openOnlinePlayer(vm.discover.items, 0); idle(50); vm.changeContentPrefs(setOf("straight"))
+        until("not sent") { !vm.prefs.contentPrefsUnsent }; idle(200)
+        assertEquals("rg1", ids()); assertEquals(at, vm.discover.openedAt); assertEquals(listOf("rg1"), vm.player!!.ids)
+        vm.closePlayer(); Thread.sleep(5); held = java.util.concurrent.CountDownLatch(1); vm.changeContentPrefs(setOf("straight", "lesbian")); assertEquals("rg1 rg2", ids())
+        held!!.countDown(); until("not asked anew") { vm.discover.openedAt > at }
+    }
+
+    /** Through the file itself, there and back; one made before there were any dislikes, or by a version that keeps them another way, leaves yours as they are. */
+    @Test fun aWholeBackupFileIsAddedToWhatIsThere() {
+        list(e("a", "ann"), e("b", "bob"), e("c")); shown("a b c")
+        fun rezip(z: ByteArray, how: (JSONObject) -> Unit): ByteArray = java.io.ByteArrayOutputStream().also { out -> java.util.zip.ZipOutputStream(out).use { o -> java.util.zip.ZipInputStream(z.inputStream()).use { i ->
+            generateSequence { i.nextEntry }.forEach { n -> o.putNextEntry(java.util.zip.ZipEntry(n.name)); val b = i.readBytes(); o.write(if (n.name == Backup.JSON) JSONObject(String(b)).also(how).toString().toByteArray() else b) } } } }.toByteArray()
+        fun restore(z: ByteArray, vararg parts: Backup.Part) = asked { vm.library.restoreBackup({ z.inputStream() }, parts.toSet()) {} }.also { vm.takeHiddenTags(); idle() }
+        vm.prefs.folderUri = null // (No files here: only what goes with the list.)
+        vm.dislike(on("a"), wants = listOf(blackMen), creator = true); vm.hideTag("Rain")
+        val z = asked { java.io.ByteArrayOutputStream().also { vm.library.writeBackup(it, withFiles = false) {} }.toByteArray() }; val was = vm.dislikes
+        vm.dislikes.list.forEach { vm.deleteDislike(it.key) }; vm.unhideTag("Rain"); vm.dislike(on("b"), creator = true); vm.hideTag("Fog"); val mine = vm.dislikes; val tags = vm.hiddenTags
+        // Without the part they are in; of before 13.124; and of a later version.
+        restore(z, Backup.Part.Settings, Backup.Part.Collections); assertEquals(mine, vm.dislikes); assertEquals(tags, vm.hiddenTags)
+        restore(rezip(z) { it.remove("dislikes"); it.getJSONObject("values").remove("hiddenTags") }, Backup.Part.Follows); assertEquals(mine, vm.dislikes); assertEquals(tags, vm.hiddenTags)
+        restore(rezip(z) { it.put("dislikes", JSONObject("""{"format":2,"kept":{"a":1}}""")) }, Backup.Part.Follows); assertEquals(mine, vm.dislikes)
+        restore(rezip(z) { it.getJSONObject("dislikes").put("format", 2).getJSONArray("rules").put(JSONObject("""{"made":5,"scent":"x"}""")) }, Backup.Part.Follows)
+        assertEquals(mine.list.toSet() + was.list, vm.dislikes.list.toSet()); assertEquals(listOf("Fog", "Rain"), vm.hiddenTags); assertEquals("c", ids()); assertEquals(3, stored().list.size)
+    }
+
+    /** Hidden before and shown for now: disliking it again hides it again, also when nothing new is said. */
+    @Test fun whatWasShownForNowCanBeHiddenAgain() {
+        list(e("a", "ann"), e("b", "ann", "Rain"), e("c", "", "Rain")); shown("a b c")
+        vm.dislike(on("a"), creator = true); vm.hideTag("rain"); assertEquals("", ids())
+        vm.showAnyway(on("a")); vm.showAnyway(on("c")); assertEquals("a c", ids())
+        vm.dislike(on("a"), creator = true); assertEquals("c", ids()); vm.dislike(on("c"), tags = listOf("Rain")); assertEquals("", ids()); assertEquals(listOf("rain"), vm.hiddenTags)
+        vm.undoDislike(); assertEquals("c", ids()); assertEquals("the tag was hidden before", listOf("rain"), vm.hiddenTags)
+    }
+
+    /** What the picture check takes out of a profile's list isn't new there at the next look, which doesn't go by pictures. */
+    @Test fun aFollowedProfileCountsNothingTwice() {
+        PictureCheck.forTests = eye; eye.sees["er-b"] = sure; val ann = Feed.EromeUser("ann")
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(blackMen), 1)) }; until("not ready") { vm.gate.on }
+        list(e("a", "ann"), e("b", "ann"), e("c", "ann"), f = ann); until("still there") { idle(100); ids() == "a c" }
+        vm.toggleCreator(Creators.of(ann)!!)
+        assertEquals(0, Creators.fresh(vm.shownOnline(vm.discover.loaded, OnlineSource.EroMe, Exempt.of(ann)), vm.prefs.creatorSeen("EroMe")["ann"]).count)
+    }
+
+    @Test fun fiveHundredClipsAreFilteredInNoTime() {
+        val tags = (1..300).map { "Some Tag $it" }; val r = java.util.Random(1)
+        val many = (1..500).map { i -> e("n$i", "u${i % 90}", *Array(12) { tags[r.nextInt(tags.size)] }) }
+        vm.discover = vm.discover.copy(feed = feed).withPage(many, emptyMap()).copy(hasMore = false)
+        fun ms(what: () -> Unit) = (1..25).map { val t = System.nanoTime(); what(); (System.nanoTime() - t) / 1e6 }.drop(5).average()
+        val filters = ms { many.count { vm.whyNot(it, OnlineSource.EroMe) == null } }
+        vm.prefs.hiddenTags = (1..30).map { "some-tag-$it" }; vm.takeHiddenTags(); vm.library.dislikes.change { d -> (1..20).fold(d) { l, i -> l.with(Dislike(Disliked.By(Creators.Creator(OnlineSource.EroMe, "u$i")), 1)) } }; vm.takeDislikes()
+        val hiding = ms { many.count { vm.whyNot(it, OnlineSource.EroMe) == null } }; val all = ms { vm.refilter() }
+        println("GATE TIME in the view model, 500 clips: the filters alone %.2f ms, with 30 tags and 20 creators hidden %.2f ms, the whole list done again %.2f ms".format(filters, hiding, all))
+        assertTrue(vm.discover.hidden > 100); assertNotNull(vm.discover.leftOut.firstOrNull()); assertTrue("$hiding", hiding < 100)
+    }
+}

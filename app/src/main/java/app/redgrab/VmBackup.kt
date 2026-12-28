@@ -39,6 +39,8 @@ internal fun MainViewModel.backupFinished(d: BackupJob.Done) {
     findBackupLeftovers()
     if (d.message.isNotEmpty()) say(d.message)
     if (d.restart) restartAsk = true
+    // A restore may have brought hidden tags. (Dislikes say so themselves.)
+    takeHiddenTags()
 }
 
 private fun MainViewModel.startJob(job: BackupJob.Job) {

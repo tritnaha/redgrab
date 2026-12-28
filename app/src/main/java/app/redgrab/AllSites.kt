@@ -43,6 +43,20 @@ object AllSites {
         }.filter { !it.feed.needsQuery }
     }
 
+    /**
+     * The clips of several lists, each once, where it stands first. A RedGifs clip that was found on Reddit as well comes with next to
+     * nothing from there: what each list knows of it is put together, so that every filter sees all its labels and tags.
+     */
+    fun once(clips: List<Clip>): List<Clip> = clips.groupBy { it.id }.values.map { same -> if (same.size == 1) same[0] else same.reduce(::join) }
+
+    /** Two finds of one clip as one: the one with the video's address, and what only the other says. */
+    fun join(a: Clip, b: Clip): Clip {
+        val (full, other) = if (a.stream == null && b.stream != null) b to a else a to b
+        fun both(x: List<String>, y: List<String>) = (x + y).distinctBy { it.lowercase() }
+        return full.copy(thumb = full.thumb ?: other.thumb, user = full.user.ifBlank { other.user }, sources = full.sources + other.sources, tags = both(full.tags, other.tags),
+            niches = both(full.niches, other.niches), nicheIds = both(full.nicheIds, other.nicheIds), sexuality = both(full.sexuality, other.sexuality), description = full.description.ifBlank { other.description })
+    }
+
     /** Where each site's list has got to ([cursors], by site name) and which sites have run out ([done]). */
     data class Place(val cursors: Map<String, String> = emptyMap(), val done: Set<String> = emptySet())
 

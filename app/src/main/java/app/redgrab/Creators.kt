@@ -27,6 +27,9 @@ object Creators {
         else -> null
     }
 
+    /** Whose clip [c] is; null when it doesn't say, or is of a site without profiles. */
+    fun by(c: Clip): Creator? = OnlineSource.of(c.id).takeIf { it in SITES && c.user.isNotBlank() }?.let { Creator(it, c.user) }
+
     /** The profile's list. */
     fun feed(c: Creator): Feed = when (c.source) {
         OnlineSource.RedGifs -> Feed.Performer(c.name)

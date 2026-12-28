@@ -44,7 +44,7 @@ class Prefs(context: Context) : RedditStore, CloudStore {
             }
             if (follows && Backup.isFollow(k) && v is String) {
                 val mine = sp.getString(k, "") ?: ""
-                putString(k, if (k.startsWith("creatorSeen.")) mine.ifEmpty { v } else Backup.mergeLines(mine, v))
+                putString(k, if (k.startsWith("creatorSeen.")) mine.ifEmpty { v } else if (k == "hiddenTags") HiddenTags.tidy(mine.split('\n') + v.split('\n')).joinToString("\n") else Backup.mergeLines(mine, v))
             }
         }
     }
@@ -80,7 +80,10 @@ class Prefs(context: Context) : RedditStore, CloudStore {
     /** What you typed as your name when you last logged in to RedGifs: filled in for you when it asks again. Forgotten on signing out. */
     var redGifsLogin: String? by secret("rgLogin")
     val signedIn: Boolean get() = token != null && userAgent != null
-    fun signOut() { secrets["token"] = null; secrets["rgLogin"] = null; sp.edit { remove("tokenExp") } }
+    fun signOut() {
+        secrets["token"] = null; secrets["rgLogin"] = null
+        sp.edit { remove("tokenExp"); if (hiddenTagsAgreed(NO_ACCOUNT) != null) remove("hiddenTagsAgreed") }
+    }
 
     // ---- save folder and downloads ----
 
@@ -315,6 +318,20 @@ class Prefs(context: Context) : RedditStore, CloudStore {
     var followedTags: List<String>
         get() = sp.getString("followedTags", null)?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
         set(v) = sp.edit { putString("followedTags", v.map { it.trim().replace('\n', ' ') }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.joinToString("\n")) }
+    /** The content filter was changed and your RedGifs account hasn't been told: it is, with the next sign-in. */
+    var contentPrefsUnsent: Boolean by bool("contentPrefsUnsent", false)
+
+    /** The tags you never want to see online, one a line (see [HiddenTags]). */
+    var hiddenTags: List<String> by lines("hiddenTags")
+    /** When RedGifs was last asked for its "Blocked tags" (epoch millis). */
+    var hiddenTagsAt: Long by long("hiddenTagsAt")
+    /** What the RedGifs account [account] held of them when both were last the same; null for another account, or before the first time. */
+    fun hiddenTagsAgreed(account: String): List<String>? =
+        sp.getString("hiddenTagsAgreed", null)?.split('\n')?.takeIf { it[0] == account }?.drop(1)?.filter { it.isNotBlank() }
+    /** Both lists after a round with the account, in one go: the one without the other would look as if you had taken names off. */
+    fun keepHiddenTags(list: List<String>, account: String, agreed: List<String>) =
+        sp.edit { putString("hiddenTags", list.joinToString("\n")).putString("hiddenTagsAgreed", (listOf(account) + agreed).joinToString("\n")) }
+
     /** When the lists behind the search suggestions (every tag and niche on RedGifs) were last read (epoch millis). */
     var searchIndexAt: Long by long("searchIndexAt")
 
@@ -406,9 +423,12 @@ class Prefs(context: Context) : RedditStore, CloudStore {
     /** Lock again after the app has been out of sight this many seconds; 0 = straight away. */
     var appLockAfterSec: Int by int("appLockAfterSec", 0, within = 0..3600)
 
-    private companion object {
+    companion object {
+        /** Stands for the account in [hiddenTagsAgreed] when the sign-in doesn't name one. */
+        internal const val NO_ACCOUNT = "?"
+
         /** What must never be stored readable: anything that lets someone act as you on a site. */
         // ("githubToken" stays in the list only so that one left with the settings by a very old version is moved, and then deleted above.)
-        val SECRET_NAMES = listOf("token", "redditAccess", "redditRefresh", "githubToken")
+        private val SECRET_NAMES = listOf("token", "redditAccess", "redditRefresh", "githubToken")
     }
 }

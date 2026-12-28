@@ -119,34 +119,65 @@ object ContentPrefs {
     val DEFAULT = setOf("straight", "lesbian", "bisexual", "animated")
     fun label(v: String) = v.replaceFirstChar { it.uppercase() }
 
+    private fun set(words: String): Set<String> = words.split(' ').toSet()
+    private val GAY_WITH = "sex porn xxx nsfw boy boys guy guys men male males bro bros couple couples twink twinks bear bears daddy jock bareback anal cock dick cum kiss"
+
     /** Words in tags, niches and titles that put a clip under a label, whatever the site labelled it. */
     private val WORDS = mapOf(
-        "gay" to setOf("gay", "gays", "twink", "twinks", "yaoi"),
-        "trans" to setOf("trans", "transgender", "transexual", "transsexual", "transgirl", "transwoman", "tranny", "shemale", "shemales",
-            "tgirl", "tgirls", "ladyboy", "ladyboys", "femboy", "femboys", "sissy", "sissies", "crossdressing", "crossdresser", "futanari", "futa"),
-        "lesbian" to setOf("lesbian", "lesbians", "yuri"),
-        "bisexual" to setOf("bisexual"),
-        "animated" to setOf("animated", "animation", "hentai", "anime", "cartoon", "sfm", "rule34"),
+        "gay" to set("gay gays twink twinks twunk twunks yaoi homosexual homosexuals gaymer gaymers gay4pay gaybrosgonewild gaybrosgonemild gaymersgonewild") +
+            // Joined, as subreddits are written: "gaysex", "gaycouples".
+            GAY_WITH.split(' ').map { "gay$it" },
+        "trans" to set("trans transgender transexual transexuals transsexual transsexuals transvestite transvestites transgirl transgirls transwoman transwomen transfem tranny trannies shemale shemales tgirl tgirls ladyboy ladyboys femboy femboys femboi fembois " +
+            "sissy sissies crossdress crossdressing crossdresser crossdressers futanari futa girlcock girldick boypussy bussy ftm mtf"),
+        "lesbian" to set("lesbian lesbians yuri"),
+        "bisexual" to set("bisexual"),
+        "animated" to set("animated animation hentai anime cartoon sfm rule34"),
     )
     private val BY_WORD: Map<String, String> = WORDS.flatMap { (label, words) -> words.map { it to label } }.toMap()
-    private val SPLIT = Regex("[^a-z0-9]+")
+    internal val labelWords: Set<String> get() = BY_WORD.keys
+    private val TRANS_PHRASES = listOf("girl dick", "girl cock", "boy pussy", "t girl", "t girls", "she male", "she males", "lady boy", "lady boys", "cross dress", "cross dresser", "cross dressers", "cross dressing").map { it.split(' ') }.groupBy { it[0] }
+    /** "My gay best friend" is in the room, "Trans Am" is a car. */
+    private val MEANS_ELSE = mapOf("gay" to set("friend friends bestie bff"), "trans" to set("am europe siberian atlantic"))
 
-    /** The labels that [texts] (tags, niche names, a title) point to. */
-    fun labelsIn(texts: Iterable<String>): Set<String> {
+    private fun meansElse(ws: List<String>, i: Int): Boolean {
+        val other = MEANS_ELSE[ws[i]] ?: return false
+        return ws.getOrNull(i + 1) in other || ws.getOrNull(i + 1) == "best" && ws.getOrNull(i + 2) in other
+    }
+
+    /**
+     * The labels that [texts] (tags, niche names, a title) point to. A word that is only there to be denied ("no gay /
+     * trans") doesn't count. Clips with men only are "gay" too ([Evidence.menOnly]), unless a woman is named in [texts] or in [beside].
+     */
+    fun labelsIn(texts: Iterable<String>, beside: Iterable<String> = emptyList()): Set<String> {
         val out = HashSet<String>()
-        for (t in texts) for (w in t.lowercase().split(SPLIT)) BY_WORD[w]?.let { out += it }
+        val cuts = texts.map(::Cut)
+        for (c in cuts) for (ws in c.forms) {
+            for (i in ws.indices) { val l = BY_WORD[ws[i]] ?: continue; if (l !in out && !meansElse(ws, i) && !Evidence.denied(ws, i)) out += l }
+            if ("trans" !in out && Evidence.phrase(ws, TRANS_PHRASES) { !Evidence.denied(ws, it) }) out += "trans"
+        }
+        if ("gay" !in out && Evidence.menOnly(cuts, beside)) out += "gay"
         return out
     }
+
+    /**
+     * What of a clip is judged by its words. A RedGifs clip has no title of its own, only a caption; elsewhere (and for a
+     * RedGifs clip found on Reddit) the title is often all there is.
+     */
+    fun texts(clip: Clip): List<String> = clip.tags + clip.niches + clip.nicheIds +
+        if (OnlineSource.of(clip.id) == OnlineSource.RedGifs && OnlineSource.Reddit.label !in clip.sources) emptyList() else clip.sources + clip.description
 
     /** True when nothing is filtered: every label is on. */
     fun unfiltered(allowed: Set<String>) = allowed.containsAll(ALL)
 
     /** True when something labelled [labels] and described by [texts] passes with [allowed] switched on. */
-    fun allows(allowed: Set<String>, labels: List<String>, texts: Iterable<String> = emptyList()): Boolean {
+    fun allows(allowed: Set<String>, labels: List<String>, texts: Iterable<String> = emptyList(), beside: Iterable<String> = emptyList()): Boolean {
         if (unfiltered(allowed)) return true
         if (labels.any { l -> l.lowercase().let { it in ALL && it !in allowed } }) return false
-        return labelsIn(texts).all { it in allowed }
+        return labelsIn(texts, beside).all { it in allowed }
     }
+
+    /** Whether [clip] passes: its RedGifs labels, and what its tags, niches and title say. A caption can only speak for it. */
+    fun allows(allowed: Set<String>, clip: Clip): Boolean = allows(allowed, clip.sexuality, texts(clip), listOf(clip.description))
 
     /** One line saying what is shown, for Settings. */
     fun summary(allowed: Set<String>) = if (unfiltered(allowed)) "No filter" else ALL.filter { it in allowed }.joinToString(", ") { label(it) }.ifEmpty { "Nothing" }
@@ -507,8 +538,31 @@ class RedGifsApi(private val token: String, private val userAgent: String,
     suspend fun accountPrefs(): List<String>? = get("v1/me").optJSONArray("preferences")?.strings()
 
     /** Stores the content preferences on your RedGifs account, which its own feeds follow. */
-    suspend fun setAccountPrefs(allowed: List<String>) {
-        send("PATCH", "v1/me", JSONObject().put("operations", JSONArray().put(JSONObject().put("path", "/preferences").put("value", JSONArray(allowed)))))
+    suspend fun setAccountPrefs(allowed: List<String>) = setMine("/preferences", allowed)
+
+    /**
+     * The tags blocked on your RedGifs account. Null when the answer doesn't say: an account that never had any may not have the field,
+     * and neither would a site that has changed. Anything there that isn't a list of names is no answer to build on, and neither is one
+     * that isn't an account, or that has the list somewhere else: what is there would be written over.
+     */
+    suspend fun blockedTags(): List<String>? {
+        val me = get("v1/me"); val v = me.remove("blockedTags")
+        if (v == null || v == JSONObject.NULL) {
+            if (me.optString("username").isBlank() || ELSEWHERE.containsMatchIn(me.toString())) throw IOException("RedGifs' answer isn't an account as it was")
+            return null
+        }
+        val a = v as? JSONArray ?: throw IOException("RedGifs' blocked tags aren't a list")
+        return (0 until a.length()).map { a.opt(it) as? String ?: throw IOException("RedGifs' blocked tags aren't names") }.filter { it.isNotBlank() }
+    }
+
+    private val ELSEWHERE = Regex("\"blocked_?tags\"\\s*:", RegexOption.IGNORE_CASE)
+
+    /** Stores the whole list of blocked tags on your RedGifs account, in place of the one there. */
+    suspend fun setBlockedTags(tags: List<String>) = setMine("/blocked_tags", tags)
+
+    /** One field of your account, as the site's own settings page stores it (read from its script, 2026-12): "add" also replaces. */
+    private suspend fun setMine(path: String, value: List<String>) {
+        send("PATCH", "v1/me", JSONObject().put("operations", JSONArray().put(JSONObject().put("op", "add").put("path", path).put("value", JSONArray(value)))))
     }
 
     private suspend fun onlinePage(path: String, page: Int, extras: FeedExtras): OnlinePage {

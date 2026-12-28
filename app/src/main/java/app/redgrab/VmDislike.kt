@@ -1,0 +1,370 @@
+package app.redgrab
+
+import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+// What you don't want to see online: what you disliked, the hidden tags, and what both leave of a list. Only online lists; never what
+// is saved. Part of MainViewModel, kept in a file of its own.
+
+/** How it was before the last dislike: what it touched ([before]: null = wasn't there), the tags it hid, the clip that was open, and whether the clip was [shown] although something was against it. */
+internal class DislikeUndo(val clip: Clip, val before: Map<String, Dislike?>, val tags: List<String>, val player: PlayerSession?, val shown: Boolean)
+
+/**
+ * Hides [clip] and what you said about it: the kinds of clip in [wants], its creator, or only itself; and these [tags], which go to the
+ * hidden tags. What is too wide to hide by ([Dislikes.tooWide]) is left out. The clip that is open makes way for the next one.
+ */
+fun MainViewModel.dislike(clip: Clip, wants: List<Want> = emptyList(), creator: Boolean = false, onlyThis: Boolean = false, tags: List<String> = emptyList()) {
+    val what: List<Disliked> = (wants.filterNot(Dislikes::tooWide).map { Disliked.Kind(it) } +
+        listOfNotNull(if (creator) Creators.by(clip)?.let { Disliked.By(it) } else null, if (onlyThis) Disliked.One(clip.id) else null)).distinctBy { it.key }
+    val had = prefs.hiddenTags.mapTo(HashSet(), Evidence::key)
+    val named = HiddenTags.tidy(tags); val hide = named.filter { Evidence.key(it) !in had }
+    if (what.isEmpty() && named.isEmpty()) return
+    val now = System.currentTimeMillis()
+    val rules = library.dislikes.now()
+    val shown = clip.id in shownAnyway
+    dislikeUndo = DislikeUndo(clip, what.associate { it.key to rules[it.key] }, hide, player, shown)
+    shownAnyway = shownAnyway - clip.id
+    library.dislikes.change { all ->
+        what.fold(all) { l, w -> l.with((l[w.key]?.switch(true, now) ?: Dislike(w, now)).let { if (w is Disliked.Kind) it.with(Example(clip.id, now, thumb = clip.thumb), wrong = false) else it }) }
+    }
+    takeDislikes(asked = true)
+    if (hide.isNotEmpty()) changeHiddenTags { it + hide }
+    // Shown until now although it was hidden: that may be all that changes.
+    if (shown) refilter(asked = true)
+    val names = what.map { if (it is Disliked.By) it.label else it.label.replaceFirstChar(Char::lowercase) } + named.map { "#$it" }
+    AppLog.i("Disliked a clip: ${what.count { it is Disliked.Kind }} kind(s), creator ${what.any { it is Disliked.By }}, only this ${what.any { it is Disliked.One }}, ${hide.size} tag(s)")
+    say("Hidden: " + names.joinToString(", "), "Undo", UNDO_SHOWN_MS) { undoDislike() }
+}
+
+/** Whether there is anything to ask about [clip]: your own lists (a collection, what you saved or upvoted on Reddit) hide nothing, so what is in one stays. */
+fun MainViewModel.canDislike(clip: Clip): Boolean = !sfw && !(exempt(discover.feed).all && discover.loaded.any { it.id == clip.id })
+
+/** Takes the last dislike back, once: what it changed of the rules and tags, the clips back in their places, and the clip open again if the clip view still is. */
+fun MainViewModel.undoDislike() {
+    val u = dislikeUndo ?: return
+    dislikeUndo = null
+    val described = dislikes.kinds.isNotEmpty()
+    library.dislikes.change { all -> u.before.entries.fold(all) { l, (key, d) -> if (d == null) l.without(key) else l.with(l[key]?.without(u.clip.id, was = d) ?: d) } }
+    if (u.shown) { shownAnyway = shownAnyway + u.clip.id; gate.show(u.clip.id) }
+    takeDislikes()
+    if (u.tags.isNotEmpty()) u.tags.mapTo(HashSet(), Evidence::key).let { gone -> changeHiddenTags { l -> l.filter { Evidence.key(it) !in gone } } }
+    if (u.shown) refilter()
+    val p = u.player
+    val now = player
+    if (p != null && p.browsed && now?.browsed == true && p.ids.containsAll(now.ids)) player = p.copy(index = p.ids.indexOf(u.clip.id).coerceAtLeast(0)).without(goneNow()) ?: now
+    // Was the file being fetched for this alone, it is wanted no more. (Disliked again meanwhile: then it is after all.)
+    if (described && dislikes.kinds.isEmpty() && LookModel.state(getApplication()).value.let { it == LookModel.State.Waiting || it is LookModel.State.Fetching })
+        viewModelScope.launch { LookModel.remove(getApplication()); if (dislikes.kinds.isNotEmpty()) LookModel.start(getApplication()) }
+}
+
+/**
+ * Shows a clip that is blurred, or that was taken out of the list, and leaves it alone while the app is open. The description it was
+ * hidden by was wrong about it, and learns that; a tag, a creator or a filter goes on hiding the others.
+ */
+fun MainViewModel.showAnyway(clip: Clip) {
+    val why = gate.check(clip.id).why ?: discover.out[clip.id] ?: endPicks?.out?.get(clip.id) ?: return
+    shownAnyway = shownAnyway + clip.id
+    gate.show(clip.id)
+    val d = why.rule?.let { library.dislikes.now()[it] }
+    when (d?.what) {
+        is Disliked.Kind -> library.dislikes.change { all -> all[d.key]?.let { all.with(it.with(Example(clip.id, System.currentTimeMillis(), thumb = clip.thumb), wrong = true)) } ?: all }
+        is Disliked.One -> library.dislikes.change { it.without(d.key) }
+        else -> {}
+    }
+    takeDislikes()
+    refilter()
+}
+
+/** Switches something disliked off, or on again. What it has learned stays. */
+fun MainViewModel.switchDislike(key: String, on: Boolean) {
+    library.dislikes.change { all -> all[key]?.let { all.with(it.switch(on, System.currentTimeMillis())) } ?: all }
+    takeDislikes()
+}
+
+/** Forgets something disliked, with what it has learned. */
+fun MainViewModel.deleteDislike(key: String) {
+    library.dislikes.change { it.without(key) }
+    takeDislikes()
+}
+
+/** Shows again what the list on screen was opened for ([hiddenButOpened]): the tag is taken off the hidden ones, a dislike is switched off. */
+fun MainViewModel.showAgain(h: Hiding) { h.tag?.let(::unhideTag); h.rule?.let { switchDislike(it, false) } }
+
+/** What the list on screen shows only because it was opened for it: hidden everywhere else. */
+fun MainViewModel.hiddenButOpened(): List<Hiding> = barsNow().openedFor(discover.feed)
+
+/** How it stands with [clip] on its tile in the online list: read while the tile is drawn, it is drawn again when that changes. */
+fun MainViewModel.checkOf(clip: Clip): ClipCheck = gate.check(clip.id)
+
+/** The same for the clip that is open. A clip from the Saved side, or opened from what was hidden, is always fine. */
+fun MainViewModel.checkOpen(clip: Clip): ClipCheck = if (player?.browsed == true) gate.check(clip.id) else ClipCheck.Fine
+
+/** The clip a step of [delta] leads to in the clip view, past the doubtful ones; null when there is none that way. */
+fun MainViewModel.nextInPlayer(delta: Int): Int? = player?.let { p -> p.step(delta, ::passedOver) }
+
+/** Plays one of the clips that were taken out of the list on screen ([DiscoverState.leftOut]); a swipe goes to the next of them. */
+fun MainViewModel.openHidden(clip: Clip) {
+    val l = discover.leftOut.map { it.clip }
+    if (sfw || l.isEmpty()) return
+    openOnlinePlayer(l, l.indexOfFirst { it.id == clip.id }.coerceAtLeast(0))
+    player = player?.copy(browsed = false)
+}
+
+/** Doubtful, or out of the list since the clip view was opened from it. */
+internal fun MainViewModel.passedOver(id: String): Boolean = player?.browsed == true && (gate.passed(id) || id in discover.out || endPicks?.out?.containsKey(id) == true)
+
+// ---- hidden tags --------------------------------------------------------------------------------------------------
+
+fun MainViewModel.hideTag(name: String) = changeHiddenTags { it + name }
+fun MainViewModel.unhideTag(name: String) { val k = Evidence.key(name); changeHiddenTags { l -> l.filter { Evidence.key(it) != k } } }
+fun MainViewModel.isHiddenTag(name: String): Boolean = Evidence.key(name).let { k -> hiddenTags.any { Evidence.key(it) == k } }
+
+/** From what is stored, not from what is on screen: a restore or RedGifs may have added to it. */
+private fun MainViewModel.changeHiddenTags(how: (List<String>) -> List<String>) {
+    val was = prefs.hiddenTags
+    val next = HiddenTags.tidy(how(was))
+    if (next != was) prefs.hiddenTags = next
+    takeHiddenTags(asked = true)
+    if (next != was) syncHiddenTags(now = true)
+}
+
+/** The hidden tags as they are stored take effect. [asked]: see [settlePlayer]. */
+internal fun MainViewModel.takeHiddenTags(asked: Boolean = false) {
+    val now = prefs.hiddenTags
+    if (now == hiddenTags) return
+    val keys = now.mapTo(HashSet(), Evidence::key); val back = hiddenTags.any { Evidence.key(it) !in keys }
+    val before = nicheFilter()
+    hiddenTags = now
+    refilter(asked)
+    suggest("")
+    // What is hidden goes from the lists of names. Is something shown again, they are read anew: at once when open, else when they are opened.
+    topics = if (back) emptyList() else topics.filter { !barsNow().hides(it.name) }
+    nicheBrowse?.let { b -> nicheBrowse = b.copy(items = b.items.filter { !barsNow().hides(it.name) }, of = if (back || b.of != before) "" else nicheFilter()) }
+    if (back && nicheBrowserOpen) loadNiches(reset = true)
+}
+
+/**
+ * Brings the hidden tags and the "Blocked tags" of your RedGifs account to the same ([HiddenTags.round]). [now]: at once, for a change
+ * you made or a new sign-in; otherwise a few times a day. RedGifs refusing, or having changed, leaves the list here as it is.
+ */
+internal fun MainViewModel.syncHiddenTags(now: Boolean = false) {
+    if (sfw || !prefs.signedIn) return
+    // What RedGifs doesn't have yet (SFW mode was on, or it refused) isn't left for hours.
+    val every = if (HiddenTags.same(prefs.hiddenTags, prefs.hiddenTagsAgreed(tagsAccount()).orEmpty())) TAGS_EVERY_MS else TAGS_AGAIN_MS
+    if (!now && System.currentTimeMillis() - prefs.hiddenTagsAt in 0 until every) return
+    if (tagsJob?.isActive == true) { tagsAgain = tagsAgain || now; return }
+    tagsJob = viewModelScope.launch {
+        do {
+            tagsAgain = false
+            val mine = prefs.hiddenTags
+            val account = tagsAccount()
+            val r = withContext(Dispatchers.IO) {
+                runCatching {
+                    prefs.hiddenTagsAt = System.currentTimeMillis()
+                    searchIndex.load()
+                    val names = if (mine.isEmpty()) emptyMap() else searchIndex.tags.associate { Evidence.key(it.name) to it.name }
+                    withRedGifs(getApplication()) { api ->
+                        // What was agreed with one account says nothing about another: names would be taken off there.
+                        if (tagsAccount() != account) throw java.io.IOException("another account has signed in")
+                        HiddenTags.round(api, mine, prefs.hiddenTagsAgreed(account), names::get)
+                    }
+                }
+            }
+            r.onFailure { if (it is CancellationException) throw it; AppLog.w("Hidden tags: not the same as on RedGifs now (they work in the app): ${it.message}") }
+            val round = r.getOrNull() ?: continue
+            // Another account in the meantime: this was not its list.
+            if (tagsAccount() != account) continue
+            val since = prefs.hiddenTags
+            // Changed here while RedGifs was asked: that is done to the new list as well, and goes there in another round.
+            val list = if (since == mine) round.list else HiddenTags.merge(since, round.list, mine).also { tagsAgain = true }
+            prefs.keepHiddenTags(list, account, round.agreed)
+            if (list != mine) AppLog.i("Hidden tags: ${list.size} after a look at RedGifs' list")
+            takeHiddenTags()
+        } while (tagsAgain && !sfw && prefs.signedIn)
+    }
+}
+
+/** Which account it is, as a number that says nothing about it. [Prefs.NO_ACCOUNT]: the sign-in doesn't name one, so signing out forgets what was agreed with it. */
+private fun MainViewModel.tagsAccount(): String = prefs.token?.let(Session::accountOf)?.let { a ->
+    java.security.MessageDigest.getInstance("SHA-256").digest("tags|$a".toByteArray()).take(8).joinToString("") { "%02x".format(it) } } ?: Prefs.NO_ACCOUNT
+
+/** Whether RedGifs' "Blocked tags" were the same as the hidden tags at the last look; false when it hasn't been asked yet, or something changed here since. */
+internal fun MainViewModel.tagsInStep(): Boolean = prefs.hiddenTagsAgreed(tagsAccount())?.let { HiddenTags.same(prefs.hiddenTags, it) } == true
+
+/** RedGifs isn't asked for its "Blocked tags" more often than this, unless something changed here. */
+const val TAGS_EVERY_MS = 6 * 3_600_000L
+private const val TAGS_AGAIN_MS = 10 * 60_000L
+
+// ---- what it does to the lists on screen ----------------------------------------------------------------------------
+
+/** What is known against clips without looking at them, as things stand. */
+internal fun MainViewModel.barsNow(): Bars {
+    val of = Triple(hiddenTags, dislikes, shownAnyway)
+    return bars?.takeIf { it.first == of }?.second ?: Bars(of.first, of.second, of.third).also { bars = of to it }
+}
+
+/** What the list of [f] shows although it is hidden. (Kept: reading a search as a description takes a moment, and this is asked at every scroll.) */
+internal fun MainViewModel.exempt(f: Feed): Exempt = exemptFor?.takeIf { it.first == f }?.second ?: Exempt.of(f).also { exemptFor = f to it }
+
+/** Why a list of [source] doesn't show [c]: a filter, or what you hide; null when it does. Its picture isn't looked at here ([PictureGate]). */
+internal fun MainViewModel.whyNot(c: Clip, source: OnlineSource, except: Exempt = Exempt.NONE): Why? = when {
+    c.id in shownAnyway -> null
+    !allowed(c) -> CONTENT
+    !SizeFilter.ok(c, minSide) -> SIZE
+    !SizeFilter.way(c, onlineVertical, source) -> WAY
+    !SizeFilter.kind(c, redGifsPictures) || videosOnly && !SizeFilter.video(c) -> VIDEO
+    else -> barsNow().why(c, except)
+}
+private val CONTENT = Why(Why.Kind.Filter, "Content filter")
+private val SIZE = Why(Why.Kind.Filter, "Size")
+private val WAY = Why(Why.Kind.Filter, "Orientation")
+private val VIDEO = Why(Why.Kind.Filter, "Not a video")
+
+/** What is left out of [clips] (all that a list of [f] loaded): by what is known now, and what the picture check found before ([had]) as long as that still holds. */
+private fun MainViewModel.leftOut(clips: List<Clip>, source: OnlineSource, except: Exempt, had: Map<String, Why>): Map<String, Why> {
+    val out = HashMap<String, Why>()
+    for (c in clips) (whyNot(c, source, except) ?: had[c.id]?.takeIf { it.kind == Why.Kind.Picture && c.id !in shownAnyway && holds(it, c.id, except) })?.let { out[c.id] = it }
+    return out
+}
+
+/** Whether what the picture check said of a clip still counts: its description is on and wasn't told it was wrong. */
+private fun MainViewModel.holds(w: Why, clip: String, except: Exempt = Exempt.NONE): Boolean =
+    w.rule !in except.kinds && !except.all && dislikes[w.rule.orEmpty()]?.let { d -> d.on && d.wrong.none { it.clip == clip } } == true
+
+/** [d] by what is hidden and filtered now: what has to go goes, what may come back is back in its place. */
+internal fun MainViewModel.filtered(d: DiscoverState): DiscoverState = d.whole().let { w -> w.leaving(leftOut(w.loaded, w.feed.source, exempt(w.feed), w.out)) }
+
+/** After any change of what is hidden: the list on screen, the clips where it ends, and the clip view ([asked]: see [settlePlayer]). Nothing is loaded again. */
+internal fun MainViewModel.refilter(asked: Boolean = false) {
+    // (What comes back is looked at first, like what is new.)
+    if (discover.items.isNotEmpty() || discover.loaded.isNotEmpty()) discover = filtered(discover).also { if (!exempt(it.feed).all) gate.expect(it.items) }
+    endPicks?.let { p -> endPicks = p.leaving(leftOut(p.all, OnlineSource.RedGifs, Exempt.NONE, p.out)).also { gate.expect(it.clips) } }
+    settlePlayer(asked)
+    lookAgain()
+}
+
+private fun MainViewModel.goneNow(): Set<String> = discover.out.keys + endPicks?.out?.keys.orEmpty()
+
+/**
+ * The clip view follows its list: clips that were taken out go from it. The open one does only when that comes of what you just did
+ * ([asked]); then the next one opens. What RedGifs' list or a restore brings doesn't pull it from under you: it goes when you leave it.
+ */
+internal fun MainViewModel.settlePlayer(asked: Boolean = false) {
+    val p = player?.takeIf { it.browsed } ?: return
+    player = p.without(if (asked) goneNow() else goneNow() - setOfNotNull(p.ids.getOrNull(p.index)), gate::passed)
+}
+
+/** The picture check found these to be of a kind you don't want: they go. */
+internal fun MainViewModel.takeOut(found: Map<String, Why>) {
+    val d = discover.whole(); val except = exempt(d.feed)
+    discover = d.leaving(d.out + found.filter { (id, w) -> id !in shownAnyway && holds(w, id, except) })
+    endPicks?.let { p -> endPicks = p.leaving(p.out + found.filter { (id, w) -> id !in shownAnyway && holds(w, id) }) }
+    settlePlayer()
+    // Nothing left of what was loaded: on to the next page, a few times at most.
+    if (discover.items.isEmpty()) loadMoreDiscover(byScroll = true)
+}
+
+// ---- the picture check ------------------------------------------------------------------------------------------------
+
+/** The rules as they are stored take effect: at the start of the app, after each change, and after a restore. [asked]: see [settlePlayer]. */
+internal fun MainViewModel.takeDislikes(asked: Boolean = false) {
+    val now = library.dislikes.flow.value ?: return
+    val before = dislikes
+    val first = !dislikesRead; dislikesRead = true
+    // (A change made on this thread has been heard of by now, from the store: only the clip view is left to do.)
+    if (now == before) { if (asked) settlePlayer(true); return }
+    dislikes = now
+    refilter(asked)
+    if (now.kinds == before.kinds) return
+    // A description that is new, or on again, is what the model is fetched for. When the app starts they all look new: then only if it wasn't removed by hand.
+    if (now.kinds.any { k -> before.kinds.none { it.key == k.key } } && PictureCheck.forTests == null && LookModel.state(getApplication()).value == LookModel.State.Missing &&
+        !(first && LookModel.removed(getApplication()))) LookModel.start(getApplication())
+    relearn()
+}
+
+/** Works out what each description is judged by, with what it has learned, and has the list on screen judged by that. Without descriptions it all stops. */
+internal fun MainViewModel.relearn() {
+    learnJob?.cancel()
+    val kinds = dislikes.kinds
+    if (kinds.isEmpty()) {
+        gate.stop(); dislikesWaiting = emptySet()
+        modelJob?.cancel(); modelJob = null; viewJob?.cancel(); viewJob = null
+        return
+    }
+    val app = getApplication<RedGrabApp>()
+    // The model has come, or was removed: that changes what can be judged.
+    if (modelJob == null) modelJob = viewModelScope.launch {
+        combine(LookModel.state(app), LookModel.state(app, LookHalf.Words)) { a, b -> (a == LookModel.State.Ready) to (b == LookModel.State.Ready) }.distinctUntilChanged().drop(1).collect { relearn() }
+    }
+    learnJob = viewModelScope.launch {
+        if (!withContext(Dispatchers.IO) { PictureCheck.ready(app) }) { gate.stop(); dislikesWaiting = kinds.mapTo(HashSet()) { it.key }; return@launch }
+        val lines = withContext(Dispatchers.Default) { runCatching { kinds.mapNotNull { d -> learner.line(app, d)?.let { KindLine(d, it) } } }.onFailure { AppLog.e("The descriptions couldn't be read", it) }.getOrDefault(emptyList()) }
+        dislikesWaiting = kinds.mapTo(HashSet()) { it.key } - lines.mapTo(HashSet()) { it.key }
+        // (It has to know what of the list has been on screen: the rest isn't shown before it was looked at.)
+        if (!gate.on) gate.look(onScreen())
+        gate.judgeBy(lines, shownAnyway)
+        if (viewJob == null && lines.isNotEmpty()) viewJob = viewModelScope.launch { snapshotFlow { onScreen() }.collect { gate.look(it) } }
+        lookAgain()
+        lookUp(kinds)
+        // Own words without an answer although all is there: once more in a while.
+        if (dislikesWaiting.isNotEmpty() && (PictureCheck.forTests != null || LookModel.state(app, LookHalf.Words).value == LookModel.State.Ready)) { delay(SENTENCES_AGAIN_MS); relearn() }
+    }
+}
+private const val SENTENCES_AGAIN_MS = 60_000L
+
+/** Asks the model for what the descriptions still lack: what it makes of own words, and of the pictures of clips they learn from. Kept with the rules, so each is asked once. */
+private suspend fun MainViewModel.lookUp(kinds: List<Dislike>) {
+    val looker = PictureCheck.of(getApplication())
+    val said = HashMap<String, String>(); val seen = HashMap<String, String>()
+    for (d in kinds) {
+        if (d.said == null && d.key in dislikesWaiting) {
+            val v = learner.sentences(d).map { looker.sentence(it) ?: return@map null }
+            if (v.isNotEmpty() && v.none { it == null }) said[d.key] = Vec.whole(v.filterNotNull())
+        }
+        // (In SFW mode no picture is fetched; they are asked for when it goes off.)
+        for (e in (d.disliked.take(Dislikes.LEARN) + d.wrong.take(Dislikes.LEARN))) if (!sfw && e.v == null && e.thumb != null && e.clip !in seen)
+            looker.picture(Clip(id = e.clip, hd = null, sd = null, thumb = e.thumb, duration = 0.0, width = 0, height = 0, hasAudio = false, user = "", created = 0, sources = emptySet()))?.let(Vec::small)?.let { seen[e.clip] = it }
+    }
+    if (said.isEmpty() && seen.isEmpty()) return
+    fun full(l: List<Example>) = l.map { e -> if (e.v == null) seen[e.clip]?.let { e.copy(v = it) } ?: e else e }
+    library.dislikes.change { all -> Dislikes(all.list.map { d -> if (d.what is Disliked.Kind) d.copy(said = d.said ?: said[d.key], disliked = Dislikes.kept(full(d.disliked)), wrong = Dislikes.kept(full(d.wrong))) else d }) }
+    takeDislikes()
+}
+
+/** What the picture check goes by: the list, what of it is in view, and the clip that is open with the next few. */
+private fun MainViewModel.onScreen(): PictureGate.View {
+    val d = discover; val except = exempt(d.feed)
+    val picks = endPicks?.takeIf { it.of == endKey(d) }?.clips.orEmpty()
+    return PictureGate.View(if (except.all) emptyList() else d.items, picks, onlineGrid.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String },
+        player?.takeIf { it.browsed }?.let { p -> p.ids.subList(p.index.coerceIn(0, p.ids.size), minOf(p.index + 6, p.ids.size)) }.orEmpty(), except.kinds)
+}
+
+internal fun MainViewModel.lookAgain() { if (gate.on) gate.look(onScreen()) }
+
+/** The line a description is judged by, worked out from its start and its clips, and kept until one of them changes. */
+internal class Learner {
+    private val lines = HashMap<String, Pair<Dislike, LookLine>>()
+    @Volatile private var heads: LookHeads? = null
+    private fun heads(app: RedGrabApp): LookHeads = heads ?: synchronized(this) { heads ?: LookHeads.read(app.assets.open(LookHeads.NUMBERS).use { it.readBytes() }, app.assets.open(LookHeads.ABOUT).use { it.reader().readText() }).also { heads = it } }
+
+    /** Null as long as own words weren't put to the model. */
+    @Synchronized fun line(app: RedGrabApp, d: Dislike): LookLine? {
+        lines[d.key]?.let { (of, line) -> if (of.disliked == d.disliked && of.wrong == d.wrong && of.said == d.said) return line }
+        val h = heads(app)
+        val start = (d.what as Disliked.Kind).want.concept?.let(h::trained) ?: d.said?.let { Vec.whole(it, h.size) }?.let(h::described) ?: return null
+        fun learnt(l: List<Example>) = l.take(Dislikes.LEARN).mapNotNull { it.v?.let(Vec::small) }.filter { it.size == h.size }
+        val dis = learnt(d.disliked); val wrong = learnt(d.wrong)
+        return (if (dis.isEmpty() && wrong.isEmpty()) start else h.learned(start, dis, wrong)).also { lines[d.key] = d to it }
+    }
+
+    /** What the model is asked about for own words. */
+    fun sentences(d: Dislike): List<String> = heads?.sentences((d.what as Disliked.Kind).want.text).orEmpty()
+}

@@ -77,6 +77,8 @@ import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
@@ -187,6 +189,11 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     /** Opened from the list that is open on the online side. */
     val cameFromFeed = remember(listedId, vm.discover.feed) { vm.discover.items.any { it.id == listedId } }
     val currentClip by rememberUpdatedState(clip)
+    // From an online list: not looked at yet, or maybe of a kind you don't want to see. Then its picture isn't shown and it doesn't
+    // play, until it has been looked at or you ask for it.
+    val check = vm.checkOpen(clip)
+    val shut = check != ClipCheck.Fine
+    val shutNow by rememberUpdatedState(shut)
     // Save button: a ring while the clip is being saved, then the "saved" mark for a moment.
     val queued by vm.queued.collectAsStateWithLifecycle()
     val saveProgress = vm.saveProgress(clip.id, dl, s, queued)
@@ -197,7 +204,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     LaunchedEffect(clip.id, saveProgress != null) { if (saveProgress != null) wasSaving = true }
     LaunchedEffect(clip.id, saved) { if (saved && wasSaving) { justSaved = true; delay(1_800); justSaved = false } }
     // A clip that stays open for a moment counts as opened (paging past it doesn't).
-    LaunchedEffect(clip.id) { delay(2_000); vm.noteOpened(currentClip) }
+    LaunchedEffect(clip.id, shut) { if (!shut) { delay(2_000); vm.noteOpened(currentClip) } }
 
     /** The full-screen button. It counts, and is there, only while clips don't fill the screen anyway. */
     var full by remember { mutableStateOf(false) }
@@ -251,6 +258,13 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     fun show(icon: ImageVector) { flash = icon; flashKey = System.nanoTime() }
 
     val life = LocalLifecycleOwner.current.lifecycle
+    // Never started out of sight: a clip that is covered, or loaded while the app is locked or not in front, waits.
+    fun mayPlay() = !shutNow && !app.redgrab.AppLock.locked && life.currentState.isAtLeast(Lifecycle.State.RESUMED)
+    // What the player holds is the last clip's until the next one is loaded. Was that covered, it isn't to be seen then either: the
+    // cover stays, with the next clip's picture on it, until that one has something to show.
+    val inPlayer = remember { arrayOfNulls<String>(1) }
+    var covered by remember { mutableStateOf<String?>(null) }
+    val left = covered != null && covered != clip.id
     fun load(c: Clip, source: Source, url: Uri) {
         currentSource = source
         firstFrame = false
@@ -259,8 +273,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         val item = if (source == Source.Stream) app.redgrab.StreamCache.item(c, url) else MediaItem.fromUri(url)
         exo.setMediaSource((if (source == Source.Saved) localFactory else streamFactory).createMediaSource(item))
         exo.prepare()
-        // Never started out of sight: a clip that is loaded while the app is locked or not in front waits.
-        exo.playWhenReady = !app.redgrab.AppLock.locked && life.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        exo.playWhenReady = mayPlay()
+        inPlayer[0] = currentClip.id
     }
     fun loadCloud(row: app.redgrab.CloudOnlyRow) {
         currentSource = Source.Cloud
@@ -268,11 +282,16 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         error = null
         exo.setMediaSource(DefaultMediaSourceFactory(app.redgrab.CloudPlay.source(ctx, row)).createMediaSource(app.redgrab.CloudPlay.item(row)))
         exo.prepare()
-        exo.playWhenReady = !app.redgrab.AppLock.locked && life.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        exo.playWhenReady = mayPlay()
+        inPlayer[0] = currentClip.id
     }
     // What is open doesn't leave the phone meanwhile.
     DisposableEffect(clip.id) { val id = clip.id; vm.library.inUse += id; onDispose { vm.library.inUse -= id } }
     LaunchedEffect(app.redgrab.AppLock.locked) { if (app.redgrab.AppLock.locked) exo.pause() }
+    LaunchedEffect(clip.id, shut) {
+        if (shut) { covered = clip.id; exo.pause() }
+        else if (covered == clip.id) { covered = null; if (mayPlay()) exo.play() }
+    }
 
     // Saved file first (HD, then SD); stream only clips that aren't on the phone.
     LaunchedEffect(clip.id, s.qualities[clip.id], clip.copyFile, s.cloudOnly[clip.id]) {
@@ -299,6 +318,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 clip.copyFile == null && clip.hd != null -> { currentSource = Source.Stream; error = null; imageUri = Uri.parse(clip.hd) }
                 else -> { currentSource = Source.Saved; error = "The file is missing from the save folder." }
             }
+            if (covered != clip.id) covered = null
             return@LaunchedEffect
         }
         var c = clip
@@ -330,7 +350,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = exo.playWhenReady }
             override fun onPlaybackStateChanged(state: Int) { buffering = state == Player.STATE_BUFFERING }
-            override fun onRenderedFirstFrame() { firstFrame = true }
+            override fun onRenderedFirstFrame() { firstFrame = true; if (inPlayer[0] == currentClip.id && covered != currentClip.id) covered = null }
             // A clip that plays through and starts again: noted, as a sign of what is watched.
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
                 if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) vm.noteLooped(currentClip.id)
@@ -472,11 +492,13 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     fun back() { if (turned) turned = false else if (fullscreen) full = false else vm.closePlayer() }
     BackHandler { back() }
 
-    val hasPrev = session.index > 0
-    val hasNext = session.index < session.ids.lastIndex
-    fun prev() { if (hasPrev) { vm.movePlayer(-1); show(Icons.Default.SkipPrevious) } }
-    fun next() { if (hasNext) { vm.movePlayer(1); show(Icons.Default.SkipNext) } }
+    // (Past the doubtful ones. Asked again at the step itself: another may have been looked at since this was drawn.)
+    val hasPrev = vm.nextInPlayer(-1) != null
+    val hasNext = vm.nextInPlayer(1) != null
+    fun prev() { if (vm.nextInPlayer(-1) != null) { vm.movePlayer(-1); show(Icons.Default.SkipPrevious) } }
+    fun next() { if (vm.nextInPlayer(1) != null) { vm.movePlayer(1); show(Icons.Default.SkipNext) } }
     fun togglePlay() {
+        if (shutNow) { vm.showAnyway(currentClip); return } // (nothing happens while it is still being looked at)
         if (clip.isImage) { if (!aloneNow) full = true; barsUp = false; return } // pictures loop by themselves
         // (Also while it is still loading.)
         if (exo.playWhenReady) { exo.pause(); playing = false; show(Icons.Default.Pause) }
@@ -525,7 +547,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             // card is filled with a dimmed, blurred copy of its picture. So the place to tap never moves.
             .then(if (alone) Modifier else Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xFF0B0B0E)))
       ) {
-        if (!alone) {
+        if (!alone && check != ClipCheck.Waiting) {
             AsyncImage(thumbModel(s, vm.library, clip), null, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().blur(24.dp), alpha = 0.35f)
         }
@@ -545,14 +567,19 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             },
         )
 
-        imageUri?.let {
+        imageUri?.takeIf { !shut && !left }?.let {
             AsyncImage(it, null, contentScale = scale, modifier = Modifier.fillMaxSize(),
                 onSuccess = { ok -> if (ok.result.image.width > 0 && ok.result.image.height > 0) mediaSize = ok.result.image.width to ok.result.image.height })
         }
 
         // Thumbnail over the (still empty) video surface until the first frame arrives.
-        if (!firstFrame && imageUri == null) {
+        if (!firstFrame && imageUri == null && !shut && !left) {
             AsyncImage(thumbModel(s, vm.library, clip), null, contentScale = scale, modifier = Modifier.fillMaxSize())
+        }
+        // Over whatever the video would show: nothing while it is looked at, a blurred picture when it is doubtful.
+        if (shut || left) Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0E))) {
+            if (!shut) AsyncImage(thumbModel(s, vm.library, clip), null, contentScale = scale, modifier = Modifier.fillMaxSize())
+            else if (check != ClipCheck.Waiting) AsyncImage(thumbModel(s, vm.library, clip), null, contentScale = scale, modifier = Modifier.fillMaxSize().blur(36.dp), alpha = 0.6f)
         }
       }
 
@@ -602,10 +629,13 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             SideArrow(arrows && shown && hasNext, Icons.AutoMirrored.Filled.KeyboardArrowRight, "Tap here for the next clip", (card.right + boxSize.width - quarter) / 2, card.center.y)
         }
 
-        if (buffering && error == null) {
+        if (shut && check != ClipCheck.Waiting) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(check.why?.text.orEmpty(), color = Color.White, fontWeight = FontWeight.SemiBold)
+            PillButton(Icons.Default.Visibility, "Show it", Color.White.copy(alpha = 0.22f)) { vm.showAnyway(clip) }
+        } else if (shut || buffering && error == null) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(48.dp), color = Color.White, strokeWidth = 3.dp)
         }
-        error?.let {
+        error?.takeIf { !shut }?.let {
             Column(Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(it, color = Color.White)
                 if (!clip.isImage) androidx.compose.material3.TextButton(onClick = { error = null; exo.prepare(); exo.playWhenReady = true }) { Text("Try again") }
@@ -618,7 +648,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 flash?.let { Icon(it, null, tint = Color.White, modifier = Modifier.size(48.dp)) }
             }
         }
-        if (!playing && flash == null && error == null && !buffering && imageUri == null) {
+        if (!playing && flash == null && error == null && !buffering && imageUri == null && !shut) {
             Icon(Icons.Default.PlayArrow, "Paused", tint = Color.White.copy(alpha = 0.8f),
                 modifier = Modifier.align(Alignment.Center).size(72.dp))
         }
@@ -875,6 +905,14 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     if (clip.isCopy) {
                         IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.DeleteOutline, "Delete edited copy", tint = Color.White) }
                     } else {
+                        // From an online list: what about it you don't want to see. A clip you saved is yours; it isn't asked about.
+                        if (session.browsed && !saved && vm.canDislike(clip)) IconButton(onClick = { vm.askDislike(clip) }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {
+                            Icon(Icons.Default.ThumbDown, "Dislike", tint = Color.White)
+                        }
+                        // Opened from what was hidden ([openHidden]): it was wrong about this one.
+                        if (!session.browsed && clip.id in vm.discover.out) IconButton(onClick = { vm.showAnyway(clip); vm.say("Back in the list") }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {
+                            Icon(Icons.Default.Visibility, "Show in the list", tint = Color.White)
+                        }
                         // Related: RedGifs' own "more like this" list for the clip, shown in Discover.
                         if (!clip.imported && !clip.isImage && OnlineSource.of(clip.id) == OnlineSource.RedGifs) IconButton(onClick = { vm.fromPlayer { vm.openRelated(clip) } }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {
                             Icon(Icons.Default.DynamicFeed, "Related clips", tint = Color.White)

@@ -116,14 +116,9 @@ internal class LookPhone(qualifiers: String, font: Float = 1f) {
     // Frames of its own: Compose's shared ones stop when a second test in the same process starts.
     private val frames = BroadcastFrameClock()
     private val job = Job()
-    private val waysOut = java.net.ProxySelector.getDefault()
+    private val noRoute = NoRoute().apply { before() }
     private val controller = run {
         System.setProperty("roborazzi.test.record", "true")
-        // Nothing drawn here comes from a site, and nothing asks one.
-        java.net.ProxySelector.setDefault(object : java.net.ProxySelector() {
-            override fun select(uri: java.net.URI?) = listOf(java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", 9)))
-            override fun connectFailed(uri: java.net.URI?, sa: java.net.SocketAddress?, e: java.io.IOException?) {}
-        })
         RuntimeEnvironment.setQualifiers(qualifiers); RuntimeEnvironment.setFontScale(font)
         val app = RuntimeEnvironment.getApplication()
         shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(app, ComponentActivity::class.java))
@@ -227,7 +222,7 @@ internal class LookPhone(qualifiers: String, font: Float = 1f) {
         captureScreenRoboImage("build/looks/$name.png")
     }
 
-    fun close() { pass(50); job.cancel(); controller.pause().stop().destroy(); java.net.ProxySelector.setDefault(waysOut) }
+    fun close() { pass(50); job.cancel(); controller.pause().stop().destroy(); noRoute.after() }
 
     /** The clock and Android's three buttons, so that what lies under them is seen to. */
     private class Bars(c: Context) : View(c) {

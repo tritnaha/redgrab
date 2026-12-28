@@ -102,7 +102,9 @@ class SettingsRulesTest {
             "lastSaveTo", "savedTop", "lastSeenBuild", "sexCategories", "storageJob", "lastExport", "redditUser", "cloudTokenUrl",
             // Backing up itself: this phone's own choices and its records.
             "autoBackupDays", "autoBackupFiles", "autoBackupWifi", "autoState", "uploadEdits", "uploadsPaused", "backupJob", "backupWriting", "lastBackup", "lastBackupFailed", "lastRestore",
-            "cloudClips", "cloudHeld", "cloudListDue", "cloudOnlyMode", "cloudFolder", "cloudPhone", "cloudPlain", "cloudEncrypting")
+            "cloudClips", "cloudHeld", "cloudListDue", "cloudOnlyMode", "cloudFolder", "cloudPhone", "cloudPlain", "cloudEncrypting",
+            // Whether the site has heard of the filter that was picked here.
+            "contentPrefsUnsent")
         assertEquals("a setting that is neither in Backup.SETTINGS nor in this list", emptySet<String>(), kept - Backup.SETTINGS - own)
         for (key in listOf("playerFill", "hideButtonsMs", "androidBar", "namesOnClip", "playMuted", "playerInfo")) assertTrue("$key isn't in the backup", key in Backup.SETTINGS)
     }

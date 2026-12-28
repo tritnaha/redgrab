@@ -31,7 +31,7 @@ internal fun Library.backupData(withFiles: Boolean): Backup.Data = synchronized(
         hidden = store.hidden(), onlineOnly = store.onlineOnly(), cloudOnly = store.cloudOnly(), stays = store.stays(), copies = store.copies(), edits = store.edits(), niches = store.niches(),
         overrides = store.overrides(), localCols = store.localCollections(), members = store.localMembers(), watched = store.watched(),
         shown = store.shownRows(), events = store.events(0, Int.MAX_VALUE), syncs = store.syncs(),
-        values = prefs.backupValues(),
+        dislikes = dislikes.now(), values = prefs.backupValues(),
     )
 }
 
@@ -470,6 +470,7 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
     }
     if (Backup.Part.History in parts) seen.prune()
     prefs.restoreValues(data.values, settings = Backup.Part.Settings in parts, follows = Backup.Part.Follows in parts)
+    if (Backup.Part.Follows in parts && !data.dislikes.isEmpty) dislikes.change { Dislikes.merge(it, data.dislikes) }
     adoptImported()
     AppLog.i("Restore: %,d clips added (%,d kept online), %,d file(s) put back, %,d already there, %,d checked, %,d failed, %,d collection(s)".format(added, online, written, there, checked, failed.size, cols))
     return Restored(added, online, written, there, cols, left, expected, checked, failed)

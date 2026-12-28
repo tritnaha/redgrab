@@ -266,6 +266,9 @@ class MainActivity : ComponentActivity() {
                 if (unlocked) app.redgrab.ui.OffloadDialogs(vm)
                 if (unlocked) app.redgrab.ui.CloudOnlyDialogs(vm)
                 if (unlocked) app.redgrab.ui.SmallerDialogs(vm)
+                // "What don't you want to see?", and the lists of what is hidden.
+                vm.disliking?.takeIf { unlocked }?.let { app.redgrab.ui.DislikeSheet(vm, it) }
+                vm.hidingShown?.takeIf { unlocked }?.let { app.redgrab.ui.HidingSheet(vm, it) }
 
                 vm.whatsNew?.takeIf { unlocked }?.let { app.redgrab.ui.WhatsNewDialog(it, vm::closeWhatsNew) }
                 // Asked once (first use, or first start after the update that brought it); the answer is kept.

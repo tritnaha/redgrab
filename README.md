@@ -122,7 +122,7 @@ Reddit needs a client ID, unless the build carries one (`-PredditClientId=…`, 
 - Sign-in tokens are encrypted with AES-256-GCM under a key held in the Android Keystore.
 - Nothing is copied to a cloud or a new device unless you turn on backups. Those go to a file or to your own Elgiganten Cloud account.
 - With a password set, files, their names and the lists are encrypted before they leave the phone, in the format of [rclone](https://rclone.org/crypt/)'s "crypt". The password is stored nowhere and can't be recovered.
-- No analytics, no ads, no servers of its own. The app talks only to the sites you browse, to GitHub for updates and, if you sign in to it, to Elgiganten Cloud.
+- No analytics, no ads, no servers of its own. The app talks only to the sites you browse, to GitHub for updates and for the picture check's files and, if you sign in to it, to Elgiganten Cloud.
 - Notifications never name a site or a clip and stay off the lock screen.
 - The activity log stays inside the app; copies and reports have sign-ins removed.
 - Clips can be kept inside the app's own storage, which no gallery, file browser or USB connection can list (the default for new installs; Settings → Library → Save folder → "Keep inside the app" moves an existing folder in). "Export all" writes plain copies out; "Use a visible folder" moves everything back out. Android offers to keep the app's data on uninstall, and its "Clear storage" opens a warning first.
@@ -201,6 +201,10 @@ Pushing a new `versionName` in `app/build.gradle.kts` runs `.github/workflows/re
 - The on-device tests' screenshots are pushed to the branch `ci-screenshots`; the pictures above are copied from there.
 - Touch flows (`.maestro/`, run by `.github/scripts/flows.sh`) go through the app on an emulator. They report and hold nothing up.
 
+### Picture check
+
+The files the app recognises pictures with aren't in the APK; it fetches them from the pre-release `look-1` when they are first needed. `.github/look` makes them from published weights, `.github/workflows/look-model.yml` checks them against `files.sha256` and publishes them. That pre-release is not an app version.
+
 ## Project layout
 
 | Path | What |
@@ -237,3 +241,7 @@ Built with Kotlin, Jetpack Compose, Media3, Room, WorkManager, OkHttp and Coil.
 ## Changelog
 
 See [`CHANGELOG.md`](CHANGELOG.md).
+
+## Credits
+
+- Picture check: the weights of [OpenCLIP ViT-B/16](https://huggingface.co/laion/CLIP-ViT-B-16-laion2B-s34B-b88K) by LAION, trained with [OpenCLIP](https://github.com/mlfoundations/open_clip); the word list of [CLIP](https://github.com/openai/CLIP) by OpenAI; [ONNX Runtime](https://github.com/microsoft/onnxruntime) by Microsoft. All under the MIT licence: [`.github/look/LICENSE.txt`](.github/look/LICENSE.txt).

@@ -13,6 +13,8 @@ class Library(internal val ctx: Context) {
     internal val store = db.store()
     /** What has been on screen. Read from the database when first used. */
     val seen by lazy { SeenLog(RoomSeenStore(store)) }
+    /** What you disliked online. Read from its file when first used. */
+    val dislikes by lazy { DislikeStore(File(ctx.filesDir, "dislikes.json")) }
     internal val thumbDir = File(ctx.filesDir, "thumbs")
     internal val previewDir = File(ctx.filesDir, "previews")
     /** Saved file name → (size in bytes, SHA-256), recorded when a download finishes. */

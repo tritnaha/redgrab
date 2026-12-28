@@ -448,7 +448,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Discover (online browsing) ---------------------------------------------------
 
-    internal var emptyPages = 0
+    /** How many pages the list had when it was last asked to load on by hand: only those after it count as tried in vain. */
+    internal var emptyFrom = 0
 
     /** "Discover": what you like as it stood when the list on screen was opened (by that time), and why each of its clips is in it. */
     internal var tasteFor: Pair<Long, Taste>? = null
@@ -474,12 +475,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         internal set
     var pruneCollections by mutableStateOf(prefs.pruneCollections)
         internal set
+    // ---- what you don't want to see: dislikes and hidden tags (VmDislike.kt) --------------------
+
+    /** What you disliked online, newest first. */
+    var dislikes by mutableStateOf(Dislikes())
+        internal set
+    /** They have been read since the app started. */
+    internal var dislikesRead = false
+    /** Those of them (by [Dislike.key]) that are on and can't be judged by yet: they wait for the picture check, or for what it makes of the words. */
+    var dislikesWaiting by mutableStateOf<Set<String>>(emptySet())
+        internal set
+    /** The tags hidden on every site, the same as the "Blocked tags" of your RedGifs account. */
+    var hiddenTags by mutableStateOf(prefs.hiddenTags)
+        internal set
+    /** Clips you had shown although something is against them, in this run of the app. */
+    internal var shownAnyway by mutableStateOf<Set<String>>(emptySet())
+    internal var dislikeUndo: DislikeUndo? = null
+    /** "What don't you want to see?" is open for a clip; null = it isn't. */
+    var disliking by mutableStateOf<app.redgrab.ui.DislikeDraft?>(null)
+    /** Which list of what is hidden is open: the dislikes, or the hidden tags. */
+    var hidingShown by mutableStateOf<app.redgrab.ui.Hides?>(null)
+    @Volatile internal var bars: Pair<Triple<List<String>, Dislikes, Set<String>>, Bars>? = null
+    @Volatile internal var exemptFor: Pair<Feed, Exempt>? = null
+    internal val gate = PictureGate(viewModelScope, { PictureCheck.of(getApplication()) }) { takeOut(it) }
+    internal val learner = Learner()
+    internal var learnJob: kotlinx.coroutines.Job? = null
+    internal var modelJob: kotlinx.coroutines.Job? = null
+    internal var viewJob: kotlinx.coroutines.Job? = null
+    internal var tagsJob: kotlinx.coroutines.Job? = null
+    internal var tagsAgain = false
+
     // ---- niches: browse, search, follow -----------------------------------------------------
 
     /** The niche list on screen; null = not open. */
     data class NicheBrowse(val query: String = "", val category: String? = null, val order: NicheOrder = NicheOrder.Subscribers,
                            val items: List<NicheInfo> = emptyList(), val page: Int = 0, val pages: Int = 1, val total: Int = 0,
-                           val loading: Boolean = false, val error: String? = null, val categories: List<String> = emptyList())
+                           val loading: Boolean = false, val error: String? = null, val categories: List<String> = emptyList(),
+                           /** What was left out when [items] were read ([nicheFilter]): under another filter they are read anew. */
+                           val of: String = "")
     var nicheBrowse by mutableStateOf<NicheBrowse?>(null)
         internal set
     /** The niche list is showing. (What it held stays when it is closed, so you come back to the same place.) */
@@ -551,6 +584,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refreshFolderInfo()
         // What was opened online longer ago than it is kept for is let go.
         pruneHistory()
+        // What you disliked is read from its file before the first list is filtered ([loadPage] waits for it), and every change of it is followed.
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { library.dislikes.now() } }
+        viewModelScope.launch { library.dislikes.flow.collect { takeDislikes() } }
         // What was shown long ago is new again. (This is also what reads the record, off the main thread.)
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { library.seen.prune(); seenCount = library.seen.size } }
         // What the saved files take is measured again whenever a file comes or goes (a download, an edit, a delete, a look at the folder).

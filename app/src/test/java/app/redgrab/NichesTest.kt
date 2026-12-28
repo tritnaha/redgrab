@@ -238,6 +238,8 @@ class NichesTest {
         assertEquals("PATCH /v1/me", fake.seen[0].method + " " + fake.seen[0].url.encodedPath)
         val op = JSONObject(fake.bodies[0]).getJSONArray("operations").getJSONObject(0)
         assertEquals("/preferences", op.getString("path"))
+        // The site's own settings page says what is to be done with it as well.
+        assertEquals("add", op.getString("op"))
         assertEquals(listOf("straight", "lesbian"), op.getJSONArray("value").strings())
         assertEquals(listOf("straight", "lesbian"), fake.api().accountPrefs())
     }

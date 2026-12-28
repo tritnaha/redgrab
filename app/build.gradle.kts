@@ -34,6 +34,12 @@ val changelogAsset = tasks.register<ChangelogAsset>("changelogAsset") {
 }
 androidComponents {
     onVariants { variant -> variant.sources.assets?.addGeneratedSourceDirectory(changelogAsset, ChangelogAsset::outputDir) }
+    // The picture check's own library is large (19 MB per kind of processor). A release carries the phones' kind only, a debug
+    // build the emulator's as well; without its library the check just isn't offered. The other native libraries stay as they are.
+    onVariants { variant ->
+        val leftOut = listOf("x86", "armeabi-v7a") + if (variant.buildType == "debug") emptyList() else listOf("x86_64")
+        variant.packaging.jniLibs.excludes.addAll(leftOut.map { "lib/$it/libonnxruntime*.so" })
+    }
 }
 
 android {
@@ -96,6 +102,10 @@ android {
         buildConfig = true
     }
 
+    // The native libraries are packed in the APK and unpacked when it is installed: the picture check's own would otherwise add
+    // 19 MB to every update that is downloaded, now about 7.
+    packaging { jniLibs { useLegacyPackaging = true } }
+
     // Unit tests run on the computer: Android's own classes (logging) just do nothing there.
     // The looks test (LooksTest) draws screens on the computer and needs the app's fonts for it.
     testOptions { unitTests { isReturnDefaultValues = true; isIncludeAndroidResources = true } }
@@ -132,6 +142,8 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-gif:3.6.3") // animated GIF / WebP
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // Looks at pictures on the phone (see look/Look.kt). Not newer: later versions report back to their maker.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517") // the JSON classes Android has built in

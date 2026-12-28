@@ -31,6 +31,7 @@ class Taste private constructor(private val stats: Map<Key, Stat>, val base: Dou
     data class Scored(val clip: Clip, val score: Double, val why: Source?)
 
     val size get() = stats.size
+    val keys: Set<Key> get() = stats.keys
 
     fun stat(kind: Kind, name: String): Stat? = stats[Key(kind, name.trim().lowercase())]
 
@@ -151,19 +152,19 @@ class Taste private constructor(private val stats: Map<Key, Stat>, val base: Dou
         /**
          * The events of a library and what was on screen. A clip in the library counts as wanted; one that was only on
          * screen counts by whether it was opened and how often it was left to play again. Only RedGifs clips: the other
-         * sites have tags of their own.
+         * sites have tags of their own. One you disliked ([disliked]) counts as passed over, whatever else you did with it.
          */
-        fun events(library: List<Clip>, savedAt: Map<String, Long>, shown: List<ShownRow>, now: Long): List<Event> {
+        fun events(library: List<Clip>, savedAt: Map<String, Long>, shown: List<ShownRow>, now: Long, disliked: Set<String> = emptySet()): List<Event> {
             val out = ArrayList<Event>(library.size + shown.size)
             val mine = HashSet<String>(library.size * 2)
             for (c in library) {
                 if (c.isCopy || c.imported || OnlineSource.of(c.id) != OnlineSource.RedGifs) continue
                 mine += c.id
-                out += Event(c.user, c.tags, c.niches, 1.0, savedAt[c.id] ?: now)
+                out += Event(c.user, c.tags, c.niches, if (c.id in disliked) 0.0 else 1.0, savedAt[c.id] ?: now)
             }
             for (r in shown) {
                 if (r.id in mine || OnlineSource.of(r.id) != OnlineSource.RedGifs) continue
-                val liked = if (r.opened > 0) (0.5 + 0.15 * r.loops.coerceIn(0, 2)) else 0.0
+                val liked = if (r.opened > 0 && r.id !in disliked) (0.5 + 0.15 * r.loops.coerceIn(0, 2)) else 0.0
                 out += Event(r.user, r.tags.split(SeenLog.SEP).filter { it.isNotBlank() }, r.niches.split(SeenLog.SEP).filter { it.isNotBlank() }, liked, r.lastAt)
             }
             return out

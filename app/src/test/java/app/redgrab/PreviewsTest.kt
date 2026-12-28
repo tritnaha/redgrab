@@ -73,6 +73,9 @@ class PreviewsTest {
         assertEquals("- Fix one\n- Fix two", r.notes)
         assertEquals(null, Updater.parseRelease("""{"tag_name":"v13.2","assets":[]}"""))
         assertEquals("", Updater.parseRelease("""{"tag_name":"v1","body":null,"assets":[{"name":"a-2.apk","url":"$assets/9","size":1}]}""")!!.notes)
+        // The picture check's files are a pre-release of this repository ("latest" is never one). Even if GitHub named it, it is no version.
+        assertEquals(null, Updater.parseRelease("""{"tag_name":"look-1","name":"Picture check files 1 (not an app version)","prerelease":true,"assets":[
+            {"name":"LICENSE.txt","url":"$assets/3","size":1500},{"name":"look-picture-1.onnx","url":"$assets/4","size":122640056},{"name":"look-words-1.onnx","url":"$assets/5","size":70070623}]}"""))
         // A file that isn't one of this repository's own release assets is never fetched (the token would go with the request).
         assertEquals(null, Updater.parseRelease("""{"tag_name":"v9","assets":[{"name":"RedGrab-9.0-99.apk","url":"https://example.com/RedGrab-9.0-99.apk","size":1}]}"""))
         assertEquals(null, Updater.parseRelease("""{"tag_name":"v9","assets":[{"name":"RedGrab-9.0-99.apk","url":"https://api.github.com/repos/someone/else/releases/assets/5","size":1}]}"""))

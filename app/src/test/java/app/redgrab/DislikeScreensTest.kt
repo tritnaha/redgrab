@@ -1,0 +1,313 @@
+package app.redgrab
+
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.BroadcastFrameClock
+import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
+import app.redgrab.ui.DiscoverScreen
+import app.redgrab.ui.DislikeSheet
+import app.redgrab.ui.Hides
+import app.redgrab.ui.HidingSheet
+import app.redgrab.ui.PlayerScreen
+import app.redgrab.ui.RedGrabTheme
+import app.redgrab.ui.SettingsGroup
+import app.redgrab.ui.SettingsScreen
+import app.redgrab.ui.askDislike
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.android.asCoroutineDispatcher
+import kotlinx.coroutines.launch
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.TimeUnit
+import kotlin.math.sqrt
+
+/** What belongs to "Dislike" on the real screens, on the computer: pressed through what a screen reader finds there. With made-up clips and a stand-in for the picture check. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], application = RedGrabApp::class, qualifiers = "w412dp-h915dp-420dpi")
+class DislikeScreensTest {
+    @get:org.junit.Rule val noRoute = NoRoute()
+    private lateinit var vm: MainViewModel
+    private lateinit var activity: ComponentActivity
+    private val app get() = RuntimeEnvironment.getApplication() as RedGrabApp
+    private val frames = BroadcastFrameClock()
+    private val job = Job()
+    private var settings by mutableStateOf(false)
+    private val feed = Feed.EromeSearch("quiet hills")
+    private val men = DislikeWords.of(DislikeWords.BLACK_MAN)
+    private val picture get() = LookModel.of(LookHalf.Picture).now
+    private val words get() = LookModel.of(LookHalf.Words).now
+
+    private val heads by lazy { LookHeads.read(app.assets.open(LookHeads.NUMBERS).readBytes(), app.assets.open(LookHeads.ABOUT).reader().readText()) }
+    /** What clip [id] looks like: it scores [z] on the line for black men, and is like no other clip beside that. */
+    private fun scoring(id: String, z: (Cuts) -> Float): FloatArray {
+        val l = heads.trained(DislikeWords.BLACK_MAN)!!; val long = sqrt(l.w.sumOf { it.toDouble() * it })
+        val a = DoubleArray(512) { l.w[it] / long }
+        val r = kotlin.random.Random(id.hashCode()); val b = DoubleArray(512) { r.nextDouble() - .5 }; val along = b.indices.sumOf { b[it] * a[it] }; for (i in b.indices) b[i] -= along * a[i]
+        val wide = sqrt(b.sumOf { it * it }); val c = ((z(l.cuts) + l.offset) / long).coerceIn(-1.0, 1.0); val s = sqrt(1 - c * c)
+        return FloatArray(512) { (c * a[it] + s * b[it] / wide).toFloat() }
+    }
+    /** Nothing is heard of this one. */
+    private var slow: String? = null
+    private val held = kotlinx.coroutines.CompletableDeferred<Unit>()
+    private val eye = object : Looker {
+        // (The first one can't be read: the description learns nothing from it, and the others score what they are said to.)
+        override suspend fun picture(c: Clip) = if (c.id == slow) { held.await(); null } else if (c.id == "er-0") null else scoring(c.id) { when (c.id) { "er-3", "er-5" -> it.sure + .5f; "er-4" -> (it.doubt + it.sure) / 2; else -> it.no - 2 } }
+        override suspend fun moments(c: Clip): List<FloatArray> = emptyList()
+        override suspend fun sentence(s: String): FloatArray? = null
+    }
+    private val clips = (0..8).map { i ->
+        Clip(id = "er-$i", hd = "https://x.invalid/$i.gif", sd = null, thumb = "file:///nowhere/$i.jpg", duration = 0.0, width = 900, height = 1600, hasAudio = false,
+            user = "somebody${i % 6}", created = 1L + i, sources = emptySet(), tags = listOf("hills${i % 6}"))
+    }
+
+    @Before fun open() {
+        shadowOf(app.packageManager).addActivityIfNotPresent(android.content.ComponentName(app, ComponentActivity::class.java))
+        android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888).copyPixelsToBuffer(java.nio.ByteBuffer.allocateDirect(16))
+        vm = MainViewModel(app); vm.offline = false
+        LookModel.state(app); LookModel.state(app, LookHalf.Words); picture.value = LookModel.State.Missing; words.value = LookModel.State.Missing
+        opened()
+        val c = Robolectric.buildActivity(ComponentActivity::class.java)
+        activity = c.get().apply { setTheme(android.R.style.Theme_Material_NoActionBar) }
+        c.setup()
+        // Frames of its own: Compose's shared ones stop when a second test in the same process starts.
+        val scope = CoroutineScope(Handler(Looper.getMainLooper()).asCoroutineDispatcher() + frames + job)
+        val recomposer = Recomposer(scope.coroutineContext)
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { recomposer.runRecomposeAndApplyChanges() }
+        activity.setContentView(ComposeView(activity).apply {
+            setParentCompositionContext(recomposer)
+            setContent { RedGrabTheme(vm.themeId) { Box {
+                if (settings) SettingsScreen(vm, {}, {}, false) else DiscoverScreen(vm, {}, {})
+                vm.player?.let { PlayerScreen(vm, it) }
+                vm.disliking?.let { DislikeSheet(vm, it) }
+                vm.hidingShown?.let { HidingSheet(vm, it) }
+            } } }
+        })
+        c.windowFocusChanged(true)
+        until("the list isn't there") { ids() == (0..8).toList() && saying("quiet hills") != null }
+    }
+    @After fun close() {
+        vm.disliking = null; vm.hidingShown = null; vm.player = null; pass(100)
+        PictureCheck.forTests = null; picture.value = LookModel.State.Missing; words.value = LookModel.State.Missing
+        vm.gate.stop(); vm.learnJob?.cancel(); vm.viewJob?.cancel(); vm.modelJob?.cancel(); vm.tagsJob?.cancel(); job.cancel()
+    }
+
+    /** The list from its start, after another one. Both from what the app keeps of pages: nothing is fetched. */
+    private fun opened() = listOf(Feed.EromeSearch("other") to clips.takeLast(1), feed to clips).forEach { (f, l) ->
+        vm.pageCache.put(vm.pageCache.key(f, OnlineOrder.Trending, 1, null, vm.pageSalt(vm.discover.copy(feed = f))), OnlinePage(l, 1, 1)); vm.openFeed(f, OnlineOrder.Trending)
+    }
+    private fun ids() = vm.discover.items.map { it.id.removePrefix("er-").toInt() }
+    private fun pass(ms: Long) {
+        var left = ms
+        while (left > 0) {
+            Snapshot.sendApplyNotifications()
+            shadowOf(Looper.getMainLooper()).idleFor(minOf(left, 25), TimeUnit.MILLISECONDS); left -= 25
+            frames.sendFrame(SystemClock.uptimeNanos()); shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+    private fun until(what: String, ok: () -> Boolean) { repeat(300) { pass(25); if (ok()) return; Thread.sleep(10) }; error("$what: ${vm.discover.items.map { it.id }} · ${vm.discover.out} · ${vm.dislikes.list.map { it.key }} · ${all().mapNotNull { it.words().firstOrNull() }}") }
+
+    /** Everything on screen, in every window: a sheet has one of its own. */
+    private fun all(): List<SemanticsNode> {
+        val g = Class.forName("android.view.WindowManagerGlobal").let { c -> c.getMethod("getInstance").invoke(null).let { i -> c.getDeclaredField("mViews").apply { isAccessible = true }.get(i) } } as List<*>
+        fun roots(v: View): List<RootForTest> = if (v is RootForTest) listOf(v) else (v as? ViewGroup)?.let { p -> (0 until p.childCount).flatMap { roots(p.getChildAt(it)) } }.orEmpty()
+        return g.reversed().flatMap { roots(it as View) }.flatMap { r -> r.measureAndLayoutForTest(); r.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true) }
+    }
+    private fun SemanticsNode.words() = config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+    private fun saying(text: String) = all().filter { text in it.words() }.let { l -> l.firstOrNull { it.config.getOrNull(SemanticsActions.OnClick) != null } ?: l.firstOrNull() }
+    private fun SemanticsNode.off() = config.getOrNull(SemanticsProperties.Disabled) != null
+    private fun press(text: String) {
+        val n = saying(text) ?: error("\"$text\" isn't on screen: ${all().flatMap { it.words() }}")
+        assertFalse("\"$text\" is off", n.off())
+        (n.config.getOrNull(SemanticsActions.OnClick)?.action ?: error("\"$text\" can't be pressed")).invoke(); pass(600)
+    }
+
+    @Test fun fromThePickedClipToTheListWithoutItsKind() {
+        PictureCheck.forTests = eye
+        assertNull("offered with nothing picked", saying("Dislike"))
+        vm.toggleOnlinePick("er-0"); vm.toggleOnlinePick("er-1"); pass(300); assertNull("offered for two", saying("Dislike"))
+        vm.toggleOnlinePick("er-1"); pass(300); press("Dislike")
+        assertEquals("er-0", vm.disliking!!.clip.id); assertTrue(vm.onlinePicked.isEmpty())
+        for (t in listOf("What don't you want to see?", "Black men", "Black women", "Interracial", "Men only", "In your own words", "#hills0", "This creator", "Only this clip")) assertNotNull(t, saying(t))
+        assertTrue("Hide is on with nothing chosen", saying("Hide")!!.off())
+        // (The stand-in needs no file.)
+        assertNull(all().flatMap { it.words() }.firstOrNull { "downloads" in it })
+        press("Black men"); press("Hide")
+        until("not hidden") { ids() == listOf(1, 2, 3, 4, 5, 6, 7, 8) || ids() == listOf(1, 2, 4, 6, 7, 8) }
+        assertNull(vm.disliking)
+        // From its start: nothing that is surely that kind is in it, and what may be is blurred, with the reason.
+        opened()
+        until("not judged") { ids() == listOf(1, 2, 4, 6, 7, 8) && vm.checkOf(clips[4]) is ClipCheck.Doubtful && vm.checkOf(clips[8]) == ClipCheck.Fine }
+        assertEquals(3, vm.discover.hidden)
+        press("Blurred: Black men")
+        assertEquals(ClipCheck.Fine, vm.checkOf(clips[4])); assertNull("opened as well", vm.player); assertEquals(listOf("er-4"), vm.dislikes.kinds.single().wrong.map { it.clip })
+        // What was hidden, and one of them back.
+        press(" · 3 hidden"); assertNotNull(saying("Hidden · 3")); assertEquals(3, all().count { "Show" in it.words() })
+        press("Show"); until("not back") { vm.discover.hidden == 2 }
+        assertNotNull(saying("Hidden · 2"))
+        // The rest plays from there, one after the other, uncovered: what is hidden isn't skipped where it was asked for.
+        vm.openHidden(vm.discover.leftOut.first().clip); pass(300)
+        assertEquals(2, vm.player!!.ids.size); assertEquals(1, vm.nextInPlayer(1)); assertEquals(ClipCheck.Fine, vm.checkOpen(vm.discover.leftOut.first().clip)); assertNull(saying("Show it"))
+    }
+
+    @Test fun theClipViewAsksToo() {
+        PictureCheck.forTests = eye
+        vm.openOnlinePlayer(vm.discover.items, 0); pass(400)
+        press("Dislike"); press("This creator"); assertTrue(vm.disliking!!.creator)
+        press("Only this clip"); assertFalse("both ticked", vm.disliking!!.creator); press("This creator"); press("Hide")
+        until("the creator's clips are still there") { ids() == listOf(1, 2, 3, 4, 5, 7, 8) }
+        assertEquals("er-1", vm.player!!.run { ids[index] })
+        // Doubtful: covered, and shown when asked for.
+        vm.closePlayer(); vm.dislike(clips[0], listOf(men)); until("not judged") { vm.checkOf(clips[4]) is ClipCheck.Doubtful }
+        vm.player = PlayerSession(vm.discover.items.map { it.id }, vm.discover.items.indexOfFirst { it.id == "er-4" }, vm.discover.items.associateBy { it.id }, browsed = true); pass(400)
+        press("Show it"); assertEquals(ClipCheck.Fine, vm.checkOpen(clips[4])); assertNull(saying("Show it"))
+        // A clip that isn't from an online list isn't asked about.
+        vm.player = PlayerSession(listOf("er-1"), 0, mapOf("er-1" to clips[1])); pass(400)
+        assertNotNull(saying("Close")); vm.discover.items.first().let { assertNull(all().firstOrNull { n -> "Dislike" in n.words() }) }
+    }
+
+    /** What a covered clip would show stays in the player until the next one is loaded: not a glimpse of it, on the way there or by itself. */
+    @Test fun nothingOfACoveredClipIsSeenOnTheWayToTheNext() {
+        val fetched = java.util.concurrent.CopyOnWriteArrayList<String>()
+        coil3.SingletonImageLoader.setUnsafe(coil3.ImageLoader.Builder(app).components { add(coil3.intercept.Interceptor { c -> fetched += c.request.data.toString(); c.proceed() }) }.build())
+        try {
+            PictureCheck.forTests = eye
+            vm.dislike(clips[0], listOf(men)); until("not judged") { vm.checkOf(clips[4]) is ClipCheck.Doubtful && vm.checkOf(clips[6]) == ClipCheck.Fine }
+            vm.player = PlayerSession(listOf("er-4", "er-6"), 0, listOf(clips[4], clips[6]).associateBy { it.id }, browsed = true); pass(1_500)
+            // (Laid out after every frame, as on a phone: a picture is fetched once it is known how large it is to be.)
+            fun drawn(what: String, ok: () -> Boolean) = until(what) { all(); ok() }
+            repeat(20) { pass(25); all() }; assertNotNull(saying("Show it")); assertFalse("under its cover", "https://x.invalid/4.gif" in fetched)
+            vm.movePlayer(1); drawn("the next one isn't there") { "https://x.invalid/6.gif" in fetched }
+            assertEquals("er-6", vm.player!!.run { ids[index] }); assertFalse("on the way to the next", "https://x.invalid/4.gif" in fetched)
+            // And there after all when it is asked for.
+            vm.movePlayer(-1); assertEquals("a step goes past it", 1, vm.player!!.index); vm.player = vm.player!!.copy(index = 0); pass(600)
+            press("Show it"); drawn("not shown") { "https://x.invalid/4.gif" in fetched }
+        } finally { coil3.SingletonImageLoader.reset() }
+    }
+
+    /** Your own lists hide nothing: there is nothing to ask about a clip in one of them. */
+    @Test fun aClipInAListOfYourOwnIsNotAskedAbout() {
+        vm.openOnlinePlayer(vm.discover.items, 0); pass(400); assertNotNull(saying("Dislike")); vm.closePlayer()
+        vm.discover = vm.discover.copy(feed = Feed.RedditSaved); pass(300)
+        vm.openOnlinePlayer(vm.discover.items, 0); pass(400); assertNotNull(saying("Close")); assertNull(saying("Dislike")); vm.closePlayer()
+        vm.toggleOnlinePick("er-0"); pass(300); assertNotNull(saying("1 selected")); assertNull(saying("Dislike"))
+    }
+
+    /** Neither one of the list nor one of those shown where it ends stays picked once it is gone: "2 selected" would save what isn't there. */
+    @Test fun whatIsTakenOutIsNotPickedAnyMore() {
+        val more = clips[1].copy(id = "er-20", user = "elsewhere")
+        vm.endPicks = EndPicks(endKey(vm.discover), listOf(more)); vm.onlinePicked = setOf("er-0", "er-6", "er-1", "er-20"); pass(300); assertNotNull(saying("4 selected"))
+        vm.dislike(clips[0], creator = true); pass(300); assertEquals(setOf("er-1", "er-20"), vm.onlinePicked)
+        vm.dislike(more, creator = true); pass(300); assertEquals(setOf("er-1"), vm.onlinePicked)
+    }
+
+    @Test fun whatIsStillBeingLookedAtIsCoveredForThreeSecondsAtMost() {
+        PictureCheck.forTests = eye; slow = "er-7"
+        vm.dislike(clips[0], listOf(men)); until("the check isn't on") { vm.gate.on }
+        opened(); pass(300)
+        assertEquals(ClipCheck.Waiting, vm.checkOf(clips[7])); assertNotNull(saying("Not looked at yet"))
+        vm.openOnlinePlayer(vm.discover.items, vm.discover.items.indexOfFirst { it.id == "er-7" }); pass(200)
+        assertEquals(ClipCheck.Waiting, vm.checkOpen(clips[7])); assertNull("there is no verdict to go against yet", saying("Show it")); assertNotNull(saying("Dislike"))
+        if (System.getenv("LOOKS") != null) { System.setProperty("roborazzi.test.record", "true"); com.github.takahirom.roborazzi.captureScreenRoboImage("build/looks/dislike-clip-waiting.png") }
+        pass(3_000)
+        assertEquals(ClipCheck.Fine, vm.checkOpen(clips[7])); vm.closePlayer(); pass(200); assertNull(saying("Not looked at yet"))
+        held.complete(Unit)
+    }
+
+    @Test fun theDownloadStandsInTheSheetsPlace() {
+        vm.toggleOnlinePick("er-0"); pass(300); press("Dislike")
+        assertNotNull(saying("The picture check downloads 123 MB once."))
+        press("Black men"); press("Hide")
+        assertTrue(vm.disliking!!.sent); assertEquals(1, vm.dislikes.kinds.size)
+        // (There is no background work in this test: it says that it failed, and offers to try again.)
+        picture.value = LookModel.State.Failed("No connection"); pass(300)
+        assertNotNull(saying("No connection")); assertNotNull(saying("Try again")); assertNull(saying("Goes on when this is closed."))
+        picture.value = LookModel.State.Fetching(LookHalf.Picture.bytes / 4 + 1, LookHalf.Picture.bytes); pass(300)
+        assertNotNull(saying("Downloading 25% of 123 MB")); assertNull(saying("Try again"))
+        picture.value = LookModel.State.Ready; pass(600)
+        assertNull("it stays open with all there", vm.disliking)
+        // What needs no pictures downloads nothing and just closes.
+        picture.value = LookModel.State.Missing
+        vm.toggleOnlinePick(vm.discover.items.last().id); pass(300); press("Dislike"); press("Only this clip"); press("Hide")
+        assertNull(vm.disliking); assertEquals(LookModel.State.Missing, picture.value)
+        // "Undo" in the progress takes it back.
+        vm.toggleOnlinePick(vm.discover.items.last().id); pass(300); press("Dislike"); press("Interracial"); press("Hide")
+        assertEquals(2, vm.dislikes.kinds.size); press("Undo"); assertEquals(1, vm.dislikes.kinds.size); assertNull(vm.disliking)
+        // With no description left the file is for nothing: it isn't fetched any further.
+        vm.deleteDislike(vm.dislikes.kinds.single().key)
+        vm.toggleOnlinePick(vm.discover.items.last().id); pass(300); press("Dislike"); press("Interracial"); press("Hide")
+        picture.value = LookModel.State.Fetching(5, LookHalf.Picture.bytes); pass(300); press("Undo"); assertTrue(vm.dislikes.kinds.isEmpty())
+        until("it is still being fetched") { picture.value == LookModel.State.Missing || picture.value == LookModel.State.Unsupported }
+        // One you started by hand goes on when something else is taken back.
+        vm.toggleOnlinePick(vm.discover.items.last().id); pass(300); press("Dislike"); press("Only this clip"); press("Hide")
+        picture.value = LookModel.State.Fetching(5, LookHalf.Picture.bytes); vm.undoDislike(); pass(600); assertTrue(picture.value is LookModel.State.Fetching)
+    }
+
+    @Test fun aPhoneWithoutTheLibraryIsNotAskedForDescriptions() {
+        picture.value = LookModel.State.Unsupported
+        vm.toggleOnlinePick("er-0"); pass(300); press("Dislike")
+        assertNotNull(saying("The picture check doesn't run on this phone.")); assertNull(saying("Black men"))
+        press("#hills0"); press("Hide"); assertEquals(listOf("hills0"), vm.hiddenTags.map { it.lowercase() }); assertNull(vm.disliking)
+    }
+
+    @Test fun sfwModeClosesWhatIsOpenAndAsksNothing() {
+        vm.toggleOnlinePick("er-0"); pass(300); press("Dislike"); vm.hidingShown = Hides.Tags; pass(300)
+        vm.changeSfw(true); pass(300)
+        assertNull(vm.disliking); assertNull(vm.hidingShown); assertNull(saying("What don't you want to see?"))
+        vm.askDislike(clips[0]); assertNull(vm.disliking)
+        // Nor does the list of what was hidden come back by itself with the end of it.
+        vm.changeSfw(false); opened(); vm.dislike(clips[1], onlyThis = true); pass(300); press(" · 1 hidden"); assertNotNull(saying("Hidden · 1"))
+        vm.changeSfw(true); pass(300); vm.changeSfw(false); pass(600); assertNull(all().flatMap { it.words() }.firstOrNull { it.startsWith("Hidden · ") }); vm.changeSfw(true); pass(300)
+        // In Settings the lists wait for the phone's unlock then: nothing of them is on screen before.
+        settings = true; vm.settingsPage = SettingsGroup.Browsing; pass(600)
+        press("Hidden tags"); assertNull(vm.hidingShown); assertNotNull(vm.identityAsk); vm.identityAsk = null
+    }
+
+    @Test fun bothListsAreReachedFromSettings() {
+        PictureCheck.forTests = eye
+        vm.dislike(clips[0], listOf(men), creator = true); vm.dislike(clips[1], onlyThis = true); vm.hideTag("hills2")
+        until("not hidden") { ids().none { it in listOf(0, 1, 2, 6, 8) } }
+        settings = true; vm.settingsPage = SettingsGroup.Browsing; pass(600)
+        press("Dislikes"); assertEquals(Hides.Dislikes, vm.hidingShown)
+        assertNotNull(saying("Picture check")); assertNotNull(saying("Single clips"))
+        press("Hide Black men"); assertTrue(vm.dislikes.kinds.isEmpty()); press("Hide Black men"); assertEquals(1, vm.dislikes.kinds.size)
+        press("Delete @somebody0"); assertTrue(vm.dislikes.creators.isEmpty())
+        fun ones() = vm.dislikes.list.count { it.what is Disliked.One }
+        press("Show single clips again"); assertEquals("before the question was answered", 1, ones()); press("Show"); assertEquals(0, ones())
+        press("Delete Black men"); assertTrue(vm.dislikes.isEmpty); assertNotNull(saying("None yet."))
+        vm.hidingShown = null; pass(600)
+        press("Hidden tags"); assertNotNull(saying("Same as RedGifs' blocked tags")); assertNotNull(saying("Needs the RedGifs sign-in"))
+        press("Remove #hills2"); assertTrue(vm.hiddenTags.isEmpty()); until("not back") { ids() == (0..8).toList() }
+    }
+}

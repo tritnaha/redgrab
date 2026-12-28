@@ -42,7 +42,7 @@ object Backup {
         Collections("collections", "Collections and tags"),
         History("history", "History and counts"),
         Settings("settings", "Settings"),
-        Follows("follows", "Follows and searches"),
+        Follows("follows", "Follows, searches and dislikes"),
     }
 
     /** The settings that are yours to choose. Never a sign-in, the save folder, or something the app notes for itself. */
@@ -55,8 +55,8 @@ object Backup {
         "unseenOnly", "contentPrefs", "contentPrefsAsked", "autoUpdate", "appLock", "appLockAfterSec",
     )
 
-    /** What you follow and searched for: per site ("follow.<site>", "creatorSeen.<site>", "recent.<site>"), tags, and the Online history. */
-    fun isFollow(key: String) = key == "followedTags" || key == "history" ||
+    /** What you follow, hide and searched for: per site ("follow.<site>", "creatorSeen.<site>", "recent.<site>"), tags, hidden tags, and the Online history. */
+    fun isFollow(key: String) = key == "followedTags" || key == "hiddenTags" || key == "history" ||
         listOf("follow.", "creatorSeen.", "recent.").any { key.startsWith(it) && key.length > it.length && key.length < 60 }
 
     data class Data(
@@ -80,6 +80,8 @@ object Backup {
         val shown: List<ShownRow> = emptyList(),
         val events: List<EventRow> = emptyList(),
         val syncs: List<SyncRow> = emptyList(),
+        /** What you disliked online; not in backups up to 13.123. */
+        val dislikes: Dislikes = Dislikes(),
         /** Settings and follows, as stored (String, Boolean, Int, Long or Float). */
         val values: Map<String, Any> = emptyMap(),
     )
@@ -111,6 +113,7 @@ object Backup {
             .put("opened", it.opened).put("loops", it.loops).put("user", it.user).put("tags", it.tags).put("niches", it.niches) })
         o.put("events", arr(d.events) { JSONObject().put("clip", it.clip).put("kind", it.kind).put("at", it.at) })
         o.put("syncs", arr(d.syncs) { JSONObject().put("time", it.time).put("total", it.total).put("added", it.added).put("removed", it.removed).put("saved", it.saved) })
+        if (!d.dislikes.isEmpty) o.put("dislikes", d.dislikes.json())
         val values = JSONObject()
         d.values.forEach { (k, v) ->
             // The kind is kept with the value: JSON alone doesn't tell an Int from a Long or a Float.
@@ -163,6 +166,7 @@ object Backup {
                 it.optInt("loops"), it.optString("user"), it.optString("tags"), it.optString("niches")) },
             events = list(o, "events") { EventRow(clip = it.getString("clip"), kind = it.optInt("kind"), at = it.optLong("at")) },
             syncs = list(o, "syncs") { SyncRow(it.getLong("time"), it.optInt("total"), it.optInt("added"), it.optInt("removed"), it.optInt("saved")) },
+            dislikes = o.optJSONObject("dislikes")?.let { runCatching { Dislikes.read(it) }.getOrNull() } ?: Dislikes(),
             values = values,
         )
     }

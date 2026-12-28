@@ -273,12 +273,14 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 if (showPrefs) ContentPrefsDialog(vm) { showPrefs = false }
                 Find("show filter what to show straight gay lesbian trans content") {
                 ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     headlineContent = { Text("Show") },
                     supportingContent = { Text(app.redgrab.ContentPrefs.summary(vm.contentPrefs)) },
                     leadingContent = { Icon(Icons.Default.Tune, null) },
                     modifier = Modifier.clickable { showPrefs = true },
                 )
                 }
+                HidingRows(vm)
                 SwitchRow(Icons.Default.AutoAwesome, "Suggestions where a list ends",
                     "RedGifs. By the list's tags and what you save.",
                     vm.endSuggestions, onChange = vm::changeEndSuggestions)

@@ -243,11 +243,19 @@ data class DiscoverState(
     /** Subreddits the Reddit account has joined. */
     val subs: List<String> = emptyList(),
     val subsLoaded: Boolean = false,
-    /** Clips of this feed left out by the content filter so far. */
+    /** Clips of this feed left out so far, by a filter or by what you hide ([leftOut]). */
     val hidden: Int = 0,
     /** When this list was opened: what was on screen before then is not new in it. */
     val openedAt: Long = 0,
-)
+    /** Everything the pages brought, in order, and where each begins in it; [items] and [pageStarts] are this without [out] ([leaving]). */
+    val loaded: List<Clip> = emptyList(),
+    val starts: List<Int> = emptyList(),
+    /** What was taken out of the list, by clip, and why. */
+    val out: Map<String, Why> = emptyMap(),
+) {
+    /** What was taken out of the list, in the list's order. */
+    val leftOut: List<LeftOut> by lazy { loaded.mapNotNull { c -> out[c.id]?.let { LeftOut(c, it) } } }
+}
 
 /** One line in the list under the Online search box: something that exists and what tapping it opens. */
 data class Suggestion(val kind: Kind, val label: String, val detail: String, val feed: Feed) {

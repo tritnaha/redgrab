@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -156,12 +157,12 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             if (source == OnlineSource.RedGifs || source == OnlineSource.All) vm.ensureSearchIndex()
             if (source == OnlineSource.Reddit) vm.loadSubreddits()
             if (source == OnlineSource.FourChan) vm.loadChanBoards()
-            if (d.items.isEmpty() && !d.loading && d.error == null) vm.loadMoreDiscover()
+            if (d.items.isEmpty() && !d.loading && d.error == null) vm.loadMoreDiscover(byScroll = true)
         }
     }
     // Load the next page shortly before the end of the list.
     val nearEnd by remember { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= grid.layoutInfo.totalItemsCount - 9 } }
-    LaunchedEffect(nearEnd, d.items.size) { if (nearEnd && d.items.isNotEmpty()) vm.loadMoreDiscover() }
+    LaunchedEffect(nearEnd, d.items.size) { if (nearEnd && d.items.isNotEmpty()) vm.loadMoreDiscover(byScroll = true) }
     LaunchedEffect(nearEnd, vm.endsWithPicks(d), d.openedAt) { if (nearEnd) vm.loadEndPicks() }
     // A different feed, order or page starts at the top; coming back to the same one doesn't.
     LaunchedEffect(d.feed, d.order, d.firstPage) {
@@ -217,6 +218,12 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     }
     if (showHistory) HistorySheet(vm) { showHistory = false }
     if (showPrefs) ContentPrefsDialog(vm) { showPrefs = false }
+    // What was left out of this list, and why.
+    var showHidden by remember { mutableStateOf(false) }
+    if (showHidden && !vm.sfw) HiddenHereSheet(vm, onFilter = { showPrefs = true }) { showHidden = false }
+    LaunchedEffect(vm.sfw) { if (vm.sfw) showHidden = false }
+    // A picked clip that was taken out of the list, or of what follows where it ends, isn't picked any more.
+    LaunchedEffect(d.out, vm.endPicks?.out) { val out = d.out.keys + vm.endPicks?.out?.keys.orEmpty(); if (vm.onlinePicked.any { it in out }) vm.onlinePicked -= out }
 
     val l = look
     val m = gridMetrics(vm.wall, l)
@@ -245,7 +252,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             val inView = info.visibleItemsInfo.mapNotNullTo(HashSet()) { item ->
                 val top = item.offset.y
                 val bottom = top + item.size.height
-                (item.key as? String)?.takeIf { (minOf(bottom, info.viewportEndOffset) - maxOf(top, info.viewportStartOffset)) * 2 >= item.size.height }
+                // (A plain or blurred tile hasn't shown its clip: its second begins when it does.)
+                (item.key as? String)?.takeIf { vm.gate.check(it) == ClipCheck.Fine && (minOf(bottom, info.viewportEndOffset) - maxOf(top, info.viewportStartOffset)) * 2 >= item.size.height }
             }
             val due = dwell.tick(inView, android.os.SystemClock.uptimeMillis())
             if (due.isNotEmpty()) vm.noteShown(listed.filter { it.id in due })
@@ -396,8 +404,10 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             IconButton(onClick = { barMenu = true }) { Icon(Icons.Default.MoreVert, "Filter and view") }
             DropdownMenu(barMenu, { barMenu = false }) {
                 // The content filter: applies to every site, and is the same setting as in Settings.
-                if (!vm.sfw) DropdownMenuItem(text = { Text(if (themed && d.hidden > 0) "Filter: what to show · %,d hidden".format(d.hidden) else "Filter: what to show") },
+                if (!vm.sfw) DropdownMenuItem(text = { Text("Filter: what to show") },
                     leadingIcon = { Icon(Icons.Default.Tune, null) }, onClick = { barMenu = false; showPrefs = true })
+                if (!vm.sfw && d.hidden > 0) DropdownMenuItem(text = { Text("Hidden · %,d".format(d.hidden)) },
+                    leadingIcon = { Icon(Icons.Default.VisibilityOff, null) }, onClick = { barMenu = false; showHidden = true })
                 DropdownMenuItem(text = { Text("View") }, leadingIcon = { Icon(Icons.Default.GridView, null) }, onClick = { barMenu = false; showView = true })
                 // Pages loaded in the last ten minutes are shown again as they were; this asks the site.
                 if (!vm.sfw) DropdownMenuItem(text = { Text("Refresh") }, leadingIcon = { Icon(Icons.Default.Refresh, null) }, onClick = { barMenu = false; vm.refreshDiscover() })
@@ -435,6 +445,10 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 navigationIcon = { IconButton(onClick = { vm.onlinePicked = emptySet() }) { Icon(Icons.Default.Close, "Cancel selection") } },
                 title = { Text("%,d selected".format(vm.onlinePicked.size), style = MaterialTheme.typography.titleMedium) },
                 actions = {
+                    // One clip: what about it you don't want to see. (Also where it is only blurred: then it is hidden for certain.)
+                    (d.items + picks).filter { it.id in vm.onlinePicked }.singleOrNull()?.takeIf(vm::canDislike)?.let { c ->
+                        IconButton(onClick = { vm.askDislike(c); vm.onlinePicked = emptySet() }) { Icon(Icons.Default.ThumbDown, "Dislike") }
+                    }
                     IconButton(onClick = { val ids = vm.onlinePicked; vm.onlinePicked = emptySet(); vm.shareToWhatsApp((d.items + picks).filter { it.id in ids }) }) {
                         Icon(Icons.AutoMirrored.Filled.Send, if (vm.subtracktThere) "Share" else "Share to WhatsApp")
                     }
@@ -475,11 +489,11 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                                         (if (set == 1) "1 filter" else "$set filters").takeIf { set > 0 }).joinToString(" · "),
                                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
                                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                    // Clips the filter left out of this feed: said here, in no row of its own. A tap opens the filter.
-                                    if (d.hidden > 0 && !vm.sfw) Text(" · %,d hidden by filter".format(d.hidden),
-                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 1,
+                                    // Clips left out of this feed: said here, in no row of its own. A tap says which, and why.
+                                    if (d.hidden > 0 && !vm.sfw) Text(" · %,d hidden".format(d.hidden),
+                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                                        modifier = Modifier.clickable(onClickLabel = "Change the filter") { showPrefs = true })
+                                        modifier = Modifier.clickable(onClickLabel = "What was hidden") { showHidden = true })
                                 }
                             }
                             Icon(Icons.Default.ArrowDropDown, "Choose source")
@@ -509,9 +523,12 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
         // Online clips animate only if "also preview unsaved clips" is on; saved ones always can.
         val streamOk = vm.previewUnsaved
         val onlineById = remember(d.items) { d.items.associateBy { it.id } }
-        val moving = rememberActivePreviews(grid, vm.previewsActive, vm.previewLimit, changeKey = s.saved.size,
-            cost = { id -> previewCost(byId[id] ?: onlineById[id], s.qualities[id], vm.previewCopies && id in s.localPreviews) }) { id -> id in s.saved || streamOk }
+        // (Nor a tile that is plain or blurred; it may start as soon as its clip is shown.)
+        val shut by remember { derivedStateOf { grid.layoutInfo.visibleItemsInfo.mapNotNull { i -> (i.key as? String)?.takeIf { vm.gate.check(it) != ClipCheck.Fine } } } }
+        val moving = rememberActivePreviews(grid, vm.previewsActive, vm.previewLimit, changeKey = s.saved.size to shut,
+            cost = { id -> previewCost(byId[id] ?: onlineById[id], s.qualities[id], vm.previewCopies && id in s.localPreviews) }) { id -> (id in s.saved || streamOk) && vm.gate.check(id) == ClipCheck.Fine }
         val head = Modifier.padding(horizontal = m.head)
+        val again = remember(d.feed, vm.hiddenTags, vm.dislikes) { vm.hiddenButOpened() }
         // The niche list takes the place of the feed while it is open.
         if (source == OnlineSource.RedGifs && vm.nicheBrowserOpen) {
             Box(Modifier.padding(pad).fillMaxSize()) { NicheBrowser(vm, navPad) }
@@ -609,6 +626,13 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 item(span = StaggeredGridItemSpan.FullLine) {
                     Text("Follow niches or tags to fill “Following”.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = head)
+                }
+            }
+            // Opened for something that is hidden everywhere else: shown here all the same, and hidden no more from here.
+            items(again, span = { StaggeredGridItemSpan.FullLine }) { h ->
+                Row(head, verticalAlignment = Alignment.CenterVertically) {
+                    Text("${h.label} · hidden elsewhere", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    androidx.compose.material3.OutlinedButton(onClick = { vm.showAgain(h) }) { Text("Show again") }
                 }
             }
             // Words that are existing tags: clips with exactly those tags, or the site's looser text search.
@@ -715,13 +739,16 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             }
             itemsIndexed(d.items, key = { _, c -> c.id }) { i, c ->
                 val mine = byId[c.id]
-                OnlineTile(c, wall = vm.wall, corner = m.corner, compact = columns >= 5, even = even, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
+                val check = vm.checkOf(c)
+                OnlineTile(c, check, wall = vm.wall, corner = m.corner, compact = columns >= 5, even = even, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
                     saved = s.has(c.id), queued = c.id in queued && !s.has(c.id) && c.id !in s.failures, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
                     band = mine?.let { look.band(it.cols, shelfOrder, it.liked) }, number = i + 1,
                     preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                     spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
-                ) { if (picking) vm.toggleOnlinePick(c.id) else tap(c, d.items) }
+                ) { if (picking) vm.toggleOnlinePick(c.id) else if (check.why != null) vm.showAnyway(c) else tap(c, d.items) }
             }
+            // Nothing is left of what was loaded: how much was hidden, and the way to what and why.
+            val allHidden: @Composable () -> Unit = { if (d.items.isEmpty() && d.hidden > 0) TextButton(onClick = { showHidden = true }) { Text("%,d hidden".format(d.hidden)) } }
             item(span = StaggeredGridItemSpan.FullLine) {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     when {
@@ -741,8 +768,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                             },
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         // More to come: normally loaded by scrolling; the button is for pages that added nothing to scroll to.
-                        d.hasMore -> { if (d.page > 0) TextButton(onClick = { vm.loadMoreDiscover() }) { Text("Load more") } }
-                        d.items.isEmpty() -> Text("Nothing found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        d.hasMore -> { if (d.page > 0) Column(horizontalAlignment = Alignment.CenterHorizontally) { TextButton(onClick = { vm.loadMoreDiscover() }) { Text("Load more") }; allHidden() } }
+                        d.items.isEmpty() -> Column(horizontalAlignment = Alignment.CenterHorizontally) { Text("Nothing found.", color = MaterialTheme.colorScheme.onSurfaceVariant); allHidden() }
                         else -> Text("That's everything.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -761,12 +788,13 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     }
                     itemsIndexed(picks, key = { _, c -> c.id }) { i, c ->
                         val mine = byId[c.id]
-                        OnlineTile(c, wall = vm.wall, corner = m.corner, compact = columns >= 5, even = even, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
+                        val check = vm.checkOf(c)
+                        OnlineTile(c, check, wall = vm.wall, corner = m.corner, compact = columns >= 5, even = even, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
                             saved = s.has(c.id), queued = c.id in queued && !s.has(c.id) && c.id !in s.failures, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
                             band = mine?.let { look.band(it.cols, shelfOrder, it.liked) }, number = d.items.size + i + 1,
                             preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                             spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
-                        ) { if (picking) vm.toggleOnlinePick(c.id) else tap(c, picks) }
+                        ) { if (picking) vm.toggleOnlinePick(c.id) else if (check.why != null) vm.showAnyway(c) else tap(c, picks) }
                     }
                 }
             }
@@ -917,16 +945,19 @@ private fun OnlineListSheet(vm: MainViewModel, source: OnlineSource, feeds: List
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, even: Int = 0, liked: Boolean, inCollection: Boolean, saved: Boolean, queued: Boolean = false, sfw: Boolean, fresh: Boolean = false,
+private fun OnlineTile(c: Clip, check: ClipCheck, wall: Boolean, corner: Dp, compact: Boolean, even: Int = 0, liked: Boolean, inCollection: Boolean, saved: Boolean, queued: Boolean = false, sfw: Boolean, fresh: Boolean = false,
                        band: Color? = null, number: Int = 0, preview: (@Composable () -> Unit)?, spot: Boolean = false, picked: Boolean = false, sharpMode: String = app.redgrab.ChanFrames.OFF,
                        onLong: () -> Unit = {}, onClick: () -> Unit) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     // 4chan's own thumbnails are tiny: a full-size picture is taken from the file and shown once it is there.
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val sharp by androidx.compose.runtime.produceState<java.io.File?>(null, c.id, sharpMode) {
-        value = if (sfw || OnlineSource.of(c.id) != OnlineSource.FourChan || !app.redgrab.ChanFrames.allowed(ctx, sharpMode)) null
+    val sharp by androidx.compose.runtime.produceState<java.io.File?>(null, c.id, sharpMode, check == ClipCheck.Fine) {
+        value = if (sfw || check != ClipCheck.Fine || OnlineSource.of(c.id) != OnlineSource.FourChan || !app.redgrab.ChanFrames.allowed(ctx, sharpMode)) null
             else app.redgrab.ChanFrames.get(ctx.applicationContext, c)
     }
+    // Not looked at yet: a plain tile. Maybe of a kind you don't want to see: blurred, with the reason, and a tap shows it.
+    val why = check.why?.text
+    val open = check == ClipCheck.Fine
     // The theme's own mark takes the place of what the app draws on the picture (see TileFrame).
     val classic = look.mark == ClipMark.Classic
     val mark = MarkState(saved, liked, band, 0, number, if (c.isImage) c.fileExt.uppercase() else if (c.duration > 0) Format.duration(c.duration) else "", silent = false)
@@ -934,14 +965,16 @@ private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, eve
         Modifier.clip(RoundedCornerShape(corner))
             .spotlit(spot, RoundedCornerShape(corner), Color.White)
             .then(if (picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(corner)) else Modifier)
-            .combinedClickable(onClick = onClick, onLongClickLabel = "Select",
+            .combinedClickable(onClick = onClick, onClickLabel = if (why != null) "Show it" else null, onLongClickLabel = "Select",
                 onLongClick = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onLong() }),
         aspect = tileAspect(c, wall), mark = mark, strip = !wall && !compact, even = even,
     ) {
-        AsyncImage(sharp ?: c.thumb, null, contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().then(if (sfw) Modifier.blur(28.dp) else Modifier))
-        if (!sfw) preview?.invoke()
-        if (!wall && !compact && classic) {
+        if (check == ClipCheck.Waiting) Box(Modifier.fillMaxSize().semantics { contentDescription = "Not looked at yet" })
+        else AsyncImage(sharp ?: c.thumb, null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().then(if (sfw || why != null) Modifier.blur(28.dp) else Modifier))
+        if (!sfw && open) preview?.invoke()
+        if (why != null) Veil(why, compact)
+        if (!wall && !compact && classic && open) {
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(32.dp)
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))))
             // Pictures say their type; a length is shown when the site gives one.
@@ -949,7 +982,7 @@ private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, eve
                 color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium,
                 modifier = Modifier.align(Alignment.BottomStart).padding(5.dp))
         }
-        if (classic) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(28.dp)
+        if (classic && open) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(28.dp)
             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))))
         // Only what is yours is marked: liked, in a collection or saved. A clip that is none of these carries nothing.
         if (classic && (liked || inCollection || saved)) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
@@ -962,7 +995,7 @@ private fun OnlineTile(c: Clip, wall: Boolean, corner: Dp, compact: Boolean, eve
             Icon(Icons.Default.Schedule, "Queued", tint = Color.White, modifier = Modifier.size(if (compact) 11.dp else 14.dp))
         }
         // New to you: not on screen before this list was opened.
-        if (fresh && !picked) NewDot(Modifier.align(Alignment.TopStart).padding(6.dp).semantics { contentDescription = "New" }, small = compact)
+        if (fresh && !picked && open) NewDot(Modifier.align(Alignment.TopStart).padding(6.dp).semantics { contentDescription = "New" }, small = compact)
         if (picked) Box(Modifier.align(Alignment.TopStart).padding(5.dp).size(22.dp).background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
             Icon(Icons.Default.Check, "Selected", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(15.dp))
         }

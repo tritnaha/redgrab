@@ -1,0 +1,161 @@
+package app.redgrab
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * The expected scores are worked out by export_assets.py with whole matrices, from the numbers the app carries. Cut-offs are read
+ * from the app's file, never written here: they are measured anew whenever the lines are trained again.
+ */
+class LookHeadsTest {
+    private val assets = File("src/main/assets"); private val numbers = File(assets, LookHeads.NUMBERS).readBytes(); private val about = File(assets, LookHeads.ABOUT).readText()
+    private val heads = LookHeads.read(numbers, about)
+    private val said = JSONObject(File("src/test/resources/look/scores.json").readText())
+    private val vectors = File("src/test/resources/look/scores.bin").readBytes().let { b ->
+        val f = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer(); List(said.getInt("vectors")) { FloatArray(heads.size).also { f.get(it) } }
+    }
+    private val pictures = vectors.take(said.getInt("pictures"))
+    private fun JSONArray.pick() = List(length()) { vectors[getInt(it)] }
+    private fun cases() = said.getJSONArray("cases").let { a -> List(a.length()) { a.getJSONObject(it) } }
+    private fun start(o: JSONObject) = if (o.has("concept")) heads.trained(o.getString("concept"))!! else heads.described(o.getJSONArray("said").pick())!!
+
+    @Test
+    fun theScoresAreThoseOfTheFormulas() {
+        for (o in cases()) {
+            val line = start(o).let { s -> val good = o.getJSONArray("disliked").pick(); val bad = o.getJSONArray("wrong").pick(); if (good.isEmpty() && bad.isEmpty()) s else heads.learned(s, good, bad) }
+            val want = o.getJSONArray("scores"); assertEquals(pictures.size, want.length())
+            for ((i, p) in pictures.withIndex()) assertEquals("${o.getString("case")}, picture $i", want.getDouble(i).toFloat(), line.score(p), 1e-3f)
+        }
+        assertEquals(setOf("start", "sentence", "learned", "with wrong ones", "only wrong ones", "the same clip twice"), cases().map { it.getString("case") }.toSet())
+    }
+
+    /** Lines trained on one model say nothing about another one's pictures: with the wrong file every clip was a sure match. */
+    @Test
+    fun theLinesWereTrainedOnThePictureHalfThatIsFetched() {
+        assertEquals(LookHalf.Picture.sha256, JSONObject(File("src/main/assets/${LookHeads.ABOUT}").readText()).getString("picture"))
+    }
+
+    @Test
+    fun theFourThatMatterHaveALineAndEveryLineHasCutOffsInOrder() {
+        assertTrue(heads.concepts.containsAll(listOf("black man", "black woman", "interracial", "men only")))
+        assertNull(heads.trained("a red car"))
+        for (c in heads.concepts.map { heads.trained(it)!!.cuts } + heads.described(vectors.take(4))!!.cuts) assertTrue("$c", c.no <= c.doubt && c.doubt <= c.sure && c.doubt2 <= c.sure2)
+    }
+
+    /** With other numbers in the file than the ones that are there now, so that no two of them happen to be the same. */
+    @Test
+    fun everyKindGetsItsOwnCutOffsAndKeepsThemWhenItLearns() {
+        val j = JSONObject(about); val kinds = j.getJSONArray("heads")
+        fun mark(o: JSONObject, n: Int) = listOf("no", "doubt", "sure", "doubt2", "sure2").forEachIndexed { i, k -> o.put(k, 10 * n + i) }
+        fun want(n: Int) = Cuts(no = 10f * n, doubt = 10f * n + 1, sure = 10f * n + 2, doubt2 = 10f * n + 3, sure2 = 10f * n + 4)
+        mark(j.getJSONObject("sentence"), 0); for (i in 0 until kinds.length()) mark(kinds.getJSONObject(i), i + 1)
+        val h = LookHeads.read(numbers, j.toString())
+        val lines = (0 until kinds.length()).associate { i -> i + 1 to h.trained(kinds.getJSONObject(i).getString("id"))!! } + (0 to h.described(vectors.take(4))!!)
+        for ((n, line) in lines) { assertEquals(want(n), line.cuts); assertEquals(want(n), h.learned(line, vectors.takeLast(2), vectors.take(1)).cuts) }
+    }
+
+    @Test
+    fun theKindsAreCalledWhatTheWordsCallThem() {
+        for (c in heads.concepts) assertEquals(c, DislikeWords.read(c).single().concept)
+    }
+
+    /** Without its answers, or with some of them, there would be a line all the same, and it would take clips out at random. */
+    @Test
+    fun aSentenceThatWasNotAnsweredMakesNoLine() {
+        val some = vectors.take(3); assertNotNull(heads.described(vectors.take(4)))
+        for (said in listOf(emptyList(), some, some + FloatArray(heads.size), some + FloatArray(3), some + FloatArray(heads.size) { Float.NaN })) assertNull(heads.described(said))
+    }
+
+    @Test
+    fun theTemplatesTakeTheWordsAsTheyAre() {
+        val s = heads.sentences("red {} \$1 cars"); assertEquals(4, s.size)
+        assertTrue(s.all { "red {} \$1 cars" in it }); assertTrue("red {} \$1 cars" in s)
+    }
+
+    @Test
+    fun aDislikedClipCountsMoreAndAWrongOneLess() {
+        val s = heads.trained("black man")!!; val clip = vectors.last()
+        assertTrue(heads.learned(s, listOf(clip), emptyList()).score(clip) > s.score(clip))
+        assertTrue(heads.learned(s, emptyList(), listOf(clip)).score(clip) < s.score(clip))
+    }
+
+    @Test
+    fun nothingToLearnFromLeavesTheLineAsItIs() {
+        val s = heads.trained("men only")!!
+        assertSame(s, heads.learned(s, emptyList(), emptyList()))
+        assertSame(s, heads.learned(s, listOf(FloatArray(heads.size), FloatArray(3), FloatArray(heads.size) { Float.NaN }), emptyList()))
+    }
+
+    @Test
+    fun examplesKeptInEightBitsTeachTheSame() {
+        val s = heads.trained("black man")!!; val good = vectors.takeLast(9)
+        val kept = good.map { v -> val top = v.maxOf { abs(it) }; FloatArray(v.size) { (v[it] / top * 127).roundToInt().toFloat() } }
+        val a = heads.learned(s, good, emptyList()); val b = heads.learned(s, kept, emptyList())
+        for (p in pictures) assertEquals(a.score(p), b.score(p), .1f)
+    }
+
+    @Test
+    fun learningIsQuickEnoughToRedoEachTime() {
+        val s = heads.described(vectors.take(4))!!; val good = List(100) { vectors[it % vectors.size] }
+        val t = System.nanoTime(); repeat(100) { heads.learned(s, good, good.take(20)) }; val ms = (System.nanoTime() - t) / 1e8
+        println("learning from 120 examples: %.2f ms".format(ms)); assertTrue("$ms ms", ms < 50)
+    }
+
+    @Test
+    fun aFileThatIsNotWholeIsRefused() {
+        assertThrows(IllegalArgumentException::class.java) { LookHeads.read(numbers.copyOf(numbers.size - 4), about) }
+        assertThrows(IllegalArgumentException::class.java) { heads.trained("men only")!!.score(FloatArray(3)) }
+    }
+
+    private val cuts = Cuts(no = 1f, doubt = 1.5f, sure = 2.5f, doubt2 = 1.6f, sure2 = 2.2f)
+
+    @Test
+    fun theStillPictureDecidesWhenItIsClear() {
+        assertEquals(Verdict.SURE, cuts.judge(2.5f, null)); assertEquals(Verdict.NO, cuts.judge(.99f, null))
+        assertEquals(Verdict.LOOK_AGAIN, cuts.judge(1f, null)); assertEquals(Verdict.LOOK_AGAIN, cuts.judge(2.49f, null))
+        // What the video says afterwards doesn't change a clear answer.
+        assertEquals(Verdict.SURE, cuts.judge(2.5f, listOf(-3f, -3f, -3f))); assertEquals(Verdict.NO, cuts.judge(.99f, listOf(9f, 9f, 9f)))
+        assertEquals(Verdict.NO, cuts.judge(Float.NaN, null))
+    }
+
+    @Test
+    fun theSecondLookGoesByTheTwoHighest() {
+        assertEquals(Verdict.SURE, cuts.judge(2f, listOf(-1f, 2.5f, 0f)))       // 2.25
+        assertEquals(Verdict.SURE, cuts.judge(1f, listOf(2.2f, 2.2f, 0f)))      // the still isn't one of the two
+        assertEquals(Verdict.DOUBT, cuts.judge(1.2f, listOf(2.1f)))             // 1.65
+        assertEquals(Verdict.DOUBT, cuts.judge(2.4f, listOf(1f, .5f, -1f)))     // 1.7
+        assertEquals(Verdict.NO, cuts.judge(1.9f, listOf(1f, .5f, -1f)))        // 1.45, though the still alone was above doubt
+        assertEquals(Verdict.DOUBT, cuts.judge(1.6f, listOf(Float.NaN, 1.7f)))
+        // Its own two borders, not those of the still picture.
+        val c = Cuts(no = 0f, doubt = 1f, sure = 4f, doubt2 = 2f, sure2 = 3f)
+        assertEquals(Verdict.NO, c.judge(1.5f, listOf(2.25f))); assertEquals(Verdict.DOUBT, c.judge(1.5f, listOf(2.5f)))
+        assertEquals(Verdict.DOUBT, c.judge(2.5f, listOf(3.25f))); assertEquals(Verdict.SURE, c.judge(2.5f, listOf(3.5f)))
+    }
+
+    @Test
+    fun withoutAMomentTheStillPictureCanOnlyLeaveADoubt() {
+        assertEquals(Verdict.DOUBT, cuts.judge(2.49f, emptyList())); assertEquals(Verdict.DOUBT, cuts.judge(1.5f, emptyList()))
+        assertEquals(Verdict.NO, cuts.judge(1.49f, emptyList())); assertEquals(Verdict.DOUBT, cuts.judge(1.5f, listOf(Float.NaN)))
+    }
+
+    @Test
+    fun aPictureIsJudgedInOneGo() {
+        val line = LookLine(floatArrayOf(2f, 0f), .5f, cuts); fun seen(z: Float) = floatArrayOf((z + .5f) / 2, 9f)
+        assertEquals(1.25f, line.score(seen(1.25f)), 1e-6f)
+        assertEquals(Verdict.SURE, line.judge(seen(3f), null)); assertEquals(Verdict.LOOK_AGAIN, line.judge(seen(2f), null)); assertEquals(Verdict.DOUBT, line.judge(seen(2f), emptyList()))
+        assertEquals(Verdict.SURE, line.judge(seen(2f), listOf(seen(-3f), seen(0f), seen(3f)))); assertEquals(Verdict.NO, line.judge(seen(2f), listOf(seen(-3f), seen(0f), seen(1f))))
+        assertEquals(Verdict.NO, line.judge(seen(2f), listOf(seen(-3f)))) // a moment that says no isn't the same as no moment
+    }
+}

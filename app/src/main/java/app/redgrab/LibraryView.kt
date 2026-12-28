@@ -177,4 +177,6 @@ data class PlayerSession(val ids: List<String>, val index: Int,
                          /** Clips from online browsing that aren't in the library, by ID. */
                          val online: Map<String, Clip> = emptyMap(),
                          /** Another version of the current clip picked to be shown in its place (its original, or one of its edited copies), by ID. */
-                         val version: String? = null)
+                         val version: String? = null,
+                         /** Opened from an online list: a clip in it that is doubtful is passed over. */
+                         val browsed: Boolean = false)

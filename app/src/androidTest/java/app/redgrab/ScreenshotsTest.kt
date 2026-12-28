@@ -4238,4 +4238,191 @@ class ScreenshotsTest {
                 it.encoder.label + " " + (it.share * 100).toInt() + "% → " + (it.bytes * 100 / t.samples[0].bytes) + "% of it, " + "%.1f".format(it.db) + " dB, " + it.ms + " ms" })
         } finally { src.delete() }
     }
+
+    // ---- Dislike ------------------------------------------------------------------------------------------------------
+
+    /**
+     * What the picture check would see of clip [id] if it scores [z] on the trained line for [concept]: made up from that line itself, so
+     * that any numbers it comes with will do. Beside that it is like no other clip.
+     */
+    private fun scoring(id: String, concept: String, z: (Cuts) -> Float): FloatArray {
+        val l = LookHeads.read(app.assets.open(LookHeads.NUMBERS).use { it.readBytes() }, app.assets.open(LookHeads.ABOUT).use { it.reader().readText() }).trained(concept)!!
+        fun FloatArray.dot(o: FloatArray) = indices.sumOf { this[it].toDouble() * o[it] }
+        val long = kotlin.math.sqrt(l.w.dot(l.w)); val a = FloatArray(l.w.size) { (l.w[it] / long).toFloat() }
+        val r = Random(id.hashCode()); val b = FloatArray(a.size) { r.nextFloat() - .5f }; val along = b.dot(a); for (i in b.indices) b[i] -= (along * a[i]).toFloat()
+        val wide = kotlin.math.sqrt(b.dot(b)); val c = ((z(l.cuts) + l.offset) / long).coerceIn(-1.0, 1.0); val s = kotlin.math.sqrt(1 - c * c)
+        return FloatArray(a.size) { (c * a[it] + s * b[it] / wide).toFloat() }
+    }
+
+    /**
+     * Dislike from end to end, with a stand-in for the picture check: what is described goes from the list, what may be it is
+     * blurred and says why, showing that one teaches the description, "Undo", what was hidden and why, the clip view's button, the
+     * lists in Settings, and hidden tags while RedGifs can't be reached. Nothing is downloaded.
+     */
+    @Test fun whatIsDislikedGoesFromTheOnlineLists() = withApp { scenario, vm, mine ->
+        val lib = app.library; val rulesBefore = lib.dislikes.now(); val tagsBefore = lib.prefs.hiddenTags
+        fun within(what: String, ms: Long = 30_000, ok: () -> Boolean) { val end = System.currentTimeMillis() + ms; while (!ok()) { check(System.currentTimeMillis() < end) { "$what; list ${vm.discover.items.map { it.id }}, hidden ${vm.discover.out}, rules ${vm.dislikes.list.map { it.key }}, on screen: ${onScreen()}" }; Thread.sleep(150) } }
+        fun ids() = vm.discover.items.map { it.id.removePrefix("online").toInt() }
+        val clips = (0 until 9).map { sample(it, "online", emptySet()) }.let { l -> listOf(playable(l[0])) + l.drop(1) }
+        val feed = Feed.Tags(listOf("Sunrise")); val other = Feed.Tags(listOf("Dancing"))
+        fun open() = scenario.onActivity {
+            for ((f, l) in listOf(other to clips.takeLast(1), feed to clips)) {
+                vm.pageCache.put(vm.pageCache.key(f, OnlineOrder.Trending, 1, null, vm.pageSalt(vm.discover.copy(feed = f))), OnlinePage(l, 1, 1)); vm.openFeed(f, OnlineOrder.Trending)
+            }
+        }
+        try {
+            PictureCheck.forTests = object : Looker {
+                // (The one that is disliked can't be read: the description learns nothing from it, and the others score what they are said to.)
+                override suspend fun picture(c: Clip) = if (c.id == "online0") null else scoring(c.id, DislikeWords.BLACK_MAN) { when (c.id) { "online3", "online5" -> it.sure + .5f; "online4" -> (it.doubt + it.sure) / 2; else -> it.no - 2 } }
+                override suspend fun moments(c: Clip): List<FloatArray> = emptyList()
+                override suspend fun sentence(s: String): FloatArray? = null
+            }
+            scenario.onActivity { lib.dislikes.change { Dislikes() }; vm.takeDislikes(); vm.hiddenTags.forEach(vm::unhideTag) }
+            open(); tab("Online")
+            within("the list isn't there") { ids() == (0..8).toList() }
+            check(!vm.gate.on) { "pictures are looked at although nothing is disliked" }
+
+            // One clip is picked (a long press does this): the bar has the button, and the question offers the kinds, the tags and the creator.
+            scenario.onActivity { vm.toggleOnlinePick("online0") }
+            await("1 selected")
+            (look(By.desc("Dislike")) ?: error("no Dislike for a picked clip; on screen: ${onScreen()}")).click()
+            await("What don't you want to see?"); await("Interracial"); await("#" + clips[0].tags.first()); await("Only this clip")
+            check(vm.onlinePicked.isEmpty() && vm.disliking?.any == false) { "something is ticked from the start" }
+            tab("Black men")
+            within("the chip wasn't taken") { vm.disliking?.wants?.size == 1 }
+            shot("v14-dislike-question")
+            tab("Hide")
+            within("the clip is still there") { 0 !in ids() && vm.dislikes.kinds.size == 1 && vm.disliking == null }
+            // The message says so for a few seconds and takes it back.
+            (device.wait(Until.findObject(By.text("Undo")), 7_000) ?: error("no Undo; on screen: ${onScreen()}")).click()
+            within("Undo didn't bring it back") { ids() == (0..8).toList() && vm.dislikes.isEmpty }
+
+            // Again, and the list from its start: what is surely that kind isn't in it, what may be is blurred.
+            scenario.onActivity { vm.dislike(vm.discover.items.first(), listOf(DislikeWords.of(DislikeWords.BLACK_MAN))) }
+            open()
+            within("the kind is still in the list") { ids() == listOf(1, 2, 4, 6, 7, 8) && vm.checkOf(clips[4]) is ClipCheck.Doubtful && vm.checkOf(clips[8]) == ClipCheck.Fine }
+            check(vm.discover.hidden == 3) { "${vm.discover.hidden} hidden instead of 3" }
+            fresh()
+            val blurred = look(By.descContains("Blurred: Black men")) ?: error("no tile says what it is blurred for; on screen: ${onScreen()}")
+            shot("v14-dislike-tiles")
+            // A tap shows it and does no more; the description was wrong about it and has learned that.
+            blurred.click()
+            within("the tap didn't show it") { vm.checkOf(clips[4]) == ClipCheck.Fine }
+            check(vm.player == null) { "the tap opened the clip as well" }
+            check(lib.dislikes.now().kinds.single().wrong.map { it.clip } == listOf("online4")) { "showing it doesn't count as wrong: ${lib.dislikes.now().kinds.single().wrong.map { it.clip }}" }
+
+            // What was hidden, and why; one of them back.
+            fresh()
+            (look(By.text(java.util.regex.Pattern.compile(".*[0-9] hidden"))) ?: error("the title doesn't say how much is hidden; on screen: ${onScreen()}")).click()
+            await("Hidden · 3")
+            shot("v14-dislike-hidden")
+            (look(By.text("Show")) ?: error("nothing to put back; on screen: ${onScreen()}")).click()
+            within("it isn't back in the list") { vm.discover.hidden == 2 }
+            device.pressBack(); device.waitForIdle()
+
+            // The clip view: the button is there for a clip from an online list, and the creator goes with the clip.
+            scenario.onActivity { vm.openOnlinePlayer(vm.discover.items, 0) }
+            val first = vm.discover.items.first()
+            val button = look(By.desc("Dislike")) ?: error("no Dislike in the clip view; on screen: ${onScreen()}")
+            shot("v14-dislike-clip")
+            button.click(); await("What don't you want to see?")
+            tab("This creator"); within("the creator wasn't ticked") { vm.disliking?.creator == true }
+            tab("Hide")
+            within("the creator's clips are still there") { vm.discover.items.none { it.user == first.user } && vm.dislikes.creators.size == 1 }
+            within("the clip view didn't go on") { vm.player?.let { it.ids[it.index] } == vm.discover.items.first().id }
+            // Not for a saved clip.
+            scenario.onActivity { vm.closePlayer(); vm.openPlayer(listOf(mine[1]), 0) }
+            check(look(By.desc("Edit info")) != null) { "the saved clip isn't open; on screen: ${onScreen()}" }
+            fresh(); check(!device.hasObject(By.desc("Dislike"))) { "Dislike is offered for a saved clip" }
+            scenario.onActivity { vm.closePlayer() }
+
+            // A hidden tag works without RedGifs (there is no route to it here), and is one of the reasons.
+            val tag = vm.discover.items.last().tags.first()
+            scenario.onActivity { vm.hideTag(tag) }
+            within("the tag's clips are still there") { vm.discover.items.none { tag in it.tags } && vm.discover.out.values.any { it.kind == Why.Kind.Tag } }
+            check(tag in lib.prefs.hiddenTags) { "the hidden tag wasn't kept" }
+
+            // Settings: both lists.
+            bar("Settings")
+            scenario.onActivity { vm.settingsQuery = ""; vm.settingsPage = SettingsGroup.Browsing }
+            scrollTo("Dislikes"); tab("Dislikes")
+            await("Black men"); await(Creators.by(first)!!.label); await("Picture check")
+            shot("v14-dislike-settings")
+            val had = vm.discover.hidden
+            (look(By.desc("Hide Black men")) ?: error("no switch; on screen: ${onScreen()}")).click()
+            within("switched off, it still hides") { vm.dislikes.kinds.isEmpty() && vm.discover.hidden < had && !vm.gate.on }
+            device.pressBack(); device.waitForIdle()
+            scrollTo("Hidden tags"); tab("Hidden tags")
+            await("#$tag"); await("Same as RedGifs' blocked tags")
+            shot("v14-dislike-tags")
+            (look(By.desc("Remove #$tag")) ?: error("the tag can't be taken off; on screen: ${onScreen()}")).click()
+            within("the tag still hides") { vm.hiddenTags.isEmpty() && vm.discover.out.values.none { it.kind == Why.Kind.Tag } }
+            device.pressBack(); device.waitForIdle()
+        } finally {
+            scenario.onActivity {
+                vm.closePlayer(); vm.disliking = null; vm.hidingShown = null; vm.settingsPage = null; vm.onlinePicked = emptySet()
+                lib.dislikes.change { rulesBefore }; vm.takeDislikes(); vm.hiddenTags.forEach(vm::unhideTag); tagsBefore.forEach(vm::hideTag)
+            }
+            PictureCheck.forTests = null
+        }
+    }
+
+    /**
+     * The real picture check on a real device: the file the app downloads, the library it runs on, and the picture prepared on the way. A
+     * picture drawn here has to come out as the 512 numbers it has on a computer (assets/look-made.bin: ONNX Runtime 1.23.2 with the same
+     * file, for the picture and for it upside down). The file is too large for the repository: whoever runs this puts it on the device
+     * and says where with "-e lookPicture /data/local/tmp/look-picture-1.onnx" (behaviour-tests.sh does). Without it there is nothing to check.
+     */
+    @Test fun theRealPictureCheckGivesTheNumbersItHasOnAComputer() {
+        val from = InstrumentationRegistry.getArguments().getString("lookPicture").orEmpty()
+        org.junit.Assume.assumeTrue("the picture check's file wasn't handed over", from.isNotEmpty())
+        // (Open meanwhile: with the app off the screen the check waits.)
+        withApp { _, _, _ ->
+            val half = LookHalf.Picture; val file = File(app.noBackupFilesDir, "look/${half.file}")
+            try {
+                // Read as the shell reads it: the app itself may not be allowed to.
+                file.parentFile!!.mkdirs(); val sum = java.security.MessageDigest.getInstance("SHA-256")
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("cat $from")).use { i ->
+                    java.security.DigestOutputStream(file.outputStream().buffered(), sum).use { i.copyTo(it, 1 shl 16) }
+                }
+                check(file.length() == half.bytes && sum.digest().joinToString("") { "%02x".format(it) } == half.sha256) { "the file handed over isn't the one the app would download: ${file.length()} bytes" }
+                check(PictureCheck.ready(app)) { "the picture check doesn't run on this device: ${android.os.Build.SUPPORTED_ABIS.toList()}" }
+
+                // A sky, a sun and two hills, in whole numbers, so that it is the same picture everywhere.
+                val side = 300; val hills = IntArray(side * side) { i ->
+                    val x = i % side; val y = i / side
+                    opaque(when {
+                        y > 200 + x * x / 1500 -> 0x284E34
+                        y > 170 + (x - 90) * (x - 90) / 400 -> 0x467846
+                        (x - 210) * (x - 210) + (y - 80) * (y - 80) < 1024 -> 0xFFECAA
+                        else -> (90 + y / 3 shl 16) or (140 + y / 4 shl 8) or (230 - y / 5)
+                    })
+                }
+                val over = IntArray(hills.size) { hills[(side - 1 - it / side) * side + it % side] }
+                val numbers = java.nio.ByteBuffer.wrap(InstrumentationRegistry.getInstrumentation().context.assets.open("look-made.bin").use { it.readBytes() }).order(java.nio.ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+                val known = List(2) { FloatArray(512).also(numbers::get) }
+                fun dot(p: FloatArray, q: FloatArray) = p.indices.sumOf { p[it].toDouble() * q[it] }
+                fun alike(p: FloatArray, q: FloatArray) = dot(p, q) / kotlin.math.sqrt(dot(p, p) * dot(q, q))
+                val looker = PictureCheck.of(app); val took = ArrayList<Long>()
+                val found = listOf(hills, over).mapIndexed { i, px ->
+                    val png = File(app.cacheDir, "samples/made$i.png").apply { parentFile!!.mkdirs() }
+                    png.outputStream().use { Bitmap.createBitmap(px, side, side, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    val clip = sample(0, "online", emptySet()).copy(id = "made$i", thumb = Uri.fromFile(png).toString())
+                    // (Null is "not now": a busy emulator may have to make room first.)
+                    var v: FloatArray? = null; val end = System.currentTimeMillis() + 180_000
+                    while (v == null) {
+                        val t = System.nanoTime(); v = kotlinx.coroutines.runBlocking { looker.picture(clip) }; took += (System.nanoTime() - t) / 1_000_000
+                        if (v == null) {
+                            check(System.currentTimeMillis() < end) { "no numbers for the picture; memory: ${android.app.ActivityManager.MemoryInfo().also { app.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(it) }.run { "$availMem free, $threshold is little" }}" }
+                            Thread.sleep(5_000)
+                        }
+                    }
+                    v
+                }
+                val own = found.indices.map { alike(found[it], known[it]) }; val crossed = found.indices.map { alike(found[it], known[1 - it]) }
+                Log.i("RedGrabTest", "picture check: ${own.joinToString { "%.5f".format(it) }} like the computer's, ${crossed.joinToString { "%.3f".format(it) }} like the other picture's; ${took.joinToString()} ms")
+                check(own.all { it > 0.999 } && crossed.all { it < 0.97 }) { "the numbers are off: $own like the computer's, $crossed like the other picture's" }
+            } finally { kotlinx.coroutines.runBlocking { LookModel.remove(app) } }
+        }
+    }
 }

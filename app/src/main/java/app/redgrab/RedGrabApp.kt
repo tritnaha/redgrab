@@ -69,8 +69,10 @@ class RedGrabApp : Application(), SingletonImageLoader.Factory {
     }
 
     companion object {
+        /** Whether the app's main screen is on display, for whoever waits for it. */
+        val front = kotlinx.coroutines.flow.MutableStateFlow(false)
         /** True while the app's main screen is on display; an update isn't installed under your hands. */
-        @Volatile var inFront = false
+        var inFront: Boolean get() = front.value; set(v) { front.value = v }
         const val CH_PROGRESS = "progress"
         const val CH_DONE = "done"
     }

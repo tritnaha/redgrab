@@ -114,7 +114,7 @@ fun MainViewModel.openOnlinePlayer(list: List<Clip>, index: Int) {
     if (list.isEmpty()) return
     if (sfw) return say("SFW mode is on. Turn it off (eye icon) to play clips.")
     val known = state.value.clips.mapTo(HashSet()) { it.id }
-    player = PlayerSession(list.map { it.id }, index.coerceIn(0, list.lastIndex), list.filter { it.id !in known }.associateBy { it.id })
+    player = PlayerSession(list.map { it.id }, index.coerceIn(0, list.lastIndex), list.filter { it.id !in known }.associateBy { it.id }, browsed = true)
 }
 
 fun MainViewModel.changeSaveMode(v: String) { prefs.saveMode = v; saveMode = v }
@@ -235,7 +235,7 @@ fun MainViewModel.keepOnline(clips: List<Clip>, to: Set<String>) {
     if (clips.isEmpty() || to.isEmpty()) return
     saves.launch {
         // A RedGifs clip found on Reddit has no video addresses until RedGifs is asked for them.
-        val ready = clips.mapNotNull { c -> if (c.hd == null && c.sd == null) resolveOnline(c) else c }
+        val ready = clips.mapNotNull { c -> if (c.hd == null && c.sd == null) resolveOnline(c, save = true) else c }
         if (ready.isEmpty()) return@launch say("Couldn't get this clip from RedGifs.")
         ready.forEach { library.addExtra(it) }
         library.keepOnline(ready.map { it.id })
@@ -253,7 +253,7 @@ private fun MainViewModel.startSave(clip: Clip, q: Quality?, to: Set<String>, ba
     // (Not the screen's own scope: a save asked for in the moment the app is left is still queued.)
     saves.launch {
         // A RedGifs clip found on Reddit has no video addresses until RedGifs is asked for them.
-        val c = if (clip.hd == null && clip.sd == null) resolveOnline(clip) else clip
+        val c = if (clip.hd == null && clip.sd == null) resolveOnline(clip, save = true) else clip
         if (c == null) {
             withContext(Dispatchers.Main) { saveRequested = saveRequested - clip.id }
             return@launch say("Couldn't get this clip from RedGifs.")
@@ -314,16 +314,23 @@ internal fun MainViewModel.saveOnlineFile(clip: Clip) {
 
 /**
  * Looks up a RedGifs clip that was found on Reddit (only its ID is known there) and puts the
- * full clip in place of the bare one in the player and the feed. Null if RedGifs can't be asked.
+ * full clip in place of the bare one in the player and the feed. Null if RedGifs can't be asked. Its labels and tags
+ * come with it: a clip that a filter or what you hide is against after all isn't played but taken out of the list, the
+ * next one opens, and the answer is null too. Not when it is wanted to [save] it.
  */
-suspend fun MainViewModel.resolveOnline(c: Clip): Clip? = withContext(Dispatchers.IO) {
+suspend fun MainViewModel.resolveOnline(c: Clip, save: Boolean = false): Clip? = withContext(Dispatchers.IO) {
     if (!prefs.signedIn) return@withContext null
     val fresh = runCatching { withRedGifs(getApplication()) { it.clip(c.id) } }
         .onFailure { AppLog.w("Could not get ${c.id} from RedGifs: ${it.message}") }.getOrNull() ?: return@withContext null
     val full = library.resolveNiches(fresh.copy(sources = c.sources, thumb = fresh.thumb ?: c.thumb,
         description = fresh.description.ifBlank { c.description }))
-    withContext(Dispatchers.Main) { putOnline(full) }
-    full
+    withContext(Dispatchers.Main) {
+        putOnline(full)
+        if (save || player?.browsed != true || whyNot(full, discover.feed.source, exempt(discover.feed)) == null) return@withContext full
+        AppLog.i("A clip found on Reddit is left out now that RedGifs' labels are known")
+        refilter(asked = true)
+        null
+    }
 }
 
 /** A fresh copy of a clip from its own site, for when its media addresses have expired. */
@@ -346,5 +353,6 @@ suspend fun MainViewModel.refreshClip(c: Clip): Clip? = withContext(Dispatchers.
 /** Swaps in a newer copy of an online clip wherever the old one is shown. */
 internal fun MainViewModel.putOnline(c: Clip) {
     player?.let { p -> if (c.id in p.online) player = p.copy(online = p.online + (c.id to c)) }
-    if (discover.items.any { it.id == c.id }) discover = discover.copy(items = discover.items.map { if (it.id == c.id) c else it })
+    val d = discover.whole()
+    if (d.loaded.any { it.id == c.id }) discover = d.copy(loaded = d.loaded.map { if (it.id == c.id) c else it }).leaving(d.out)
 }

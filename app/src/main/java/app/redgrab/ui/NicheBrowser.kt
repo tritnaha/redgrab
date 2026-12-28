@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -143,7 +144,7 @@ fun ContentPrefsDialog(vm: MainViewModel, firstTime: Boolean = false, onClose: (
         onDismissRequest = onClose,
         title = { Text(if (firstTime) "What do you want to see?" else "Show") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth().clickable { chosen = if (open) ContentPrefs.DEFAULT else ContentPrefs.ALL.toSet() }, verticalAlignment = Alignment.CenterVertically) {
                     Text("No filter", Modifier.weight(1f).padding(start = 12.dp), fontWeight = FontWeight.SemiBold)
                     Switch(open, { on -> chosen = if (on) ContentPrefs.ALL.toSet() else ContentPrefs.DEFAULT })
@@ -156,6 +157,8 @@ fun ContentPrefsDialog(vm: MainViewModel, firstTime: Boolean = false, onClose: (
                 }
                 Text(if (firstTime) "Change it later in Settings → Online." else "All sites, searches and suggestions. Also saved to your RedGifs account.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                // What you don't want to see of all that: each opens a list of its own, over this question.
+                if (!firstTime) HidingRows(vm)
             }
         },
         confirmButton = { TextButton(enabled = chosen.isNotEmpty(), onClick = { vm.changeContentPrefs(chosen); onClose() }) { Text("Save") } },

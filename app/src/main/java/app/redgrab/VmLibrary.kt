@@ -237,7 +237,7 @@ fun MainViewModel.confirmDelete() {
 }
 
 /** How long "Deleted · Undo" stays up, and how long a delete can be undone: that, and a moment more. */
-private const val UNDO_SHOWN_MS = 8_000L
+internal const val UNDO_SHOWN_MS = 8_000L
 private const val UNDO_MS = UNDO_SHOWN_MS + 1_500L
 private val pendingLock = Any()
 
