@@ -37,3 +37,11 @@ jobs:
         run: |
           lscpu | grep -E 'Model name|^CPU\(s\)|Flags'
           python .github/look-speed/variants.py "$RUNNER_TEMP/weights" "$RUNNER_TEMP/v" | tee "$GITHUB_STEP_SUMMARY"
+      # The app has the runtime's Android library, which could choose other ways through the same model than Linux's does.
+      - name: The same with the Android library
+        run: |
+          mkdir work && cp .github/look-speed/android.* work/ && mv "$RUNNER_TEMP/v/models" work/models
+          curl -fsSL --proto '=https' --retry 5 -o aar.zip https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.23.2/onnxruntime-android-1.23.2.aar
+          python -c "import zipfile; zipfile.ZipFile('aar.zip').extractall('work/aar')"
+          chmod -R a+rwX work
+          docker run --rm -v "$PWD/work:/work" termux/termux-docker:aarch64 bash /work/android.sh

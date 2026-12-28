@@ -69,11 +69,16 @@ def write(w, path, times, attention="plain", gelu="erf", px=224, bias_in=False, 
     def matrix(x, name, a, bias):
         if times == "float":
             y = op("MatMul", x, g.weight(f"{name}.w", a))
-        elif times == "dynamic":
+        elif times in ("dynamic", "row"):
             most = np.abs(a).max(0)
             scale = np.where(most == 0, 1, most / 127).astype("f4")
             q = np.clip(np.round(a / scale), -127, 127).astype("i1")
-            return ms("DynamicQuantizeMatMul", x, g.weight(f"{name}.q", q), g.weight(f"{name}.s", scale), g.weight(f"{name}.z", np.zeros(a.shape[1], "i1")), g.weight(f"{name}.b", bias))
+            given = [g.weight(f"{name}.q", q), g.weight(f"{name}.s", scale), g.weight(f"{name}.z", np.zeros(a.shape[1], "i1"))]
+            if times == "dynamic":
+                return ms("DynamicQuantizeMatMul", x, *given, g.weight(f"{name}.b", bias))
+            # Every square by its own largest number first, and back afterwards: one scale then fits them all.
+            most = op("Max", op("ReduceMax", op("Abs", x), g.number("", [-1]), keepdims=1), g.number("", 1e-6, FLOAT))
+            y = op("Mul", ms("DynamicQuantizeMatMul", op("Div", x, most), *given), most)
         else:
             bits, block, symmetric, level = times
             q, scale, zero = nbits(a, bits, block, symmetric)
@@ -109,7 +114,7 @@ def write(w, path, times, attention="plain", gelu="erf", px=224, bias_in=False, 
         if gelu == "erf":
             y = op("Mul", op("Mul", y, op("Add", op("Erf", op("Div", y, g.number("", 2**0.5, FLOAT))), g.number("", 1, FLOAT))), g.number("", 0.5, FLOAT))
         else:
-            y = ms("Gelu", y)
+            y = ms("FastGelu" if gelu == "fast" else "Gelu", y)
         x = op("Add", x, matrix(y, f"{name}.proj", w[f"{name}.mlp.c_proj.weight"].T, w[f"{name}.mlp.c_proj.bias"]))
     x = op("MatMul", op("Gather", norm(f"{v}ln_post", x), num(0), axis=1), g.weight("proj", w[f"{v}proj"]))
     op("Div", x, op("ReduceL2", x, num([-1]), keepdims=1), out="image_embeddings")
@@ -186,23 +191,12 @@ def main():
     new = lambda *a, **k: (lambda p: write(w, p, *a, **k))
     made = {
         "as shipped": (lambda p: maker.picture(w, p), ()),
-        "short, float": (new("float"), ()),
-        "short, float, bf16": (new("float"), BF16),
-        "short, float, one attention step": (new("float", "mha", "own"), ()),
-        "short, float, one attention step, bf16": (new("float", "mha", "own"), BF16),
-        "short, 8 bits, block 32": (new((8, 32, False, 4)), ()),
-        "short, 8 bits, block 32, one attention step": (new((8, 32, False, 4), "mha", "own"), ()),
-        "short, 8 bits, block 32, one attention step, bf16": (new((8, 32, False, 4), "mha", "own"), BF16),
-        "short, 8 bits, block 128, one attention step": (new((8, 128, False, 4), "mha", "own"), ()),
-        "short, 8 bits symmetric, block 32, one attention step": (new((8, 32, True, 4), "mha", "own"), ()),
-        "short, 4 bits, block 32, one attention step": (new((4, 32, False, 4), "mha", "own"), ()),
-        "short, 4 bits symmetric, block 32, one attention step": (new((4, 32, True, 4), "mha", "own"), ()),
-        "short, 8 bits a column": (new("dynamic"), ()),
-        "short, 8 bits a column, one attention step": (new("dynamic", "mha", "own"), ()),
-        "short, 8 bits a column, one attention step, bf16": (new("dynamic", "mha", "own"), BF16),
-        "short, 16-bit float": (lambda p: (write(w, folder / "f.onnx", "float"), half(folder / "f.onnx", p)), ()),
-        "short, 8 bits a column, one attention step, 160 pixels": (new("dynamic", "mha", "own", 160), ()),
-        "short, float, one attention step, bf16, 160 pixels": (new("float", "mha", "own", 160), BF16),
+        "8 bits, block 128": (new((8, 128, False, 4), "mha", "own"), ()),
+        "8 bits a column": (new("dynamic", "mha", "own"), ()),
+        "8 bits a column, by square": (new("row", "mha", "own"), ()),
+        "8 bits a column, by square, quick gelu": (new("row", "mha", "fast"), ()),
+        "8 bits a column, by square, attention in steps": (new("row", "plain", "fast"), ()),
+        "8 bits a column, by square, quick gelu, 160 pixels": (new("row", "mha", "fast", 160), ()),
     }
     x, true = pictures(24), None
     write(w, folder / "true.onnx", "float")
@@ -212,8 +206,8 @@ def main():
     for name, (make, more) in made.items():
         if only and not any(o in name for o in only):
             continue
-        p = folder / "v.onnx"
-        p.unlink(missing_ok=True)
+        p = folder / "models" / (name.replace(", ", "-").replace(" ", "_") + ".onnx")
+        p.parent.mkdir(exist_ok=True)
         try:
             make(p)
             px = 160 if "160" in name else 224
