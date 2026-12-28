@@ -149,4 +149,4 @@ fun MainViewModel.pauseUploads() = BackupJob.pause(getApplication())
 fun MainViewModel.resumeUploads() = BackupJob.unpause(getApplication())
 
 /** What keeps the clips on RedGifs only from going to the cloud for now, in the words of Settings; null: nothing. */
-fun MainViewModel.clipsHeld(): String? = CloudFill.holds(prefs, library.download.value, DownloadWorker.networkOk(getApplication(), wifiOnly = true))
+fun MainViewModel.clipsHeld(): String? = CloudFill.holds(library)

@@ -202,6 +202,9 @@ object AutoUpload {
     /** Clips on RedGifs only may have their turn now, where they go to the cloud by themselves ([CloudFill]). */
     internal fun more(ctx: Context) { ctx.library.let { if (it.prefs.keep == Keep.Cloud && it.state.value.keptOnline.isNotEmpty()) look(ctx) } }
 
+    /** You had RedGifs accept a session: whatever it said of that one before no longer counts. (Not for a renewal nobody asked for, or one that is refused each time would go round.) */
+    internal fun signedIn(ctx: Context) { note(ctx.library.prefs) { it.copy(refused = 0) }; more(ctx) }
+
     internal fun enqueue(ctx: Context, name: String, delayMs: Long, policy: ExistingWorkPolicy) {
         WorkManager.getInstance(ctx).enqueueUniqueWork(name, policy,
             OneTimeWorkRequestBuilder<AutoBackupWorker>().setInitialDelay(delayMs, TimeUnit.MILLISECONDS).build())

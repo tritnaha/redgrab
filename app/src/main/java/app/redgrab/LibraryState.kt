@@ -181,6 +181,8 @@ data class LibraryState(
     val newCount get() = originals.count { it.id !in saved && it.id !in dead && it.id !in away }
     /** Clips that are kept online only (and have no file on the phone). */
     val keptOnline: Set<String> by lazy { originals.mapNotNullTo(HashSet()) { c -> c.id.takeIf { it in onlineOnly && it !in saved && it !in cloudOnly } } }
+    /** What those are called. (After a restore without its file, a clip of another site can be one of them.) */
+    val onlineLabel: String by lazy { if (keptOnline.all { OnlineSource.of(it) == OnlineSource.RedGifs }) "On RedGifs only" else "On their sites only" }
     val savedCount get() = originals.count { it.id in saved }
     /**
      * Whether the clip (for an edited copy: the clip it was made from) could be had again: true = its site still has it,

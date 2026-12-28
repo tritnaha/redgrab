@@ -55,7 +55,7 @@ fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
                 FilterChip(vm.filter == app.redgrab.Filter.Saved, { vm.filter = app.redgrab.Filter.Saved }, { Text(if (online || cloud) "All saved" else "On phone") })
                 if (online || cloud) FilterChip(vm.filter == app.redgrab.Filter.Phone, { vm.filter = app.redgrab.Filter.Phone }, { Text("On phone") })
                 if (cloud) FilterChip(vm.filter == app.redgrab.Filter.Cloud, { vm.filter = app.redgrab.Filter.Cloud }, { Text("In my cloud only") })
-                if (online) FilterChip(vm.filter == app.redgrab.Filter.Online, { vm.filter = app.redgrab.Filter.Online }, { Text("On RedGifs only") })
+                if (online) FilterChip(vm.filter == app.redgrab.Filter.Online, { vm.filter = app.redgrab.Filter.Online }, { Text(s.onlineLabel) })
                 FilterChip(vm.filter == app.redgrab.Filter.New, { vm.filter = app.redgrab.Filter.New }, { Text("Not saved") })
                 FilterChip(vm.filter == app.redgrab.Filter.All, { vm.filter = app.redgrab.Filter.All }, { Text("Everything") })
                 FilterChip(vm.filter == app.redgrab.Filter.HD, { vm.filter = app.redgrab.Filter.HD }, { Text("Saved in HD") })

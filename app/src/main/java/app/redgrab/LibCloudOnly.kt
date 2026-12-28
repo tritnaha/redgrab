@@ -368,17 +368,32 @@ internal fun Library.trashInCloud(cloud: ElgigantenCloud, names: Set<String>, ch
 /** A file that went to the cloud before: its name in the save folder, its checksum and where it was put. */
 internal class SentBefore(val name: String, val md5: String, val at: Seals.At)
 
+/** Whether [id], a clip on RedGifs only, may be in the cloud only instead: not one that you asked to save (that goes where you wanted it), or that is never to go there. */
+private fun Library.mayBeThere(id: String) = _state.value.stays[id] != Stay.NEVER && id !in queued.value
+
 /**
- * Of the clips on RedGifs only, those whose file went to the cloud before they were taken off the phone, by the clip's ID: HD first, and the
- * last one sent before the others. Known from this phone's own notes; whether it is still there, only the cloud can say ([takeFromCloud]).
+ * Of the clips on RedGifs only, those whose file went to the cloud before they were taken off the phone, by the clip's ID: HD first. Known from
+ * this phone's own notes; whether it is still there, only the cloud can say ([takeFromCloud]). An edit that had taken its clip's place may have gone
+ * there under the same name. The whole clip is meant: the file that the edit was made from, or else the only one there is. Where that doesn't
+ * tell, the clip comes from RedGifs; one that RedGifs no longer has is taken as the cloud has it, the largest first.
  */
 internal fun Library.sentBefore(seals: Seals? = prefs.crypt?.let { Seals(File(ctx.filesDir, "cloud-seals.tsv"), CloudHas.place(prefs.cloudUser, prefs.cloudFolder, it)) }): Map<String, List<SentBefore>> {
     val s = _state.value
     val names = HashMap<String, String>()
-    for (id in s.keptOnline) if (id !in s.stays) Quality.entries.forEach { names[it.fileName(id)] = id }
+    for (id in s.keptOnline) if (mayBeThere(id)) Quality.entries.forEach { names[it.fileName(id)] = id }
     if (names.isEmpty() || seals == null) return emptyMap()
-    return seals.all().entries.toList().asReversed().mapNotNull { (md5, at) -> CloudLayout.clipAt("${CloudLayout.CLIPS}/${at.place}")?.first?.takeIf { it in names }?.let { SentBefore(it, md5, at) } }
-        .groupBy { names.getValue(it.name) }.mapValues { (id, l) -> l.sortedBy { f -> Quality.entries.indexOfFirst { it.fileName(id) == f.name } } }
+    val origin by lazy { store.edits().filter { it.name in names }.associate { it.name to EditRecipe.fromJson(it.recipe)?.md5 } }
+    return seals.all().mapNotNull { (md5, at) -> CloudLayout.clipAt("${CloudLayout.CLIPS}/${at.place}")?.first?.takeIf { it in names }?.let { SentBefore(it, md5, at) } }
+        .groupBy { names.getValue(it.name) }.mapValues { (id, all) ->
+            val hdFirst = compareBy<SentBefore> { f -> Quality.entries.indexOfFirst { it.fileName(id) == f.name } }
+            val byName = all.groupBy { it.name }
+            val whole = byName.mapNotNull { (name, l) -> if (name in origin) l.firstOrNull { it.md5 == origin[name] } else l.singleOrNull() }.sortedWith(hdFirst)
+            when {
+                id in s.dead || s.online[id] == false -> whole + (all - whole.toSet()).sortedWith(hdFirst.thenByDescending { it.at.bytes })
+                whole.size == byName.size -> whole
+                else -> emptyList()
+            }
+        }.filterValues { it.isNotEmpty() }
 }
 
 /**
@@ -396,7 +411,7 @@ internal fun Library.takeFromCloud(cloud: ElgigantenCloud, check: () -> Unit, pr
     val there = known.mapNotNull { (id, l) -> l.firstOrNull { f -> have[f.at.place].let { it != null && it.bytes == f.at.bytes && it.md5 == f.at.md5 } }?.let { id to it } }
     val rows = synchronized(lock) {
         val s = _state.value
-        val rows = there.filter { (id, _) -> id in s.keptOnline && id !in s.stays }.map { (id, f) ->
+        val rows = there.filter { (id, _) -> id in s.keptOnline && mayBeThere(id) }.map { (id, f) ->
             val at = keptSince(id) ?: System.currentTimeMillis()
             CloudOnlyRow(f.name, id, f.at.bytes, at, f.md5, cloud.folder, f.at.place, f.at.md5, at)
         }
@@ -404,9 +419,10 @@ internal fun Library.takeFromCloud(cloud: ElgigantenCloud, check: () -> Unit, pr
         val dead = ids.filter { it in s.dead }
         tx {
             AppDb.sliced(rows) { store.putCloudOnly(it) }
-            AppDb.sliced(ids) { store.deleteOnlineOnly(it); store.deleteFailures(it) }
+            // (With what an earlier version left noted of one that was to stay on the phone: it has left it since.)
+            AppDb.sliced(ids) { store.deleteOnlineOnly(it); store.deleteFailures(it); store.deleteStays(it) }
         }
-        _state.update { st -> st.copy(cloudFiles = st.cloudFiles + rows.associateBy { it.name }, onlineOnly = st.onlineOnly - ids.toSet(), failures = st.failures - ids.toSet(), savedAt = st.savedAt + rows.associate { it.clip to it.at }) }
+        _state.update { st -> st.copy(cloudFiles = st.cloudFiles + rows.associateBy { it.name }, onlineOnly = st.onlineOnly - ids.toSet(), failures = st.failures - ids.toSet(), stays = st.stays - ids.toSet(), savedAt = st.savedAt + rows.associate { it.clip to it.at }) }
         // RedGifs had said that they are gone: the cloud's copy is the only one.
         dead.forEach { setOnline(it, false) }
         rows

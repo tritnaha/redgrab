@@ -49,7 +49,7 @@ class CloudFillTest {
         fun n(free: Long) = next(s, room = CloudFill.FREE + free).ids.size
         assertEquals(60, n(60 * CloudFill.CLIP)); assertEquals(20, n(20 * CloudFill.CLIP)); assertEquals(20, n(21 * CloudFill.CLIP - 1))
         assertEquals(0, n(CloudFill.CLIP)); assertEquals(0, n(0)); assertEquals(0, n(-CloudFill.FREE))
-        assertEquals("looked at again later", CloudFill.AGAIN, next(s, room = CloudFill.FREE).wait)
+        assertEquals("looked at again later", CloudFill.Next(wait = CloudFill.AGAIN, why = CloudFill.NO_ROOM), next(s, room = CloudFill.FREE))
         assertEquals(1, next(lib(ids(1)), room = CloudFill.FREE + CloudFill.CLIP).ids.size)
     }
 
@@ -73,13 +73,13 @@ class CloudFillTest {
         fun after(n: Int, at: Long = t0 - hour) = AutoState(asked = all.take(n).toSet(), askedAt = at)
         // Taken out of the queue by you: none of the others either, until six hours after they were asked for.
         val s = lib(all.drop(5), here = all.take(5))
-        assertEquals(CloudFill.Next(wait = 5 * hour), next(s, after(20)))
+        assertEquals(CloudFill.Next(wait = 5 * hour, why = CloudFill.LATER), next(s, after(20)))
         val later = next(s, after(20, t0 - 6 * hour))
         assertEquals(35, later.ids.size)
         assertEquals("those that came back have their turn last", all.drop(20) + all.subList(5, 20), later.ids)
         // Half of them failed, or are said to be gone: more than the clips' own fault.
         val bad = lib(all.drop(10), here = all.take(10)).let { it.copy(failures = all.subList(10, 20).associateWith { fail(it == "r11") }) }
-        assertEquals(CloudFill.Next(wait = 5 * hour), next(bad, after(20)))
+        assertEquals(CloudFill.Next(wait = 5 * hour, why = CloudFill.LATER), next(bad, after(20)))
         // One or two of a short run say nothing: that is what is left when it gave way to something of yours.
         assertEquals(30, next(lib(all.drop(10), here = all.take(8)).copy(failures = all.subList(8, 10).associateWith { fail(false) }), AutoState(asked = all.subList(8, 10).toSet(), askedAt = t0 - hour)).ids.size)
         // Fewer: they stay out, the others go on at once.
@@ -114,6 +114,17 @@ class CloudFillTest {
         assertEquals("1 clip · 1 failed", said(lib(ids(1)).copy(failures = fails("r1" to false))))
     }
 
+    /** After a restore without its file, a clip of another site is one of them: then the name isn't RedGifs' alone, wherever they are counted. */
+    @Test fun theNameFitsTheClipsThatAreCounted() {
+        val s = lib(ids(2)); assertEquals("On RedGifs only", s.onlineLabel); assertEquals("On RedGifs only", lib(emptyList()).onlineLabel)
+        val other = clip("${OnlineSource.Reddit.prefix}abc").copy(sources = setOf("Reddit"))
+        val more = s.copy(clips = s.clips + other, onlineOnly = s.onlineOnly + other.id)
+        assertEquals("On their sites only", more.onlineLabel); assertEquals("3 clips · 2 go to the cloud by themselves", CloudFill.said(more))
+        assertEquals(3, visibleClips(more, Filter.Online, "", null, AdvFilters()).size)
+        // Once its file is there, it is RedGifs' again.
+        assertEquals("On RedGifs only", more.copy(qualities = mapOf(other.id to setOf(Quality.HD))).onlineLabel)
+    }
+
     @Test fun whereClipsAreKeptInTheCloudOnlyNothingIsOfferedOnRedGifsOnly() {
         for (online in listOf(true, false)) assertEquals(listOf(SaveTo.Usual, SaveTo.Both, SaveTo.PhoneOnly), saveOptions(Keep.Cloud, online))
         for (mode in listOf(Keep.Phone, Keep.Backup)) { assertEquals(SaveTo.Online, saveOptions(mode, true).last()); assertFalse(SaveTo.Online in saveOptions(mode, false)) }
@@ -134,7 +145,7 @@ class CloudFillTest {
             .filterNot { it.startsWith("library size space") })
         // Settings finds the rows by the old names and the new ones, a word at a time.
         val space = texts.single { it.startsWith("library size space") }
-        for (q in listOf("online only", "cloud only", "keep online", "keep in cloud", "on redgifs only", "in my cloud only", "keep on redgifs"))
+        for (q in listOf("online only", "cloud only", "keep online", "keep in cloud", "on redgifs only", "in my cloud only", "keep on redgifs", "on their sites only"))
             assertEquals(q, emptyList<String>(), q.split(' ').filter { it !in space })
         val mode = texts.single { it.startsWith("mode phone") }; for (q in listOf("cloud only", "in my cloud only", "phone with cloud backup")) assertTrue(q, q.split(' ').all { it in mode })
         val where = texts.single { it.startsWith("save redgifs videos to") }; for (q in listOf("online only", "on redgifs only")) assertTrue(q, q.split(' ').all { it in where })

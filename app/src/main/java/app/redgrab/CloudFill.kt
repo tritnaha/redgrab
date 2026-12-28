@@ -19,8 +19,11 @@ object CloudFill {
     /** When to look again for what tells nobody that it changed: the free room. (A session, a queue that ends and a clip that leaves do.) */
     const val AGAIN = REST
 
-    /** [ids]: to be saved now. [wait]: in how many millis to look again, where nothing else may call for it. */
-    data class Next(val ids: List<String> = emptyList(), val wait: Long? = null)
+    /** [ids]: to be saved now. [wait]: in how many millis to look again, where nothing else may call for it. [why]: what they wait for, in the words of Settings. */
+    data class Next(val ids: List<String> = emptyList(), val wait: Long? = null, val why: String? = null)
+    /** For a while nothing is tried. */
+    const val LATER = "tried again later"
+    const val NO_ROOM = "not enough free space on the phone"
 
     /** The clips on RedGifs only that can go: not one known to be gone or to have failed, and not one that is to stay on this phone. */
     fun left(s: LibraryState): List<String> = if (s.keptOnline.isEmpty()) emptyList() else
@@ -43,9 +46,10 @@ object CloudFill {
         val left = if (session) left(s) else emptyList()
         if (left.isEmpty()) return Next()
         val since = now - state.askedAt
-        if (since in 0 until REST && wentWrong(s, state.asked, left)) return Next(wait = REST - since)
-        val n = minOf(left.size.toLong(), MOST - leaving(s).toLong(), (room - free) / CLIP).toInt()
-        if (n < minOf(left.size, LEAST)) return Next(wait = AGAIN)
+        if (since in 0 until REST && wentWrong(s, state.asked, left)) return Next(wait = REST - since, why = LATER)
+        val few = minOf(left.size, LEAST); val fits = (room - free) / CLIP
+        val n = minOf(left.size.toLong(), MOST - leaving(s).toLong(), fits).toInt()
+        if (n < few) return Next(wait = AGAIN, why = NO_ROOM.takeIf { fits < few })
         // Those that came back without a word have their turn after the others.
         return Next(left.sortedBy { it in state.asked }.take(n))
     }
@@ -59,17 +63,26 @@ object CloudFill {
         return left.any { it in asked } || (failed >= 3 && failed * 2 >= asked.size)
     }
 
-    /** What keeps them where they are for now, in the words of Settings; null: nothing. [dl]: the download as it stands. */
-    fun holds(p: Prefs, dl: DownloadProgress, onWifi: Boolean): String? = when {
-        p.uploadsPaused -> "uploads are paused"
-        p.signedIn && p.pendingVerification != null -> "RedGifs wants a human check"
-        !session(p, AutoUpload.state(p)) -> "sign in to RedGifs first"
-        dl.paused || (dl.problem && dl.left > 0) -> "the download is paused"
-        wifiOnly(p) && !onWifi -> "waiting for Wi-Fi"
-        else -> null
+    /** What keeps them where they are for now, in the words of Settings; null: nothing. */
+    fun holds(lib: Library, onWifi: Boolean = DownloadWorker.networkOk(lib.ctx, wifiOnly = true)): String? {
+        val p = lib.prefs; val state = AutoUpload.state(p); val now = System.currentTimeMillis()
+        // Your own queue goes first, also where it stands and nothing in the library says so any more.
+        val stands = p.downloadOwnPaused || (lib.queued.value.isNotEmpty() && !DownloadWorker.active && !lib.download.value.waiting)
+        return when {
+            p.uploadsPaused -> "uploads are paused"
+            p.signedIn && p.pendingVerification != null -> "RedGifs wants a human check"
+            !session(p, state) -> "sign in to RedGifs first"
+            stands -> "the download is paused"
+            wifiOnly(p) && !onWifi -> "waiting for Wi-Fi"
+            // They are on their way.
+            p.downloadOwn.isNotEmpty() -> null
+            // (The cloud couldn't be reached.)
+            state.holdUntil - now in 1..AutoState.MAX_PAUSE -> LATER
+            else -> next(lib.state.value, state, now, lib.ctx.filesDir.usableSpace, session = true).why
+        }
     }
 
-    /** What Settings says of the clips on RedGifs only in that mode. [why]: what [holds] them. */
+    /** What Settings says of the clips on RedGifs only in that mode ([LibraryState.onlineLabel]). [why]: what [holds] them. */
     fun said(s: LibraryState, why: String? = null): String {
         val all = s.keptOnline.size; val go = left(s).size
         val failed = s.keptOnline.count { it in s.failed }; val gone = s.keptOnline.count { it in s.dead || (s.online[it] == false && it !in s.failed) }
