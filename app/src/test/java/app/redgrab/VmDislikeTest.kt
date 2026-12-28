@@ -652,6 +652,39 @@ class VmDislikeTest {
         } finally { asked { LookModel.remove(app) }; LookModel.fetcherForTests = null; File(app.noBackupFilesDir, "look").deleteRecursively(); LookModel.restartForTests(library = false) }
     }
 
+    /** The words half is for own words alone: with the last of them gone it isn't fetched on, and the picture half stays. */
+    @Test fun withoutOwnWordsTheWordsHalfIsntFetchedOn() {
+        val look = File(app.noBackupFilesDir, "look")
+        fun words() = LookModel.state(app, LookHalf.Words).value
+        fun rest() = repeat(40) { idle(50); Thread.sleep(10) }
+        try {
+            runCatching { androidx.work.WorkManager.initialize(app, androidx.work.Configuration.Builder().build()) }
+            LookModel.fetcherForTests = { f -> CheckedFetch(OkHttpClient(), "https://127.0.0.1:9/", LookModel.BYTES, "", f) { Long.MAX_VALUE } }
+            look.mkdirs(); java.io.RandomAccessFile(File(look, LookHalf.Picture.file), "rw").use { it.setLength(LookModel.BYTES) }; LookModel.restartForTests(library = true); RedGrabApp.inFront = true
+            assertEquals(LookModel.State.Ready, LookModel.state(app).value)
+            vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(Want(null, "tall hats")), 1)) }; repeat(200) { if (words() == LookModel.State.Missing) { idle(50); Thread.sleep(10) } }; assertTrue(words() != LookModel.State.Missing)
+            LookModel.of(LookHalf.Words).now.value = LookModel.State.Fetching(1_000, LookHalf.Words.bytes); File(look, LookHalf.Words.file + ".part").writeBytes(ByteArray(1_000))
+            // Another kind says nothing about it; without own words it is over.
+            vm.switchKind(DislikeWords.of(DislikeWords.BLACK_MAN), true); rest(); assertTrue("${words()}", words() is LookModel.State.Fetching)
+            vm.switchDislike("words:tall hats", false); rest(); assertEquals(LookModel.State.Missing, words()); assertEquals(LookModel.State.Ready, LookModel.state(app).value)
+            assertEquals(listOf(LookHalf.Picture.file), look.list()!!.toList()); assertTrue(!LookModel.removed(app))
+        } finally { RedGrabApp.inFront = false; asked { LookModel.remove(app) }; LookModel.fetcherForTests = null; look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    /** Off and on again, and the app left before the file was removed: at its next start it is fetched, for nobody removed it by hand. */
+    @Test fun whatTheAppStoppedItselfItFetchesAgain() {
+        fun now() = LookModel.state(app).value
+        fun rest() = repeat(60) { idle(50); Thread.sleep(8) }
+        val men = DislikeWords.of(DislikeWords.BLACK_MAN)
+        try {
+            runCatching { androidx.work.WorkManager.initialize(app, androidx.work.Configuration.Builder().build()) }
+            LookModel.fetcherForTests = { f -> CheckedFetch(OkHttpClient(), "https://127.0.0.1:9/", LookModel.BYTES, "", f) { Long.MAX_VALUE } }; LookModel.restartForTests(library = true)
+            vm.switchKind(men, true); LookModel.of(LookHalf.Picture).now.value = LookModel.State.Fetching(1_000, 2_000); vm.switchKind(men, false); vm.switchKind(men, true)
+            MainViewModel::class.java.superclass!!.superclass!!.declaredMethods.first { it.name.startsWith("clear") && it.parameterCount == 0 }.also { it.isAccessible = true }.invoke(vm); rest()
+            assertEquals(LookModel.State.Missing, now()); vm = MainViewModel(app); repeat(200) { if (now() == LookModel.State.Missing) { idle(50); Thread.sleep(10) } }; assertTrue(now() != LookModel.State.Missing)
+        } finally { asked { LookModel.remove(app) }; LookModel.fetcherForTests = null; File(app.noBackupFilesDir, "look").deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
     /** It went by blurred today; the backup knows it from more than a year ago: is it new again? */
     @Test fun aBackupTooOldToCountDoesntMakeAClipNewAgain() {
         vm.prefs.folderUri = null; val seen = vm.library.seen; val a = e("a")

@@ -77,9 +77,10 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
     /**
      * What is on screen. [open]: the clip that is open, then the ones after it, whether the list still has them or not. [exempt]:
      * descriptions the list was opened for; they do count for [picks], the clips where it ends. [drawn]: false while another screen or
-     * the clip view is there instead of the list; [visible] is then what will be there on the way back.
+     * the clip view is there instead of the list; [visible] is then what will be there on the way back. [scrolled]: not at its top.
      */
-    data class View(val items: List<Clip> = emptyList(), val picks: List<Clip> = emptyList(), val visible: List<String> = emptyList(), val open: List<Clip> = emptyList(), val exempt: Set<String> = emptySet(), val drawn: Boolean = true)
+    data class View(val items: List<Clip> = emptyList(), val picks: List<Clip> = emptyList(), val visible: List<String> = emptyList(), val open: List<Clip> = emptyList(), val exempt: Set<String> = emptySet(), val drawn: Boolean = true,
+                    val scrolled: Boolean = true)
 
     private class Mark(first: ClipCheck) {
         var check by mutableStateOf(first)
@@ -290,12 +291,16 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
     }
 
     /** Taken out is what comes after the clips on screen, and what is still a plain tile there with none after it that is shown already. Anything else would move the ones you look at. */
-    private fun mayGo(id: String, m: Mark): Boolean {
+    private fun mayGo(id: String, m: Mark, less: Int = 1): Boolean {
         if (id == view.open.firstOrNull()?.id) return false
         val all = all(); val at = all.indexOfFirst { it.id == id }
         val seen = inView(all)
+        if (slides(all, seen, less)) return false
         return at > seen.last || at >= 0 && at in seen && m.check == ClipCheck.Waiting && (at + 1..seen.last).none { check(all[it].id) == ClipCheck.Fine }
     }
+
+    /** At the end of a list nothing comes up from below for what goes: with [less] clips fewer than there are places in view, the ones you look at would slide down. */
+    private fun slides(all: List<Clip>, seen: IntRange, less: Int) = view.drawn && view.scrolled && all.size - less <= seen.last && seen.first >= 0 && seen.any { check(all[it].id) == ClipCheck.Fine }
 
     /** Stays, blurred. Gone from the list and the clip view by itself meanwhile, it wasn't seen: it is looked at when it comes back, and goes then. */
     private fun shut(id: String, m: Mark, how: ClipCheck.Hidden) {
@@ -306,7 +311,7 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
         // (By how the descriptions were: all of it is judged anew in a moment.)
         if (held) return
         val out = LinkedHashMap<String, Why>()
-        for ((id, why) in going) { val m = marks[id] ?: continue; if (mayGo(id, m)) out[id] = why else shut(id, m, ClipCheck.Hidden(why)) }
+        for ((id, why) in going) { val m = marks[id] ?: continue; if (mayGo(id, m, out.size + 1)) out[id] = why else shut(id, m, ClipCheck.Hidden(why)) }
         going.clear()
         for (m in marks.values) if (m.opens) { m.opens = false; m.check = ClipCheck.Fine }
         // (One that comes back, or stays because its description was switched off just now, is looked at first.)

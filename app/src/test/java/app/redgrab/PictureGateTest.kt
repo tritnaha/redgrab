@@ -50,11 +50,11 @@ class PictureGateTest {
     private var items = (0 until 100).map { clip("c$it") }
     private val pace = LookPace()
     private val gate: PictureGate = PictureGate(scope, { eye }, pace = pace) { gone += it; items = items.filter { c -> c.id !in it }; look() }
-    private var visible = listOf<String>(); private var open = listOf<String>(); private var exempt = setOf<String>(); private var picks = listOf<Clip>(); private var drawn = true
+    private var visible = listOf<String>(); private var open = listOf<String>(); private var exempt = setOf<String>(); private var picks = listOf<Clip>(); private var drawn = true; private var scrolled = true
 
     private fun clip(id: String, tags: List<String> = emptyList(), labels: List<String> = emptyList()) = Clip(id = id, hd = null, sd = null, thumb = "https://x.invalid/$id.jpg", duration = 5.0, width = 9, height = 16,
         hasAudio = false, user = "", created = 0, sources = emptySet(), tags = tags, sexuality = labels)
-    private fun look() { gate.look(PictureGate.View(items, picks, visible, open.map { id -> items.firstOrNull { it.id == id } ?: clip(id) }, exempt, drawn)) }
+    private fun look() { gate.look(PictureGate.View(items, picks, visible, open.map { id -> items.firstOrNull { it.id == id } ?: clip(id) }, exempt, drawn, scrolled)) }
     private fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
     private fun line(concept: String = DislikeWords.BLACK_MAN, wrong: List<String> = emptyList(), w: Float = 1f) =
         KindLine(Dislike(Disliked.Kind(DislikeWords.of(concept)), 1, wrong = wrong.map { Example(it, 1) }), LookLine(floatArrayOf(w), 0f, Cuts(1f, 2f, 3f, 2f, 3f)))
@@ -146,6 +146,17 @@ class PictureGateTest {
         assertEquals("waiting", of("c1")); pass(1_000); assertEquals(setOf("c0"), gone.keys); assertEquals(listOf("fine", "fine"), listOf("c1", "c2").map(::of))
         // Nor by a list that is left in the middle of it: the clip view goes on with its clip.
         eye.score += mapOf("c50" to 5f); eye.score += mapOf("c51" to 0f); visible = listOf("c50", "c51"); look(); gate.reset(keep = listOf("c51")); visible = emptyList(); open = listOf("c51"); look(); pass(1_000); assertEquals("fine", of("c51"))
+    }
+
+    /** The last clips of a list, known late: with fewer clips than places in view, the ones above would slide down to fill them. */
+    @Test fun atTheEndOfAListNothingSlides() {
+        items = (0 until 12).map { clip("c$it") }; eye.score += mapOf("c10" to 5f, "c11" to 5f); eye.late["c10"] = 2_000; eye.late["c11"] = 2_000
+        begin(line(), seen = emptyList()); visible = (6..11).map { "c$it" }; look(); pass(500); assertEquals(listOf("fine", "waiting", "waiting"), listOf("c9", "c10", "c11").map(::of))
+        pass(4_000); assertEquals(listOf("hidden: Black men", "hidden: Black men"), listOf("c10", "c11").map(::of)); assertTrue(gone.isEmpty())
+        // One is left below, for the place of one of two: the first goes, the other stays.
+        gate.reset(); items = (0 until 13).map { clip("c$it") }; gate.expect(items); look(); pass(500); pass(4_000); assertEquals(setOf("c10"), gone.keys); assertEquals("hidden: Black men", of("c11"))
+        // At its top a list has nothing to slide down, and what nobody looks at may move.
+        for (top in listOf(true, false)) { gone.clear(); gate.reset(); scrolled = !top; drawn = top; items = (0 until 12).map { clip("c$it") }; gate.expect(items); look(); pass(500); pass(4_000); assertEquals("at the top: $top", setOf("c10", "c11"), gone.keys) }
     }
 
     /** Judged ahead of the scroll and passed before the list closes up: taken out then, it would move the clips on screen. */

@@ -214,18 +214,24 @@ object LookModel {
             .onFailure { AppLog.w("Picture check: the download couldn't be started", it); k.now.value = State.Failed("Couldn't start the download") }
     }
 
-    /** Stops what is being fetched and removes both files, finished or not. Once begun it is finished, also when whoever asked has gone. */
-    suspend fun remove(ctx: Context) = withContext(NonCancellable + Dispatchers.IO) {
+    /**
+     * Stops what is being fetched and removes [which] files, finished or not. Once begun it is finished, also when whoever asked has
+     * gone. [byHand]: they aren't fetched again by themselves ([removed]); not so when the app only does without them for now.
+     */
+    suspend fun remove(ctx: Context, which: List<LookHalf> = LookHalf.entries, byHand: Boolean = true) = withContext(NonCancellable + Dispatchers.IO) {
         // Waited for: a job that begins just then would fetch on, and have the last word.
-        for (h in LookHalf.entries) try { withTimeoutOrNull(5000) { WorkManager.getInstance(ctx).cancelUniqueWork(h.job).await() } } catch (e: Exception) { AppLog.w("Picture check: the download couldn't be stopped", e) }
+        for (h in which) try { withTimeoutOrNull(5000) { WorkManager.getInstance(ctx).cancelUniqueWork(h.job).await() } } catch (e: Exception) { AppLog.w("Picture check: the download couldn't be stopped", e) }
         // What it found before the jobs were cancelled is out of date, and would say "waiting" of a file that nobody fetches.
-        for (h in LookHalf.entries) of(h).earlier?.cancelAndJoin()
-        PictureCheck.close()
-        of(LookHalf.Picture).busy.withLock { of(LookHalf.Words).busy.withLock {
-            dir(ctx).listFiles()?.forEach { it.delete() }
-            runCatching { dir(ctx).mkdirs(); off(ctx).createNewFile() }
-            for (h in LookHalf.entries) of(h).now.value = if (works(ctx, h)) State.Missing else State.Unsupported
-        } }
+        for (h in which) of(h).earlier?.cancelAndJoin()
+        if (LookHalf.Picture in which) PictureCheck.close()
+        // (Only what is removed is waited for: the other half may be on its way for a good while yet.)
+        val locks = which.sorted().map { of(it).busy }; for (l in locks) l.lock()
+        try {
+            val kept = LookHalf.entries - which.toSet()
+            dir(ctx).listFiles()?.forEach { f -> if (kept.none { f.name.startsWith(it.file) || f == mark(ctx, it) }) f.delete() }
+            if (byHand) runCatching { dir(ctx).mkdirs(); off(ctx).createNewFile() }
+            for (h in which) of(h).now.value = if (works(ctx, h)) State.Missing else State.Unsupported
+        } finally { for (l in locks) l.unlock() }
     }
 
     /** The file is there and can't be opened: it is checked once more, and goes if it is no longer what was fetched. True when it was sound. */

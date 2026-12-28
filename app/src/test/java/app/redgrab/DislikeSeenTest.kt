@@ -327,6 +327,29 @@ class DislikeSeenTest {
         assertEquals("still out for what was forgotten", emptySet<String>(), vm.discover.out.keys.intersect(alike))
     }
 
+    /** Taken back, a dislike doesn't go on hiding what only it had taught to hide, here or in the list before. */
+    @Test fun whatWasUndoneHidesNothingElse() {
+        val like = scoring { it.no - .3f }; val alike = setOf("er-look20", "er-look30")
+        PictureCheck.forTests = quick(emptySet(), (alike + "er-look50").associateWith { like }); started(true); until("not judged") { alike.all { vm.gate.judged(it) } }
+        vm.openOnlinePlayer(vm.discover.items, 0); val f = vm.discover.feed; vm.dislike(vm.discover.items.first { it.id == "er-look50" }, listOf(men)); until("nothing was learned") { vm.discover.out.keys.containsAll(alike) }
+        otherList(); vm.undoDislike(); phone!!.pass(300); vm.backToClip(); vm.closePlayer(); phone!!.pass(1_000)
+        assertEquals(f, vm.discover.feed); assertEquals("still out for what was taken back", emptySet<String>(), vm.discover.out.keys.intersect(alike + "er-look50"))
+    }
+
+    /** The last clip of a list in a row of its own, known late to be of the kind: gone, it would pull all others down. */
+    @Test fun theEndOfTheListStaysWhereItIs() {
+        val last = "er-look24"; PictureCheck.forTests = object : Looker {
+            override suspend fun picture(c: Clip): FloatArray { delay(if (c.id == last) 4_000 else 20); return scoring { if (c.id == last) it.sure + .5f else it.no - 1 } }
+            override suspend fun moments(c: Clip): List<FloatArray> = emptyList()
+            override suspend fun sentence(s: String): FloatArray? = null
+        }
+        vm.changeColumns(3); vm.changeEndSuggestions(false); vm.switchKind(men, true); list(List(25, ::clip)); phone = LookPhone(LookPhone.UPRIGHT).also { it.show(vm) { DiscoverScreen(vm, {}, {}) } }
+        until("no description to judge by") { vm.gate.on }; vm.openFeed(feed, OnlineOrder.Trending); until("not listed") { vm.discover.items.size == 25 && inView().size > 3 }
+        for (i in 0..24 step 3) to(i); until("not at the end, or judged") { last in inView() && open("er-look23") && vm.gate.check(last) == ClipCheck.Waiting }; phone!!.pass(100); all()
+        val was = (inView() - last).associateWith { at(it) }; until("never judged") { vm.gate.judged(last) }; phone!!.pass(1_000); all()
+        assertEquals("moved", was, was.keys.associateWith { at(it) }); assertTrue("${vm.gate.check(last)}", vm.gate.check(last) is ClipCheck.Hidden && vm.discover.out.isEmpty())
+    }
+
     /** Made milder by the clips it was wrong about, and that forgotten: nothing is shown by the line as it was. */
     @Test fun nothingIsSettledWhileTheLinesAreWorkedOut() {
         val like = scoring { it.sure + .1f }; val alike = (0..9).map { "er-look${it + 2}" }.toSet()
