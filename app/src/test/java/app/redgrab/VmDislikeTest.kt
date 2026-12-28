@@ -544,7 +544,8 @@ class VmDislikeTest {
 
     /** Undo takes back that one dislike, not what was said since, nor before. */
     @Test fun undoLeavesTheRestAlone() {
-        PictureCheck.forTests = eye; eye.sees["er-c"] = unsure
+        // (Nothing to learn from the two disliked ones: all the others look like them here, and would go as well, sooner or later.)
+        PictureCheck.forTests = eye; eye.sees["er-c"] = unsure; eye.blind = setOf("er-a", "er-b")
         list(e("a"), e("b"), e("c"), e("d", "", "Rain")); shown("a b c d")
         vm.dislike(on("a"), wants = listOf(blackMen)); until("not looked at") { vm.checkOf(on("c")) is ClipCheck.Doubtful }
         vm.dislike(on("b"), wants = listOf(blackMen)); until("not looked at") { vm.checkOf(on("c")) is ClipCheck.Doubtful }
