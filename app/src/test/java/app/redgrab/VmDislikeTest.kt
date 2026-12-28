@@ -221,7 +221,7 @@ class VmDislikeTest {
         assertFalse("nothing to judge by yet, so nothing is plain", vm.gate.on); assertNull(vm.dislikes.list.single().said)
         // There now: asked again after a while, kept, and never asked again.
         eye.words = true; idle(61_000); until("still waiting") { vm.dislikesWaiting.isEmpty() && vm.gate.on }
-        until("not stored") { stored().list.single().said != null }
+        until("not stored") { stored().list.singleOrNull()?.said != null }
         val n = eye.asked.count { "tall hats" in it }; vm.relearn(); idle(2_000); Thread.sleep(200); idle(2_000); assertEquals(n, eye.asked.count { "tall hats" in it })
     }
 
@@ -606,7 +606,7 @@ class VmDislikeTest {
         restore(rezip(z) { it.remove("dislikes"); it.getJSONObject("values").remove("hiddenTags") }, Backup.Part.Follows); assertEquals(mine, vm.dislikes); assertEquals(tags, vm.hiddenTags)
         restore(rezip(z) { it.put("dislikes", JSONObject("""{"format":2,"kept":{"a":1}}""")) }, Backup.Part.Follows); assertEquals(mine, vm.dislikes)
         restore(rezip(z) { it.getJSONObject("dislikes").put("format", 2).getJSONArray("rules").put(JSONObject("""{"made":5,"scent":"x"}""")) }, Backup.Part.Follows)
-        assertEquals(mine.list.toSet() + was.list, vm.dislikes.list.toSet()); assertEquals(listOf("Fog", "Rain"), vm.hiddenTags); assertEquals("c", ids()); assertEquals(3, stored().list.size)
+        assertEquals(mine.list.toSet() + was.list, vm.dislikes.list.toSet()); assertEquals(listOf("Fog", "Rain"), vm.hiddenTags); assertEquals("c", ids()); until("not stored") { stored().list.size == 3 }
     }
 
     /** Hidden before and shown for now: disliking it again hides it again, also when nothing new is said. */
