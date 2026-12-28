@@ -238,8 +238,8 @@ private fun held(s: LookModel.State, half: LookHalf): Long = when (s) {
     else -> 0
 }
 
-/** How it stands with the picture check, in one line. [own]: there are descriptions in own words, which need the second file too. [kept]: what the files take on the phone. */
-internal fun checkLine(picture: LookModel.State, words: LookModel.State, own: Boolean, kept: Long): String {
+/** How it stands with the picture check, in one line. [own]: there are descriptions in own words, which need the second file too. [kept]: what the files take on the phone. [newer]: see [LookModel.newer]. */
+internal fun checkLine(picture: LookModel.State, words: LookModel.State, own: Boolean, kept: Long, newer: LookModel.State? = null): String {
     fun line(s: LookModel.State, half: LookHalf) = when (s) {
         LookModel.State.Unsupported -> "Doesn't run on this phone"
         LookModel.State.Missing -> "Not downloaded · ${megabytes(half.bytes)}"
@@ -249,7 +249,13 @@ internal fun checkLine(picture: LookModel.State, words: LookModel.State, own: Bo
         LookModel.State.Ready -> "${megabytes(kept)} on this phone"
         is LookModel.State.Failed -> s.why
     }
-    return if (picture == LookModel.State.Ready && own && words != LookModel.State.Ready) "Own words: " + line(words, LookHalf.Words).replaceFirstChar(Char::lowercase) else line(picture, LookHalf.Picture)
+    return when {
+        picture != LookModel.State.Ready -> line(picture, LookHalf.Picture)
+        own && words != LookModel.State.Ready -> "Own words: " + line(words, LookHalf.Words).replaceFirstChar(Char::lowercase)
+        newer == LookModel.State.Missing -> "Faster file (${megabytes(LookHalf.Picture.bytes)}) comes over Wi-Fi"
+        newer != null -> "Faster file: " + line(newer, LookHalf.Picture).replaceFirstChar(Char::lowercase)
+        else -> line(picture, LookHalf.Picture)
+    }
 }
 
 /** What keeps pictures from being looked at, in one line; null when nothing does. [own]: there are descriptions in own words that the words half hasn't read yet. */

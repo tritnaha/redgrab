@@ -123,8 +123,8 @@ object PictureCheck {
         val m = ActivityManager.MemoryInfo().also { app.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
         return !m.lowMemory && m.availMem - m.threshold > needs
     }
-    /** Measured on the computer: the picture half takes 240 MB while open, the words half 105 MB, within a second. */
-    private const val NEEDS_PICTURE = 300L shl 20
+    /** Measured on the computer: the picture half takes 170 MB while open, the words half 105 MB, within a second. */
+    private const val NEEDS_PICTURE = 220L shl 20
     private const val NEEDS_WORDS = 200L shl 20
 }
 

@@ -270,18 +270,18 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      # For the two tests that run the real picture check. The file is on this repository's pre-release "look-1" (look-model.yml);
+      # For the two tests that run the real picture check. The file is on this repository's pre-release "look-2" (look-model.yml);
       # as long as it isn't, or if it isn't the one files.sha256 names, they skip themselves. One of them reads RedGifs' real list as a
       # visitor: it notes counts and times, takes no picture of the screen, and skips itself where RedGifs refuses.
       - name: Fetch the picture check's file
         continue-on-error: true
         run: |
           mkdir look
-          if ! curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 -o look/look-picture-1.onnx "https://github.com/$GITHUB_REPOSITORY/releases/download/look-1/look-picture-1.onnx"; then
-            rm -f look/look-picture-1.onnx; echo "::notice::The picture check's file isn't published yet: its tests are skipped"; exit 0
+          if ! curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 -o look/look-picture-2.onnx "https://github.com/$GITHUB_REPOSITORY/releases/download/look-2/look-picture-2.onnx"; then
+            rm -f look/look-picture-2.onnx; echo "::notice::The picture check's file isn't published yet: its tests are skipped"; exit 0
           fi
-          if ! (cd look && grep '  look-picture-1.onnx$' ../.github/look/files.sha256 | sha256sum -c -); then
-            rm -f look/look-picture-1.onnx; echo "::error::The picture check's file is not the one files.sha256 names"; exit 1
+          if ! (cd look && grep '  look-picture-2.onnx$' ../.github/look/files.sha256 | sha256sum -c -); then
+            rm -f look/look-picture-2.onnx; echo "::error::The picture check's file is not the one files.sha256 names"; exit 1
           fi
       - name: Behaviour tests on an emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2

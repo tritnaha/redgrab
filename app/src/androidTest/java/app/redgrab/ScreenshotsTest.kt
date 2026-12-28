@@ -4466,7 +4466,7 @@ class ScreenshotsTest {
      * The real picture check on a real device: the file the app downloads, the library it runs on, and the picture prepared on the way. A
      * picture drawn here has to come out as the 512 numbers it has on a computer (assets/look-made.bin: ONNX Runtime 1.23.2 with the same
      * file, for the picture and for it upside down). The file is too large for the repository: whoever runs this puts it on the device
-     * and says where with "-e lookPicture /data/local/tmp/look-picture-1.onnx" (behaviour-tests.sh does). Without it there is nothing to check.
+     * and says where with "-e lookPicture /data/local/tmp/look-picture-2.onnx" (behaviour-tests.sh does). Without it there is nothing to check.
      */
     @Test fun theRealPictureCheckGivesTheNumbersItHasOnAComputer() {
         val from = lookFile()

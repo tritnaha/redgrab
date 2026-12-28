@@ -102,7 +102,10 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
 - Clips are judged by the picture on the phone alone (`look/Look.kt`, `PictureGate.kt`); no picture, description or answer goes to anybody.
   The site's tags never judge a description; hidden tags are the owner's own list (`HiddenTags.kt`), kept the same as the account's "Blocked tags".
 - The two model files aren't in the APK or the repository. `.github/look` makes them from published weights, the workflow "Look model" puts them on
-  the pre-release `look-1`, and the app takes only files with the checksums in `.github/look/files.sha256`. A changed model is a new file under a new tag.
+  the pre-release `look-2`, and the app takes only files with the checksums in `.github/look/files.sha256`. A changed model is a new file under a new tag.
+- `look-2` holds the same picture half as `look-1`, rounded otherwise: half the time for a look on ARM. A phone goes on using the old file until the new one has come (`LookHalf.before`).
+- How long a look takes on ARM can be measured without a phone: a push that changes `.github/look-speed` times the variants in `variants.py` on GitHub's ARM machine, also with Android's own library.
+  What counts in the end is the phone: the log's line "Picture check: … one look N ms, waiting for it …, a preview …, a video …".
 - While a clip waits for its verdict it is covered: nothing in an online list may be seen before it was looked at. The emulator test
   `newestIsCheckedBeforeItIsSeen` checks that on RedGifs' real list with the real model, and notes counts and times only.
 - When the descriptions change, only what is openly on screen at that moment stays open (`PictureGate.judgeBy`); all else is looked at first. Don't keep

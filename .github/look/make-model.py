@@ -3,7 +3,7 @@
 
     make-model.py <open_clip_model.safetensors> <folder>
 
-  look-picture-1.onnx   a picture  -> 512 numbers    in: "image", float [n, 3, 224, 224]    out: "image_embeddings"
+  look-picture-2.onnx   a picture  -> 512 numbers    in: "image", float [n, 3, 224, 224]    out: "image_embeddings"
   look-words-1.onnx     a sentence -> 512 numbers    in: "text", int64 [n, length], each row from the start mark
                                                      to the end mark, no padding            out: "text_embeddings"
 
@@ -12,8 +12,13 @@ in 8 bits instead of 32: nothing is trained or left out here. SOURCE says where 
 checksum is refused. The same weights give the same bytes on any computer: what is worked out is rounding, number by number,
 and nothing is random, dated or dependent on the processor. The checksums of both files are in files.sha256 beside this.
 
-A changed file gets a new number (look-picture-2.onnx, in a release of its own): the app knows each file by its checksum,
+A changed file gets a new number (look-picture-3.onnx, in a release of its own): the app knows each file by its checksum,
 and app/src/main/assets/look/heads.* only fits the picture file it was made with.
+
+look-picture-1.onnx held the same weights with a scale for every 32 numbers. The second one is for speed: ARM processors have
+instructions for whole matrices of 8-bit numbers (i8mm), and the runtime uses them only for a matrix with one scale to a
+column and numbers that come in with one scale for all. Half the time for a look, measured on ARM (.github/look-speed).
+Two things keep it as exact as before, see Graph.quick and evened.
 """
 import hashlib
 import json
@@ -26,7 +31,7 @@ from onnx import OperatorSetIdProto, TensorProto, checker, helper, numpy_helper
 
 SOURCE = "https://huggingface.co/laion/CLIP-ViT-B-16-laion2B-s34B-b88K/resolve/7288da5a0d6f0b51c4a2b27c624837a9236d0112/open_clip_model.safetensors"
 SHA256 = "3f25d29d3cc74e1d25d47e0593b4dd0864ced1e9b4d8e486a247ca4502f227f1"
-LAYERS, MOST, END = 12, 77, 2**63 - 1
+LAYERS, MOST = 12, 77
 FLOAT, INT64 = TensorProto.FLOAT, TensorProto.INT64
 
 
@@ -92,6 +97,19 @@ class Graph:
                                            K=rows, N=columns, accuracy_level=4, bits=8, block_size=32))
         return f"{step}_output_0"
 
+    def quick(self, x, name, a, bias):
+        """x times the matrix [a] (rows in, columns out) plus [bias], with one scale to a column, in the step phones have instructions for.
+
+        What comes in gets one scale as well, worked out anew for each picture. A few squares have numbers many times larger than
+        all others and would leave the rest nothing of it: so each square is divided by its own largest number first, and
+        multiplied by it afterwards."""
+        scale = np.abs(a).max(0) / np.float32(127)
+        q = np.clip(np.rint(a / np.where(scale == 0, np.float32(1), scale)), -127, 127).astype("i1")
+        most = self.op(name, "Max", self.op(name, "ReduceMax", self.op(name, "Abs", x), self.number(name, [-1]), keepdims=1), self.number(name, 1e-6, FLOAT))
+        given = [self.op(name, "Div", x, most), self.weight(f"{name}.q", q), self.weight(f"{name}.scale", scale), self.weight(f"{name}.zero", np.zeros(len(scale), "i1"))]
+        self.nodes.append(helper.make_node("DynamicQuantizeMatMul", given, [f"{name}/times"], f"{name}/DynamicQuantizeMatMul", domain="com.microsoft"))
+        return self.op(name, "Add", self.op(name, "Mul", f"{name}/times", most), self.weight(f"{name}.bias", bias))
+
     def save(self, path, name, given, wanted, **more):
         # A step comes as soon as what it needs is there; what needs nothing comes first, and what only needs weights after that.
         # Any such order would do. This is the one the runtime's own tool leaves, in the file the app's numbers were made with.
@@ -118,108 +136,66 @@ class Graph:
         path.write_bytes(model.SerializeToString(deterministic=True))
 
 
-def picture(w, path):
-    """The picture half, step by step and name by name as PyTorch 2.5.1 wrote it down when it was first turned into an ONNX file.
+def evened(w):
+    """The weights with the numbers inside the model brought to one size, from channel to channel, so that one scale does for all.
 
-    Much of it only asks for sizes that are known. It stays that way so that the file is, byte for byte, the one that
-    app/src/main/assets/look/heads.* was made with, and nothing has to be measured again."""
-    g, top = Graph(), "/visual"
+    Where a matrix takes numbers in, each channel is divided by a factor and the matrix's row for it multiplied by the same: what
+    comes out is what it was. The division costs nothing where there is a step before it that can do it as well (the norm, or the
+    matrix that made the channel); only before the last matrix of a layer it is a step of its own ("even").
 
-    def loose(b):
-        """The exporter numbered the zeros it added itself through the whole file: by step, and by result."""
-        g.nodes.append(helper.make_node("Constant", [], [f"onnx::Unsqueeze_{b}"], f"Constant_{len(g.nodes) + 664}", value=numpy_helper.from_array(np.array([0]))))
-        return f"onnx::Unsqueeze_{b}"
-
-    def norm(place, x):
-        name = place.strip("/").replace("/", ".")
-        return g.op(place, "Cast", g.op(place, "LayerNormalization", x, f"{name}.weight", f"{name}.bias", axis=-1, epsilon=1e-5), to=FLOAT)
-
-    names = ["conv1.weight", "ln_pre.weight", "ln_pre.bias"]
+    evening.bin has the factors: for each layer those of the matrices "in" (768), "out" (768), "fc" (768) and "proj" (3072), as
+    whole eighths of a doubling. They were chosen by how large each channel gets on 115 pictures, and by what is lost for it."""
+    eighths = np.fromfile(Path(__file__).with_name("evening.bin"), "i1").reshape(LAYERS, 5376)
+    # (Written out: a computer's own powers may differ in the last bit.)
+    part = np.array([1, 1.0905077326652577, 1.189207115002721, 1.2968395546510096, 1.4142135623730951, 1.5422108254079407, 1.681792830507429, 1.8340080864093424], "f8")
+    w = dict(w)
     for i in range(LAYERS):
-        names += [f"transformer.resblocks.{i}.{n}" for n in ("ln_1.weight", "ln_1.bias", "attn.in_proj_bias", "attn.out_proj.weight", "attn.out_proj.bias",
-                                                            "ln_2.weight", "ln_2.bias", "mlp.c_fc.bias", "mlp.c_proj.bias")]
-    for n in names + ["ln_post.weight", "ln_post.bias"]:
-        g.weight(f"visual.{n}", w[f"visual.{n}"])
-    g.weight("onnx::Expand_2340", w["visual.class_embedding"].reshape(1, 1, 768))
-    g.weight("onnx::Add_2343", w["visual.positional_embedding"])
+        name = f"visual.transformer.resblocks.{i}"
+        first, out, fc, last = np.split(np.ldexp(part[eighths[i] & 7], eighths[i] >> 3).astype("f4"), [768, 1536, 2304])
+        for n, by in (("ln_1.weight", 1 / first), ("ln_1.bias", 1 / first), ("ln_2.weight", 1 / fc), ("ln_2.bias", 1 / fc),
+                      ("attn.in_proj_weight", first), ("attn.out_proj.weight", out), ("mlp.c_fc.weight", fc), ("mlp.c_proj.weight", last)):
+            w[f"{name}.{n}"] = w[f"{name}.{n}"] * by
+        for n in ("attn.in_proj_weight", "attn.in_proj_bias"):  # the last third of what it makes is what "out" takes in
+            a = w[f"{name}.{n}"].copy()
+            a[1536:] = (a[1536:].T / out).T
+            w[f"{name}.{n}"] = a
+        w[f"{name}.even"] = 1 / last
+    return w
+
+
+def picture(w, path):
+    """The picture half."""
+    g, w = Graph(), evened(w)
+    op, num = (lambda kind, *a, **how: g.op("", kind, *a, **how)), (lambda v: g.number("", v))
+
+    def norm(name, x):
+        return op("LayerNormalization", x, g.weight(f"{name}.weight", w[f"{name}.weight"]), g.weight(f"{name}.bias", w[f"{name}.bias"]), axis=-1, epsilon=1e-5)
+
+    def matrix(x, name):
+        return g.quick(x, name, w[f"{name}weight"].T, w[f"{name}bias"])
 
     # 14 by 14 squares of 16 by 16 pixels, a mark in front of them that will stand for the whole, and where each one is.
-    one = g.number(f"{top}/conv1", 1)
-    x = g.op(f"{top}/conv1", "Conv", "image", "visual.conv1.weight", dilations=[1, 1], group=1, kernel_shape=[16, 16], pads=[0, 0, 0, 0], strides=[16, 16])
-    nought = g.number(top, 0)
-    sizes = [g.op(top, "Gather", g.op(top, "Shape", x), g.number(top, i), axis=0) for i in (0, 1)]
-    sizes = [g.op(top, "Unsqueeze", s, loose(b)) for s, b in zip(sizes, (163, 165))]
-    x = g.op(top, "Transpose", g.op(top, "Reshape", x, g.op(top, "Concat", *sizes, g.number(top, [-1]), axis=0), allowzero=0), perm=[0, 2, 1])
-    n = g.op(top, "Unsqueeze", g.op(top, "Gather", g.op(top, "Shape", x), g.number(top, 0), axis=0), g.number(top, [0]))
-    n = g.op(top, "Reshape", g.op(top, "Concat", n, g.number(top, [-1]), g.number(top, [-1]), axis=0), g.number(top, [-1]), allowzero=0)
-    ones = g.op(top, "ConstantOfShape", g.op(top, "Shape", n), value=numpy_helper.from_array(np.array([1])))
-    n = g.op(top, "Where", g.op(top, "Equal", n, g.op(top, "Mul", ones, g.number(top, -1))), ones, n)
-    mark = g.op(top, "Cast", g.op(top, "Expand", "onnx::Expand_2340", n), to=FLOAT)
-    x = norm(f"{top}/ln_pre", g.op(top, "Add", g.op(top, "Concat", mark, x, axis=1), "onnx::Add_2343"))
-
-    two = None
+    x = op("Conv", "image", g.weight("squares", w["visual.conv1.weight"]), kernel_shape=[16, 16], strides=[16, 16])
+    x = op("Transpose", op("Reshape", x, num([0, 768, 196])), perm=[0, 2, 1])
+    mark = op("Expand", g.weight("mark", w["visual.class_embedding"].reshape(1, 1, 768)), op("Concat", op("Shape", x, start=0, end=1), num([1, 768]), axis=0))
+    x = norm("visual.ln_pre", op("Add", op("Concat", mark, x, axis=1), g.weight("places", w["visual.positional_embedding"])))
     for i in range(LAYERS):
-        block, name = f"{top}/transformer/resblocks.{i}", f"visual.transformer.resblocks.{i}"
-        at, gelu = f"{block}/attn", f"{block}/mlp/gelu"
-        # What the exporter's own zeros were called: the first layer counts one step less on the way ("two" was there already in the others).
-        zeros = iter([177 * i + b + (i > 0 and b < 290) for b in (229, 260, 262, 264, 272, 274, 282, 284, 293, 297, 299, 303, 307, 309, 312, 316, 318, 342, 344, 352, 354, 356)])
-        op = lambda kind, *a, **how: g.op(at, kind, *a, **how)
-        num = lambda v, kind=INT64: g.number(at, v, kind)
-        size = lambda t, axis: op("Gather", op("Shape", t), num(axis), axis=0)
-        dim = lambda t: op("Unsqueeze", t, loose(next(zeros)))
-
-        y = op("Transpose", norm(f"{block}/ln_1", x), perm=[1, 0, 2])
-        long, batch = size(y, 0), size(y, 1)
-        two = two or num(2)
-        wide = size(y, 2)
-        head = op("Cast", op("Cast", op("Div", wide, num(12)), to=INT64), to=INT64)
-        s, a, b, c = op("Shape", y), num([0]), num([-1]), num([END])
-        each = op("Squeeze", op("Slice", s, b, c, a), num([0]))
-        # What each square asks for, offers and holds: one matrix, taken apart in three.
-        y = op("Add", f"{name}.attn.in_proj_bias", g.times(at, y, f"onnx::MatMul_{2344 + 10 * i}", w[f"{name}.attn.in_proj_weight"].T))
-        three = op("Concat", num([3]), dim(each), axis=0)
-        last = op("Mod", num([2]), num([3]))
-        s, a = op("Shape", y), num([0])
-        before = op("Slice", s, a, op("Reshape", last, num([1])))
-        after = op("Slice", s, op("Reshape", op("Add", last, num([1])), num([1])), num([END]))
-        y = op("Unsqueeze", op("Reshape", y, op("Concat", before, three, after, axis=0), allowzero=0), num([0]))
-        y = op("Squeeze", op("Transpose", y, perm=[3, 1, 2, 0, 4]), num([3]))
-        q, k, v = [op("Gather", y, j, axis=0) for j in (nought, one, two)]
-        # Twelve heads side by side.
-        heads = op("Mul", batch, num(12))
-        q = op("Transpose", op("Reshape", q, op("Concat", dim(long), dim(heads), dim(head), axis=0), allowzero=0), perm=[1, 0, 2])
-        k, v = [op("Transpose", op("Reshape", t, op("Concat", num([197]), dim(heads), dim(head), axis=0), allowzero=0), perm=[1, 0, 2]) for t in (k, v)]
-        far = size(k, 1)
-        q = op("Reshape", q, op("Concat", dim(batch), num([12]), dim(long), dim(head), axis=0), allowzero=0)
-        shapes = [op("Concat", dim(batch), num([12]), dim(far), dim(head), axis=0) for _ in "kv"]
-        k, v = [op("Reshape", t, s, allowzero=0) for t, s in zip((k, v), shapes)]
-        root = op("Sqrt", op("Cast", op("Slice", op("Shape", q), num([-1]), num([END])), to=FLOAT))
-        root = op("Cast", op("Div", num([1], FLOAT), root), to=FLOAT)
-        k = op("Transpose", k, perm=[0, 1, 3, 2])
-        q = op("Mul", q, op("Sqrt", root))
-        k = op("Mul", k, op("Sqrt", root))
-        g.count[at, "MatMul"] = 0  # the first one is in g.times
-        y = op("Transpose", op("MatMul", op("Softmax", op("MatMul", q, k), axis=-1), v), perm=[2, 0, 1, 3])
-        y = op("Reshape", y, op("Concat", dim(op("Mul", batch, long)), dim(wide), axis=0), allowzero=0)
-        y = op("Gemm", y, f"{name}.attn.out_proj.weight", f"{name}.attn.out_proj.bias", alpha=1.0, beta=1.0, transB=1)
-        wide = size(y, 1)
-        y = op("Transpose", op("Reshape", y, op("Concat", dim(long), dim(batch), dim(wide), axis=0), allowzero=0), perm=[1, 0, 2])
-        x = g.op(block, "Add", x, y)
+        name = f"visual.transformer.resblocks.{i}"
+        # What each square asks for, offers and holds: one matrix, taken apart in three, with twelve heads side by side.
+        y = op("Reshape", matrix(norm(f"{name}.ln_1", x), f"{name}.attn.in_proj_"), num([0, 197, 3, 12, 64]))
+        q, k, v = [op("Transpose", op("Gather", y, num(j), axis=2), perm=p) for j, p in enumerate(([0, 2, 1, 3], [0, 2, 3, 1], [0, 2, 1, 3]))]
+        y = op("MatMul", op("Softmax", op("Mul", op("MatMul", q, k), g.number("", 0.125, FLOAT)), axis=-1), v)
+        y = op("Reshape", op("Transpose", y, perm=[0, 2, 1, 3]), num([0, 197, 768]))
+        x = op("Add", x, matrix(y, f"{name}.attn.out_proj."))
         # And what each square makes of that by itself.
-        y = g.times(f"{block}/mlp/c_fc", norm(f"{block}/ln_2", x), f"onnx::MatMul_{2352 + 10 * i}", w[f"{name}.mlp.c_fc.weight"].T)
-        y = g.op(f"{block}/mlp/c_fc", "Add", f"{name}.mlp.c_fc.bias", y)
-        z = g.op(gelu, "Erf", g.op(gelu, "Div", y, g.number(gelu, 2**0.5, FLOAT)))
-        z = g.op(gelu, "Mul", y, g.op(gelu, "Add", z, g.number(gelu, 1, FLOAT)))
-        y = g.times(f"{block}/mlp/c_proj", g.op(gelu, "Mul", z, g.number(gelu, 0.5, FLOAT)), f"onnx::MatMul_{2353 + 10 * i}", w[f"{name}.mlp.c_proj.weight"].T)
-        x = g.op(block, "Add", x, g.op(f"{block}/mlp/c_proj", "Add", f"{name}.mlp.c_proj.bias", y))
-
+        y = matrix(norm(f"{name}.ln_2", x), f"{name}.mlp.c_fc.")
+        g.nodes.append(helper.make_node("FastGelu", [y], [f"{name}/gelu"], f"{name}/FastGelu", domain="com.microsoft"))
+        x = op("Add", x, matrix(op("Mul", f"{name}/gelu", g.weight(f"{name}.even", w[f"{name}.even"])), f"{name}.mlp.c_proj."))
     # The mark in front, as 512 numbers of length 1.
-    x = g.times(top, g.op(top, "Gather", norm(f"{top}/ln_post", x), nought, axis=1), "visual.proj", w["visual.proj"])
-    length = g.op("", "ReduceL2", x, g.number("", [-1]), keepdims=1)
-    length = g.op("", "Clip", length, g.number("", 1e-12, FLOAT), "")
-    g.op("", "Div", x, g.op("", "Expand", length, g.op("", "Shape", x)), out="image_embeddings")
-    g.save(path, "main_graph", helper.make_tensor_value_info("image", FLOAT, ["batch_size", 3, 224, 224]),
-           helper.make_tensor_value_info("image_embeddings", FLOAT, ["batch_size", "Divimage_embeddings_dim_1"]), producer_name="pytorch", producer_version="2.5.1")
+    x = op("MatMul", op("Gather", norm("visual.ln_post", x), num(0), axis=1), g.weight("visual.proj", w["visual.proj"]))
+    op("Div", x, op("ReduceL2", x, num([-1]), keepdims=1), out="image_embeddings")
+    g.save(path, "picture", helper.make_tensor_value_info("image", FLOAT, ["n", 3, 224, 224]), helper.make_tensor_value_info("image_embeddings", FLOAT, ["n", 512]),
+           doc_string="The picture half of OpenCLIP ViT-B/16 (LAION-2B, MIT licence), weights in 8 bits")
 
 
 def words(w, path):
@@ -262,7 +238,7 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     w, folder = read(sys.argv[1]), Path(sys.argv[2])
     folder.mkdir(parents=True, exist_ok=True)
-    picture(w, folder / "look-picture-1.onnx")
+    picture(w, folder / "look-picture-2.onnx")
     words(w, folder / "look-words-1.onnx")
     for f in sorted(folder.glob("look-*.onnx")):
         print(hashlib.sha256(f.read_bytes()).hexdigest(), "", f.name, f.stat().st_size, "bytes")

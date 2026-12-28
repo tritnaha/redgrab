@@ -121,7 +121,7 @@ data class Dislikes(val list: List<Dislike> = emptyList()) {
     fun json(): JSONObject = JSONObject().put("format", 1).put("model", MODEL).put("rules", JSONArray().also { a -> list.forEach { a.put(json(it)) } })
 
     companion object {
-        /** The model the vectors are of ([LookModel]): those of another one say nothing to it. */
+        /** The model the vectors are of ([LookModel]): those of another one say nothing to it. (The file "look-2" is the same one, rounded otherwise.) */
         const val MODEL = "look-1"
         /** So many clips of each sort are learned from; of the ones before them only the names are kept, so that they stay hidden (or shown). */
         const val LEARN = 60

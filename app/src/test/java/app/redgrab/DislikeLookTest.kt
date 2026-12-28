@@ -193,6 +193,9 @@ class DislikeLookTest {
             vm.hidingShown = null
         }
         draw("list-coming") { picture.value = LookModel.State.Fetching(41_000_000, LookHalf.Picture.bytes); vm.hidingShown = Hides.Dislikes }
+        // A faster file is to come while the one before does the work.
+        draw("list-newer") { picture.value = LookModel.State.Ready; LookModel.of(LookHalf.Picture).newer.value = LookModel.State.Missing }
+        LookModel.of(LookHalf.Picture).newer.value = null
         vm.hidingShown = null
 
         // The clip view: open, looked at, doubtful.

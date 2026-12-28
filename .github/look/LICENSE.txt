@@ -1,4 +1,4 @@
-look-picture-1.onnx and look-words-1.onnx are the two halves of OpenCLIP ViT-B/16, trained by LAION on LAION-2B,
+look-picture-2.onnx and look-words-1.onnx are the two halves of OpenCLIP ViT-B/16, trained by LAION on LAION-2B,
 with the weights kept in 8 bits instead of 32 (made by .github/look/make-model.py). Nothing else was changed.
 
   Model:    https://huggingface.co/laion/CLIP-ViT-B-16-laion2B-s34B-b88K  (licence: MIT)

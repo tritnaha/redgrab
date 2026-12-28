@@ -414,7 +414,7 @@ object BugReport {
                 " (${if (prefs.previewCount == 0) "all" else prefs.previewCount.toString()}), unsaved ${if (prefs.previewUnsaved) "on" else "off"}, copies ${if (prefs.previewCopies) "on" else "off"} (${s.localPreviews.size}); fill screen ${if (prefs.playerFill) "on" else "off"}, buttons ${if (prefs.hideButtonsMs == 0) "stay" else "${prefs.hideButtonsMs} ms"}, Android's bar ${if (prefs.androidBar) "with them" else "away"}, names ${if (prefs.namesOnClip) "with them" else "in details"}",
             "Auto-update" to (if (prefs.autoUpdate) "on" else "off"),
             "Battery" to BatteryUse.brief(),
-            "Picture check" to LookModel.state(ctx).value.let { if (it is LookModel.State.Failed) "failed: ${it.why}" else it.toString().substringBefore('(').lowercase() } + "; " + (PictureCheck.pace.line() ?: "nothing looked at since the app was opened"),
+            "Picture check" to LookModel.state(ctx).value.let { if (it is LookModel.State.Failed) "failed: ${it.why}" else it.toString().substringBefore('(').lowercase() } + (LookModel.newer().value?.let { ", faster file to come" } ?: "") + "; " + (PictureCheck.pace.line() ?: "nothing looked at since the app was opened"),
         ).joinToString("\n") { (k, v) -> "$k: $v" }
     }
 

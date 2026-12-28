@@ -82,7 +82,7 @@ class DislikeDraftTest {
     @Test fun whatIsMissingInOneLine() {
         val r = LookModel.State.Ready; val m = LookModel.State.Missing
         assertEquals("Picture check not downloaded", checkMissing(m, m, false))
-        assertEquals("Picture check: downloading 45% of 123 MB", checkMissing(LookModel.State.Fetching(LookHalf.Picture.bytes * 45 / 100 + 1, LookHalf.Picture.bytes), m, true))
+        assertEquals("Picture check: downloading 45% of 91 MB", checkMissing(LookModel.State.Fetching(LookHalf.Picture.bytes * 45 / 100 + 1, LookHalf.Picture.bytes), m, true))
         assertEquals("Picture check: waiting for the download", checkMissing(LookModel.State.Waiting, m, false))
         assertEquals("Picture check: the server refused it (HTTP 403)", checkMissing(LookModel.State.Failed("The server refused it (HTTP 403)"), m, false))
         assertEquals("Picture check: doesn't run on this phone", checkMissing(LookModel.State.Unsupported, m, false))
@@ -91,12 +91,16 @@ class DislikeDraftTest {
 
     @Test fun howItStandsInOneLine() {
         val r = LookModel.State.Ready; val m = LookModel.State.Missing
-        assertEquals("123 MB", megabytes(LookHalf.Picture.bytes)); assertEquals("193 MB", megabytes(LookHalf.Picture.bytes + LookHalf.Words.bytes))
-        assertEquals("Not downloaded · 123 MB", checkLine(m, m, true, 0))
-        assertEquals("Downloading 50% of 123 MB", checkLine(LookModel.State.Fetching(LookHalf.Picture.bytes / 2 + 1, LookHalf.Picture.bytes), m, false, 0))
+        assertEquals("91 MB", megabytes(LookHalf.Picture.bytes)); assertEquals("161 MB", megabytes(LookHalf.Picture.bytes + LookHalf.Words.bytes))
+        assertEquals("Not downloaded · 91 MB", checkLine(m, m, true, 0))
+        assertEquals("Downloading 50% of 91 MB", checkLine(LookModel.State.Fetching(LookHalf.Picture.bytes / 2 + 1, LookHalf.Picture.bytes), m, false, 0))
         assertEquals("Own words: not downloaded · 70 MB", checkLine(r, m, true, 5))
-        assertEquals("own words aren't there: not asked for", "123 MB on this phone", checkLine(r, m, false, LookHalf.Picture.bytes))
+        assertEquals("own words aren't there: not asked for", "91 MB on this phone", checkLine(r, m, false, LookHalf.Picture.bytes))
         assertEquals("No connection", checkLine(LookModel.State.Failed("No connection"), r, true, 0))
         for (h in LookHalf.entries) assertTrue(checkLine(r, m, h == LookHalf.Words, 193_000_000).length <= 40)
+        // The new file is still to come while the one before does the work.
+        assertEquals("Faster file (91 MB) comes over Wi-Fi", checkLine(r, r, true, 5, m)); assertEquals("Faster file: downloading 50% of 91 MB", checkLine(r, m, false, 5, LookModel.State.Fetching(LookHalf.Picture.bytes / 2 + 1)))
+        assertEquals("Faster file: couldn't be downloaded", checkLine(r, m, false, 5, LookModel.State.Failed("Couldn't be downloaded")))
+        assertEquals("What is missing altogether comes first", "Own words: not downloaded · 70 MB", checkLine(r, m, true, 5, m)); assertEquals("No connection", checkLine(LookModel.State.Failed("No connection"), r, true, 0, m))
     }
 }

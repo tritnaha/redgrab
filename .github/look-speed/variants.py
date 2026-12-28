@@ -192,9 +192,9 @@ def main():
     new = lambda *a, **k: (lambda p: write(w, p, *a, **k))
     made = {
         "as shipped": (lambda p: maker.picture(w, p), ()),
-        "8 bits a column, by square": (new("row", "plain", "fast"), AWAKE),
-        "8 bits a column, by square, one attention step": (new("row", "mha", "fast"), AWAKE),
-        "8 bits a column, by square, 160 pixels": (new("row", "plain", "fast", 160), AWAKE),
+        "as shipped, threads awake during a look": (lambda p: maker.picture(w, p), AWAKE),
+        "a scale for every 32 numbers, as until 13.125": (new((8, 32, False, 4)), ()),
+        "as shipped, 160 pixels": (new("row", "plain", "fast", 160), ()),
     }
     x, true = pictures(24), None
     write(w, folder / "true.onnx", "float")

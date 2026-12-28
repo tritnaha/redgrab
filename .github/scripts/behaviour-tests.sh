@@ -36,8 +36,8 @@ if [ -z "$ONLY_CLASS" ]; then case "${PART:-}" in 0|1) HALF="-e numShards 2 -e s
 
 # The picture check's own file, where the job has fetched it (release.yml): handed to the tests that run the real one, which skip themselves without.
 LOOK=""
-if [ -s look/look-picture-1.onnx ]; then
-  adb push look/look-picture-1.onnx /data/local/tmp/look-picture-1.onnx > /dev/null && LOOK="-e lookPicture /data/local/tmp/look-picture-1.onnx"
+if [ -s look/look-picture-2.onnx ]; then
+  adb push look/look-picture-2.onnx /data/local/tmp/look-picture-2.onnx > /dev/null && LOOK="-e lookPicture /data/local/tmp/look-picture-2.onnx"
 fi
 echo "The picture check's file: ${LOOK:-not here, its tests are skipped}"
 

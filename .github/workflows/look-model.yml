@@ -1,5 +1,5 @@
 # Makes the two files the app's picture check fetches (app/src/main/java/app/redgrab/look/LookModel.kt) and publishes
-# them on this repository's releases page, as a pre-release of their own: tag "look-1". It is not a version of the app:
+# them on this repository's releases page, as a pre-release of their own: tag "look-2". It is not a version of the app:
 # the app's updater asks for the "latest release", which is never a pre-release, and the dev build only takes tags "dev-…".
 #
 #   make      no secrets, read-only: fetches LAION's published weights (one fixed file, its checksum is checked),
@@ -30,7 +30,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TAG: look-1
+  TAG: look-2
 
 jobs:
   make:
@@ -102,7 +102,7 @@ jobs:
 
           Both are halves of [OpenCLIP ViT-B/16](https://huggingface.co/laion/CLIP-ViT-B-16-laion2B-s34B-b88K), trained by LAION on LAION-2B, with weights in 8 bits. MIT licence, see LICENSE.txt.
           NOTES
-          gh release create "$TAG" look/*.onnx .github/look/LICENSE.txt --prerelease --latest=false --title "Picture check files 1 (not an app version)" --notes-file notes.md --target "$GITHUB_REF_NAME"
+          gh release create "$TAG" look/*.onnx .github/look/LICENSE.txt --prerelease --latest=false --title "Picture check files 2 (not an app version)" --notes-file notes.md --target "$GITHUB_REF_NAME"
           # What GitHub says it has now. (It can take a moment before it finds its own new release.)
           for try in 1 2 3 4 5; do
             if [ "$(there)" = "$named" ]; then echo "Published $TAG"; exit 0; fi

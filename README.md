@@ -203,7 +203,7 @@ Pushing a new `versionName` in `app/build.gradle.kts` runs `.github/workflows/re
 
 ### Picture check
 
-The files the app recognises pictures with aren't in the APK; it fetches them from the pre-release `look-1` when they are first needed. `.github/look` makes them from published weights, `.github/workflows/look-model.yml` checks them against `files.sha256` and publishes them. That pre-release is not an app version.
+The files the app recognises pictures with aren't in the APK; it fetches them from the pre-release `look-2` when they are first needed. `.github/look` makes them from published weights, `.github/workflows/look-model.yml` checks them against `files.sha256` and publishes them. That pre-release is not an app version.
 
 ## Project layout
 

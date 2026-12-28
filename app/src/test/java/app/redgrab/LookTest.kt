@@ -383,7 +383,7 @@ class LookTest {
         try { assertTrue(PictureCheck.ready(app)); assertTrue(PictureCheck.of(app) === PictureCheck.forTests) } finally { PictureCheck.forTests = null }
     }
 
-    private val PICTURE = "picture-2b7bfbf6.onnx"; private val WORDS = "words-4a94af0d.onnx"
+    private val PICTURE = "picture-da51766f.onnx"; private val WORDS = "words-4a94af0d.onnx"
     private val look get() = File(app.noBackupFilesDir, "look").apply { mkdirs() }
     private fun zeros(f: File, n: Long) = java.io.RandomAccessFile(f, "rw").use { it.setLength(n) }
 
@@ -450,6 +450,41 @@ class LookTest {
             zeros(File(look, WORDS), LookHalf.Words.bytes); LookModel.remove(app)
             assertEquals(0L, LookModel.bytes(app)); assertEquals(LookModel.State.Missing, picture.value); assertEquals(LookModel.State.Missing, words.value)
         } finally { LookModel.fetcherForTests = null; look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    /** The app is newer than the file on the phone. */
+    @Test fun theFileThatIsThereDoesItsWorkUntilTheNewOneHasCome() = runBlocking {
+        LookModel.restartForTests(library = true); runCatching { WorkManager.initialize(app, Configuration.Builder().build()) }
+        val old = File(look, LookHalf.Picture.old!!); val before = LookHalf.Picture.before!!.bytes; val new = File(look, PICTURE)
+        shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 4L shl 30; threshold = 1 })
+        val opened = java.util.Collections.synchronizedList(ArrayList<String>())
+        PictureCheck.restartForTests(words = { says { floatArrayOf(1f) } }) { f -> opened += f.name; says { floatArrayOf(1f) } }
+        try {
+            zeros(old, before); val state = LookModel.state(app); val newer = LookModel.newer()
+            assertEquals(LookModel.State.Ready, state.value); assertEquals(old, LookModel.file(app)); assertNull(newer.value)
+            val l = PictureCheck.of(app); val thumb = drawn(60, 50).second; assertNotNull(l.picture(clip("a", thumb)))
+            // By itself it waits for Wi-Fi, and is asked for once; by hand it doesn't wait.
+            LookModel.renew(app); LookModel.renew(app); assertEquals(LookModel.State.Missing, newer.value)
+            LookModel.renew(app, now = true); assertEquals(LookModel.State.Waiting, newer.value); assertEquals(LookModel.State.Ready, state.value)
+            // It doesn't come yet: the picture check goes on, and the other half's download leaves the old file alone.
+            LookModel.fetcherForTests = { f -> CheckedFetch(LookModel.plainClient(), "https://127.0.0.1:1/file", LookModel.BYTES, "00", f) { Long.MAX_VALUE } }
+            repeat(LookModel.TRIES) { LookModel.attempt(app) {} }; assertEquals(LookModel.State.Failed("Couldn't be downloaded"), newer.value); assertEquals(LookModel.State.Ready, state.value)
+            LookModel.fetcherForTests = almostThere(); LookModel.attempt(app, LookHalf.Words) {}; LookModel.remove(app, listOf(LookHalf.Words)); assertTrue(old.exists()); File(look, "removed").delete()
+            assertNotNull(l.picture(clip("b", thumb))); assertEquals(listOf(old.name), opened)
+            // There it is: the next picture is looked at with it, and the old one is gone.
+            val seen = java.util.Collections.synchronizedSet(HashSet<LookModel.State>())
+            assertEquals(CheckedFetch.End.Done, LookModel.attempt(app) { seen += state.value; seen += newer.value!! })
+            assertTrue(LookModel.State.Ready in seen && seen.any { it is LookModel.State.Fetching }); assertNull(newer.value); assertEquals(LookModel.State.Ready, state.value)
+            assertFalse(old.exists()); assertEquals(new, LookModel.file(app)); assertNotNull(l.picture(clip("c", thumb))); assertEquals(listOf(old.name, new.name), opened)
+            // The app was closed between the two: the old one goes at the next start.
+            LookModel.restartForTests(library = true); zeros(old, before); LookModel.state(app); assertEquals(new, LookModel.file(app)); LookModel.renew(app)
+            withTimeout(5_000) { while (old.exists()) delay(20) }; assertNull(newer.value)
+            // Only the old one there, and damaged: that is said, and the new one is what "Try again" fetches.
+            new.delete(); zeros(old, before); LookModel.fetcherForTests = null; assertFalse(LookModel.guard(app).sound()); assertFalse(old.exists()); assertEquals(LookModel.State.Failed("The file was damaged"), state.value)
+            LookModel.start(app); assertEquals(LookModel.State.Waiting, state.value)
+            // Not finished, or of another length: of no use to anybody.
+            zeros(old, before - 1); assertNull(LookModel.file(app)); LookModel.renew(app); assertNull(newer.value)
+        } finally { LookModel.fetcherForTests = null; LookModel.remove(app); PictureCheck.restartForTests(); look.deleteRecursively(); LookModel.restartForTests(library = false) }
     }
 
     @Test fun theFirstSentenceHasTheWordsFetched() = runBlocking {

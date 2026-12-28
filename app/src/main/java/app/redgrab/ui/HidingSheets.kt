@@ -247,14 +247,15 @@ private fun PictureCheckRow(own: Boolean, ask: (Question) -> Unit) {
     val scope = rememberCoroutineScope()
     val picture by remember { LookModel.state(ctx) }.collectAsStateWithLifecycle()
     val words by remember { LookModel.state(ctx, LookHalf.Words) }.collectAsStateWithLifecycle()
+    val newer by remember { LookModel.newer() }.collectAsStateWithLifecycle()
     // (Measured again whenever either half changes; not at every step of a download.)
-    val kept by produceState(0L, picture::class, words::class) { value = withContext(Dispatchers.IO) { LookModel.bytes(ctx) } }
+    val kept by produceState(0L, picture::class, words::class, newer == null) { value = withContext(Dispatchers.IO) { LookModel.bytes(ctx) } }
     val remove: () -> Unit = { scope.launch { LookModel.remove(ctx) } }
     ListItem(
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         leadingContent = { Icon(Icons.Default.ImageSearch, null) },
         headlineContent = { Text("Picture check") },
-        supportingContent = { Text(checkLine(picture, words, own, kept)) },
+        supportingContent = { Text(checkLine(picture, words, own, kept, newer)) },
         trailingContent = {
             when (picture) {
                 LookModel.State.Unsupported -> {}
@@ -263,6 +264,7 @@ private fun PictureCheckRow(own: Boolean, ask: (Question) -> Unit) {
                 // (With the picture half there, what is still missing for own words comes first: "Remove file" is for when all is there.)
                 LookModel.State.Ready -> if (own && words is LookModel.State.Failed) TextButton(onClick = { LookModel.start(ctx) }) { Text("Try again") }
                     else if (own && words == LookModel.State.Missing) TextButton(onClick = { LookModel.start(ctx, LookHalf.Words) }) { Text("Download") }
+                    else if (newer == LookModel.State.Missing || newer is LookModel.State.Failed) TextButton(onClick = { LookModel.renew(ctx, now = true) }) { Text(if (newer == LookModel.State.Missing) "Download" else "Try again") }
                     else TextButton(onClick = { ask(Question("Remove the picture check?", "Dislikes by picture stop until it is downloaded again.", "Remove", remove)) }) { Text("Remove file") }
                 else -> TextButton(onClick = remove) { Text("Stop") }
             }

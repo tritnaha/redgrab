@@ -260,7 +260,7 @@ class DislikeScreensTest {
         // (There is no background work in this test: the download can't be started, and that is said.)
         press("Download"); assertEquals("Picture check: couldn't start the download", row()); assertNotNull(saying("Try again")); assertNull(saying("Download"))
         picture.value = LookModel.State.Fetching(LookHalf.Picture.bytes * 45 / 100 + 1, LookHalf.Picture.bytes); pass(300)
-        assertEquals("Picture check: downloading 45% of 123 MB", row()); assertNull(saying("Try again")); assertNull(saying("Download"))
+        assertEquals("Picture check: downloading 45% of 91 MB", row()); assertNull(saying("Try again")); assertNull(saying("Download"))
         // Not where the kind was asked for, nor in a list of your own, nor in the clip view.
         val here = vm.discover; vm.discover = here.copy(feed = Feed.EromeSearch("black men")); pass(300); assertNull(row())
         vm.discover = here.copy(feed = Feed.RedditSaved); pass(300); assertNull(row()); vm.discover = here; pass(300); assertNotNull(row())
@@ -285,14 +285,14 @@ class DislikeScreensTest {
 
     @Test fun theDownloadStandsInTheSheetsPlace() {
         vm.toggleOnlinePick("er-0"); pass(300); press("Dislike")
-        assertNotNull(saying("The picture check downloads 123 MB once."))
+        assertNotNull(saying("The picture check downloads 91 MB once."))
         press("Black men"); press("Hide")
         assertTrue(vm.disliking!!.sent); assertEquals(1, vm.dislikes.kinds.size)
         // (There is no background work in this test: it says that it failed, and offers to try again.)
         picture.value = LookModel.State.Failed("No connection"); pass(300)
         assertNotNull(saying("No connection")); assertNotNull(saying("Try again")); assertNull(saying("Goes on when this is closed."))
         picture.value = LookModel.State.Fetching(LookHalf.Picture.bytes / 4 + 1, LookHalf.Picture.bytes); pass(300)
-        assertNotNull(saying("Downloading 25% of 123 MB")); assertNull(saying("Try again"))
+        assertNotNull(saying("Downloading 25% of 91 MB")); assertNull(saying("Try again"))
         picture.value = LookModel.State.Ready; pass(600)
         assertNull("it stays open with all there", vm.disliking)
         // What needs no pictures downloads nothing and just closes.
