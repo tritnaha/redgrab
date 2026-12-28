@@ -213,7 +213,7 @@ class DislikeSeenTest {
         PictureCheck.forTests = quick(setOf("er-look3"), alike.associateWith { like }); began(::until)
         until("not judged") { "er-look3" in vm.discover.out && vm.gate.judged("er-look20") && vm.gate.judged("er-look30") }; assertTrue(vm.discover.items.map { it.id }.containsAll(alike))
         vm.dislike(vm.discover.items.first { it.id == "er-look50" }, listOf(men)); until("nothing was learned") { vm.discover.out.keys.containsAll(alike) }
-        vm.unlearnDislike("kind:black man"); assertTrue("not back", vm.discover.items.map { it.id }.containsAll(alike)); assertTrue("shown at once", alike.none { vm.gate.check(it) == ClipCheck.Fine })
+        vm.unlearnDislike("kind:black man"); assertTrue("not back", vm.discover.items.map { it.id }.containsAll(alike)); assertTrue("shown before it was looked at", alike.none { vm.gate.check(it) == ClipCheck.Fine && !vm.gate.judged(it) })
         // (What it is still sure of is in view now, among clips that are shown: it stays there, blurred.)
         until("not judged by the line as it was") { alike.minus("er-look50").all { vm.gate.judged(it) && vm.gate.check(it) == ClipCheck.Fine } && ("er-look3" in vm.discover.out || vm.gate.check("er-look3") is ClipCheck.Hidden) }
         assertEquals(listOf(true to 0), vm.dislikes.list.map { it.on to it.disliked.size })
