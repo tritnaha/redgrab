@@ -384,7 +384,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 val toCloud = vm.keep == Keep.Cloud
                 val could = remember(s.clips, s.qualities, s.online, s.failures, toCloud) { if (toCloud) emptyList() else s.originals.filter(s::canOffload) }
                 val standing by remember { vm.download.map { it.paused || (it.problem && it.left > 0) }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
-                val going = remember(s, toCloud, standing, vm.uploadsPaused, vm.signedIn, vm.sessionState, vm.verifyNeeded, vm.mobileData, vm.autoBackupWifi) { if (toCloud) app.redgrab.CloudFill.said(s, vm.clipsHeld()) else "" }
+                val going = remember(s, toCloud, standing, vm.uploadsPaused, vm.backupPaused, vm.cloudPlain, vm.signedIn, vm.sessionState, vm.verifyNeeded, vm.mobileData, vm.autoBackupWifi) { if (toCloud) app.redgrab.CloudFill.said(s, vm.clipsHeld()) else "" }
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = { Icon(Icons.Default.Cloud, null) },

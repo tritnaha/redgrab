@@ -346,12 +346,13 @@ internal class PhoneLooker(private val ctx: Context, private val scope: Coroutin
             if (!whole || left == Left.Late && had.isNotEmpty() && out.size == had.size) null
             // The line broke off: what came is kept, and the rest is asked for again.
             else if (left == Left.Lost && out.isNotEmpty()) { films[c.id] = Film(out, false); null }
-            else out.also { if (it.isNotEmpty()) { films[c.id] = Film(it, !done); if (had.isEmpty()) pace.film() } }
+            // (Refused, it is judged by what came. With a new address there may be more of it, so that isn't noted as all.)
+            else out.also { if (it.isNotEmpty()) { films[c.id] = Film(it, !done && left != Left.Refused); if (had.isEmpty()) pace.film() } }
         } }
     }
 
-    /** Why no more of a video came: there is no more to be had, or enough was; the time was up; the line broke off. */
-    private enum class Left { None, Late, Lost }
+    /** Why no more of a video came: there is no more to be had, or enough was; the site doesn't give it (any more); the time was up; the line broke off. */
+    private enum class Left { None, Refused, Late, Lost }
 
     /** The moments of a video that were looked at, and whether that is [all] there is to be had. */
     private class Film(val seen: List<FloatArray>, val all: Boolean) {
@@ -410,7 +411,7 @@ internal class PhoneLooker(private val ctx: Context, private val scope: Coroutin
             } catch (_: Throwable) { } finally { got.close() } // A video that can't be read has no moments; that is all there is to say.
         } }
         val end = scope.launch { delay(PATIENCE); film.close(); job.cancel(); got.close() }
-        try { for ((b, ms) in got) { n++; read = ms; all = !each(b) || n == at.size; if (all) break }; if (!all) left = if (film.lost) Left.Lost else if (film.over) Left.Late else Left.None } finally { end.cancel(); film.close(); job.cancel() }
+        try { for ((b, ms) in got) { n++; read = ms; all = !each(b) || n == at.size; if (all) break }; if (!all) left = if (film.refused) Left.Refused else if (film.lost) Left.Lost else if (film.over) Left.Late else Left.None } finally { end.cancel(); film.close(); job.cancel() }
         // (One that was cut short says nothing about how long they take.)
         if (all) pace.read(read) else if (n == 0 && film.came > 0) inVain()
         return left
@@ -471,6 +472,8 @@ internal class RangedVideo(private val http: OkHttpClient, private val address: 
     val over get() = closed
     /** A request failed, with time left and not too much read: it is the line, not the video. */
     @Volatile var lost = false; private set
+    /** The site doesn't give it (any more): asking again at this address won't change that. */
+    @Volatile var refused = false; private set
 
     override fun getSize(): Long { if (whole < 0) having(0); return whole }
 
@@ -501,9 +504,10 @@ internal class RangedVideo(private val http: OkHttpClient, private val address: 
     }
 
     private fun fetch(from: Long, bytes: Int): ByteArray {
-        val left = (until - System.nanoTime()) / 1_000_000
+        // (In ns: rounded down to ms, the request would end a moment before [until], and look like a broken line.)
+        val left = until - System.nanoTime()
         if (closed || left <= 0 || came >= most) throw IOException("Not read any further")
-        val c = http.newCall(Request.Builder().url(address).header("Range", "bytes=$from-${from + bytes - 1}").build()).also { it.timeout().timeout(left, TimeUnit.MILLISECONDS) }
+        val c = http.newCall(Request.Builder().url(address).header("Range", "bytes=$from-${from + bytes - 1}").build()).also { it.timeout().timeout(left, TimeUnit.NANOSECONDS) }
         synchronized(calls) { calls += c }
         try {
             // Closed between the check above and now: nobody else would hang up.
@@ -511,6 +515,7 @@ internal class RangedVideo(private val http: OkHttpClient, private val address: 
             return c.execute().use { r ->
                 // Anything else would be the whole video.
                 val range = r.header("Content-Range")
+                if (r.code in 400..499 && r.code != 408 && r.code != 425 && r.code != 429) refused = true
                 if (r.code != 206 || range?.startsWith("bytes $from-") != true) throw IOException("HTTP ${r.code}")
                 val total = range.substringAfter('/', "").toLongOrNull() ?: throw IOException("No length")
                 val want = minOf(bytes.toLong(), total - from).toInt()

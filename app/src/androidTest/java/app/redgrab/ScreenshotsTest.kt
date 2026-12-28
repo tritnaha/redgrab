@@ -3999,10 +3999,12 @@ class ScreenshotsTest {
             await("On RedGifs only"); await("0 clips")
             check(!device.hasObject(By.text("Save RedGifs videos to"))) { "Settings still asks where RedGifs videos are saved: ${onScreen()}" }
             shot("v13-mode-cloud-space")
+            // (The first page has a "Change" of its own. Pressed before that page is there, the tap lands where one of the search results had it: on SFW mode.)
             scenario.onActivity { vm.settingsQuery = "" }
+            await("Mode"); check(device.wait(Until.gone(By.text("Hidden tags")), 15_000)) { "the search is still there: ${onScreen()}" }; device.waitForIdle()
 
             // Everything back: out of the mode.
-            press("Change"); press("Phone"); await("Save clips to the phone?"); press("Save all")
+            press("Change"); await("Phone with cloud backup"); press("Phone"); await("Save clips to the phone?"); press("Save all")
             within({ "not everything came back: ${how()}" }) { clips.all(::here) && ended() && lib.state.value.cloudFiles.isEmpty() }
             check(far.id in lib.state.value.saved && file(far).readBytes().contentEquals(sample)) { "the one from RedGifs didn't come back: ${how()}" }
             lib.delete(listOf(far.id), emptyList(), hide = false)
@@ -4028,7 +4030,7 @@ class ScreenshotsTest {
             Log.i("RedGrabTest", "cloud only: ${stand.uploads.size} uploads, ${stand.reads.size} reads")
         } finally {
             BackupJob.stop(app)
-            scenario.onActivity { vm.closePlayer(); vm.keepAsk = null; vm.cloudMoveAsk = null; vm.keepShown = false; vm.setKeep(Keep.Phone); vm.filter = Filter.Saved; vm.changePlayerInfo(infoBefore) }
+            scenario.onActivity { vm.closePlayer(); vm.settingsQuery = ""; if (vm.sfw) vm.changeSfw(false); vm.keepAsk = null; vm.cloudMoveAsk = null; vm.keepShown = false; vm.setKeep(Keep.Phone); vm.filter = Filter.Saved; vm.changePlayerInfo(infoBefore) }
             BackupJob.connect = connect
             AutoState.quiet = AutoState.QUIET; StayOnPhone.ms = 10 * 60_000L; CloudFill.free = CloudFill.FREE
             DownloadWorker.stop(app); DownloadWorker.clear(app); DownloadWorker.clientForTests = null; prefs.syncWifiOnly = wifiBefore

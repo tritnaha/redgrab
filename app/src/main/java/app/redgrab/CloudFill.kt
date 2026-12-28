@@ -69,7 +69,9 @@ object CloudFill {
         // Your own queue goes first, also where it stands and nothing in the library says so any more.
         val stands = p.downloadOwnPaused || (lib.queued.value.isNotEmpty() && !DownloadWorker.active && !lib.download.value.waiting)
         return when {
-            p.uploadsPaused -> "uploads are paused"
+            // (Also what you asked for by hand and paused: nothing else goes up beside it.)
+            p.uploadsPaused || p.cloudHeld || BackupJob.current(p)?.paused == true -> "uploads are paused"
+            p.cloudPlain > 0 -> "waiting for encryption"
             p.signedIn && p.pendingVerification != null -> "RedGifs wants a human check"
             !session(p, state) -> "sign in to RedGifs first"
             stands -> "the download is paused"

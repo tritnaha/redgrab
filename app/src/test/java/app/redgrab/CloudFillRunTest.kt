@@ -784,4 +784,19 @@ class CloudFillRunTest {
         // A backup made there before RedGifs has been synced says the same.
         val again = lib.backupData(withFiles = false); assertTrue(lib.raw.isEmpty()); assertEquals(ids.drop(2), again.unsaved)
     }
+
+    /** Nothing comes by itself for as long as [what] stands, however long that is, and Settings says [why]. */
+    private fun stands(why: String, what: () -> Unit) {
+        online(listOf("aa", "bb", "cc")); quiet(); what()
+        repeat(3) { look() }; hoursPass(30); repeat(3) { look() }
+        val queue = queue(); val said = said()
+        prefs.cloudPlain = 0; prefs.cloudClips = 0; prefs.cloudHeld = false; prefs.backupJob = null
+        assertTrue(queue.isEmpty()); assertEquals("3 clips · $why", said)
+    }
+    @Test fun settingsSayThatWhatYouMovedIsPaused() = stands("uploads are paused") {
+        known("mine"); file("mine").writeText("clip mine"); lib.markSaved("mine", Quality.HD); lib.askCloud(CloudTask.MOVE, listOf("mine")); look()
+        BackupJob.pause(app); assertFalse(prefs.uploadsPaused)
+    }
+    @Test fun settingsSayThatALibraryThatLooksEmptiedIsHeld() = stands("uploads are paused") { prefs.cloudClips = 5000 }
+    @Test fun settingsSayThatEncryptingIsNotDone() = stands("waiting for encryption") { prefs.cloudPlain = 3 }
 }

@@ -204,9 +204,9 @@ class LookPaceTest {
         companion object { val lacking = HashSet<Long>() }
     }
     /** A film of a megabyte that is different at each moment, from a server that answers while [ok] says so of the how-manieth request. */
-    private fun parted(ok: (Int) -> Boolean): Pair<LocalServer, AtomicInteger> {
+    private fun parted(no: Int = 503, ok: (Int) -> Boolean): Pair<LocalServer, AtomicInteger> {
         val film = ByteArray(1_000_000) { (it / 100_000 * 20).toByte() }; val n = AtomicInteger()
-        return LocalServer(false) { q -> if (!ok(n.incrementAndGet())) Answer(503, ByteArray(0)) else { val (from, to) = q.headers.getValue("range").removePrefix("bytes=").split('-').map { it.toInt() }
+        return LocalServer(false) { q -> if (!ok(n.incrementAndGet())) Answer(no, ByteArray(0)) else { val (from, to) = q.headers.getValue("range").removePrefix("bytes=").split('-').map { it.toInt() }
             val end = minOf(to + 1, film.size); Answer(206, film.copyOfRange(from, end), mapOf("Content-Range" to "bytes $from-${end - 1}/${film.size}")) } } to n
     }
 
@@ -230,5 +230,30 @@ class LookPaceTest {
             assertEquals(2, l.moments(c) { it.size == 2 }!!.size); assertEquals(2, l.moments(c)!!.size)
             val asked = n.get(); assertEquals(2, l.moments(c)!!.size); assertEquals(asked, n.get())
         } } finally { Parts.lacking.clear() }
+    }
+
+    /** One moment was enough at first. When the rest is wanted the address is no longer served: that won't change, so it is judged by what there is until there is a new address. */
+    @Test @Config(shadows = [Parts::class]) fun aVideoThatIsRefusedIsJudgedByWhatThereIs() = runBlocking {
+        Parts.lacking.clear()
+        for (no in listOf(403, 404, 410)) { var gone = false; val (s, n) = parted(no) { !gone }; s.use {
+            val l = looker(0); val c = clip("no$no").copy(sd = s.at("127.0.0.1")); assertEquals(1, l.moments(c) { true }!!.size)
+            gone = true; val before = n.get(); repeat(5) { assertEquals("HTTP $no", 1, l.moments(c)?.size) }
+            // (The next piece may have been on its way when the first moment was enough.)
+            assertTrue("${n.get() - before}", n.get() - before <= 6)
+            // Listed anew, with an address that is served: then the rest is looked at as well.
+            gone = false; assertEquals("HTTP $no, served again", MOMENTS.size, l.moments(c)?.size)
+        } }
+        // Too much at once passes: that is asked for again.
+        val (s, _) = parted(429) { it <= 2 }; s.use { assertEquals(null, looker(0).moments(clip("429").copy(sd = s.at("127.0.0.1")))) }
+    }
+
+    /** The time is up while a piece is on its way: that is no broken line, and what came until then is what it gets. */
+    @Test fun timeThatIsUpIsNoBrokenLine() {
+        val film = ByteArray(1_000_000)
+        LocalServer(false) { q -> val from = q.headers.getValue("range").removePrefix("bytes=").substringBefore('-').toInt(); if (from > 0) Thread.sleep(5_000); Answer(206, film.copyOf(1_000), mapOf("Content-Range" to "bytes $from-${from + 999}/1000000")) }.use { s ->
+            val lost = List(60) { pool.submit<Boolean> { RangedVideo(OkHttpClient(), s.at("127.0.0.1"), 3_000, piece = 1_000).use { v ->
+                v.readAt(0, ByteArray(10), 0, 10); assertTrue(runCatching { v.readAt(500_000, ByteArray(10), 0, 10) }.exceptionOrNull() is java.io.IOException); assertTrue(v.over); v.lost } } }.count { it.get() }
+            assertEquals(0, lost)
+        }
     }
 }
