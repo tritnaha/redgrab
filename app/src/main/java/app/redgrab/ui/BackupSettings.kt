@@ -186,11 +186,11 @@ fun BackupSettings(vm: MainViewModel) {
         }, vm.autoBackup && vm.cloudSignedIn, enabled = vm.cloudSignedIn && !locked, onChange = vm::changeAutoBackup)
         if (vm.autoBackup && vm.cloudSignedIn) {
             if (lib.cloudHeld) ActionRow(Icons.Default.PauseCircle, "Paused", "Far fewer clips here than in the last backup.", "Carry on", "automatic backup held emptied", error = true) { vm.backUpAnyway() }
-            if (vm.autoBackupFiles) lib.cloudWaiting?.size.let { n ->
+            if (vm.autoBackupFiles) lib.notInCloud?.first.let { n ->
                 ActionRow(if (n == 0) Icons.Default.CloudDone else Icons.Default.CloudQueue, "Saved clips", when (n) {
                     null -> "Not looked at yet."
-                    0 -> "All in the cloud." + if (lib.keptOnline.isEmpty()) "" else " %,d more ${lib.onlineLabel.replaceFirstChar(Char::lowercase)}.".format(lib.keptOnline.size)
-                    else -> counted(n, "clip") + " not in the cloud yet." + if (vm.backupAuto) "\n" + vm.backupStatus.orEmpty().lineSequence().first() else ""
+                    0 -> "All in the cloud" + (lib.notInCloud?.second?.takeIf { it > 0 }?.let { ", except %,d phone only".format(it) } ?: "") + "." + if (lib.keptOnline.isEmpty()) "" else " %,d more ${lib.onlineLabel.replaceFirstChar(Char::lowercase)}.".format(lib.keptOnline.size)
+                    else -> (if (vm.backupUnfinished) "Not finished." else counted(n, "clip") + " not in the cloud yet.") + if (vm.backupAuto) "\n" + vm.backupStatus.orEmpty().lineSequence().first() else ""
                 }, null, "automatic backup uploaded waiting elgiganten cloud")
             }
             SwitchRow(Icons.Default.SdStorage, "Include files", if (vm.autoBackupFiles) "Every saved file." else "Off: links only.", vm.autoBackupFiles, enabled = !locked, onChange = vm::changeAutoBackupFiles)
@@ -209,7 +209,7 @@ fun BackupSettings(vm: MainViewModel) {
     if (leaving) AlertDialog(
         onDismissRequest = { leaving = false },
         title = { Text("Sign out?") },
-        text = { Text(counted(lib.cloudOnly.size, "clip") + " can't be played until you sign in again.") },
+        text = { Text(counted(lib.inCloudOnly, "clip") + " can't be played until you sign in again.") },
         confirmButton = { TextButton(onClick = { leaving = false; vm.cloudSignOut() }) { Text("Sign out") } },
         dismissButton = { TextButton(onClick = { leaving = false }) { Text("Cancel") } },
     )

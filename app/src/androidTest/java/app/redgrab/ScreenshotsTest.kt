@@ -2925,10 +2925,10 @@ class ScreenshotsTest {
             check(p.total == saved && p.done == saved && p.gone == 1 && p.message == null) { "asked about ${p.done} of ${p.total} ($saved saved), ${p.gone} gone, ${p.message}" }
             check(asked.size == saved && asked.distinct().size == saved) { "RedGifs was asked ${asked.size} times for $saved clips" }
             val after = vm.state.value
-            check(after.online[mine[0].id] == false && after.online.count { it.value } == saved - 1 && after.onlyHere == 1) { "${after.online.size} answers kept, ${after.onlyHere} only here" }
+            check(after.online[mine[0].id] == false && after.online.count { it.value } == saved - 1 && after.removed == 1 && after.imported == 0) { "${after.online.size} answers kept, ${after.removed} removed, ${after.imported} imported" }
             scenario.onActivity { vm.adv = vm.adv.copy(reach = Reach.Here) }
             await("Filters · 1")
-            check(shown() == listOf(mine[0].id)) { "\"Only on this phone\" shows ${shown().size} clips" }
+            check(shown() == listOf(mine[0].id)) { "\"Imported or removed\" shows ${shown().size} clips" }
             scenario.onActivity { vm.adv = vm.adv.copy(reach = Reach.Unknown) }
             check(shown().isEmpty()) { "after asking, ${shown().size} clips still count as not checked" }
             scenario.onActivity { vm.clearFilters() }
@@ -2944,7 +2944,7 @@ class ScreenshotsTest {
             tab("Settings"); await("Accounts")
             scenario.onActivity { vm.settingsQuery = "removed online" }
             await("Removed online")
-            check(device.wait(Until.hasObject(By.textContains("1 only on this phone")), 20_000)) { "Settings doesn't count the clip that is only here; on screen: ${onScreen()}" }
+            check(device.wait(Until.hasObject(By.textContains("1 removed")), 20_000)) { "Settings doesn't count the clip its site no longer has; on screen: ${onScreen()}" }
             check(device.hasObject(By.textContains(Format.size(after.bytes)))) { "Settings doesn't say what the library takes; on screen: ${onScreen()}" }
             check(device.hasObject(By.text("Compare formats"))) { "no row for comparing formats; on screen: ${onScreen()}" }
             shot("v13-settings-library")
@@ -4161,7 +4161,7 @@ class ScreenshotsTest {
                 val x = Smaller.sum(ready.items, l)
                 check(x.convert == 2 && x.ask == 1 && x.now == big * 2 && x.after < x.now && x.left == mapOf(Smaller.Why.Small to 1)) { "${l.label} would convert ${x.convert}, ask about ${x.ask}, leave ${x.left}" }
             }
-            check(device.hasObject(By.textContains("2 of 3 clips")) && device.hasObject(By.textContains("1 already small")) && device.hasObject(By.textContains("1 only on this phone"))) {
+            check(device.hasObject(By.textContains("2 of 3 clips")) && device.hasObject(By.textContains("1 already small")) && device.hasObject(By.textContains("1 can't be downloaded again"))) {
                 "the question doesn't say what is converted and what is left; on screen: ${onScreen()}" }
             check(Smaller.Level.entries.all { device.hasObject(By.text(it.label)) } && device.findObjects(By.textContains("frees about")).size == 3) { "the levels don't say what they free; on screen: ${onScreen()}" }
             // Under the levels, the two that would be converted, each with what it frees, in an order to choose.
@@ -4197,7 +4197,7 @@ class ScreenshotsTest {
             val second = state().ask ?: error("the run ended without asking about the clip that is only on this phone: left ${state().left}")
             check(second.irreplaceable && second.more == 0) { "asked as if it could be fetched again" }
             check(file(first).length() == made) { "the first wasn't replaced after Yes: ${file(first).length()} B" }
-            within({ "the question doesn't say the clip is only on this phone; on screen: ${onScreen()}" }, 20_000) { device.hasObject(By.text("Only on this phone")) && !device.hasObject(By.textStartsWith("For all selected")) }
+            within({ "the question doesn't say the clip is only on this phone; on screen: ${onScreen()}" }, 20_000) { device.hasObject(By.text("Can't be downloaded again")) && !device.hasObject(By.textStartsWith("For all selected")) }
             device.findObject(By.text("No")).click()
             within({ "the run didn't end: ${state().copy(items = emptyList())}" }) { state().phase == Smaller.Phase.Done }
             val end = state()

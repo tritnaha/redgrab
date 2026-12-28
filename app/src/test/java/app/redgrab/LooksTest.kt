@@ -148,12 +148,12 @@ private fun Sample(online: Boolean) {
         }
     }
     val p = HeadParts(
-        name = if (online) "RedGifs" else "All saved", sub = if (online) "Online · Trending" else "1,284 on phone · 37 to save", online = online,
+        name = if (online) "RedGifs" else "All saved", subs = if (online) listOf("Online · Trending") else savedLines(1284, "12.40 GB", 40, 37, false), online = online,
         nameLeads = online, nameMenu = { _, _ -> },
         labels = if (online) listOf(HeadLabel("For you", on = true) {}, HeadLabel("Trending") {}, HeadLabel("Niches", 12, menu = true) {}, HeadLabel("Tags", 4, menu = true) {}, HeadLabel("Browse niches") {})
             else listOf(HeadLabel("All saved", 1284, on = true) {}, HeadLabel("Liked", 310, band = bands.lastOrNull()) {}, HeadLabel("Evening", 96, band = bands.getOrNull(0)) {},
                 HeadLabel("Coast", 41, band = bands.getOrNull(1)) {}, HeadLabel("Hills", 18, band = bands.getOrNull(2)) {}, HeadLabel("Unsorted", 12) {}),
-        actions = actions, query = "", onQuery = {}, hint = if (online) "Search RedGifs (tags, words)…" else "Search tags, performers, IDs…",
+        actions = actions, query = "", onQuery = {}, hints = if (online) listOf("Search RedGifs (tags, words)…") else if (l.head == Head.Labels) savedLines(1284, "12.40 GB", 40, 37, false).map { "Search · $it" } else listOf("Search tags, performers, IDs…"),
         searchTools = if (online) ({ IconButton({}) { Icon(Icons.Default.History, null) }; IconButton({}) { Icon(Icons.Default.Category, null) } }) else null,
         chips = if (online && (l.head == Head.Labels || l.head == Head.Slim)) null else chips,
         states = if (online) null else ({ FilterChip(false, {}, { Text("Removed · 2") }) }),

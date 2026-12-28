@@ -122,6 +122,25 @@ class NewFirstTest {
         assertEquals(listOf(11, 0, 11), listOf(again.files, again.sent, again.there)); assertEquals(11, up().size)
     }
 
+    @Test fun aClipIsSaidToBeInTheCloudOnlyOnceThatWasLookedUp() {
+        before(); back(); assertTrue(lib.lookAtCloud().isEmpty())
+        fun said(id: String) = lib.state.value.let { s -> s.place(s.clips.first { it.id == id }) }
+        fun all() = lib.state.value.savedWhere()
+        assertEquals("In the cloud", said("c1")); assertEquals("On this phone. All in the cloud too.", all())
+        // Just saved: nobody has looked yet. Then it waits, then it is there.
+        saveNow("new"); assertEquals("Not in the cloud yet", said("new")); assertEquals("On this phone. 1 not in the cloud yet.", all())
+        assertEquals(setOf(file("new")), lib.lookAtCloud()); assertEquals("Not in the cloud yet", said("new"))
+        lib.uploadNew(cloud, none, {}) {}; assertTrue(lib.lookAtCloud().isEmpty()); assertEquals("In the cloud", said("new"))
+        // A save folder that can't be reached says nothing about the cloud.
+        prefs.folderUri = android.net.Uri.parse("content://gone.example/tree/x")
+        lib.lookAtCloud(); assertNull(lib.state.value.cloudWaiting); assertNull(said("c1")); assertEquals("Saved on this phone.", all())
+        prefs.folderUri = PrivateDocs.TREE; lib.lookAtCloud(); assertEquals("In the cloud", said("c1"))
+        // The sign-in has run out when something is to go up: from then on nothing is claimed.
+        BackupJob.connect = { _, _ -> ElgigantenCloud(prefs, stand.http).at("RedGrab") }
+        job(); run()
+        assertNull(prefs.cloudRefresh); assertNull(lib.state.value.cloudWaiting); save("later"); assertNull(said("later"))
+    }
+
     @Test fun oneSavedWhileFilesAreOnlyBeingReadGoesUpBeforeThem() {
         before()
         var left = 12

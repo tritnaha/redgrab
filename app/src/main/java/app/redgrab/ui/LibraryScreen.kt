@@ -177,11 +177,13 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
 
-    val shown = remember(s.clips, s.qualities, s.onlineOnly, s.cloudFiles, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection, s.savedAt, s.sizes) {
+    // What only two of the filters ask about: where a clip is, and whether its site still has it. The lists are made again for it only while one of those is on.
+    val asked = if (vm.adv.cloud == null && vm.adv.reach == Reach.Any) null else listOf(s.cloudWaiting, s.cloudSeen, s.stays, s.online)
+    val shown = remember(s.clips, s.qualities, s.onlineOnly, s.cloudFiles, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection, s.savedAt, s.sizes, asked) {
         visibleClips(s, vm.filter, vm.query, vm.facet, vm.adv, vm.origin, vm.collection)
     }
     // Counts for the title's menu, within the current state filter, search, tag and filters.
-    val scopeBase = remember(s.clips, s.qualities, s.onlineOnly, s.cloudFiles, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv, s.sizes) {
+    val scopeBase = remember(s.clips, s.qualities, s.onlineOnly, s.cloudFiles, s.failures, s.unseen, s.watched, vm.filter, vm.query, vm.facet, vm.adv, s.sizes, asked) {
         visibleClips(s, vm.filter, vm.query, vm.facet, vm.adv)
     }
     // The two numbers under the title are for what the title names: one collection, a kind of clip, a tag or a search,
@@ -191,10 +193,10 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
         if (!narrowedTo) null else visibleClips(s, Filter.All, vm.query, vm.facet, AdvFilters(), vm.origin, vm.collection).filter { !it.isCopy }
     }
     val onPhone = titled?.count { it.id in s.saved } ?: s.savedCount
-    val inCloud = titled?.count { it.id in s.cloudOnly } ?: s.originals.count { it.id in s.cloudOnly }
+    val inCloud = titled?.count { it.id in s.cloudOnly } ?: s.inCloudOnly
     val toSave = titled?.count { it.id !in s.saved && it.id !in s.dead && it.id !in s.away } ?: s.newCount
     // What those files take, edited copies included; nothing is said until the folder has been measured.
-    val room = remember(titled, s.sizes) { (titled?.let { Sizes.of(s, it) } ?: s.bytes).takeIf { it > 0 }?.let(Format::size) }
+    val room = remember(titled, s.sizes) { (titled?.let { Sizes.of(s, it) } ?: s.bytes).takeIf { it > 0 }?.let(Format::roughly) }
     val originCounts = remember(scopeBase) { Origin.entries.associateWith { o -> scopeBase.count { o.matches(s, it) } } }
     val collectionCounts = remember(scopeBase) { scopeBase.flatMap { it.cols }.groupingBy { it }.eachCount() }
     var scopeMenu by remember { mutableStateOf(false) }
@@ -223,7 +225,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     // Back with clips picked puts the picking away, nothing else.
     BackHandler(selecting) { vm.selection = emptySet() }
     // Chip counts follow the current search/tag/performer filter.
-    val narrowed = remember(s.clips, s.qualities, vm.query, vm.facet, vm.adv, s.sizes) { visibleClips(s, Filter.All, vm.query, vm.facet, vm.adv, fold = false) }
+    val narrowed = remember(s.clips, s.qualities, s.onlineOnly, s.cloudFiles, s.failures, vm.query, vm.facet, vm.adv, s.sizes, asked) { visibleClips(s, Filter.All, vm.query, vm.facet, vm.adv, fold = false) }
     val counts = remember(narrowed, s.qualities, s.onlineOnly, s.cloudFiles) {
         // As many as there are tiles under each filter: a clip and its edited copies are one, except under "Edited".
         intArrayOf(
@@ -282,11 +284,10 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     val title = vm.collection?.let { id -> s.shelves.firstOrNull { it.id == id }?.name ?: "Collection" }
         ?: if (vm.origin == Origin.All) (if (vm.filter == Filter.Saved) "All saved" else "All clips") else vm.origin.label
     // The three big number cards, folded into one line.
-    val sub = when {
-        s.refreshing -> s.refreshMessage.ifEmpty { "Syncing…" }
-        s.clips.isEmpty() -> if (vm.offline) "Offline" else "On this phone"
-        else -> (if (vm.offline) "Offline · " else "") + "%,d on phone".format(onPhone) + (room?.let { " · $it" } ?: "") + (if (inCloud > 0) " · %,d in cloud".format(inCloud) else "") +
-            (if (toSave > 0) " · %,d to save".format(toSave) else " · all saved")
+    val subs = when {
+        s.refreshing -> listOf(s.refreshMessage.ifEmpty { "Syncing…" })
+        s.clips.isEmpty() -> listOf(if (vm.offline) "Offline" else "On this phone")
+        else -> app.redgrab.savedLines(onPhone, room, inCloud, toSave, vm.offline)
     }
     val more = listOf(Origin.Synced, Origin.Imported, Origin.Online).filter { has[it] == true }
     // What the tab shows: everything, a kind of clip, or one collection. A tag or the filters still apply on top.
@@ -326,7 +327,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
             DropdownMenu(menu, { menu = false }) {
                 // Everything that isn't on the phone yet, in one go.
                 if (!dlRunning && s.newCount > 0 && vm.signedIn) DropdownMenuItem(
-                    text = { Text("Save all %,d not on this phone".format(s.newCount)) },
+                    text = { Text("Save all %,d not saved yet".format(s.newCount)) },
                     leadingIcon = { Icon(Icons.Default.CloudDownload, null) },
                     onClick = { menu = false; confirmSaveAll = true })
                 DropdownMenuItem(
@@ -348,7 +349,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
         }
     }
     val parts = if (!themed) null else HeadParts(
-        name = title, sub = sub,
+        name = title, subs = subs,
         nameMenu = { open, close -> DropdownMenu(open, close) { ScopeItems(close) } },
         // One tap to another shelf, where the theme shows them: in the order of the menu, collections with their band.
         labels = if (l.head != Head.Labels && l.head != Head.Slim) emptyList() else buildList {
@@ -363,7 +364,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
         },
         actions = tools,
         // A top that is all labels has no line for the numbers: they are said where the search is.
-        query = vm.query, onQuery = { vm.query = it }, hint = if (l.head == Head.Labels) "Search · $sub" else "Search tags, performers, IDs…",
+        query = vm.query, onQuery = { vm.query = it }, hints = if (l.head == Head.Labels) subs.map { "Search · $it" } else listOf("Search tags, performers, IDs…"),
         keepSearch = vm.query.isNotEmpty(), onCloseSearch = { vm.query = "" },
         chips = if (s.clips.isNotEmpty() && l.head != Head.Slim) ({ SavedRow(vm, s, m.head) { showFilters = true } }) else null,
         states = if (s.clips.isNotEmpty() && l.head == Head.Slim) ({ SavedStates(vm, s, basic = false) }) else null,
@@ -437,8 +438,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                                     modifier = Modifier.weight(1f, fill = false))
                                 Icon(Icons.Default.ArrowDropDown, null, Modifier.size(22.dp))
                             }
-                            Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Fitting(subs, MaterialTheme.typography.labelSmall, MaterialTheme.colorScheme.onSurfaceVariant)
                           }
                           // With the controls "in the title", the order and the filters are in the same place as what to show.
                           if (!inTitle) DropdownMenu(scopeMenu, { scopeMenu = false }) { ScopeItems { scopeMenu = false } }
@@ -947,7 +947,7 @@ private fun SavedStates(vm: MainViewModel, s: LibraryState, basic: Boolean) {
     // Shown only when there is something: clips kept online only, new arrivals, failed downloads, clips the site has deleted.
     if (s.cloudOnly.isNotEmpty()) FilterChip(vm.filter == Filter.Cloud,
         { vm.filter = if (vm.filter == Filter.Cloud) Filter.Saved else Filter.Cloud },
-        { Text("In my cloud only · %,d".format(s.cloudOnly.size)) })
+        { Text("In my cloud only · %,d".format(s.inCloudOnly)) })
     if (s.keptOnline.isNotEmpty()) FilterChip(vm.filter == Filter.Online,
         { vm.filter = if (vm.filter == Filter.Online) Filter.Saved else Filter.Online },
         { Text("${s.onlineLabel} · %,d".format(s.keptOnline.size)) },

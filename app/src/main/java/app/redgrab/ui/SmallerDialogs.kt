@@ -127,7 +127,7 @@ fun SmallerDialogs(vm: MainViewModel) {
                                 "%,d of %,d".format(sum.convert, st.items.size) + if (st.items.size == 1) " clip" else " clips",
                                 Smaller.reasons(sum.left).takeIf { it.isNotEmpty() }?.let { "Left alone: $it" },
                                 "%,d not chosen".format(st.items.size - chosen.size).takeIf { chosen.size < st.items.size },
-                                "%,d only on this phone: asked one by one".format(sum.ask).takeIf { sum.ask > 0 },
+                                "%,d can't be downloaded again: asked one by one".format(sum.ask).takeIf { sum.ask > 0 },
                             )
                             Text(lines.joinToString(". "), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
                         }
@@ -238,7 +238,7 @@ private fun SmallerReview(vm: MainViewModel, ask: Smaller.Ask) {
                     SegmentedButton(selected = !original, onClick = { original = false }, shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("Smaller") }
                 }
                 Text("${Format.size(ask.before)} → ${Format.size(ask.after)} · −${((ask.before - ask.after) * 100 / ask.before.coerceAtLeast(1)).toInt()}% · ${ask.db.toInt()} dB")
-                if (ask.irreplaceable) Text("Only on this phone", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                if (ask.irreplaceable) Text("Can't be downloaded again", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 else if (ask.more > 0) Row(Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { all = !all }, verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = all, onCheckedChange = null)
                     Text("For all selected (%,d more)".format(ask.more), modifier = Modifier.padding(start = 12.dp))

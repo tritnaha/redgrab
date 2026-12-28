@@ -141,6 +141,8 @@ data class LibraryState(
     val onlineOnly: Set<String> = emptySet(),
     /** With backing up as you save on: clips with a saved file that isn't known to be in the cloud yet. null = off, or not looked at. */
     val cloudWaiting: Set<String>? = null,
+    /** The saved clips there were when that was looked up: of one saved since, nothing is known yet. null = all of them. */
+    val cloudSeen: Set<String>? = null,
     /** Of those that are: edited ones the cloud has as their original and their settings. */
     val cloudNotes: Set<String> = emptySet(),
     /** Backing up as you save is paused: far fewer clips here than in the last backup. */
@@ -166,6 +168,10 @@ data class LibraryState(
     val saved: Set<String> by lazy { qualities.filterValues { it.isNotEmpty() }.keys + clips.filter { c -> c.copyFile != null && c.copyFile !in cloudFiles }.map { it.id } }
     /** The files of each clip that is in the cloud and has none on the phone. */
     val cloudOnly: Map<String, List<CloudOnlyRow>> by lazy { cloudFiles.values.groupBy { it.clip }.filterKeys { it !in saved && it in listed } }
+    /** How many clips that are, one with its edited copies as one: as many as there are tiles. */
+    val inCloudOnly: Int by lazy { foldCopies(clips.filter { it.id in cloudOnly }).size }
+    /** Clips on their way to the cloud ([up]) or back, counted in the same way. */
+    fun onTheWay(up: Boolean): Int = if (moving.isEmpty()) 0 else foldCopies(clips.filter { moving[it.id] == up }).size
     /** Clips that are kept without a file on the phone: online only, or in the cloud only. */
     val away: Set<String> by lazy { if (cloudOnly.isEmpty()) onlineOnly else onlineOnly + cloudOnly.keys }
     /** Whether a file of the clip is kept: on the phone, or in the cloud only. */
@@ -196,10 +202,52 @@ data class LibraryState(
             else -> null
         }
     }
-    /** Saved clips that only the phone has. */
-    val onlyHere: Int by lazy { originals.count { it.id in saved && reach(it) == false } }
+    private val kept get() = originals.filter { it.id in saved || it.id in away }
+    /** Files of your own, wherever they are kept. */
+    val imported: Int by lazy { kept.count { StillOnline.ownFile(it) } }
+    /** Clips that are kept and that their site no longer has. */
+    val removed: Int by lazy { kept.count { !StillOnline.ownFile(it) && reach(it) == false } }
+    /** Whether a clip is to stay on this phone only, by itself or with the clip it was made from. */
+    fun phoneOnly(c: Clip) = stays[c.id] == Stay.NEVER || (c.copyOf != null && stays[c.copyOf] == Stay.NEVER)
+    /** Whether the cloud has a saved clip too, as it is on the phone; null = not known. One that wasn't looked at yet ([cloudSeen]) isn't said to be there. */
+    fun inCloud(c: Clip): Boolean? = cloudWaiting?.let { c.id !in it && cloudSeen?.contains(c.id) != false && !phoneOnly(c) }
+    /** Saved clips that aren't in the cloud yet (one with its edited copies is one), and those that are to stay on the phone only; null = not known. */
+    val notInCloud: Pair<Int, Int>? by lazy {
+        if (cloudWaiting == null) null
+        else clips.filter { it.id in saved && !phoneOnly(it) && inCloud(it) == false }.mapTo(HashSet()) { it.copyOf ?: it.id }.size to originals.count { it.id in saved && phoneOnly(it) }
+    }
+    /** Where the saved clips are, in the words of Settings. [unfinished]: a backup runs, is paused or didn't end well; what it has sent is noted at its end, so it gives no number. */
+    fun savedWhere(unfinished: Boolean = false): String {
+        val (waiting, never) = notInCloud?.takeIf { savedCount > 0 } ?: return "Saved on this phone."
+        return when {
+            waiting > 0 && unfinished -> "On this phone. Cloud backup not finished."
+            waiting > 0 -> "On this phone. %,d not in the cloud yet".format(waiting) + (if (never > 0) ", %,d phone only".format(never) else "") + "."
+            never == 0 -> "On this phone. All in the cloud too."
+            never == savedCount -> "On this phone, not in the cloud."
+            else -> "On this phone. All but %,d in the cloud too.".format(never)
+        }
+    }
+    /** Where a clip's file is kept, in the words of the clip view; null = it has none, or nothing is known of the cloud. */
+    fun place(c: Clip): String? = when {
+        c.id in cloudOnly -> "In my cloud only"
+        c.id !in saved -> null
+        phoneOnly(c) -> "Phone only"
+        else -> inCloud(c)?.let { if (!it) "Not in the cloud yet" else if (c.id in cloudNotes) "Original in the cloud" else "In the cloud" }
+    }
     /** What every saved file takes together. */
     val bytes: Long by lazy { sizes.values.sum() }
+}
+
+/**
+ * The numbers under the title of the Saved tab, longest first, for as much room as there is: the size goes first, and "in cloud only" is
+ * said whole or not at all (cut short it reads as if no more were in the cloud). [cloud]: clips in the cloud and no longer on the phone.
+ */
+fun savedLines(phone: Int, room: String?, cloud: Int, toSave: Int, offline: Boolean): List<String> {
+    val here = (if (offline) "Offline · " else "") + "%,d on phone".format(phone)
+    val away = if (cloud > 0) " · %,d in cloud only".format(cloud) else ""
+    val size = room?.let { " · $it" }.orEmpty()
+    val left = if (toSave > 0) " · %,d to save".format(toSave) else ""
+    return listOf(here + size + away + left.ifEmpty { " · all saved" }, here + size + away + left, here + away + left, here + away, here, "%,d on phone".format(phone)).distinct()
 }
 
 /**

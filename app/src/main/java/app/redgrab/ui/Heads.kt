@@ -92,7 +92,7 @@ class HeadLabel(val text: String, val count: Int? = null, val band: Color? = nul
  * [keepSearch]: a search that is hidden behind an icon stays open (something is typed and narrows the list).
  */
 class HeadParts(
-    val name: String, val sub: String,
+    val name: String, /** The line under it, or beside it: the longest that fits ([Fitting]). */ val subs: List<String>,
     val online: Boolean = false,
     val back: (() -> Unit)? = null, val backLabel: String = "Back",
     val nameLeads: Boolean = false,
@@ -100,7 +100,7 @@ class HeadParts(
     val labels: List<HeadLabel> = emptyList(),
     val actions: @Composable RowScope.() -> Unit,
     val searchable: Boolean = true,
-    val query: String, val onQuery: (String) -> Unit, val hint: String, val onSearch: (() -> Unit)? = null,
+    val query: String, val onQuery: (String) -> Unit, val hints: List<String>, val onSearch: (() -> Unit)? = null,
     val keepSearch: Boolean = false, val onCloseSearch: () -> Unit = {},
     /** Told when the search box gets or loses the cursor. */
     val onSearchFocus: ((Boolean) -> Unit)? = null,
@@ -168,8 +168,7 @@ fun ListHead(p: HeadParts, bar: TopAppBarState) {
                                     Text(l.text(p.name), style = MaterialTheme.typography.titleMedium, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.widthIn(max = 190.dp).semantics { contentDescription = p.name })
                                     Icon(Icons.Default.ArrowDropDown, null, Modifier.size(20.dp))
-                                    Text(p.sub, style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f).padding(start = 4.dp))
+                                    Fitting(p.subs, MaterialTheme.typography.labelMedium, c.onSurfaceVariant, Modifier.weight(1f).padding(start = 4.dp))
                                 }
                                 p.nameMenu(menu) { menu = false }
                             }
@@ -188,7 +187,7 @@ fun ListHead(p: HeadParts, bar: TopAppBarState) {
                                             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).semantics { contentDescription = p.name })
                                         Icon(Icons.Default.ArrowDropDown, null, Modifier.size(24.dp))
                                     }
-                                    Text(p.sub, style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Fitting(p.subs, MaterialTheme.typography.labelSmall, c.onSurfaceVariant)
                                 }
                                 p.nameMenu(menu) { menu = false }
                             }
@@ -202,7 +201,7 @@ fun ListHead(p: HeadParts, bar: TopAppBarState) {
                         val open = p.searchable && (searching || p.keepSearch)
                         Row(Modifier.height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (open) {
-                                BarSearchField(p.query, p.onQuery, p.hint, Modifier.weight(1f).padding(start = 8.dp), autoFocus = p.query.isEmpty(),
+                                BarSearchField(p.query, p.onQuery, p.hints, Modifier.weight(1f).padding(start = 8.dp), autoFocus = p.query.isEmpty(),
                                     onSearch = p.onSearch?.let { go -> { go(); searching = false } }, onClose = { searching = false; p.onCloseSearch() }, onFocus = p.onSearchFocus)
                                 p.searchTools?.invoke(this)
                             } else {
@@ -215,7 +214,7 @@ fun ListHead(p: HeadParts, bar: TopAppBarState) {
                                                 modifier = Modifier.weight(1f, fill = false).semantics { contentDescription = p.name })
                                             Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp))
                                         }
-                                        Text(p.sub, style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Fitting(p.subs, MaterialTheme.typography.labelSmall, c.onSurfaceVariant)
                                     }
                                     p.nameMenu(menu) { menu = false }
                                 }
@@ -265,11 +264,11 @@ fun ListDock(p: HeadParts, modifier: Modifier = Modifier) {
 
 /** The search as it sits in the bottom bar, beside the tabs. There is less room there: the hint loses what it has in brackets. */
 @Composable
-fun TabsSearch(p: HeadParts) = CompactTouch { SearchRow(p, Modifier, p.hint.substringBefore(" (").removeSuffix("…")) }
+fun TabsSearch(p: HeadParts) = CompactTouch { SearchRow(p, Modifier, p.hints.map { it.substringBefore(" (").removeSuffix("…") }) }
 
 @Composable
-private fun SearchRow(p: HeadParts, modifier: Modifier, hint: String = p.hint) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-    BarSearchField(p.query, p.onQuery, hint, Modifier.weight(1f), leadingIcon = true, onSearch = p.onSearch, onFocus = p.onSearchFocus)
+private fun SearchRow(p: HeadParts, modifier: Modifier, hints: List<String> = p.hints) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+    BarSearchField(p.query, p.onQuery, hints, Modifier.weight(1f), leadingIcon = true, onSearch = p.onSearch, onFocus = p.onSearchFocus)
     p.searchTools?.invoke(this)
 }
 

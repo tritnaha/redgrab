@@ -255,7 +255,6 @@ internal fun Library.fetchFromCloud(cloud: ElgigantenCloud, ids: Set<String>, st
     if (rows.isNotEmpty() && ctx.filesDir.usableSpace < total + SPARE) throw IllegalStateException("${Format.size(total)} needed, ${Format.size(ctx.filesDir.usableSpace)} free.")
     val clips = HashSet<String>()
     val failed = ArrayList<FileFailed>()
-    val back = ArrayList<String>()
     var bytes = 0L; var before = 0L; var row = 0; var cut: IOException? = null
     for ((i, r) in rows.withIndex()) {
         check()
@@ -271,9 +270,11 @@ internal fun Library.fetchFromCloud(cloud: ElgigantenCloud, ids: Set<String>, st
         }
         try {
             CloudSender(at, check, pause = pause).insist { bringBack(at, r) { got -> check(); tell(got) } }
+            // As it is on the phone now, it is in the cloud: nothing to send again. Noted at once, or it would be said to wait until the last one is here.
+            if (r.folder == cloud.folder) runCatching { fileUri(r.name)?.let(::facts)?.let { (size, date) -> noteInCloud(cloud, listOf(BackupItem(r.name, size, date) { error("Only noted") }), listOf(r.name), all = false) } }
             bytes += r.bytes; row = 0
             came(r.bytes)
-            clips += r.clip; back += r.name
+            clips += r.clip
             if (stay) setStay(listOf(r.clip), Stay.PHONE)
         } catch (e: IOException) {
             check()
@@ -284,13 +285,7 @@ internal fun Library.fetchFromCloud(cloud: ElgigantenCloud, ids: Set<String>, st
         before += r.bytes
         if (_state.value.cloudFiles.values.none { it.clip == r.clip }) dropTasks(CloudTask.FETCH, listOf(r.clip))
     }
-    if (back.isNotEmpty()) {
-        prefs.cloudListDue = true
-        // As they are on the phone now, they are in the cloud: nothing to send again.
-        val names = rows.filter { it.folder == cloud.folder && it.name in back }.mapTo(HashSet()) { it.name }
-        runCatching { noteInCloud(cloud, backupFiles().filter { it.path in names }, names, all = false) }
-        measure()
-    }
+    if (clips.isNotEmpty()) { prefs.cloudListDue = true; measure() }
     AppLog.i("Back from ${ElgigantenCloud.NAME}: %,d clip(s), %s, %,d failed".format(clips.size, Format.size(bytes), failed.size))
     cut?.let { throw CloudCut(it) }
     return CloudFetched(clips.size, bytes, failed)
@@ -328,7 +323,7 @@ private fun Library.bringBack(cloud: ElgigantenCloud, r: CloudOnlyRow, got: (Lon
                 }
                 _state.update { s ->
                     s.copy(cloudFiles = s.cloudFiles - r.name, qualities = if (q == null) s.qualities else s.qualities + (r.clip to (s.qualities[r.clip].orEmpty() + q)),
-                        sizes = s.sizes + (r.clip to (s.sizes[r.clip] ?: 0L) + r.bytes))
+                        sizes = s.sizes + (r.clip to (s.sizes[r.clip] ?: 0L) + r.bytes), cloudSeen = s.cloudSeen?.plus(r.clip))
                 }
             }
         }

@@ -126,6 +126,16 @@ class CloudOnlyTest {
         for (id in all) assertEquals("clip $id", File(dir, Quality.HD.fileName(id)).readText())
     }
 
+    /** Each is noted as being there when it arrives, not when the last one has: nothing goes up again, and none is said to wait. */
+    @Test fun whatIsBackIsKnownToBeInTheCloudAlsoWhenTheRestIsStopped() {
+        save("aa", "bb"); move("aa", "bb"); assertEquals(2, lib.state.value.inCloudOnly)
+        var stop = false
+        val e = runCatching { lib.fetchFromCloud(cloud, setOf("aa", "bb"), false, { if (stop) throw java.util.concurrent.CancellationException() }, { 1 }, { stop = true }) {} }.exceptionOrNull()
+        assertTrue("$e", e is java.util.concurrent.CancellationException)
+        val back = lib.backupFiles().single(); assertEquals("aa-hd.mp4", back.path); assertEquals(1, lib.state.value.inCloudOnly)
+        assertTrue(lib.cloudHas(cloud.crypt, cloud.place()).safe(back))
+    }
+
     /** The app ended between noting a file as gone and deleting it. */
     @Test fun aFileThatIsHereAfterAllIsNotInTheCloudOnly() {
         save("aa"); move("aa")

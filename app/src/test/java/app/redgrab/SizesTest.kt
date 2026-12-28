@@ -81,13 +81,59 @@ class SizesTest {
         assertEquals(3, asked.size)
     }
 
+    /** With less room the size goes first. "In cloud only" is there whole or not at all. */
+    @Test fun theLineUnderTheTitleGivesWayPieceByPiece() {
+        assertEquals(listOf("4,796 on phone · 49.14 GB · 40 in cloud only · all saved", "4,796 on phone · 49.14 GB · 40 in cloud only", "4,796 on phone · 40 in cloud only", "4,796 on phone"), savedLines(4796, "49.14 GB", 40, 0, false))
+        assertEquals(listOf("Offline · 7 on phone · 2 MB · 1 in cloud only · 3 to save", "Offline · 7 on phone · 1 in cloud only · 3 to save", "Offline · 7 on phone · 1 in cloud only", "Offline · 7 on phone", "7 on phone"), savedLines(7, "2 MB", 1, 3, true))
+        assertEquals(listOf("7 on phone · 2 MB · all saved", "7 on phone · 2 MB", "7 on phone"), savedLines(7, "2 MB", 0, 0, false))
+        assertEquals(listOf("0 on phone · 3 to save", "0 on phone"), savedLines(0, null, 0, 3, false))
+        assertEquals(listOf("49 GB", "10 GB", "9.99 GB", "120.0 MB"), listOf(49_140_000_000, 10_000_000_000, 9_990_000_000, 120_000_000).map(Format::roughly))
+        for (l in listOf(savedLines(1, "1 MB", 1, 1, true), savedLines(1, null, 5, 0, false))) assertEquals(l.sortedByDescending { it.length }, l)
+    }
+
+    /** "On this phone" and "in the cloud" are two counts: what is backed up is on both, and only what has left the phone is in the cloud only. */
+    @Test fun settingsSayWhereTheSavedClipsAre() {
+        val n = state.savedCount; assertTrue(n > 2)
+        // Backing up is off, or nobody has looked yet.
+        assertEquals("Saved on this phone.", state.savedWhere()); assertNull(state.notInCloud); assertNull(state.inCloud(clips[0]))
+        val all = state.copy(cloudWaiting = emptySet())
+        assertEquals("On this phone. All in the cloud too.", all.savedWhere()); assertEquals(true, all.inCloud(clips[0]))
+        val ids = all.originals.filter { it.id in all.saved }.map { it.id }
+        val some = all.copy(cloudWaiting = setOf(ids[0], "gone from the library"))
+        assertEquals("On this phone. 1 not in the cloud yet.", some.savedWhere())
+        // What is kept on the phone only waits for nothing, and isn't in the cloud either.
+        val never = all.copy(stays = mapOf(ids[1] to Stay.NEVER, ids[2] to Stay.PHONE))
+        assertEquals("On this phone. All but 1 in the cloud too.", never.savedWhere())
+        assertEquals("On this phone. 1 not in the cloud yet, 1 phone only.", some.copy(stays = never.stays).savedWhere())
+        fun shown(s: LibraryState, cloud: Boolean) = visibleClips(s, Filter.Saved, "", null, AdvFilters(cloud = cloud)).filter { !it.isCopy }.map { it.id }.toSet()
+        assertEquals(setOf(ids[1]), shown(never, false)); assertEquals(ids.toSet() - ids[1], shown(never, true))
+        assertEquals(setOf(ids[0], ids[1]), shown(some.copy(stays = never.stays), false))
+        // A copy made from it stays with it.
+        val copy = clips.first { it.isCopy }; assertEquals(false, all.copy(stays = mapOf(copy.copyOf!! to Stay.NEVER)).inCloud(copy))
+        assertEquals("Saved on this phone.", LibraryState(cloudWaiting = emptySet()).savedWhere())
+        // While a backup runs or is paused, what it has sent isn't known by number.
+        assertEquals("On this phone. Cloud backup not finished.", some.savedWhere(true)); assertEquals("On this phone. All in the cloud too.", all.savedWhere(true))
+        assertEquals("On this phone, not in the cloud.", all.copy(stays = ids.associateWith { Stay.NEVER }).savedWhere())
+        // A clip and its copy are one clip that waits; one saved since the last look isn't said to be there.
+        assertEquals(1 to 0, all.copy(cloudWaiting = setOf(copy.id, copy.copyOf!!)).notInCloud)
+        val late = all.copy(cloudSeen = all.saved - ids[0]); assertEquals(false, late.inCloud(all.originals.first { it.id == ids[0] })); assertEquals("On this phone. 1 not in the cloud yet.", late.savedWhere())
+        // The clip view, in the same words.
+        val one = all.originals.first { it.id == ids[1] }
+        assertEquals(listOf(null, "In the cloud", "Original in the cloud", "Not in the cloud yet", "Phone only"),
+            listOf(state, all, all.copy(cloudNotes = setOf(one.id)), all.copy(cloudWaiting = setOf(one.id)), never).map { it.place(one) })
+        assertEquals("Phone only", all.copy(stays = mapOf(copy.copyOf!! to Stay.NEVER)).place(copy))
+    }
+
     @Test fun theClipsOnlyThePhoneHasAreKnownAndFiltered() {
         val s = state.copy(online = mapOf("both" to false, "old" to true),
             failures = mapOf("sx-pic" to Failure("Removed from sex.com", 0, 0, 1, dead = true)))
         // Gone on its site, an imported file, a clip whose site said so during a download: only here. An edited copy goes by its clip.
         assertEquals(false, s.reach(clips[0])); assertEquals(true, s.reach(clips[1])); assertNull(s.reach(clips[2]))
         assertEquals(false, s.reach(clips[3])); assertEquals(false, s.reach(clips[4])); assertEquals(false, s.reach(clips[5]))
-        assertEquals(3, s.onlyHere)
+        assertEquals(2, s.removed); assertEquals(1, s.imported)
+        // Kept without a file on the phone: they count, and are listed, all the same.
+        val off = s.copy(qualities = s.qualities - "both", onlineOnly = setOf("both")); assertTrue("both" !in off.saved)
+        assertEquals(2, off.removed); assertTrue(visibleClips(off, Filter.All, "", null, AdvFilters(reach = Reach.Here)).any { it.id == "both" })
 
         fun ids(r: Reach) = visibleClips(s, Filter.All, "", null, AdvFilters(sort = Sort.Liked, reach = r)).map { it.id }
         assertEquals(listOf("both", "sx-pic", "imp-mine"), ids(Reach.Here))

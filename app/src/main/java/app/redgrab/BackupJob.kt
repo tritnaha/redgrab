@@ -314,7 +314,8 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 BackupJob.status.value = "No connection. Goes on by itself."
                 return Result.retry()
             }
-            if (signIn) cloud?.signOut()
+            // Nothing goes up from now on: what was known of the cloud no longer holds for what is saved next.
+            if (signIn) { cloud?.signOut(); lib.lookAtCloud() }
             AppLog.e("${job.kind.label} failed", e.takeUnless { it is CloudAuthException })
             if (job.auto) {
                 // Tried again after a while, longer each time; said once.

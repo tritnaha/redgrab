@@ -834,17 +834,16 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 // Where it's playing from and which qualities are saved (tap a missing one to save it). Part of the details.
                 val have = s.qualities[clip.id] ?: emptySet()
                 // What its files take on the phone, once the save folder has been measured.
-                val inCloud = s.cloudWaiting?.takeIf { clip.id in s.saved }?.let { if (clip.id in it) "Not in the cloud yet" else if (clip.id in s.cloudNotes) "Original in the cloud" else "In the cloud" }
-                val onPhone = listOfNotNull(s.size(clip.id).takeIf { it > 0 }?.let(Format::size), if (clip.id in s.cloudOnly) "In my cloud only" else if (s.stays[clip.id] == app.redgrab.Stay.NEVER) "Phone only" else inCloud).joinToString(" · ").ifEmpty { null }
-                // Deleted on its site since it was saved: this file is the only one there is.
-                val onlyHere = "Only on this phone".takeIf { clip.id in s.saved && !clip.isCopy && !app.redgrab.StillOnline.ownFile(clip) && s.reach(clip) == false }
+                val onPhone = listOfNotNull(s.size(clip.id).takeIf { it > 0 }?.let(Format::size), s.place(clip)).joinToString(" · ").ifEmpty { null }
+                // Deleted on its site since it was saved. (Where else it is, the line says itself.)
+                val removed = "Removed online".takeIf { s.has(clip.id) && !clip.isCopy && !app.redgrab.StillOnline.ownFile(clip) && s.reach(clip) == false }
                 if (info) Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (clip.isCopy) {
                         Text(listOfNotNull("Edited copy", clip.copyNote, onPhone).joinToString(" · "), color = RgPurple.copy(alpha = 0.95f), fontSize = 12.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     } else if (clip.imported || OnlineSource.keepsOwnFile(clip)) {
                         // Where it's from ("Imported", or the site a picture was saved from), then the file once it's on the phone.
-                        Text(listOfNotNull(clip.sources.firstOrNull() ?: "Imported", clip.copyFile?.substringAfterLast('/'), onPhone, onlyHere).joinToString(" · "),
+                        Text(listOfNotNull(clip.sources.firstOrNull() ?: "Imported", clip.copyFile?.substringAfterLast('/'), onPhone, removed).joinToString(" · "),
                             color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     } else {
@@ -863,7 +862,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                                 playingQuality == Quality.LEGACY -> "Playing saved file"
                                 playingQuality != null -> "Playing saved ${playingQuality!!.label}"
                                 else -> null
-                            }, onPhone, onlyHere).joinToString(" · "),
+                            }, onPhone, removed).joinToString(" · "),
                             color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp,
                         )
                     }

@@ -42,7 +42,7 @@ fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
     fun set(f: AdvFilters) { vm.adv = f }
     val unlabelled = remember(s.clips) { s.clips.any { it.sexuality.isEmpty() } }
     val audiences = remember(s.clips) { s.clips.flatMap { it.sexuality }.map { it.lowercase() }.distinct().sorted() }
-    val matching = remember(s.clips, s.saved, s.onlineOnly, s.cloudFiles, s.failures, s.sizes, s.cloudWaiting, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection) { visibleClips(s, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection).size }
+    val matching = remember(s.clips, s.saved, s.onlineOnly, s.cloudFiles, s.failures, s.sizes, s.cloudWaiting, s.cloudSeen, s.stays, s.online, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection) { visibleClips(s, vm.filter, vm.query, vm.facet, a, vm.origin, vm.collection).size }
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp).navigationBarsPadding()) {
@@ -92,7 +92,7 @@ fun FilterSheet(vm: MainViewModel, s: LibraryState, onClose: () -> Unit) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(a.cloud == null, { set(a.copy(cloud = null)) }, { Text("Any") })
                     FilterChip(a.cloud == true, { set(a.copy(cloud = true)) }, { Text("In the cloud") })
-                    FilterChip(a.cloud == false, { set(a.copy(cloud = false)) }, { Text("Not in the cloud yet") })
+                    FilterChip(a.cloud == false, { set(a.copy(cloud = false)) }, { Text("Not in the cloud") })
                 }
             }
 

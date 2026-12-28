@@ -210,13 +210,32 @@ fun CompactNavBar(items: List<NavItem>, selected: Int, systemInset: Dp, onSelect
     }
 }
 
-/**
- * A slim (40 dp) search field for top bars and grid headers. [onClose] adds a close button
- * that is always there; otherwise a clear button shows while there is text.
- */
+/** One line that says as much as there is room for: the first of [texts] (longest first) that fits, and only the last is ever cut short. */
+@Composable
+internal fun Fitting(texts: List<String>, style: androidx.compose.ui.text.TextStyle, color: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
+    if (texts.size == 1) return Text(texts[0], style = style, color = color, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = modifier)
+    val measure = androidx.compose.ui.text.rememberTextMeasurer()
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        val room = constraints.maxWidth
+        val text = remember(texts, style, room, androidx.compose.ui.platform.LocalDensity.current) { texts.firstOrNull { measure.measure(it, style, softWrap = false, maxLines = 1).size.width <= room } ?: texts.last() }
+        Text(text, style = style, color = color, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }
+}
+
 @Composable
 fun BarSearchField(
     value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier,
+    autoFocus: Boolean = false, leadingIcon: Boolean = false, onSearch: (() -> Unit)? = null, onClose: (() -> Unit)? = null,
+    onFocus: ((Boolean) -> Unit)? = null,
+) = BarSearchField(value, onChange, listOf(placeholder), modifier, autoFocus, leadingIcon, onSearch, onClose, onFocus)
+
+/**
+ * A slim (40 dp) search field for top bars and grid headers. [onClose] adds a close button
+ * that is always there; otherwise a clear button shows while there is text. [placeholders]: longest first, as in [Fitting].
+ */
+@Composable
+fun BarSearchField(
+    value: String, onChange: (String) -> Unit, placeholders: List<String>, modifier: Modifier = Modifier,
     autoFocus: Boolean = false, leadingIcon: Boolean = false, onSearch: (() -> Unit)? = null, onClose: (() -> Unit)? = null,
     onFocus: ((Boolean) -> Unit)? = null,
 ) {
@@ -235,8 +254,7 @@ fun BarSearchField(
             androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty()) Text(placeholder, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            if (value.isEmpty()) Fitting(placeholders, style, MaterialTheme.colorScheme.onSurfaceVariant)
             androidx.compose.foundation.text.BasicTextField(
                 value, onChange, singleLine = true,
                 textStyle = style.copy(color = MaterialTheme.colorScheme.onSurface),

@@ -45,8 +45,8 @@ enum class Length(val label: String, val range: ClosedFloatingPointRange<Double>
     Medium("15–60 s", 15.0..60.0), Long("Over 1 min", 60.0..Double.MAX_VALUE),
 }
 
-/** Whether a saved clip could be had again from its site (see [LibraryState.reach]). */
-enum class Reach(val label: String) { Any("Any"), Online("Not removed"), Here("Only on this phone"), Unknown("Not checked") }
+/** Whether a clip that is kept could be had again from its site (see [LibraryState.reach]). */
+enum class Reach(val label: String) { Any("Any"), Online("Not removed"), Here("Imported or removed"), Unknown("Not checked") }
 
 /** Extra filters from the "Filters" sheet. Null/Any = don't filter. */
 data class AdvFilters(
@@ -60,7 +60,7 @@ data class AdvFilters(
     val video: Boolean? = null,
     /** Only clips whose files take this many bytes or more (see [Sizes.STEPS]); 0 = any. */
     val minBytes: Long = 0,
-    /** Only saved clips that could, couldn't or might be had again. */
+    /** Only clips that are kept and could, couldn't or might be had again. */
     val reach: Reach = Reach.Any,
     /** Only saved clips that are in the cloud (true) or not yet (false); null = both. */
     val cloud: Boolean? = null,
@@ -113,9 +113,9 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
             (adv.sound == null || c.hasAudio == adv.sound) &&
             (adv.video == null || c.isImage != adv.video) &&
             (adv.minBytes <= 0 || s.size(c.id) >= adv.minBytes) &&
-            (adv.reach == Reach.Any || (c.id in s.saved && s.reach(c) == when (adv.reach) { Reach.Online -> true; Reach.Here -> false; else -> null })) &&
+            (adv.reach == Reach.Any || ((c.id in s.saved || c.id in s.away) && s.reach(c) == when (adv.reach) { Reach.Online -> true; Reach.Here -> false; else -> null })) &&
             (adv.cloud == null || (s.cloudWaiting == null && s.cloudFiles.isEmpty()) ||
-                (if (c.id in s.saved) s.cloudWaiting != null && (c.id !in s.cloudWaiting) == adv.cloud else adv.cloud && c.id in s.cloudOnly)) &&
+                (if (c.id in s.saved) s.inCloud(c) == adv.cloud else adv.cloud && c.id in s.cloudOnly)) &&
             (!adv.verifiedOnly || c.verified) &&
             (adv.sexuality == null || (if (adv.sexuality == AdvFilters.NO_LABEL) c.sexuality.isEmpty() else c.sexuality.any { it.equals(adv.sexuality, true) })) &&
             words.all { c.searchText.contains(it) }

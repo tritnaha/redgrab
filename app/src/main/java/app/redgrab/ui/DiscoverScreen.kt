@@ -421,7 +421,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     // The feeds to pick from stand at the top as labels where the theme has labels; elsewhere they are its row of chips.
     val asLabels = l.head == Head.Labels || l.head == Head.Slim
     val parts = if (!themed) null else HeadParts(
-        name = name, sub = if (d.hidden > 0 && !vm.sfw) "$sub · %,d hidden".format(d.hidden) else sub, online = true,
+        name = name, subs = listOf(if (d.hidden > 0 && !vm.sfw) "$sub · %,d hidden".format(d.hidden) else sub), online = true,
         back = if (inNiches) vm::closeNicheBrowser else if (!home) ({ vm.openFeed(vm.homeFeed(source)) }) else null, backLabel = if (inNiches) "Back" else "Back to all",
         nameLeads = true, nameMenu = { open, close -> DropdownMenu(open, close) { sourceItems(close) } },
         labels = if (!asLabels || held) emptyList() else buildList {
@@ -432,7 +432,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             if (source == OnlineSource.RedGifs) add(HeadLabel("Browse niches") { vm.openNicheBrowser() })
         },
         actions = tools,
-        searchable = !held, query = query, onQuery = { query = it; vm.suggest(it) }, hint = hint, onSearch = search, onCloseSearch = { vm.suggest("") },
+        searchable = !held, query = query, onQuery = { query = it; vm.suggest(it) }, hints = listOf(hint), onSearch = search, onCloseSearch = { vm.suggest("") },
         onSearchFocus = { searchFocused = it },
         searchTools = searchTools, suggestions = suggestions,
         chips = if (asLabels || held || (shortcuts.isEmpty() && creators.isEmpty())) null else feedChips,

@@ -52,7 +52,7 @@ fun MainViewModel.pickKeep(to: Keep) {
         to != Keep.Phone && !cloudSignedIn -> { settingsPage = app.redgrab.ui.SettingsGroup.Backup; return say("Sign in to ${ElgigantenCloud.NAME} first.") }
         to == Keep.Cloud && !cloudEncrypted -> { keepNext = to; return askCloudPassword() }
         to == Keep.Cloud && s.saved.isNotEmpty() -> keepAsk = KeepAsk(to, s.originals.count { it.id in s.saved }, s.bytes, 0)
-        keep == Keep.Cloud && s.cloudOnly.isNotEmpty() -> keepAsk = KeepAsk(to, s.originals.count { it.id in s.cloudOnly }, cloudOnlyBytes(s), getApplication<Application>().filesDir.usableSpace)
+        keep == Keep.Cloud && s.cloudOnly.isNotEmpty() -> keepAsk = KeepAsk(to, s.inCloudOnly, cloudOnlyBytes(s), getApplication<Application>().filesDir.usableSpace)
         else -> setKeep(to)
     }
 }
@@ -131,7 +131,7 @@ fun MainViewModel.fromCloud(ids: kotlin.collections.Collection<String>) {
 }
 
 /** "Save" for everything that is in the cloud only: asked first, with the room it takes. The mode stays. */
-fun MainViewModel.keepAllHere() { val s = state.value; keepAsk = KeepAsk(keep, s.originals.count { it.id in s.cloudOnly }, cloudOnlyBytes(s), getApplication<Application>().filesDir.usableSpace, only = true) }
+fun MainViewModel.keepAllHere() { val s = state.value; keepAsk = KeepAsk(keep, s.inCloudOnly, cloudOnlyBytes(s), getApplication<Application>().filesDir.usableSpace, only = true) }
 
 private const val FREE_LEFT = 200L shl 20
 

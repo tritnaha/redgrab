@@ -361,8 +361,8 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 }
             }
 
-            Section("Space", SettingsGroup.Library, find = "library size space saved clips removed online deleted gone only on this phone check compare formats smaller online only cache cloud only free up remove from phone keep online in on my cloud redgifs their sites") {
-                Row_(Icons.Default.SdStorage, "%,d clips".format(s.savedCount) + if (s.bytes > 0) " · ${Format.size(s.bytes)}" else "", "Saved on this phone.")
+            Section("Space", SettingsGroup.Library, find = "library size space saved clips removed online deleted gone imported only on this phone in the cloud too check compare formats smaller online only cache cloud only free up remove from phone keep online in on my cloud redgifs their sites") {
+                Row_(Icons.Default.SdStorage, counted(s.savedCount, "clip") + if (s.bytes > 0) " · ${Format.size(s.bytes)}" else "", s.savedWhere(vm.backupUnfinished))
                 // Asks each saved clip's site whether it still has the clip. One that is gone exists only here.
                 val asking by app.redgrab.StillOnline.progress.collectAsStateWithLifecycle()
                 ListItem(
@@ -371,7 +371,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     headlineContent = { Text("Removed online") },
                     supportingContent = {
                         Text(if (asking.running) "Checked %,d of %,d".format(asking.done, asking.total)
-                        else listOfNotNull("%,d checked".format(s.online.size), "%,d only on this phone".format(s.onlyHere), asking.message).joinToString(" · "))
+                        else listOfNotNull("%,d checked".format(s.online.size), "%,d imported".format(s.imported).takeIf { s.imported > 0 }, "%,d removed".format(s.removed), asking.message).joinToString(" · "))
                     },
                     trailingContent = {
                         if (asking.running) TextButton(onClick = { app.redgrab.StillOnline.stop() }) { Text("Stop") }
@@ -406,8 +406,8 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                     leadingContent = { Icon(Icons.Default.CloudUpload, null) },
                     headlineContent = { Text("In my cloud only") },
                     supportingContent = {
-                        Text(counted(s.originals.count { it.id in s.cloudOnly }, "clip") + cloudOnlyBytes(s).let { if (it > 0) " · ${Format.size(it)}" else "" } +
-                            s.moving.values.let { m -> listOfNotNull(m.count { it }.takeIf { it > 0 }?.let { "%,d to move".format(it) }, m.count { !it }.takeIf { it > 0 }?.let { "%,d to save to the phone".format(it) }) }.joinToString("") { "\n$it" })
+                        Text(counted(s.inCloudOnly, "clip") + cloudOnlyBytes(s).let { if (it > 0) " · ${Format.size(it)}" else "" } +
+                            listOfNotNull(s.onTheWay(true).takeIf { it > 0 }?.let { "%,d to move".format(it) }, s.onTheWay(false).takeIf { it > 0 }?.let { "%,d to save to the phone".format(it) }).joinToString("") { "\n$it" })
                     },
                     trailingContent = {
                         @Composable fun Both() {

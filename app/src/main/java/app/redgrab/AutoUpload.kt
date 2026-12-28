@@ -364,7 +364,10 @@ private fun Library.cloudHasPlain(): CloudHas? = if (prefs.crypt != null && pref
 
 /** Works out which saved files aren't in the cloud yet and shows it by clip ([LibraryState.cloudWaiting]). Returns their paths. */
 internal fun Library.lookAtCloud(): Set<String> {
-    if (!AutoUpload.on(prefs) || !prefs.autoBackupFiles) { _state.update { it.copy(cloudWaiting = null) }; return emptySet() }
+    // Not known where backing up is off, and where the save folder can't be reached: it would look as if nothing waited.
+    if (!AutoUpload.on(prefs) || !prefs.autoBackupFiles || folder() == null) { _state.update { it.copy(cloudWaiting = null, cloudSeen = null) }; return emptySet() }
+    // (Taken before the files are listed: what is saved meanwhile is looked at the next time.)
+    val seen = _state.value.let { s -> s.clips.filter { it.id in s.saved && !s.phoneOnly(it) }.mapTo(HashSet()) { it.id } }
     val has = cloudHas(); val old = cloudHasPlain()
     val items = forCloud(backupFiles())
     val notes = !prefs.uploadEdits
@@ -373,7 +376,9 @@ internal fun Library.lookAtCloud(): Set<String> {
     _state.update { s ->
         val owners = if (waiting.isEmpty() && asNotes.isEmpty()) emptyMap() else ExportPlan.fileOwners(s)
         fun ids(l: List<BackupItem>) = l.mapNotNullTo(HashSet()) { owners[it.path]?.id }
-        s.copy(cloudWaiting = ids(waiting), cloudNotes = ids(asNotes))
+        // (Switched off, or signed out, while the files were listed: nothing would put this right again.)
+        if (!AutoUpload.on(prefs) || !prefs.autoBackupFiles) s.copy(cloudWaiting = null, cloudSeen = null)
+        else s.copy(cloudWaiting = ids(waiting), cloudSeen = seen, cloudNotes = ids(asNotes))
     }
     return waiting.filterNot { has.has(it, notes) || old?.has(it, notes) == true }.mapTo(HashSet()) { it.path }
 }

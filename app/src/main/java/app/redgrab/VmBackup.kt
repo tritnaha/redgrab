@@ -21,7 +21,7 @@ private fun MainViewModel.busy(): Boolean = when {
     else -> false
 }
 
-internal fun MainViewModel.readRunning() { BackupJob.current(prefs).let { backupRuns = it != null; backupAuto = it?.auto == true; backupPaused = it?.paused == true; backupPausable = it?.pausable == true }; uploadsPaused = prefs.uploadsPaused }
+internal fun MainViewModel.readRunning() { BackupJob.current(prefs).let { backupRuns = it != null; backupAuto = it?.auto == true; backupPaused = it?.paused == true; backupPausable = it?.pausable == true }; uploadsPaused = prefs.uploadsPaused; backupUnfinished = backupRuns || uploadsPaused || AutoUpload.state(prefs).fails > 0 }
 
 /** What is stored about backups, read again for the screen. */
 internal fun MainViewModel.readBackups() {

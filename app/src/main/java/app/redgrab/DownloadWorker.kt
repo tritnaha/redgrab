@@ -952,6 +952,9 @@ object Format {
         else -> "%.0f KB".format(b / 1e3)
     }
 
+    /** [size] where room is short: from 10 GB on without what follows the point. */
+    fun roughly(b: Long): String = if (b >= 10_000_000_000) "%,.0f GB".format(b / 1e9) else size(b)
+
     fun eta(sec: Long): String = when {
         sec >= 3600 -> "%dh %02dm".format(sec / 3600, (sec % 3600) / 60)
         sec >= 60 -> "%dm %02ds".format(sec / 60, sec % 60)

@@ -12,6 +12,7 @@ import app.redgrab.ui.LibraryScreen
 import app.redgrab.ui.OffloadDialogs
 import app.redgrab.ui.RedGrabTheme
 import app.redgrab.ui.SaveChoiceDialog
+import app.redgrab.ui.AppThemes
 import app.redgrab.ui.SettingsGroup
 import app.redgrab.ui.SettingsScreen
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -121,6 +122,35 @@ class CloudModeLookTest {
             screen("collections", { CollectionSheet(vm, MainViewModel.Collecting(listOf(new, new.copy(id = "r1")), online = true)) })
             screen("filters", { FilterSheet(vm, vm.state.value) {} })
             for (f in listOf(Filter.Online, Filter.Cloud)) { vm.filter = f; screen("list-$f", list) }; vm.filter = Filter.Saved
+        }
+    }
+
+    /** How many clips are on the phone, and which of them are in the cloud too or in the cloud only: under the title and in Settings. */
+    @Test fun whereTheSavedClipsAre() {
+        val app = RuntimeEnvironment.getApplication() as RedGrabApp
+        val vm = MainViewModel(app); val lib = vm.library
+        LookPhone.library(vm, app)
+        lib.prefs.token = "t"; lib.prefs.userAgent = "ua"; vm.signedIn = true; vm.cloudSignedIn = true; vm.cloudEncrypted = true; vm.keep = Keep.Backup; vm.autoBackup = true; vm.autoBackupFiles = true
+        val one = lib.state.value.clips.first { it.id == "new" }
+        val here = (1..4796).map { n -> one.copy(id = if (n <= 2180) "imp-$n" else "h$n", sources = setOf(if (n <= 2180) "Imported" else "Liked"), copyFile = if (n <= 2180) "imported/$n.gif" else null) }
+        val far = (1..40).map { one.copy(id = "c$it") }
+        val base = lib.state.value.copy(clips = here + far, qualities = here.drop(2180).associate { it.id to setOf(Quality.HD) }, sizes = here.associate { it.id to 10_246_000L }, onlineOnly = emptySet(),
+            online = here.drop(2180).take(20).associate { it.id to false }, cloudFiles = far.associate { "${it.id}-hd.mp4" to CloudOnlyRow("${it.id}-hd.mp4", it.id, 38_000_000, 1, "m", "f", "p", "s", 1) })
+        for (font in listOf(1f, 2f)) for ((name, at) in listOf("off" to base, "all" to base.copy(cloudWaiting = emptySet()),
+            "some" to base.copy(cloudWaiting = here.takeLast(12).map { it.id }.toSet(), stays = here.takeLast(15).take(3).associate { it.id to Stay.NEVER }), "kept" to base.copy(cloudWaiting = emptySet(), stays = here.takeLast(3).associate { it.id to Stay.NEVER }))) {
+            lib._state.value = at
+            fun screen(what: String, content: @androidx.compose.runtime.Composable () -> Unit) { val phone = LookPhone(LookPhone.UPRIGHT, font); phone.show(vm, content); phone.draw("where-$what-$name-font${font.toInt()}"); phone.close() }
+            vm.settingsPage = null; vm.settingsQuery = "removed online"; screen("space", { SettingsScreen(vm, {}, {}, false) })
+            vm.settingsQuery = "automatic uploaded"; screen("backup", { SettingsScreen(vm, {}, {}, false) }); vm.settingsQuery = ""
+            screen("list", { LibraryScreen(vm, androidx.compose.material3.SnackbarHostState(), {}, {}, {}) })
+        }
+        // The line under the title in every form of the top: it is never cut within "in cloud only".
+        for (theme in AppThemes.all.distinctBy { it.look.head }) for ((name, at) in listOf("all" to base.copy(cloudWaiting = emptySet()), "moving" to base.copy(clips = here.take(1960) + far + (41..2876).map { one.copy(id = "c$it") }, cloudWaiting = emptySet(),
+            cloudFiles = (1..2876).associate { "c$it-hd.mp4" to CloudOnlyRow("c$it-hd.mp4", "c$it", 38_000_000, 1, "m", "f", "p", "s", 1) }))) {
+            vm.changeTheme(theme.id); lib._state.value = at; vm.offline = false
+            val phone = LookPhone(LookPhone.UPRIGHT); phone.show(vm) { LibraryScreen(vm, androidx.compose.material3.SnackbarHostState(), {}, {}, {}) }; phone.draw("where-top-${theme.id}-$name"); phone.close()
+            // (As many clips each time, or the app measures them and finds no files.)
+            check(lib.state.value.sizes.isNotEmpty()) { "drawn without the size" }
         }
     }
 }

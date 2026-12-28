@@ -112,6 +112,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var backupPausable by mutableStateOf(false)
         internal set
     var uploadsPaused by mutableStateOf(prefs.uploadsPaused)
+    /** A backup runs, is paused or didn't end well: how many clips aren't in the cloud yet is known only once it has ended. */
+    var backupUnfinished by mutableStateOf(false)
         internal set
     /** Ticked on the delete screen: the copies in the cloud go too. */
     var deleteInCloud by mutableStateOf(false)
