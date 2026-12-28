@@ -251,6 +251,7 @@ private fun PictureCheckRow(own: Boolean, ask: (Question) -> Unit) {
     // (Measured again whenever either half changes; not at every step of a download.)
     val kept by produceState(0L, picture::class, words::class, newer == null) { value = withContext(Dispatchers.IO) { LookModel.bytes(ctx) } }
     val remove: () -> Unit = { scope.launch { LookModel.remove(ctx) } }
+    val askRemove = { ask(Question("Remove the picture check?", "Dislikes by picture stop until it is downloaded again.", "Remove", remove)) }
     ListItem(
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         leadingContent = { Icon(Icons.Default.ImageSearch, null) },
@@ -264,8 +265,11 @@ private fun PictureCheckRow(own: Boolean, ask: (Question) -> Unit) {
                 // (With the picture half there, what is still missing for own words comes first: "Remove file" is for when all is there.)
                 LookModel.State.Ready -> if (own && words is LookModel.State.Failed) TextButton(onClick = { LookModel.start(ctx) }) { Text("Try again") }
                     else if (own && words == LookModel.State.Missing) TextButton(onClick = { LookModel.start(ctx, LookHalf.Words) }) { Text("Download") }
-                    else if (newer == LookModel.State.Missing || newer is LookModel.State.Failed) TextButton(onClick = { LookModel.renew(ctx, now = true) }) { Text(if (newer == LookModel.State.Missing) "Download" else "Try again") }
-                    else TextButton(onClick = { ask(Question("Remove the picture check?", "Dislikes by picture stop until it is downloaded again.", "Remove", remove)) }) { Text("Remove file") }
+                    else if ((!own || words == LookModel.State.Ready) && (newer == LookModel.State.Missing || newer is LookModel.State.Failed)) Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { LookModel.renew(ctx, now = true) }) { Text(if (newer == LookModel.State.Missing) "Download" else "Try again") }
+                        IconButton(onClick = askRemove) { Icon(Icons.Default.DeleteOutline, "Remove file") }
+                    }
+                    else TextButton(onClick = askRemove) { Text("Remove file") }
                 else -> TextButton(onClick = remove) { Text("Stop") }
             }
         },

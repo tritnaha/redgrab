@@ -18,7 +18,8 @@ and app/src/main/assets/look/heads.* only fits the picture file it was made with
 look-picture-1.onnx held the same weights with a scale for every 32 numbers. The second one is for speed: ARM processors have
 instructions for whole matrices of 8-bit numbers (i8mm), and the runtime uses them only for a matrix with one scale to a
 column and numbers that come in with one scale for all. Half the time for a look, measured on ARM (.github/look-speed).
-Two things keep it as exact as before, see Graph.quick and evened.
+Two things keep it nearly as exact, see Graph.quick and evened: on 230 previews its numbers were .9992 like those in 32 bits, the
+first file's .9999. A picture of one strong colour is the worst case (.92 to .98).
 """
 import hashlib
 import json

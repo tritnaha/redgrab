@@ -487,8 +487,11 @@ class LookTest {
             assertNotNull(l.picture(clip("b", thumb))); assertEquals(listOf(old.name), opened)
             // There it is: the next picture is looked at with it, and the old one is gone.
             val seen = java.util.Collections.synchronizedSet(HashSet<LookModel.State>())
+            // (Settings measures what is there at the moment "newer" is over: the old one must be gone by then.)
+            val left = java.util.Collections.synchronizedList(ArrayList<Boolean>()); val watch = launch(Dispatchers.Unconfined) { newer.collect { if (it == null) left += old.exists() } }
             assertEquals(CheckedFetch.End.Done, LookModel.attempt(app) { seen += state.value; seen += newer.value!! })
             assertTrue(LookModel.State.Ready in seen && seen.any { it is LookModel.State.Fetching }); assertNull(newer.value); assertEquals(LookModel.State.Ready, state.value)
+            watch.cancel(); assertEquals(listOf(false), left)
             assertFalse(old.exists()); assertEquals(new, LookModel.file(app)); assertNotNull(l.picture(clip("c", thumb))); assertEquals(listOf(old.name, new.name), opened)
             // The app was closed between the two: the old one goes at the next start.
             LookModel.restartForTests(library = true); zeros(old, before); LookModel.state(app); assertEquals(new, LookModel.file(app)); LookModel.renew(app)
@@ -499,6 +502,33 @@ class LookTest {
             // Not finished, or of another length: of no use to anybody.
             zeros(old, before - 1); assertNull(LookModel.file(app)); LookModel.renew(app); assertNull(newer.value)
         } finally { LookModel.fetcherForTests = null; LookModel.remove(app); PictureCheck.restartForTests(); look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    /** The check made the app close, or can't run here: that a newer file has come changes nothing about that, and is not to hide it. */
+    @Test fun aNewerFileDoesntHideThatTheCheckIsOff() = runBlocking {
+        val mark = File(look, "picture-opening"); val old = File(look, LookHalf.Picture.old!!); val before = LookHalf.Picture.before!!.bytes
+        try {
+            zeros(old, before); mark.writeText("11"); LookModel.restartForTests(library = true); val state = LookModel.state(app)
+            val closed = LookModel.State.Failed("It made the app close"); assertEquals(closed, state.value); LookModel.renew(app); assertNull(LookModel.newer().value)
+            LookModel.fetcherForTests = almostThere(); assertEquals(CheckedFetch.End.Done, LookModel.attempt(app) {})
+            assertEquals(closed, state.value); assertNull(LookModel.file(app)); assertNull(LookModel.newer().value)
+            // "Try again" then has all it needs.
+            LookModel.start(app); assertEquals(LookModel.State.Ready, state.value); assertEquals(File(look, PICTURE), LookModel.file(app))
+            // The library is refused while the new file is still coming.
+            File(look, PICTURE).delete(); mark.delete(); zeros(old, before); LookModel.restartForTests(library = true); assertEquals(LookModel.State.Ready, LookModel.state(app).value)
+            var told = false; LookModel.attempt(app) { if (!told) { told = true; LookModel.guard(app).refuse() } }
+            assertTrue(told); assertEquals(LookModel.State.Unsupported, state.value); assertNull(LookModel.file(app))
+        } finally { LookModel.fetcherForTests = null; LookModel.remove(app); look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    /** The old file turns out to be damaged while the new one comes slowly: whoever wants a picture looked at is told at once. */
+    @Test fun nobodyWaitsForTheNewFileToHearThatTheOldOneIsDamaged() = runBlocking {
+        val old = File(look, LookHalf.Picture.old!!); val k = LookModel.of(LookHalf.Picture)
+        try {
+            zeros(old, LookHalf.Picture.before!!.bytes); LookModel.restartForTests(library = true); assertEquals(LookModel.State.Ready, LookModel.state(app).value)
+            k.busy.lock(); try { assertFalse(withTimeout(20_000) { LookModel.guard(app).sound() }) } finally { k.busy.unlock() }
+            assertFalse(old.exists()); assertEquals(LookModel.State.Failed("The file was damaged"), k.now.value)
+        } finally { LookModel.remove(app); look.deleteRecursively(); LookModel.restartForTests(library = false) }
     }
 
     @Test fun theFirstSentenceHasTheWordsFetched() = runBlocking {

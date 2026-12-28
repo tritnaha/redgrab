@@ -81,6 +81,7 @@ object LookModel {
     internal const val TAG = "look-2"
     private const val NOT_NOW = "Couldn't be downloaded"
     private const val NOT_STARTED = "Couldn't start the download"
+    private const val CLOSED = "It made the app close"
     /** What the notification says. Like every one of them ([Notices]) it doesn't say what for. */
     internal const val NOTICE = "Downloading a file"
     /** Given up on after this many attempts in a row that brought nothing at all. */
@@ -183,7 +184,7 @@ object LookModel {
             asked = true
             now.value = when {
                 !works(ctx, half) -> State.Unsupported
-                crashed(ctx, half) -> State.Failed("It made the app close")
+                crashed(ctx, half) -> State.Failed(CLOSED)
                 file(ctx, half) != null -> State.Ready
                 else -> State.Missing
             }
@@ -239,6 +240,13 @@ object LookModel {
         enqueue(ctx, half, if (now) NetworkType.CONNECTED else NetworkType.UNMETERED, if (now) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP) { k.newer.value = State.Failed(NOT_STARTED) }
     }
 
+    /** Nobody wants it any more: the new file isn't fetched, and what came of it goes. The one before stays. */
+    suspend fun stopRenewing(ctx: Context) = withContext(NonCancellable + Dispatchers.IO) {
+        val half = LookHalf.Picture
+        try { withTimeoutOrNull(5000) { WorkManager.getInstance(ctx).cancelUniqueWork(half.job).await() } } catch (e: Exception) { AppLog.w("Picture check: the download couldn't be stopped", e) }
+        of(half).busy.withLock { File(target(ctx, half).path + ".part").delete(); of(half).newer.value = null }
+    }
+
     /** The new file is there: from the next picture on it is used, and the one before goes. */
     private suspend fun replaced(ctx: Context, half: LookHalf) {
         if (old(ctx, half) == null) return
@@ -278,13 +286,15 @@ object LookModel {
 
     /** The file is there and can't be opened: it is checked once more, and goes if it is no longer what was fetched. True when it was sound. */
     private suspend fun recheck(ctx: Context, half: LookHalf): Boolean = withContext(Dispatchers.IO) {
-        of(half).busy.withLock {
-            val f = file(ctx, half) ?: return@withLock false
+        suspend fun check(): Boolean {
+            val f = file(ctx, half) ?: return false
             // Only what was read and is wrong, or can't be read at all. Not being allowed to finish says nothing about the file.
             val sound = try { if (f == target(ctx, half)) fetcher(ctx, half).right(f) else CheckedFetch.checksum(f) == half.before!!.sha256 } catch (e: IOException) { false }
-            if (!sound) { AppLog.w("Picture check: the file is damaged and was removed"); f.delete(); of(half).now.value = State.Failed("The file was damaged") }
-            sound
+            if (!sound) { AppLog.w("Picture check: the file is damaged and was removed"); f.delete(); if (file(ctx, half) == null) of(half).now.value = State.Failed("The file was damaged") }
+            return sound
         }
+        // (The one before is never written to. While the new one comes, which may take long, nobody has to wait for that.)
+        if (whole(ctx, half) == null) check() else of(half).busy.withLock { check() }
     }
 
     /** One attempt, for the background job. [progress] hears how far it is, in percent. */
@@ -293,7 +303,9 @@ object LookModel {
         return of(half).run { busy.withLock {
             // The one before is in use: the picture check is ready all the while, and only [Known.newer] says how far this is.
             val quiet = now.value == State.Ready && whole(ctx, half) == null
-            fun say(s: State) { if (quiet && s != State.Ready) newer.value = s else { newer.value = null; now.value = s } }
+            // (The check may have been turned off meanwhile, or before: that it came doesn't change that. "Try again" does.)
+            fun say(s: State) { if (!quiet) newer.value = null else if (s != State.Ready) { newer.value = s; return }
+                now.value = if (s != State.Ready) s else if (!works(ctx, half)) State.Unsupported else if (crashed(ctx, half)) State.Failed(CLOSED) else s }
             // Stopped before it began: it has nothing to say.
             currentCoroutineContext().ensureActive()
             // What an older version of the app fetched is of no use to this one. The other half stays as it is, finished or not.
@@ -323,7 +335,7 @@ object LookModel {
                 say(State.Failed(NOT_NOW))
                 CheckedFetch.End.Stop(NOT_NOW)
             }
-        } }.also { if (it == CheckedFetch.End.Done) replaced(ctx, half) }
+        } }.also { if (it == CheckedFetch.End.Done) try { replaced(ctx, half) } finally { of(half).newer.value = null } }
     }
 }
 

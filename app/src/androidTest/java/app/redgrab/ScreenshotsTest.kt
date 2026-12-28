@@ -4508,7 +4508,8 @@ class ScreenshotsTest {
                 }
                 val own = found.indices.map { alike(found[it], known[it]) }; val crossed = found.indices.map { alike(found[it], known[1 - it]) }
                 Log.i("RedGrabTest", "picture check: ${own.joinToString { "%.5f".format(it) }} like the computer's, ${crossed.joinToString { "%.3f".format(it) }} like the other picture's; ${took.joinToString()} ms")
-                check(own.all { it > 0.999 } && crossed.all { it < 0.97 }) { "the numbers are off: $own like the computer's, $crossed like the other picture's" }
+                // (Another processor rounds otherwise: .9986 where it has AVX2 and nothing newer.)
+                check(own.all { it > 0.995 } && crossed.all { it < 0.97 }) { "the numbers are off: $own like the computer's, $crossed like the other picture's" }
             } finally { kotlinx.coroutines.runBlocking { LookModel.remove(app) } }
         }
     }

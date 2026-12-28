@@ -686,6 +686,22 @@ class VmDislikeTest {
         } finally { asked { LookModel.remove(app) }; LookModel.fetcherForTests = null; File(app.noBackupFilesDir, "look").deleteRecursively(); LookModel.restartForTests(library = false) }
     }
 
+    /** The faster file waits for Wi-Fi, and the last description is switched off: it isn't fetched for nothing. */
+    @Test fun withoutADescriptionTheFasterFileIsntFetched() {
+        fun rest(ok: () -> Boolean) { repeat(200) { if (ok()) return; idle(50); Thread.sleep(10) } }
+        val men = DislikeWords.of(DislikeWords.BLACK_MAN); val look = File(app.noBackupFilesDir, "look").apply { mkdirs() }; val old = File(look, LookHalf.Picture.old!!)
+        val newer = LookModel.newer()
+        try {
+            runCatching { androidx.work.WorkManager.initialize(app, androidx.work.Configuration.Builder().build()) }
+            fun job() = androidx.work.WorkManager.getInstance(app).getWorkInfosForUniqueWork(LookHalf.Picture.job).get().map { it.state }
+            java.io.RandomAccessFile(old, "rw").use { it.setLength(LookHalf.Picture.before!!.bytes) }; LookModel.restartForTests(library = true)
+            vm.switchKind(men, true); rest { newer.value != null }; assertEquals(LookModel.State.Missing, newer.value); assertEquals(listOf(androidx.work.WorkInfo.State.ENQUEUED), job())
+            vm.switchKind(men, false); rest { newer.value == null }; assertNull(newer.value); assertTrue(job().none { !it.isFinished }); assertTrue(old.exists())
+            // On again: asked for anew.
+            vm.switchKind(men, true); rest { newer.value != null }; assertEquals(LookModel.State.Missing, newer.value); assertTrue(androidx.work.WorkInfo.State.ENQUEUED in job())
+        } finally { asked { LookModel.remove(app) }; look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
     /** It went by blurred today; the backup knows it from more than a year ago: is it new again? */
     @Test fun aBackupTooOldToCountDoesntMakeAClipNewAgain() {
         vm.prefs.folderUri = null; val seen = vm.library.seen; val a = e("a")
