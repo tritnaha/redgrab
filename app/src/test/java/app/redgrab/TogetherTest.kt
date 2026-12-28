@@ -282,7 +282,7 @@ class TogetherTest {
         vm.toggleOnlinePick("er-0"); pass(300); press("Dislike"); press("Black men"); press("This creator")
         locked(true); pass(400); assertNull(saying("What don't you want to see?")); locked(false); pass(400)
         assertNotNull(saying("What don't you want to see?")); assertTrue(vm.disliking!!.creator); assertEquals(1, vm.disliking!!.kinds.size); press("Cancel")
-        fun there() = names().any { it.startsWith("None yet.") }
+        fun there() = names().any { it.startsWith("None yet.") || it.startsWith("Own words and creators") }
         for (h in Hides.entries) { vm.hidingShown = h; pass(500); assertTrue(there()); locked(true); pass(400); assertFalse(there()); locked(false); pass(400); assertTrue(there()); vm.hidingShown = null; pass(400) }
         vm.openJudging(); until("no clip") { saying("The clip") != null }; press("Black man"); val c = vm.judging!!.clip!!.id
         locked(true); pass(400); assertNull(saying("The clip")); locked(false); pass(600)

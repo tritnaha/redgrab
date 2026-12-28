@@ -4425,6 +4425,12 @@ class ScreenshotsTest {
             val had = vm.discover.hidden
             (look(By.desc("Hide Black men")) ?: error("no switch; on screen: ${onScreen()}")).click()
             within("switched off, it still hides") { vm.dislikes.kinds.isEmpty() && vm.discover.hidden < had && !vm.gate.on }
+            // Another of the four is switched on without a clip to start from, and off again.
+            (look(By.desc("Hide Men only")) ?: error("no switch for a kind that no clip was disliked for; on screen: ${onScreen()}")).click()
+            within("it isn't on") { vm.dislikes.kinds.singleOrNull()?.let { it.label == "Men only" && it.disliked.isEmpty() } == true && vm.gate.on }
+            shot("v15-dislike-switches")
+            (look(By.desc("Hide Men only")) ?: error("the switch is gone; on screen: ${onScreen()}")).click()
+            within("it isn't off") { vm.dislikes.kinds.isEmpty() && !vm.gate.on }
             device.pressBack(); device.waitForIdle()
             scrollTo("Hidden tags"); tab("Hidden tags")
             await("#$tag"); await("Same as RedGifs' blocked tags")
