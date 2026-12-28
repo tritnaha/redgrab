@@ -6,6 +6,18 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.125 (build 138) · 2026-12-28
+
+### Added
+- Settings → Browsing → Dislikes: switches for Black men, Black women, Interracial and Men only, without a clip to start from. The bin beside one forgets what it learned.
+
+### Changed
+- Unseen: a blurred clip that was in view counts as seen and doesn't come back. One that couldn't be checked still does.
+
+### Fixed
+- After a change to your dislikes, clips that weren't on screen are checked before you see them, also further up and in the list before.
+- Switching the last dislike off stops the picture check's download (123 MB). After a failed one, switching a dislike on fetches it again.
+
 ## 13.124 (build 137) · 2026-12-28
 
 ### Added
@@ -23,6 +35,8 @@ and a link to the code that made it.
 - No full-screen button while Fill the screen is on, where it changed nothing.
 - Back up as you save: new clips go up before the next file of a running backup or move, instead of after all of it.
 - The app is about 15 MB instead of 8: the picture check's library.
+
+[Details](https://github.com/tritnaha/redgrab/commit/e99f2a4)
 
 ## 13.123 (build 136) · 2026-12-26
 
