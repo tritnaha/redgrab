@@ -185,6 +185,13 @@ internal class LookPhone(qualifiers: String, font: Float = 1f) {
         val screen = walk(root)!!; screen.measureAndLayoutForTest()
         return screen.semanticsOwner.getAllSemanticsNodes(mergingEnabled = merged)
     }
+    /** Scrolls whatever can be scrolled to its end, in every window: a sheet has one of its own. */
+    fun toEnd() {
+        fun walk(v: View): List<RootForTest> = if (v is RootForTest) listOf(v) else (v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { walk(g.getChildAt(it)) } }.orEmpty()
+        val g = Class.forName("android.view.WindowManagerGlobal").let { c -> c.getMethod("getInstance").invoke(null).let { i -> c.getDeclaredField("mViews").apply { isAccessible = true }.get(i) } } as List<*>
+        g.flatMap { walk(it as View) }.flatMap { r -> r.measureAndLayoutForTest(); r.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true) }.forEach { it.config.getOrNull(SemanticsActions.ScrollBy)?.action?.invoke(0f, 100_000f) }
+        pass(1500)
+    }
     fun press(what: String) {
         fun there() = nodes(merged = true).firstOrNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(what) == true || it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == what } == true }
         repeat(100) { if (there() == null) { Thread.sleep(20); pass(25) } } // (a clip's shape is known once its file was looked for)

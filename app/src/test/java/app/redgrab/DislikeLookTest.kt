@@ -216,6 +216,11 @@ class DislikeLookTest {
         vm.library.dislikes.change { Dislikes() }; vm.takeDislikes()
         show(2f) { SettingsScreen(vm, {}, {}, false) }
         draw("list-empty-large-font") { vm.hidingShown = Hides.Dislikes }
+        // The faster file to come, and with the largest letters: the row's two buttons beside its line.
+        picture.value = LookModel.State.Ready; words.value = LookModel.State.Ready; LookModel.of(LookHalf.Picture).newer.value = LookModel.State.Failed("Couldn't be downloaded")
+        vm.hidingShown = Hides.Dislikes; phone!!.pass(1000); phone!!.toEnd()
+        draw("list-newer-large-font")
+        LookModel.of(LookHalf.Picture).newer.value = null
         vm.hidingShown = null; phone?.close()
         PictureCheck.forTests = null
         picture.value = LookModel.State.Missing; words.value = LookModel.State.Missing

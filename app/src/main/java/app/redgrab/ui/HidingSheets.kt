@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -265,9 +266,13 @@ private fun PictureCheckRow(own: Boolean, ask: (Question) -> Unit) {
                 // (With the picture half there, what is still missing for own words comes first: "Remove file" is for when all is there.)
                 LookModel.State.Ready -> if (own && words is LookModel.State.Failed) TextButton(onClick = { LookModel.start(ctx) }) { Text("Try again") }
                     else if (own && words == LookModel.State.Missing) TextButton(onClick = { LookModel.start(ctx, LookHalf.Words) }) { Text("Download") }
-                    else if ((!own || words == LookModel.State.Ready) && (newer == LookModel.State.Missing || newer is LookModel.State.Failed)) Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { LookModel.renew(ctx, now = true) }) { Text(if (newer == LookModel.State.Missing) "Download" else "Try again") }
-                        IconButton(onClick = askRemove) { Icon(Icons.Default.DeleteOutline, "Remove file") }
+                    else if ((!own || words == LookModel.State.Ready) && (newer == LookModel.State.Missing || newer is LookModel.State.Failed)) {
+                        @Composable fun Both() {
+                            TextButton(onClick = { LookModel.renew(ctx, now = true) }) { Text(if (newer == LookModel.State.Missing) "Download" else "Try again") }
+                            IconButton(onClick = askRemove) { Icon(Icons.Default.DeleteOutline, "Remove file") }
+                        }
+                        // In large letters one under the other: side by side they leave the line no room.
+                        if (LocalDensity.current.fontScale > 1.4f) Column(horizontalAlignment = Alignment.End) { Both() } else Row(verticalAlignment = Alignment.CenterVertically) { Both() }
                     }
                     else TextButton(onClick = askRemove) { Text("Remove file") }
                 else -> TextButton(onClick = remove) { Text("Stop") }
