@@ -59,7 +59,6 @@ fun MainViewModel.canDislike(clip: Clip): Boolean = !sfw && !(exempt(discover.fe
 fun MainViewModel.undoDislike() {
     val u = dislikeUndo ?: return
     dislikeUndo = null
-    val described = dislikes.kinds.isNotEmpty()
     library.dislikes.change { all -> u.before.entries.fold(all) { l, (key, d) -> if (d == null) l.without(key) else l.with(l[key]?.without(u.clip.id, was = d) ?: d) } }
     if (u.shown) { shownAnyway = shownAnyway + u.clip.id; gate.show(u.clip.id) }
     takeDislikes()
@@ -69,13 +68,6 @@ fun MainViewModel.undoDislike() {
     val p = u.player
     val now = player
     if (p != null && p.browsed && now?.browsed == true && p.ids.containsAll(now.ids)) player = p.copy(index = p.ids.indexOf(u.clip.id).coerceAtLeast(0)).without(goneNow()) ?: now
-    if (described) unlessWanted()
-}
-
-/** Was the picture check's file being fetched for a description that is gone or off, it is wanted no more. (Described again meanwhile: then it is after all.) */
-private fun MainViewModel.unlessWanted() {
-    if (dislikes.kinds.isEmpty() && LookModel.state(getApplication()).value.let { it == LookModel.State.Waiting || it is LookModel.State.Fetching })
-        viewModelScope.launch { LookModel.remove(getApplication()); if (dislikes.kinds.isNotEmpty()) LookModel.start(getApplication()) }
 }
 
 /**
@@ -107,8 +99,6 @@ fun MainViewModel.switchKind(want: Want, on: Boolean) {
     val what = Disliked.Kind(want); val now = System.currentTimeMillis()
     library.dislikes.change { all -> all[what.key]?.let { all.with(it.switch(on, now)) } ?: if (on) all.with(Dislike(what, now)) else all }
     takeDislikes()
-    // After a failure nothing else would ask for the file again.
-    if (!on) unlessWanted() else if (PictureCheck.forTests == null && LookModel.state(getApplication()).value is LookModel.State.Failed) LookModel.start(getApplication())
 }
 
 /** Forgets what a description has learned, and the clips it was said of. It stays as it is otherwise: on, or off. */
@@ -116,8 +106,8 @@ fun MainViewModel.unlearnDislike(key: String) {
     library.dislikes.change { all -> all[key]?.let { all.with(Dislike(it.what, it.made, it.on, it.switched)) } ?: all }
     // What its picture was against may only have gone for what is forgotten now: back it comes, and is looked at before it is shown.
     fun rest(out: Map<String, Why>) = out.filterValues { it.rule != key || it.kind != Why.Kind.Picture }
-    discover.out.keys.let { was -> discover = discover.leaving(rest(discover.out)); gate.cameBack(was - discover.out.keys) }
-    endPicks?.let { p -> endPicks = p.leaving(rest(p.out)).also { gate.cameBack(p.out.keys - it.out.keys) } }
+    discover = discover.leaving(rest(discover.out)); endPicks = endPicks?.let { it.leaving(rest(it.out)) }
+    returnStack = returnStack.map { it.copy(discover = it.discover.leaving(rest(it.discover.out))) }
     takeDislikes(); refilter()
 }
 
@@ -279,8 +269,8 @@ internal fun MainViewModel.filtered(d: DiscoverState): DiscoverState = d.whole()
 /** After any change of what is hidden: the list on screen, the clips where it ends, and the clip view ([asked]: see [settlePlayer]). Nothing is loaded again. */
 internal fun MainViewModel.refilter(asked: Boolean = false) {
     // (What comes back is looked at first, like what is new.)
-    if (discover.items.isNotEmpty() || discover.loaded.isNotEmpty()) discover = filtered(discover).also { gate.cameBack(discover.out.keys - it.out.keys); if (!exempt(it.feed).all) gate.expect(it.items) }
-    endPicks?.let { p -> endPicks = p.leaving(leftOut(p.all, OnlineSource.RedGifs, Exempt.NONE, p.out)).also { gate.cameBack(p.out.keys - it.out.keys); gate.expect(it.clips) } }
+    if (discover.items.isNotEmpty() || discover.loaded.isNotEmpty()) discover = filtered(discover).also { if (!exempt(it.feed).all) gate.expect(it.items) }
+    endPicks?.let { p -> endPicks = p.leaving(leftOut(p.all, OnlineSource.RedGifs, Exempt.NONE, p.out)).also { gate.expect(it.clips) } }
     settlePlayer(asked)
     lookAgain()
 }
@@ -318,9 +308,13 @@ internal fun MainViewModel.takeDislikes(asked: Boolean = false) {
     dislikes = now
     refilter(asked)
     if (now.kinds == before.kinds) return
-    // A description that is new, or on again, is what the model is fetched for. When the app starts they all look new: then only if it wasn't removed by hand.
-    if (now.kinds.any { k -> before.kinds.none { it.key == k.key } } && PictureCheck.forTests == null && LookModel.state(getApplication()).value == LookModel.State.Missing &&
-        !(first && LookModel.removed(getApplication()))) LookModel.start(getApplication())
+    // A description that is new, or on again, is what the model is fetched for, also after a failure. When the app starts they all look new: then only if it wasn't removed by hand.
+    val app = getApplication<RedGrabApp>(); val model = LookModel.state(app).value
+    if (now.kinds.any { k -> before.kinds.none { it.key == k.key } }) {
+        if (PictureCheck.forTests == null && if (first) model == LookModel.State.Missing && !LookModel.removed(app) else model == LookModel.State.Missing || model is LookModel.State.Failed) LookModel.start(app)
+    } else if (now.kinds.isEmpty() && (model == LookModel.State.Waiting || model is LookModel.State.Fetching))
+        // Still on its way for the last one, that is gone or off: it is wanted no more. (Another one meanwhile: then it is after all.)
+        viewModelScope.launch { LookModel.remove(app); if (dislikes.kinds.isNotEmpty()) LookModel.start(app) }
     relearn()
 }
 
@@ -338,13 +332,14 @@ internal fun MainViewModel.relearn() {
     if (modelJob == null) modelJob = viewModelScope.launch {
         combine(LookModel.state(app), LookModel.state(app, LookHalf.Words)) { a, b -> (a == LookModel.State.Ready) to (b == LookModel.State.Ready) }.distinctUntilChanged().drop(1).collect { relearn() }
     }
+    gate.hold()
     // (Whoever waits for the one before waits for this one: see [untilLearnt].)
     val done = Job(); learnt = done
     learnJob = viewModelScope.launch {
         if (!withContext(Dispatchers.IO) { PictureCheck.ready(app) }) { gate.stop(); dislikesWaiting = kinds.mapTo(HashSet()) { it.key }; return@launch }
         val lines = withContext(Dispatchers.Default) { runCatching { kinds.mapNotNull { d -> learner.line(app, d)?.let { KindLine(d, it) } } }.onFailure { AppLog.e("The descriptions couldn't be read", it) }.getOrDefault(emptyList()) }
         dislikesWaiting = kinds.mapTo(HashSet()) { it.key } - lines.mapTo(HashSet()) { it.key }
-        // (It has to know what of the list has been on screen: the rest isn't shown before it was looked at.)
+        // (It has to know what of the list is there to see right now: the rest isn't shown before it was looked at.)
         gate.look(onScreen())
         gate.judgeBy(lines, shownAnyway + dislikes.shown)
         done.complete()
@@ -394,7 +389,7 @@ private fun MainViewModel.onScreen(): PictureGate.View {
     fun clip(p: PlayerSession, id: String): Clip? = p.online[id] ?: d.loaded.firstOrNull { it.id == id } ?: picks.firstOrNull { it.id == id } ?: state.value.clips.firstOrNull { it.id == id }
     val open = player?.takeIf { it.browsed }?.let { p -> p.ids.subList(p.index.coerceIn(0, p.ids.size), minOf(p.index + 6, p.ids.size)).mapNotNull { clip(p, it) } }.orEmpty()
     return PictureGate.View(if (except.all) emptyList() else d.items, picks, onlineGrid.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String },
-        if (except.all) open.filter { c -> picks.any { it.id == c.id } } else open, except.kinds)
+        if (except.all) open.filter { c -> picks.any { it.id == c.id } } else open, except.kinds, drawn = onlineShown && player == null)
 }
 
 internal fun MainViewModel.lookAgain() { if (gate.on) gate.look(onScreen()) }

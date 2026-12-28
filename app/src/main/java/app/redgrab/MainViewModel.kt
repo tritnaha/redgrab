@@ -168,6 +168,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal var leavingPlayer = false
     /** The tab on screen (0 Saved, 4 Online…), noted by the main screen. */
     var tabShown = 0
+    /** Whether the online list is there (the clip view may be over it). Its grid says where its clips were also when it isn't. */
+    var onlineShown by mutableStateOf(false)
     /** Online: the smallest picture size shown (see SizeFilter) and whether each page puts its largest first. */
     var minSide by mutableStateOf(prefs.minSide)
     var onlineVertical by mutableStateOf(prefs.onlineVertical)

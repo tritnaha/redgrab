@@ -74,8 +74,12 @@ class KindLine(val rule: Dislike, val line: LookLine) {
  * thread; the looking itself doesn't ([Looker]).
  */
 class PictureGate(private val scope: CoroutineScope, private val looker: () -> Looker, private val now: () -> Long = SystemClock::elapsedRealtime, private val pace: LookPace = LookPace(), private val takeOut: (Map<String, Why>) -> Unit) {
-    /** What is on screen. [open]: the clip that is open, then the ones after it, whether the list still has them or not. [exempt]: descriptions the list was opened for; they do count for [picks], the clips where it ends. */
-    data class View(val items: List<Clip> = emptyList(), val picks: List<Clip> = emptyList(), val visible: List<String> = emptyList(), val open: List<Clip> = emptyList(), val exempt: Set<String> = emptySet())
+    /**
+     * What is on screen. [open]: the clip that is open, then the ones after it, whether the list still has them or not. [exempt]:
+     * descriptions the list was opened for; they do count for [picks], the clips where it ends. [drawn]: false while another screen or
+     * the clip view is there instead of the list; [visible] is then what will be there on the way back.
+     */
+    data class View(val items: List<Clip> = emptyList(), val picks: List<Clip> = emptyList(), val visible: List<String> = emptyList(), val open: List<Clip> = emptyList(), val exempt: Set<String> = emptySet(), val drawn: Boolean = true)
 
     private class Mark(first: ClipCheck) {
         var check by mutableStateOf(first)
@@ -106,8 +110,8 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
     private var view = View()
     private val marks = HashMap<String, Mark>()
     private val going = LinkedHashMap<String, Why>()
-    /** Taken out of this list once and in it again: wherever they stand, they haven't been on screen yet. */
-    private val back = HashSet<String>()
+    /** What to judge by is being worked out anew ([hold]). */
+    private var held = false
     private val jobs = HashSet<Job>()
     private val working = LinkedHashMap<String, Work>()
     private var sweep: Job? = null; private var later: Job? = null
@@ -126,13 +130,16 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
     fun expectIds(ids: List<String>) { if (on) for (id in ids) marks.getOrPut(id) { Mark(if (id in shown) ClipCheck.Fine else ClipCheck.Waiting) } }
 
     /**
-     * Judges by [lines] from now on. What has been on screen stays as it is until its new verdict is there; what hasn't isn't shown
-     * before that. A blur goes with the description it is there for. [shown]: clips you want to see whatever they are.
+     * Judges by [lines] from now on. What is openly on screen stays as it is until its new verdict is there; anything else isn't shown
+     * before that, wherever it stands and whatever it was before. A blur goes with the description it is there for. [shown]: clips you
+     * want to see whatever they are.
      */
     fun judgeBy(lines: List<KindLine>, shown: Set<String>) {
+        held = false
         if (lines.isEmpty()) return stop()
         // Something more to judge by, or something learned.
         val more = lines.any { l -> this.lines.none { it.key == l.key && it.line === l.line } }
+        val here = all().mapTo(HashSet()) { it.id }; val open = view.visible.filter { view.drawn && it in here && check(it) == ClipCheck.Fine } + listOfNotNull(view.open.firstOrNull()?.id)
         this.lines = lines; this.shown = shown; round++; going.clear()
         for (m in marks.values) {
             m.anew()
@@ -141,7 +148,7 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
         }
         on = true
         if (more) {
-            val stays = all().take(lastInView() + 1).mapTo(HashSet()) { it.id } - back + shown + listOfNotNull(view.open.firstOrNull()?.id)
+            val stays = shown + open
             // (Also what the list doesn't have now, for a tag or a filter: it may come back.)
             for ((id, m) in marks) if (id !in stays && m.check == ClipCheck.Fine) m.check = ClipCheck.Waiting
             for (c in all() + view.open) marks.getOrPut(c.id) { Mark(if (c.id in stays) ClipCheck.Fine else ClipCheck.Waiting) }
@@ -155,35 +162,34 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
     /** Not any more: like one that was never looked at. */
     fun unshow(id: String) { shown = shown - id; marks[id]?.run { anew(); check = ClipCheck.Waiting } }
 
-    /** These were taken out of the list and are in it again. */
-    fun cameBack(ids: Set<String>) { back += ids }
+    /** The descriptions have changed and what they are judged by isn't there yet: until [judgeBy] nothing is settled by how they were. */
+    fun hold() { held = on }
 
-    fun stop() { if (on || marks.isNotEmpty()) { val b = back.toList(); reset(); back += b; on = false; lines = emptyList() } }
+    fun stop() {
+        held = false
+        if (on || marks.isNotEmpty()) { reset(); on = false; lines = emptyList() }
+    }
 
     /** Another list: nothing of the last one is waited for. [keep]: clips that stay on screen all the same, in the clip view over it. */
     fun reset(keep: Collection<String> = emptyList()) {
         jobs.toList().forEach { it.cancel() }; jobs.clear(); sweep = null; later = null
         marks.keys.retainAll(keep.toSet()); marks.values.forEach(Mark::anew)
-        going.clear(); working.clear(); back.clear(); view = View()
+        going.clear(); working.clear(); view = View()
     }
 
     /** What couldn't be looked at so far has a chance again: the connection is back, or the app is. */
     fun again() { for (m in marks.values) if (m.round != round && m.vain > 0) { m.vain = 0; m.rest = 0 }; pump() }
 
     /** What is on screen changed. */
-    fun look(v: View) {
-        if (back.isNotEmpty()) for (id in v.visible) if (check(id) == ClipCheck.Fine && judged(id)) back -= id
-        view = v; pump()
-    }
+    fun look(v: View) { view = v; pump() }
 
     private fun all() = if (view.picks.isEmpty()) view.items else view.items + view.picks
     /** From the first of [all] in view to the last. (One between them that isn't is about to be: the list was just filled anew.) */
     private fun inView(all: List<Clip>): IntRange { val v = view.visible.toHashSet(); return all.indexOfFirst { it.id in v }..all.indexOfLast { it.id in v } }
-    private fun lastInView(): Int = inView(all()).last
 
     /** (A picture that is in memory is judged at once, which asks for the next one: a round, not a call within a call.) */
     private fun pump() {
-        if (!on) return
+        if (!on || held) return
         if (pumping) { more = true; return }
         pumping = true
         try { do { more = false; fill() } while (more) } finally { pumping = false }
@@ -243,7 +249,7 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
             currentCoroutineContext().ensureActive()
             working -= c.id; m.spent += now() - w.from
             // (Asked by lines that have changed since: again, from what is in memory.)
-            if (v == null) inVain(m) else if (r == round) KindLine.judge(by, c, v, film).let { if (it == null && !w.film) m.film = true else {
+            if (v == null) inVain(m) else if (r == round && !held) KindLine.judge(by, c, v, film).let { if (it == null && !w.film) m.film = true else {
                 if (m.took) pace.clip(m.asked, m.spent)
                 m.asked = 0; settle(c, m, it ?: ClipCheck.Fine)
             } }
@@ -297,6 +303,8 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
     }
 
     private fun clear() {
+        // (By how the descriptions were: all of it is judged anew in a moment.)
+        if (held) return
         val out = LinkedHashMap<String, Why>()
         for ((id, why) in going) { val m = marks[id] ?: continue; if (mayGo(id, m)) out[id] = why else shut(id, m, ClipCheck.Hidden(why)) }
         going.clear()

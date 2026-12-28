@@ -50,11 +50,11 @@ class PictureGateTest {
     private var items = (0 until 100).map { clip("c$it") }
     private val pace = LookPace()
     private val gate: PictureGate = PictureGate(scope, { eye }, pace = pace) { gone += it; items = items.filter { c -> c.id !in it }; look() }
-    private var visible = listOf<String>(); private var open = listOf<String>(); private var exempt = setOf<String>(); private var picks = listOf<Clip>()
+    private var visible = listOf<String>(); private var open = listOf<String>(); private var exempt = setOf<String>(); private var picks = listOf<Clip>(); private var drawn = true
 
     private fun clip(id: String, tags: List<String> = emptyList(), labels: List<String> = emptyList()) = Clip(id = id, hd = null, sd = null, thumb = "https://x.invalid/$id.jpg", duration = 5.0, width = 9, height = 16,
         hasAudio = false, user = "", created = 0, sources = emptySet(), tags = tags, sexuality = labels)
-    private fun look() { gate.look(PictureGate.View(items, picks, visible, open.map { id -> items.firstOrNull { it.id == id } ?: clip(id) }, exempt)) }
+    private fun look() { gate.look(PictureGate.View(items, picks, visible, open.map { id -> items.firstOrNull { it.id == id } ?: clip(id) }, exempt, drawn)) }
     private fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
     private fun line(concept: String = DislikeWords.BLACK_MAN, wrong: List<String> = emptyList(), w: Float = 1f) =
         KindLine(Dislike(Disliked.Kind(DislikeWords.of(concept)), 1, wrong = wrong.map { Example(it, 1) }), LookLine(floatArrayOf(w), 0f, Cuts(1f, 2f, 3f, 2f, 3f)))
@@ -165,13 +165,33 @@ class PictureGateTest {
     @Test fun switchedOnUnderAListWhatWasSeenStaysUntilItIsKnown() {
         eye.held = CompletableDeferred(); eye.score += mapOf("c1" to 1.5f, "c3" to 5f, "c4" to 5f)
         begin(line(), seen = listOf("c2", "c3"))
-        assertEquals(listOf("fine", "fine", "fine", "waiting"), listOf("c0", "c2", "c3", "c4").map(::of))
+        // (What was scrolled past isn't on screen now: it is looked at before it is there again.)
+        assertEquals(listOf("waiting", "fine", "fine", "waiting"), listOf("c0", "c2", "c3", "c4").map(::of))
         eye.held!!.complete(Unit); eye.held = null; pass(1_000)
         assertEquals("hidden: Black men", of("c3")); assertEquals(setOf("c4"), gone.keys)
         // Learned something: judged again, nothing goes plain for it.
         gate.judgeBy(listOf(line(wrong = listOf("c3"))), emptySet()); assertEquals("fine", of("c3"))
         // Switched off: everything as it is without.
         gate.judgeBy(emptyList(), emptySet()); assertFalse(gate.on); assertEquals("fine", of("c3"))
+    }
+
+    /** Switched on in Settings, with the list behind it: nobody is looking at what was in view, so it is looked at first as well. */
+    @Test fun switchedOnFromAnotherScreenNothingIsThereToSeeOnTheWayBack() {
+        eye.held = CompletableDeferred(); eye.score += mapOf("c1" to 5f); drawn = false
+        begin(line(), seen = listOf("c0", "c1", "c2")); assertEquals(listOf("waiting", "waiting", "waiting"), listOf("c0", "c1", "c2").map(::of))
+        // It is done while the other screen is still there, and what is clear leaves the list instead of being shut in its place.
+        eye.held!!.complete(Unit); eye.held = null; pass(1_000); assertEquals(setOf("c1"), gone.keys); assertEquals(listOf("fine", "fine"), listOf("c0", "c2").map(::of))
+        // A second one, the same way: the first says nothing about it.
+        eye.held = CompletableDeferred(); gate.judgeBy(listOf(line(), line(DislikeWords.INTERRACIAL)), emptySet()); assertEquals(listOf("waiting", "waiting"), listOf("c0", "c2").map(::of))
+        drawn = true; look(); assertEquals("waiting", of("c0")); eye.held!!.complete(Unit); eye.held = null; pass(1_000); assertEquals("fine", of("c0"))
+    }
+
+    /** Jumped past (the page pill), so never on screen; then another description. */
+    @Test fun whatWasJumpedPastWasNeverSeen() {
+        begin(line()); pass(1_000); visible = listOf("c80", "c81"); look(); pass(1_000); assertEquals("fine", of("c80"))
+        eye.score["c30"] = 5f; eye.held = CompletableDeferred(); gate.judgeBy(listOf(line(), line(DislikeWords.INTERRACIAL, w = .1f)), emptySet())
+        visible = listOf("c30", "c31"); look(); pass(1_000)
+        assertEquals("never in view, never judged", listOf("waiting", "waiting"), listOf("c30", "c31").map(::of))
     }
 
     @Test fun withoutAnAnswerItSaysThatItWasntChecked() {

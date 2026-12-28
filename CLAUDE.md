@@ -105,6 +105,9 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
   the pre-release `look-1`, and the app takes only files with the checksums in `.github/look/files.sha256`. A changed model is a new file under a new tag.
 - While a clip waits for its verdict it is covered: nothing in an online list may be seen before it was looked at. The emulator test
   `newestIsCheckedBeforeItIsSeen` checks that on RedGifs' real list with the real model, and notes counts and times only.
+- When the descriptions change, only what is openly on screen at that moment stays open (`PictureGate.judgeBy`); all else is looked at first. Don't keep
+  a record of what "was seen" for that, or go by where a clip stands: both were tried and uncovered clips. Behind another tab or the clip view nothing is on screen.
+- A clip that went by blurred isn't new any more (`SeenLog.passed`), but is kept as shown no times: it says nothing about taste.
 - Measured on clips of creators the check never saw, by RedGifs' tags, which are often wrong. "Judge clips" is there for figures by the owner's eyes;
   what it copies starts with "RedGrab judged 1". A trial training on tags (2026-12) brought nothing: judged clips come first.
 - Battery figures (`BatteryUse.kt`) are the whole phone's, by activity. Work of a new kind is wrapped in `BatteryUse.during`.

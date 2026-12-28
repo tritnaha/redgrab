@@ -464,8 +464,8 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                 cols = add.size
             }
             if (Backup.Part.History in parts) {
-                // (What only went by blurred here makes way for what the backup knows of it.)
-                AppDb.sliced(data.shown.filter { it.times > 0 || it.opened > 0 }.map { it.id }) { store.dropPassed(it) }
+                // (What only went by blurred here makes way for what the backup knows of it, unless that is so old that it would be dropped.)
+                AppDb.sliced(data.shown.filter { (it.times > 0 || it.opened > 0) && it.lastAt >= System.currentTimeMillis() - SeenLog.KEEP_DAYS * 86_400_000L }.map { it.id }) { store.dropPassed(it) }
                 AppDb.sliced(data.shown) { store.addShown(it) }
                 val known = store.events(0, Int.MAX_VALUE).mapTo(HashSet()) { Triple(it.clip, it.kind, it.at) }
                 AppDb.sliced(data.events.filter { Triple(it.clip, it.kind, it.at) !in known }.map { it.copy(n = 0) }) { store.addEvents(it) }

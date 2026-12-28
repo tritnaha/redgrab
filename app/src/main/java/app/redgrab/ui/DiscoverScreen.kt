@@ -137,6 +137,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     val source = d.feed.source
     // Kept in the view model, so the place in a feed survives a visit to another tab.
     val grid = vm.onlineGrid
+    androidx.compose.runtime.DisposableEffect(vm) { vm.onlineShown = true; onDispose { vm.onlineShown = false } }
     val keyboard = LocalSoftwareKeyboardController.current
     var query by rememberSaveable(d.feed) { mutableStateOf(d.feed.query) }
     val byId = remember(s.clips) { s.clips.associateBy { it.id } }

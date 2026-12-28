@@ -636,6 +636,33 @@ class VmDislikeTest {
         } finally { asked { LookModel.remove(app) }; LookModel.fetcherForTests = null; File(app.noBackupFilesDir, "look").deleteRecursively(); LookModel.restartForTests(library = false) }
     }
 
+    /** The last description switched off by the other switch, or by "Show again" of a list opened for it, or deleted. */
+    @Test fun whicheverWayTheLastOneGoesThePictureCheckIsntFetchedForNothing() {
+        fun now() = LookModel.state(app).value
+        val men = DislikeWords.of(DislikeWords.MEN_ONLY); val left = ArrayList<String>()
+        try {
+            runCatching { androidx.work.WorkManager.initialize(app, androidx.work.Configuration.Builder().build()) }
+            LookModel.fetcherForTests = { f -> CheckedFetch(OkHttpClient(), "https://127.0.0.1:9/", LookModel.BYTES, "", f) { Long.MAX_VALUE } }
+            LookModel.restartForTests(library = true)
+            for ((name, how) in listOf<Pair<String, () -> Unit>>("switchDislike" to { vm.switchDislike("kind:men only", false) }, "showAgain" to { vm.showAgain(Hiding("Men only", rule = "kind:men only")) }, "deleteDislike" to { vm.deleteDislike("kind:men only") })) {
+                vm.switchKind(men, true); assertEquals(1, vm.dislikes.kinds.size); LookModel.of(LookHalf.Picture).now.value = LookModel.State.Fetching(1_000, 2_000)
+                how(); assertTrue(vm.dislikes.kinds.isEmpty()); repeat(40) { idle(50); Thread.sleep(10) }; if (now() is LookModel.State.Fetching) left += name
+            }
+            assertEquals("still fetched for nothing after", emptyList<String>(), left)
+        } finally { asked { LookModel.remove(app) }; LookModel.fetcherForTests = null; File(app.noBackupFilesDir, "look").deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    /** It went by blurred today; the backup knows it from more than a year ago: is it new again? */
+    @Test fun aBackupTooOldToCountDoesntMakeAClipNewAgain() {
+        vm.prefs.folderUri = null; val seen = vm.library.seen; val a = e("a")
+        seen.shown(listOf(a)); val old = System.currentTimeMillis() - 400 * 86_400_000L
+        vm.library.store.run { clearShown(); addShown(listOf(ShownRow("er-a", old, old, 1, 0, 0, "", "", ""))) }
+        val z = asked { java.io.ByteArrayOutputStream().also { vm.library.writeBackup(it, withFiles = false) {} }.toByteArray() }
+        seen.clear(); seen.passed(listOf(a)); assertTrue(seen.before("er-a", Long.MAX_VALUE))
+        asked { vm.library.restoreBackup({ z.inputStream() }, setOf(Backup.Part.History)) {} }
+        assertTrue("new again", seen.before("er-a", Long.MAX_VALUE))
+    }
+
     /** Hidden before and shown for now: disliking it again hides it again, also when nothing new is said. */
     @Test fun whatWasShownForNowCanBeHiddenAgain() {
         list(e("a", "ann"), e("b", "ann", "Rain"), e("c", "", "Rain")); shown("a b c")
