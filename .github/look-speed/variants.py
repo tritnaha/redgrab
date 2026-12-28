@@ -182,6 +182,7 @@ def steps(path, x, folder):
 
 
 THREADS = ((1, False), (2, False), (3, False), (4, False), (4, True))
+AWAKE = (("session.intra_op.allow_spinning", "1"), ("session.force_spinning_stop", "1"))
 BF16 = (("mlas.enable_gemm_fastmath_arm64_bfloat16", "1"),)
 
 
@@ -191,12 +192,10 @@ def main():
     new = lambda *a, **k: (lambda p: write(w, p, *a, **k))
     made = {
         "as shipped": (lambda p: maker.picture(w, p), ()),
-        "8 bits, block 128": (new((8, 128, False, 4), "mha", "own"), ()),
-        "8 bits a column": (new("dynamic", "mha", "own"), ()),
-        "8 bits a column, by square": (new("row", "mha", "own"), ()),
-        "8 bits a column, by square, quick gelu": (new("row", "mha", "fast"), ()),
-        "8 bits a column, by square, attention in steps": (new("row", "plain", "fast"), ()),
-        "8 bits a column, by square, quick gelu, 160 pixels": (new("row", "mha", "fast", 160), ()),
+        "8 bits a column, by square": (new("row", "plain", "fast"), ()),
+        "8 bits a column, by square, threads awake during a look": (new("row", "plain", "fast"), AWAKE),
+        "8 bits a column, by square, 192 pixels": (new("row", "plain", "fast", 192), ()),
+        "8 bits a column, by square, 160 pixels": (new("row", "plain", "fast", 160), ()),
     }
     x, true = pictures(24), None
     write(w, folder / "true.onnx", "float")
@@ -210,7 +209,7 @@ def main():
         p.parent.mkdir(exist_ok=True)
         try:
             make(p)
-            px = 160 if "160" in name else 224
+            px = next((n for n in (160, 192) if str(n) in name), 224)
             y = pictures(24, px)
             s = open_(p, 4, True, more)
             got = np.concatenate([s.run(None, {"image": y[i : i + 1]})[0] for i in range(len(y))])
