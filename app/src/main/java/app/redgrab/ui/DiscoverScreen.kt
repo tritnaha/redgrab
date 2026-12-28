@@ -529,6 +529,10 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
             cost = { id -> previewCost(byId[id] ?: onlineById[id], s.qualities[id], vm.previewCopies && id in s.localPreviews) }) { id -> (id in s.saved || streamOk) && vm.gate.check(id) == ClipCheck.Fine }
         val head = Modifier.padding(horizontal = m.head)
         val again = remember(d.feed, vm.hiddenTags, vm.dislikes) { vm.hiddenButOpened() }
+        // Whether something keeps the descriptions from being judged here. (How far it is with that is read in the row that says it.)
+        val wanted = remember(d.feed, vm.dislikes, vm.sfw) { vm.wantedHere() }
+        val ownWords = wanted.any { it.said == null && (it.what as? Disliked.Kind)?.want?.concept == null }
+        val unchecked = wanted.isNotEmpty() && isCheckMissing(ownWords)
         // The niche list takes the place of the feed while it is open.
         if (source == OnlineSource.RedGifs && vm.nicheBrowserOpen) {
             Box(Modifier.padding(pad).fillMaxSize()) { NicheBrowser(vm, navPad) }
@@ -628,6 +632,8 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = head)
                 }
             }
+            // Nothing can be hidden by the picture yet: everything is here, and that is said.
+            if (unchecked) item(span = StaggeredGridItemSpan.FullLine) { CheckMissing(ownWords, head) }
             // Opened for something that is hidden everywhere else: shown here all the same, and hidden no more from here.
             items(again, span = { StaggeredGridItemSpan.FullLine }) { h ->
                 Row(head, verticalAlignment = Alignment.CenterVertically) {

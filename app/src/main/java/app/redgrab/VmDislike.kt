@@ -4,6 +4,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -14,14 +15,15 @@ import kotlinx.coroutines.withContext
 // What you don't want to see online: what you disliked, the hidden tags, and what both leave of a list. Only online lists; never what
 // is saved. Part of MainViewModel, kept in a file of its own.
 
-/** How it was before the last dislike: what it touched ([before]: null = wasn't there), the tags it hid, the clip that was open, and whether the clip was [shown] although something was against it. */
-internal class DislikeUndo(val clip: Clip, val before: Map<String, Dislike?>, val tags: List<String>, val player: PlayerSession?, val shown: Boolean)
+/** How it was before the last dislike: what it touched ([before]: null = wasn't there), the tags it hid, the [labels] it took out of the content filter, the clip that was open, and whether the clip was [shown] although something was against it. */
+internal class DislikeUndo(val clip: Clip, val before: Map<String, Dislike?>, val tags: List<String>, val player: PlayerSession?, val shown: Boolean, val labels: List<String> = emptyList())
 
 /**
  * Hides [clip] and what you said about it: the kinds of clip in [wants], its creator, or only itself; and these [tags], which go to the
- * hidden tags. What is too wide to hide by ([Dislikes.tooWide]) is left out. The clip that is open makes way for the next one.
+ * hidden tags. What is too wide to hide by ([Dislikes.tooWide]) is left out. [labels] are switched off in the content filter. The
+ * clip that is open makes way for the next one.
  */
-fun MainViewModel.dislike(clip: Clip, wants: List<Want> = emptyList(), creator: Boolean = false, onlyThis: Boolean = false, tags: List<String> = emptyList()) {
+fun MainViewModel.dislike(clip: Clip, wants: List<Want> = emptyList(), creator: Boolean = false, onlyThis: Boolean = false, tags: List<String> = emptyList(), labels: List<String> = emptyList()) {
     val what: List<Disliked> = (wants.filterNot(Dislikes::tooWide).map { Disliked.Kind(it) } +
         listOfNotNull(if (creator) Creators.by(clip)?.let { Disliked.By(it) } else null, if (onlyThis) Disliked.One(clip.id) else null)).distinctBy { it.key }
     val had = prefs.hiddenTags.mapTo(HashSet(), Evidence::key)
@@ -30,19 +32,25 @@ fun MainViewModel.dislike(clip: Clip, wants: List<Want> = emptyList(), creator: 
     val now = System.currentTimeMillis()
     val rules = library.dislikes.now()
     val shown = clip.id in shownAnyway
-    dislikeUndo = DislikeUndo(clip, what.associate { it.key to rules[it.key] }, hide, player, shown)
+    val off = stillShown(labels)
+    dislikeUndo = DislikeUndo(clip, what.associate { it.key to rules[it.key] }, hide, player, shown, off)
     shownAnyway = shownAnyway - clip.id
+    if (shown) gate.unshow(clip.id)
     library.dislikes.change { all ->
         what.fold(all) { l, w -> l.with((l[w.key]?.switch(true, now) ?: Dislike(w, now)).let { if (w is Disliked.Kind) it.with(Example(clip.id, now, thumb = clip.thumb), wrong = false) else it }) }
     }
     takeDislikes(asked = true)
     if (hide.isNotEmpty()) changeHiddenTags { it + hide }
+    if (off.isNotEmpty()) filterHere(contentPrefs - off.toSet())
     // Shown until now although it was hidden: that may be all that changes.
     if (shown) refilter(asked = true)
-    val names = what.map { if (it is Disliked.By) it.label else it.label.replaceFirstChar(Char::lowercase) } + named.map { "#$it" }
-    AppLog.i("Disliked a clip: ${what.count { it is Disliked.Kind }} kind(s), creator ${what.any { it is Disliked.By }}, only this ${what.any { it is Disliked.One }}, ${hide.size} tag(s)")
+    val names = what.map { if (it is Disliked.By) it.label else it.label.replaceFirstChar(Char::lowercase) } + named.map { "#$it" } + off.map { "label ${ContentPrefs.label(it)}" }
+    AppLog.i("Disliked a clip: ${what.count { it is Disliked.Kind }} kind(s), creator ${what.any { it is Disliked.By }}, only this ${what.any { it is Disliked.One }}, ${hide.size} tag(s), ${off.size} label(s)")
     say("Hidden: " + names.joinToString(", "), "Undo", UNDO_SHOWN_MS) { undoDislike() }
 }
+
+/** Which of these [labels] the content filter lets through and could hide. (Not when nothing would be left of it.) */
+internal fun MainViewModel.stillShown(labels: Collection<String>): List<String> = labels.filter { it in contentPrefs }.takeIf { (contentPrefs - it.toSet()).isNotEmpty() }.orEmpty()
 
 /** Whether there is anything to ask about [clip]: your own lists (a collection, what you saved or upvoted on Reddit) hide nothing, so what is in one stays. */
 fun MainViewModel.canDislike(clip: Clip): Boolean = !sfw && !(exempt(discover.feed).all && discover.loaded.any { it.id == clip.id })
@@ -57,6 +65,7 @@ fun MainViewModel.undoDislike() {
     takeDislikes()
     if (u.tags.isNotEmpty()) u.tags.mapTo(HashSet(), Evidence::key).let { gone -> changeHiddenTags { l -> l.filter { Evidence.key(it) !in gone } } }
     if (u.shown) refilter()
+    if (u.labels.isNotEmpty()) filterHere(contentPrefs + u.labels)
     val p = u.player
     val now = player
     if (p != null && p.browsed && now?.browsed == true && p.ids.containsAll(now.ids)) player = p.copy(index = p.ids.indexOf(u.clip.id).coerceAtLeast(0)).without(goneNow()) ?: now
@@ -304,21 +313,34 @@ internal fun MainViewModel.relearn() {
     if (modelJob == null) modelJob = viewModelScope.launch {
         combine(LookModel.state(app), LookModel.state(app, LookHalf.Words)) { a, b -> (a == LookModel.State.Ready) to (b == LookModel.State.Ready) }.distinctUntilChanged().drop(1).collect { relearn() }
     }
+    // (Whoever waits for the one before waits for this one: see [untilLearnt].)
+    val done = Job(); learnt = done
     learnJob = viewModelScope.launch {
         if (!withContext(Dispatchers.IO) { PictureCheck.ready(app) }) { gate.stop(); dislikesWaiting = kinds.mapTo(HashSet()) { it.key }; return@launch }
         val lines = withContext(Dispatchers.Default) { runCatching { kinds.mapNotNull { d -> learner.line(app, d)?.let { KindLine(d, it) } } }.onFailure { AppLog.e("The descriptions couldn't be read", it) }.getOrDefault(emptyList()) }
         dislikesWaiting = kinds.mapTo(HashSet()) { it.key } - lines.mapTo(HashSet()) { it.key }
         // (It has to know what of the list has been on screen: the rest isn't shown before it was looked at.)
-        if (!gate.on) gate.look(onScreen())
+        gate.look(onScreen())
         gate.judgeBy(lines, shownAnyway)
-        if (viewJob == null && lines.isNotEmpty()) viewJob = viewModelScope.launch { snapshotFlow { onScreen() }.collect { gate.look(it) } }
+        done.complete()
+        if (viewJob == null && lines.isNotEmpty()) viewJob = viewModelScope.launch {
+            // What couldn't be looked at has another chance when the connection is back, or the app.
+            launch { snapshotFlow { offline }.combine(RedGrabApp.front) { off, front -> front && !off }.distinctUntilChanged().drop(1).collect { if (it) gate.again() } }
+            snapshotFlow { onScreen() }.collect { gate.look(it) }
+        }
         lookAgain()
         lookUp(kinds)
         // Own words without an answer although all is there: once more in a while.
         if (dislikesWaiting.isNotEmpty() && (PictureCheck.forTests != null || LookModel.state(app, LookHalf.Words).value == LookModel.State.Ready)) { delay(SENTENCES_AGAIN_MS); relearn() }
-    }
+    }.also { it.invokeOnCompletion { done.complete() } }
 }
 private const val SENTENCES_AGAIN_MS = 60_000L
+
+/** Waits until it is worked out what pictures are judged by, which takes a moment when the app starts: a list that came before that would be there to see, not looked at. */
+internal suspend fun MainViewModel.untilLearnt() { while (true) { val l = learnt ?: return; l.join(); if (l === learnt) return } }
+
+/** The descriptions the list on screen would be judged by, if the picture check were there; none in your own lists. */
+internal fun MainViewModel.wantedHere(): List<Dislike> = exempt(discover.feed).let { e -> if (sfw || e.all) emptyList() else dislikes.kinds.filter { it.key !in e.kinds } }
 
 /** Asks the model for what the descriptions still lack: what it makes of own words, and of the pictures of clips they learn from. Kept with the rules, so each is asked once. */
 private suspend fun MainViewModel.lookUp(kinds: List<Dislike>) {
@@ -343,8 +365,11 @@ private suspend fun MainViewModel.lookUp(kinds: List<Dislike>) {
 private fun MainViewModel.onScreen(): PictureGate.View {
     val d = discover; val except = exempt(d.feed)
     val picks = endPicks?.takeIf { it.of == endKey(d) }?.clips.orEmpty()
+    // (Also when the list has lost them meanwhile, or is another one by now: a clip that is open is still to be looked at.)
+    fun clip(p: PlayerSession, id: String): Clip? = p.online[id] ?: d.loaded.firstOrNull { it.id == id } ?: picks.firstOrNull { it.id == id } ?: state.value.clips.firstOrNull { it.id == id }
+    val open = player?.takeIf { it.browsed }?.let { p -> p.ids.subList(p.index.coerceIn(0, p.ids.size), minOf(p.index + 6, p.ids.size)).mapNotNull { clip(p, it) } }.orEmpty()
     return PictureGate.View(if (except.all) emptyList() else d.items, picks, onlineGrid.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String },
-        player?.takeIf { it.browsed }?.let { p -> p.ids.subList(p.index.coerceIn(0, p.ids.size), minOf(p.index + 6, p.ids.size)) }.orEmpty(), except.kinds)
+        if (except.all) open.filter { c -> picks.any { it.id == c.id } } else open, except.kinds)
 }
 
 internal fun MainViewModel.lookAgain() { if (gate.on) gate.look(onScreen()) }

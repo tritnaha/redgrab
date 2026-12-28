@@ -27,6 +27,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.math.sqrt
@@ -74,9 +75,11 @@ class VmDislikeTest {
     private val eye = object : Looker {
         val sees = HashMap<String, FloatArray>(); val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
         var words = false; var blind = setOf<String>()
+        /** Those of whom nothing is heard until [held] is open; null: all of them. */
+        var slow: Set<String>? = null
         /** Nobody answers until this is open. */
         @Volatile var held: kotlinx.coroutines.CompletableDeferred<Unit>? = null
-        override suspend fun picture(c: Clip): FloatArray? { asked += c.id; held?.await(); return if (c.id in blind) null else sees[c.id] ?: plain }
+        override suspend fun picture(c: Clip): FloatArray? { asked += c.id; if (slow?.contains(c.id) != false) held?.await(); return if (c.id in blind) null else sees[c.id] ?: plain }
         override suspend fun moments(c: Clip): List<FloatArray> = emptyList()
         override suspend fun sentence(s: String): FloatArray? { asked += s; return if (words) FloatArray(512).also { it[3] = 1f } else null }
     }
@@ -102,7 +105,8 @@ class VmDislikeTest {
         redGifsClientForTests = OkHttpClient.Builder().addInterceptor { throw java.io.IOException("shut") }.build()
     }
 
-    private fun idle(ms: Long = 1) = shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
+    /** (What changed is passed on as the screen does it.) */
+    private fun idle(ms: Long = 1) { androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS) }
     private fun until(what: String, ok: () -> Boolean) { repeat(400) { idle(); if (ok()) return; Thread.sleep(25) }; error("$what: ${ids()} · ${vm.discover.error} · ${vm.player?.ids} · ${vm.dislikes}") }
     private fun ids() = vm.discover.items.joinToString(" ") { it.id.removePrefix("er-") }
     private fun shown(w: String) = until("not $w") { ids() == w && !vm.discover.loading }
@@ -346,6 +350,157 @@ class VmDislikeTest {
         // What a restore does with them, on its own thread; the screen follows.
         asked { vm.library.prefs.restoreValues(data.values, settings = false, follows = true); vm.library.dislikes.change { Dislikes.merge(it, data.dislikes) } }
         until("not merged") { vm.dislikes.creators.size == 2 && ids() == "c" }; assertEquals(listOf("r-ain", "Fog"), vm.prefs.hiddenTags)
+    }
+
+    /** Described before, and the app has just been opened: working out what to judge by takes a moment, and the first list isn't there without it. */
+    @Test fun theFirstListAfterTheStartIsLookedAtToo() {
+        PictureCheck.forTests = eye; eye.held = kotlinx.coroutines.CompletableDeferred()
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(blackMen), 1)) }; until("not ready") { vm.gate.on }
+        repeat(5) {
+            val v = MainViewModel(app); v.pageCache.put(v.pageCache.key(feed, OnlineOrder.Trending, 1, null, v.pageSalt(v.discover.copy(feed = feed))), OnlinePage(listOf(e("a"), e("b")), 1, 1))
+            v.openFeed(feed, OnlineOrder.Trending)
+            until("no list") { v.discover.items.isNotEmpty().also { there -> if (there) assertEquals(List(2) { ClipCheck.Waiting }, v.discover.items.map(v::checkOf)) } }
+            v.gate.stop(); v.learnJob?.cancel(); v.viewJob?.cancel(); v.modelJob?.cancel()
+        }
+    }
+
+    /** The clip view, opened on one that is fine while the next ones are still looked at: a swipe leads to each in turn and shows none of them before its time. */
+    @Test fun aSwipeToAClipThatWaitsNeitherSkipsNorShowsIt() {
+        PictureCheck.forTests = eye; eye.held = kotlinx.coroutines.CompletableDeferred(); eye.slow = setOf("er-b", "er-c", "er-d", "er-e"); eye.sees["er-b"] = sure; eye.blind = setOf("er-c")
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(blackMen), 1)) }; until("not ready") { vm.gate.on }
+        list(e("a"), e("b"), e("c"), e("d"), e("e")); shown("a b c d e"); until("not looked at") { vm.checkOf(on("a")) == ClipCheck.Fine }
+        fun open() = vm.player!!.run { ids[index] }
+        vm.openOnlinePlayer(vm.discover.items, 0); idle(100); assertEquals(1, vm.nextInPlayer(1))
+        for (id in listOf("er-b", "er-c", "er-d")) { vm.movePlayer(1); idle(3_600_000); assertEquals(id, open()); assertEquals(ClipCheck.Waiting, vm.checkOpen(vm.discover.items.first { it.id == id })) }
+        vm.movePlayer(-1); vm.movePlayer(-1); idle(100); assertEquals("er-b", open())
+        eye.held!!.complete(Unit); eye.held = null; idle(1_000)
+        // The one that is open is shut where it is; one that couldn't be looked at is passed over like a doubtful one.
+        assertTrue(vm.checkOpen(on("b")) is ClipCheck.Hidden); assertEquals("er-b", open()); assertEquals(ClipCheck.NotChecked, vm.checkOpen(on("c"))); assertEquals(3, vm.nextInPlayer(1))
+        // Neither is noted as shown. The one you ask for is, and no description learns from that.
+        vm.noteShown(vm.discover.items); until("not noted") { vm.library.seen.size == 3 }
+        vm.closePlayer(); vm.showAnyway(on("c")); assertEquals(ClipCheck.Fine, vm.checkOf(on("c"))); idle(500); assertEquals(ClipCheck.Fine, vm.checkOf(on("c")))
+        assertTrue("it says that a description was wrong", vm.dislikes.list.single().run { wrong.isEmpty() && disliked.isEmpty() })
+    }
+
+    /** A tag followed from the clip view makes the list behind it anew: what comes after the open clip is still looked at first, and so is it after Back from somewhere else. */
+    @Test fun aListMadeAnewUnderTheClipViewShowsNothingUnlookedAt() {
+        PictureCheck.forTests = eye; eye.held = kotlinx.coroutines.CompletableDeferred(); eye.slow = setOf("er-b", "er-c")
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(blackMen), 1)) }; until("not ready") { vm.gate.on }
+        list(e("a"), e("b"), e("c")); shown("a b c"); until("not looked at") { vm.checkOf(on("a")) == ClipCheck.Fine }
+        vm.openOnlinePlayer(vm.discover.items, 0); idle(100); val open = vm.player!!.online
+        fun checks() = open.values.map(vm::checkOpen)
+        page(1, listOf(e("x"))); vm.openFeed(feed); assertEquals(listOf(ClipCheck.Fine, ClipCheck.Waiting, ClipCheck.Waiting), checks())
+        shown("x"); assertEquals(listOf(ClipCheck.Fine, ClipCheck.Waiting, ClipCheck.Waiting), checks()); assertEquals(1, vm.nextInPlayer(1))
+        val other = Feed.EromeSearch("elsewhere"); page(1, listOf(e("y")), f = other)
+        vm.fromPlayer { vm.player = null; vm.openFeed(other) }; shown("y"); vm.backToClip(); assertEquals(listOf(ClipCheck.Fine, ClipCheck.Waiting, ClipCheck.Waiting), checks())
+        eye.held!!.complete(Unit); eye.held = null; idle(500); assertEquals(List(3) { ClipCheck.Fine }, checks())
+    }
+
+    /** Swiped back to under a list that was made anew: a doubtful clip is passed over as before, one that was never looked at is covered, and the open one goes on as it was. */
+    @Test fun aListMadeAnewUnderTheClipViewForgetsNothingOfIt() {
+        PictureCheck.forTests = eye; eye.sees["er-b"] = unsure; eye.held = kotlinx.coroutines.CompletableDeferred(); eye.slow = setOf("er-a")
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(blackMen), 1)) }; until("not ready") { vm.gate.on }
+        list(e("a"), e("b"), e("c")); shown("a b c"); until("not looked at") { vm.checkOf(on("c")) == ClipCheck.Fine }
+        vm.openOnlinePlayer(vm.discover.items, 2); idle(100); assertEquals(0, vm.nextInPlayer(-1)); val clips = vm.player!!.online.values.toList()
+        eye.slow = null // From here on nobody answers.
+        page(1, listOf(e("x"))); vm.openFeed(feed); assertEquals("the clip that plays is covered", ClipCheck.Fine, vm.checkOpen(clips[2])); assertTrue("the doubtful one can be swiped to", vm.checkOpen(clips[1]) is ClipCheck.Doubtful); assertEquals(0, vm.nextInPlayer(-1))
+        vm.movePlayer(-1); assertEquals("there to see, though nobody has looked", ClipCheck.Waiting, vm.checkOpen(clips[0])); vm.movePlayer(1); shown("x")
+        // And after Back from somewhere else.
+        val other = Feed.EromeSearch("elsewhere"); page(1, listOf(e("y")), f = other)
+        vm.fromPlayer { vm.player = null; vm.openFeed(other) }; shown("y"); vm.backToClip(); assertEquals(1, vm.nextInPlayer(-1)); vm.movePlayer(-1); assertEquals(ClipCheck.Waiting, vm.checkOpen(clips[1]))
+        eye.held!!.complete(Unit); eye.held = null
+    }
+
+    /** Shown although its tag is hidden, then disliked itself, and that taken back in the list of rules: "Show" is over, so it is looked at like any other. */
+    @Test fun whatYouAskedForIsShutAgainOnceItIsDisliked() {
+        PictureCheck.forTests = eye; eye.sees["er-a"] = unsure; vm.hideTag("rain")
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(blackMen), 1)) }; until("not ready") { vm.gate.on }
+        list(e("a", "", "Rain"), e("b")); shown("b"); vm.showAnyway(on("a")); shown("a b"); idle(100); assertEquals(ClipCheck.Fine, vm.checkOf(on("a")))
+        vm.dislike(on("a"), onlyThis = true); shown("b"); vm.unhideTag("rain"); idle(100); eye.held = kotlinx.coroutines.CompletableDeferred()
+        vm.deleteDislike(vm.dislikes.list.first { it.what is Disliked.One }.key); shown("a b"); assertEquals("there to see, though nobody has looked", ClipCheck.Waiting, vm.checkOf(on("a")))
+        eye.held!!.complete(Unit); eye.held = null; until("not looked at") { vm.checkOf(on("a")) is ClipCheck.Doubtful }
+    }
+
+    /** The connection was away for longer than the tries last: what couldn't be looked at then is looked at when it is back, or when the app is opened again. */
+    @Test fun notCheckedIsLookedAtWhenTheConnectionIsBack() {
+        PictureCheck.forTests = eye; eye.blind = setOf("er-a", "er-b")
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(blackMen), 1)) }; until("not ready") { vm.gate.on }
+        try {
+            RedGrabApp.inFront = true; list(e("a"), e("b")); shown("a b"); vm.offline = true; idle(600_000); assertEquals(listOf(ClipCheck.NotChecked, ClipCheck.NotChecked), vm.discover.items.map(vm::checkOf))
+            eye.blind = setOf("er-b"); idle(600_000); assertEquals(ClipCheck.NotChecked, vm.checkOf(on("a")))
+            vm.offline = false; until("not looked at") { vm.checkOf(on("a")) == ClipCheck.Fine }; idle(600_000); assertEquals(ClipCheck.NotChecked, vm.checkOf(on("b")))
+            eye.blind = emptySet(); RedGrabApp.inFront = false; idle(); RedGrabApp.inFront = true; until("not looked at") { vm.checkOf(on("b")) == ClipCheck.Fine }
+        } finally { RedGrabApp.inFront = false }
+    }
+
+    /** The clips where a list ends wait like those of the list, also after a list of your own; what they are waited for in is never your own list. */
+    @Test fun theClipsWhereAListEndsWaitToo() {
+        PictureCheck.forTests = eye; signIn(); eye.held = kotlinx.coroutines.CompletableDeferred(); eye.sees["rg8"] = sure; eye.sees["rg1"] = sure
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(blackMen), 1)) }; until("not ready") { vm.gate.on }
+        list(clip("rg1"), f = Feed.Collection("abc", "Mine")); shown("rg1"); assertTrue(vm.wantedHere().isEmpty())
+        vm.endPicks = EndPicks(endKey(vm.discover), listOf(clip("rg8"), clip("rg9"))); vm.refilter()
+        assertEquals(listOf(ClipCheck.Fine, ClipCheck.Waiting, ClipCheck.Waiting), (vm.discover.items + vm.endPicks!!.clips).map(vm::checkOf))
+        vm.openOnlinePlayer(vm.endPicks!!.clips, 0); idle(100); assertEquals(ClipCheck.Waiting, vm.checkOpen(clip("rg9"))); vm.closePlayer(); idle(100)
+        eye.held!!.complete(Unit); eye.held = null; until("not looked at") { vm.endPicks!!.clips.map { it.id } == listOf("rg9") && vm.checkOf(clip("rg9")) == ClipCheck.Fine }
+        assertFalse("rg1" in eye.asked)
+        // A list opened for just that kind says nothing of a check it doesn't need.
+        list(e("a"), f = Feed.EromeSearch("black men")); assertTrue(vm.wantedHere().isEmpty()); list(e("a")); assertEquals(1, vm.wantedHere().size); vm.sfw = true; assertTrue(vm.wantedHere().isEmpty()); vm.sfw = false
+    }
+
+    /** The app with the real check around a stand-in for the model, whose file is there: [open] is what opening it does. */
+    private fun withModel(open: () -> LookEngine<FloatArray>, test: () -> Unit) {
+        val look = File(app.noBackupFilesDir, "look").apply { mkdirs() }
+        try {
+            runCatching { androidx.work.WorkManager.initialize(app, androidx.work.Configuration.Builder().build()) }
+            LookModel.restartForTests(library = true); java.io.RandomAccessFile(File(look, LookHalf.Picture.file), "rw").use { it.setLength(LookModel.BYTES) }
+            PictureCheck.restartForTests { open() }; RedGrabApp.inFront = true; memory(4L shl 30)
+            assertEquals(LookModel.State.Ready, LookModel.state(app).value)
+            vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(blackMen), 1)) }; until("not ready") { vm.gate.on }
+            test()
+        } finally { RedGrabApp.inFront = false; vm.gate.stop(); vm.learnJob?.cancel(); vm.modelJob?.cancel(); PictureCheck.restartForTests(); look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+    private fun memory(free: Long) = shadowOf(app.getSystemService(android.app.ActivityManager::class.java)).setMemoryInfo(android.app.ActivityManager.MemoryInfo().apply { availMem = free; threshold = 1 })
+    /** With a picture that is really there. */
+    private fun drawn(id: String) = File(app.cacheDir, "$id.png").let { f ->
+        f.outputStream().use { android.graphics.Bitmap.createBitmap(60, 50, android.graphics.Bitmap.Config.ARGB_8888).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }; e(id).copy(thumb = "file://${f.path}") }
+
+    /** The library turns out not to work on this phone while the tiles wait: they are shown after all, and it is said why nothing is hidden. */
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun aModelThatFailsForGoodLeavesNoTileWaiting() {
+        val opening = java.util.concurrent.CountDownLatch(1)
+        withModel({ opening.await(); throw UnsatisfiedLinkError() }) {
+            list(drawn("a"), drawn("b"), drawn("c"), drawn("d"), drawn("e")); shown("a b c d e"); idle(100); assertTrue(vm.discover.items.all { vm.checkOf(it) == ClipCheck.Waiting })
+            opening.countDown(); until("still on") { !vm.gate.on }
+            assertTrue(vm.discover.items.all { vm.checkOf(it) == ClipCheck.Fine }); assertEquals(LookModel.State.Unsupported, LookModel.state(app).value); assertEquals(setOf("kind:black man"), vm.dislikesWaiting)
+            assertEquals(1, vm.wantedHere().size)
+        }
+    }
+
+    /** Too little memory for the model passes: until then the tiles say that they weren't checked, and are looked at when there is room again. */
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun tooLittleMemoryIsNotChecked() = withModel({ object : LookEngine<FloatArray> { override fun run(q: FloatArray) = plain; override fun close() {} } }) {
+        memory(100L shl 20); list(drawn("a"), drawn("b")); shown("a b"); until("not tried") { vm.discover.items.all { vm.checkOf(it) == ClipCheck.NotChecked } }
+        assertTrue(vm.gate.on); assertEquals("nothing is wrong with the model", LookModel.State.Ready, LookModel.state(app).value)
+        memory(4L shl 30); idle(20_000); assertTrue(vm.discover.items.all { vm.checkOf(it) == ClipCheck.NotChecked }); idle(11_000); until("not tried again") { vm.discover.items.all { vm.checkOf(it) == ClipCheck.Fine } }
+        // What the problem report says of it: the state, counts and times.
+        val said = BugReport.details(app).lines().single { it.startsWith("Picture check: ") }
+        assertTrue(said, Regex("Picture check: ready; [\\d.,]+ clips? looked at, [\\d.,]+ videos?, [\\d.,]+ in vain, one look .+ \\(slowest .+\\), a clip .+ \\(slowest .+\\)").matches(said))
+    }
+
+    /** "Trans" said of a clip: RedGifs' own label goes too when that was left on, the list stays where it is, and "Undo" brings both back. */
+    @Test fun aLabelGoesWithTheDescriptionAndComesBackWithUndo() {
+        signIn(); val trans = DislikeWords.of("trans"); vm.changeContentPrefs(ContentPrefs.ALL.toSet()); until("not sent") { !vm.prefs.contentPrefsUnsent }
+        list(e("a"), e("b", "", "Trans"), e("c"), e("d", "", "Gay")); shown("a b c d"); val at = vm.discover.openedAt; sent.clear()
+        assertEquals(listOf("trans"), vm.stillShown(listOf("trans")))
+        vm.dislike(on("a"), wants = listOf(trans), labels = listOf("trans"))
+        assertEquals("c d", ids()); assertEquals(ContentPrefs.ALL.toSet() - "trans", vm.contentPrefs); assertEquals(vm.contentPrefs, vm.prefs.contentPrefs); assertEquals("the list was loaded anew", at, vm.discover.openedAt)
+        until("RedGifs wasn't told") { sent.any { "preferences" in it.toString() } }; assertTrue(vm.stillShown(listOf("trans")).isEmpty())
+        vm.undoDislike(); assertEquals("a b c d", ids()); assertEquals(ContentPrefs.ALL.toSet(), vm.prefs.contentPrefs); assertEquals(at, vm.discover.openedAt); assertTrue(vm.dislikes.isEmpty)
+        // One that was off before isn't switched on by "Undo".
+        vm.filterHere(setOf("straight", "gay")); list(e("a"), e("b")); shown("a b"); vm.dislike(on("a"), wants = listOf(trans), labels = listOf("trans")); vm.undoDislike(); assertEquals(setOf("straight", "gay"), vm.prefs.contentPrefs)
+        // With nothing else on the filter would hide everything: then the label stays.
+        vm.filterHere(setOf("trans")); list(e("a", "", "Trans"), e("b", "", "Trans")); shown("a b"); assertTrue(vm.stillShown(listOf("trans")).isEmpty())
+        vm.dislike(on("a"), wants = listOf(trans), labels = listOf("trans")); assertEquals("b", ids()); assertEquals(setOf("trans"), vm.prefs.contentPrefs)
     }
 
     /** The very first description, under a list that is there: what is further down isn't shown before it was looked at. */

@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -103,7 +104,23 @@ class BatteryUseTest {
         assertEquals("the same work twice at once is one time", 1000L, t.of(Kind.Backup)!!.ms)
     }
 
-    /** Nothing calls it yet: the next version's check of the pictures does. */
+    /** The real picture check around a made-up model: the time it works, not the time a picture waits for its turn or for the app to be back. */
+    @Test fun theModelsWorkIsThePictureChecksAndSoIsTheDataReadForIt() = runBlocking {
+        BatteryUse.book = b; b.look(state()); open(Kind.Still); m.pass(60_000, 600)
+        val still = object : LookNet.Guard { override fun opening() {}; override fun survived() {}; override suspend fun sound() = true; override fun refuse() {} }
+        val model = object : LookEngine<LongArray> {
+            override fun run(q: LongArray): FloatArray { m.compute(300); m.pass(400, 3); return floatArrayOf(1f) }
+            override fun close() {}
+        }
+        val net = LookNet(this, { java.io.File("model") }, { model }, { true }, still, awake = { m.pass(5_000, 50) }, idleMs = 1)
+        repeat(3) { assertNotNull(net.run(LongArray(0))); m.pass(1_000, 10) }
+        val l = b.table(1).of(Kind.PictureCheck)!!
+        assertEquals("3 looks of 0.4 s", 1_200L, l.ms); assertTrue("${l.cpu}", l.cpu!! in 900L..909L)
+        // Android reads a video on threads of its own, which know nothing of the work they do it for.
+        kotlin.concurrent.thread { BatteryUse.data(5); BatteryUse.here(Kind.PictureCheck) { BatteryUse.data(70_000) }; BatteryUse.data(6) }.join()
+        assertEquals(70_000L, b.table(1).of(Kind.PictureCheck)!!.bytes); assertEquals(11L, b.table(1).of(Kind.Still)!!.bytes)
+    }
+
     @Test fun aPictureCheckIsTimedWithItsClips() = runBlocking {
         BatteryUse.book = b; b.look(state()); open(Kind.Still); m.pass(120_000, 1200) // the list alone: 10 ms a second
         val answer = BatteryUse.during(Kind.PictureCheck, clips = 240) { m.compute(2000); m.pass(30_000, 6300); "looked" }

@@ -27,7 +27,9 @@ fun MainViewModel.openFeed(feed: Feed, order: OnlineOrder = discover.order, star
     discover = discover.copy(feed = feed, order = o, items = emptyList(), page = first - 1, cursor = null, firstPage = first,
         pageStarts = emptyList(), pages = 0, hasMore = true, loading = false, error = null, hidden = 0, openedAt = System.currentTimeMillis(),
         loaded = emptyList(), starts = emptyList(), out = emptyMap())
-    gate.reset()
+    // (The clip view may still be open over it, after following a tag for one: what is there stays as it is, what comes next there isn't shown before it was looked at either.)
+    gate.reset(keep = player?.takeIf { it.browsed }?.ids.orEmpty())
+    if (player != null) lookAgain()
     loadMoreDiscover()
 }
 
@@ -281,13 +283,7 @@ fun MainViewModel.allowed(clip: Clip): Boolean = ContentPrefs.allows(contentPref
  * your RedGifs account as the site's own "preferences" dialog does, so its feeds follow it too.
  */
 fun MainViewModel.changeContentPrefs(allowed: Set<String>) {
-    if (allowed == contentPrefs) return
-    prefs.contentPrefs = allowed
-    contentPrefs = prefs.contentPrefs
-    AppLog.i("Content filter: ${ContentPrefs.summary(contentPrefs)}")
-    prefs.contentPrefsUnsent = true
-    suggest("")
-    if (nicheBrowserOpen) loadNiches(reset = true)
+    if (!keepContentPrefs(allowed)) return
     val feed = discover.feed
     val again = discover.items.isNotEmpty() || discover.hidden > 0 || discover.error != null
     // "For you" is made by the site from what the account says: what is loaded is filtered at once, and asked for anew when the account knows.
@@ -295,6 +291,21 @@ fun MainViewModel.changeContentPrefs(allowed: Set<String>) {
     if (after) refilter() else if (again) openFeed(feed)
     // (Not under a clip that is open: its list is right as it is.)
     sendContentPrefs { if (after && discover.feed == feed && player == null) openFeed(feed) }
+}
+
+/** The same, with the list on screen kept as it is: what has to go goes, and what may come back is back in its place. Nothing is loaded for it. */
+internal fun MainViewModel.filterHere(allowed: Set<String>) { if (keepContentPrefs(allowed)) { refilter(asked = true); sendContentPrefs() } }
+
+/** Notes the content filter; false when it was that already. */
+private fun MainViewModel.keepContentPrefs(allowed: Set<String>): Boolean {
+    if (allowed == contentPrefs) return false
+    prefs.contentPrefs = allowed
+    contentPrefs = prefs.contentPrefs
+    AppLog.i("Content filter: ${ContentPrefs.summary(contentPrefs)}")
+    prefs.contentPrefsUnsent = true
+    suggest("")
+    if (nicheBrowserOpen) loadNiches(reset = true)
+    return true
 }
 
 /** Stores the content filter on your RedGifs account if it doesn't have it yet; [then] whether that worked or not. */
@@ -641,6 +652,7 @@ private fun MainViewModel.loadPage() {
         }
         result.onSuccess { pg ->
             takeDislikes()
+            untilLearnt()
             val had = discover.whole().loaded
             // The content filter: clips labelled or tagged for an audience you switched off are left out, on every site; so are hidden tags and what you disliked.
             // RedGifs lists still pictures among its videos; they are left out unless asked for. Other sites' pictures are what those sites are for.
@@ -959,7 +971,7 @@ fun MainViewModel.backToClip(): Int? {
     discoverJob?.cancel()
     val back = filtered(r.discover.copy(loading = false))
     emptyFrom = back.pageStarts.size
-    gate.reset(); if (!exempt(back.feed).all) gate.expect(back.items)
+    gate.reset(); if (!exempt(back.feed).all) { gate.expect(back.items); if (r.player.browsed) gate.expectIds(r.player.ids) }
     discover = back
     facet = r.facet; query = r.query; filter = r.filter; origin = r.origin; collection = r.collection
     player = r.player

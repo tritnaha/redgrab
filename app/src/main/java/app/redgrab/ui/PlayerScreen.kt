@@ -107,6 +107,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.material.icons.filled.Check
@@ -290,8 +291,10 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     DisposableEffect(clip.id) { val id = clip.id; vm.library.inUse += id; onDispose { vm.library.inUse -= id } }
     LaunchedEffect(app.redgrab.AppLock.locked) { if (app.redgrab.AppLock.locked) exo.pause() }
     LaunchedEffect(clip.id, shut) {
-        if (shut) { covered = clip.id; exo.pause() }
-        else if (covered == clip.id) { covered = null; if (mayPlay()) exo.play() }
+        if (shut) { covered = clip.id; exo.pause(); return@LaunchedEffect }
+        if (covered == clip.id) { covered = null; if (mayPlay()) exo.play() else playing = false }
+        // (One that stays covered hasn't been seen.)
+        withContext(Dispatchers.IO) { vm.library.markSeen(listOf(clip.id)) }
     }
 
     // Saved file first (HD, then SD); stream only clips that aren't on the phone.
@@ -299,7 +302,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         retried = false
         position = 0; duration = 0
         mediaSize = if (clip.width > 0 && clip.height > 0) clip.width to clip.height else 0 to 0
-        val local = withContext(Dispatchers.IO) { vm.library.markSeen(listOf(clip.id)); vm.library.localFile(clip) }
+        val local = withContext(Dispatchers.IO) { vm.library.localFile(clip) }
         playingQuality = local?.second
         imageUri = null
         val away = if (local == null) s.cloudFile(clip.id) else null
@@ -349,7 +352,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     // Player callbacks: play state, buffering, first frame, errors (with one automatic retry).
     DisposableEffect(exo) {
         val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) { playing = exo.playWhenReady }
+            // (Held back by its cover isn't paused: it goes on by itself.)
+            override fun onIsPlayingChanged(isPlaying: Boolean) { playing = exo.playWhenReady || shutNow }
             override fun onPlaybackStateChanged(state: Int) { buffering = state == Player.STATE_BUFFERING }
             override fun onRenderedFirstFrame() { firstFrame = true; if (inPlayer[0] == currentClip.id && covered != currentClip.id) covered = null }
             // A clip that plays through and starts again: noted, as a sign of what is watched.
@@ -441,7 +445,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     val scale = if (cover) ContentScale.Crop else ContentScale.Fit
 
     // Over a clip that has the screen to itself the buttons leave after a moment of playing. A tap anywhere brings them
-    // back and does nothing else. They stay while it is paused or failed, while they are used, and while a question or a menu is open.
+    // back and does nothing else. They stay while it is paused, failed or covered, while they are used, and while a question or a menu is open.
     val alone = vm.playerFill || fullscreen || turned
     val aloneNow by rememberUpdatedState(alone)
     val still = !playing && !clip.isImage
@@ -454,9 +458,9 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     val stay = androidx.compose.ui.platform.LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(wanted, containsIcons = true, containsText = true, containsControls = true) ?: wanted
     // There for another reason (paused, failed, the smaller view): when that ends they have their time, and don't go at once.
     LaunchedEffect(alone, still, error) { if (!alone || still || error != null) barsUp = true }
-    LaunchedEffect(alone, barsUp, still, error, focused, stay, wanted) {
+    LaunchedEffect(alone, barsUp, still, shut, error, focused, stay, wanted) {
         // (0: they never leave by themselves.)
-        if (!alone || !barsUp || still || error != null || !focused || wanted <= 0 || stay > 600_000) return@LaunchedEffect
+        if (!alone || !barsUp || still || shut || error != null || !focused || wanted <= 0 || stay > 600_000) return@LaunchedEffect
         used[0] = android.os.SystemClock.uptimeMillis()
         while (true) {
             val left = used[0] + stay - android.os.SystemClock.uptimeMillis()
@@ -634,7 +638,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             Text(check.why?.text.orEmpty(), color = Color.White, fontWeight = FontWeight.SemiBold)
             PillButton(Icons.Default.Visibility, "Show it", Color.White.copy(alpha = 0.22f)) { vm.showAnyway(clip) }
         } else if (shut || buffering && error == null) {
-            CircularProgressIndicator(Modifier.align(Alignment.Center).size(48.dp), color = Color.White, strokeWidth = 3.dp)
+            CircularProgressIndicator(Modifier.align(Alignment.Center).size(48.dp).then(if (shut) Modifier.semantics { contentDescription = "Not looked at yet" } else Modifier), color = Color.White, strokeWidth = 3.dp)
         }
         error?.takeIf { !shut }?.let {
             Column(Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {

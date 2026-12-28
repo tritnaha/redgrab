@@ -232,17 +232,55 @@ class DislikeScreensTest {
         vm.dislike(more, creator = true); pass(300); assertEquals(setOf("er-1"), vm.onlinePicked)
     }
 
-    @Test fun whatIsStillBeingLookedAtIsCoveredForThreeSecondsAtMost() {
+    @Test fun whatIsStillBeingLookedAtIsCoveredHoweverLongThatTakes() {
         PictureCheck.forTests = eye; slow = "er-7"
         vm.dislike(clips[0], listOf(men)); until("the check isn't on") { vm.gate.on }
         opened(); pass(300)
         assertEquals(ClipCheck.Waiting, vm.checkOf(clips[7])); assertNotNull(saying("Not looked at yet"))
         vm.openOnlinePlayer(vm.discover.items, vm.discover.items.indexOfFirst { it.id == "er-7" }); pass(200)
         assertEquals(ClipCheck.Waiting, vm.checkOpen(clips[7])); assertNull("there is no verdict to go against yet", saying("Show it")); assertNotNull(saying("Dislike"))
+        assertEquals("said of the tile and of the clip that is open", 2, all().count { "Not looked at yet" in it.words() })
         if (System.getenv("LOOKS") != null) { System.setProperty("roborazzi.test.record", "true"); com.github.takahirom.roborazzi.captureScreenRoboImage("build/looks/dislike-clip-waiting.png") }
-        pass(3_000)
-        assertEquals(ClipCheck.Fine, vm.checkOpen(clips[7])); vm.closePlayer(); pass(200); assertNull(saying("Not looked at yet"))
-        held.complete(Unit)
+        shadowOf(Looper.getMainLooper()).idleFor(10, TimeUnit.MINUTES); pass(100)
+        assertEquals(ClipCheck.Waiting, vm.checkOpen(clips[7])); assertNull(saying("Show it"))
+        // Nothing came of it: said at once, and shown when it is asked for. No description hears of that.
+        held.complete(Unit); pass(300); assertEquals(ClipCheck.NotChecked, vm.checkOpen(clips[7])); assertNotNull(saying("Not checked")); assertNotNull(saying("Show it"))
+        vm.closePlayer(); pass(200); assertNull(saying("Not looked at yet")); assertNotNull(saying("Blurred: Not checked"))
+        press("Blurred: Not checked"); assertEquals(ClipCheck.Fine, vm.checkOf(clips[7])); assertNull("opened as well", vm.player); assertTrue(vm.dislikes.kinds.single().wrong.isEmpty())
+    }
+
+    /** A description without the picture check hides nothing: the list says so, and what can be done about it. */
+    @Test fun theListSaysWhenPicturesCantBeLookedAt() {
+        fun row() = all().flatMap { it.words() }.firstOrNull { it.startsWith("Picture check") || it.startsWith("Own words: ") }
+        // Without a description nobody even asks for the file.
+        settings = true; pass(200); LookHalf.entries.forEach { LookModel.of(it).asked = false }; settings = false; pass(300); assertNull("there is nothing to check by", row()); assertFalse(LookHalf.entries.any { LookModel.of(it).asked })
+        LookModel.state(app); LookModel.state(app, LookHalf.Words)
+        vm.dislike(clips[0], listOf(men)); picture.value = LookModel.State.Missing; pass(300)
+        assertEquals("Picture check not downloaded", row()); assertEquals(8, ids().size); assertNotNull(saying("Download"))
+        // (There is no background work in this test: the download can't be started, and that is said.)
+        press("Download"); assertEquals("Picture check: couldn't start the download", row()); assertNotNull(saying("Try again")); assertNull(saying("Download"))
+        picture.value = LookModel.State.Fetching(LookHalf.Picture.bytes * 45 / 100 + 1, LookHalf.Picture.bytes); pass(300)
+        assertEquals("Picture check: downloading 45% of 123 MB", row()); assertNull(saying("Try again")); assertNull(saying("Download"))
+        // Not where the kind was asked for, nor in a list of your own, nor in the clip view.
+        val here = vm.discover; vm.discover = here.copy(feed = Feed.EromeSearch("black men")); pass(300); assertNull(row())
+        vm.discover = here.copy(feed = Feed.RedditSaved); pass(300); assertNull(row()); vm.discover = here; pass(300); assertNotNull(row())
+        picture.value = LookModel.State.Ready; pass(300); assertNull(row())
+        // Words of your own wait for the second file. One that was read already doesn't.
+        vm.dislike(clips[1], listOf(Want(null, "tall hats"))); words.value = LookModel.State.Missing; pass(300); assertEquals("Own words: not downloaded · 70 MB", row()); assertNotNull(saying("Download"))
+        vm.library.dislikes.change { all -> Dislikes(all.list.map { if (it.label == "Tall hats") it.copy(said = Vec.whole(listOf(FloatArray(512) { 1f }))) else it }) }; vm.takeDislikes(); pass(300); assertNull(row())
+        picture.value = LookModel.State.Missing; pass(300); assertNotNull(row()); vm.dislikes.kinds.forEach { vm.switchDislike(it.key, false) }; pass(300); assertNull("nothing is on", row())
+    }
+
+    /** "Trans" and "gay" are labels of the content filter as well: offered along with the description while it still shows them, and a word when it doesn't. */
+    @Test fun theSheetOffersTheLabelThatGoesWithIt() {
+        PictureCheck.forTests = eye
+        vm.toggleOnlinePick("er-0"); pass(300); press("Dislike"); assertNull(saying("Filter: Trans off"))
+        vm.disliking!!.type("shemale"); pass(300); assertNotNull(saying("RedGifs' label Trans is hidden already.")); assertNull(saying("Filter: Trans off"))
+        press("Men only"); assertNotNull(saying("RedGifs' label Gay is hidden already."))
+        vm.disliking = null; vm.filterHere(ContentPrefs.ALL.toSet()); vm.toggleOnlinePick("er-0"); pass(300); press("Dislike"); press("Men only"); vm.disliking!!.type("shemale"); pass(300)
+        assertNull(saying("RedGifs' label Trans is hidden already.")); assertEquals(listOf(true, true), listOf("Filter: Trans off", "Filter: Gay off").map { saying(it)!!.config.getOrNull(SemanticsProperties.Selected) })
+        press("Filter: Gay off"); assertEquals(false, saying("Filter: Gay off")!!.config.getOrNull(SemanticsProperties.Selected))
+        press("Hide"); assertEquals(ContentPrefs.ALL.toSet() - "trans", vm.contentPrefs); vm.undoDislike(); assertEquals(ContentPrefs.ALL.toSet(), vm.contentPrefs)
     }
 
     @Test fun theDownloadStandsInTheSheetsPlace() {

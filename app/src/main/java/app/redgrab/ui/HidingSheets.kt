@@ -107,7 +107,7 @@ import kotlinx.coroutines.withContext
 
 /** The two lists of what is hidden online: what was disliked, and the tags. */
 enum class Hides(val title: String, internal val icon: ImageVector, internal val find: String) {
-    Dislikes("Dislikes", Icons.Default.ThumbDown, "dislikes disliked hidden kinds of clips creators picture check download remove file"),
+    Dislikes("Dislikes", Icons.Default.ThumbDown, "dislikes disliked hidden kinds of clips creators picture check download remove file judge clips results"),
     Tags("Hidden tags", Icons.Default.Tag, "hidden tags hide tag block blocked tags redgifs"),
 }
 
@@ -134,7 +134,7 @@ internal fun HidingRows(vm: MainViewModel) {
 
 /** What there is of each sort; or, while pictures can't be looked at for one of them, how it stands with that. */
 private fun Dislikes.line(picture: LookModel.State, words: LookModel.State): String {
-    if (kinds.isNotEmpty() && !picture.there()) return if (picture == LookModel.State.Missing) "Picture check not downloaded" else "Picture check: " + checkLine(picture, words, false, 0).replaceFirstChar(Char::lowercase)
+    if (kinds.isNotEmpty()) checkMissing(picture, words, false)?.let { return it }
     val n = list.groupingBy { it.what::class }.eachCount()
     return listOfNotNull(n[Disliked.Kind::class]?.let { counted(it, "kind") }, n[Disliked.By::class]?.let { counted(it, "creator") }, n[Disliked.One::class]?.let { counted(it, "clip") }).joinToString(", ").ifEmpty { "None" }
 }
@@ -178,6 +178,7 @@ private fun DislikesSheet(vm: MainViewModel) {
             )
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             PictureCheckRow(own = all.any { it.on && (it.what as? Disliked.Kind)?.want?.let { w -> w.concept == null } == true }) { asked = it }
+            JudgeRow(vm)
         }
     }
     asked?.let { q ->

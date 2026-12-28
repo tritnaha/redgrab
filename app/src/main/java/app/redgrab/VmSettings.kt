@@ -29,7 +29,7 @@ fun MainViewModel.changeSfw(v: Boolean) {
         // Nothing to go back to either: a remembered clip view would open again without the unlock that turning SFW off asks for.
         returnStack = emptyList()
         onlinePicked = emptySet()
-        disliking = null; hidingShown = null
+        disliking = null; hidingShown = null; stopJudging()
         // Drop what was loaded online so no thumbnails stay in memory or on screen, and no list of them on the phone.
         pageCache.clear()
         discoverJob?.cancel()

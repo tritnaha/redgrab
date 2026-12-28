@@ -58,6 +58,8 @@ class BatteryLoopTest {
         val before = looks(b).size
         screen.pause().stop(); settle(); until("looked at and saved") { looks(b).size > before && file.exists() }
         assertFalse(b.busy); assertTrue(file.readText(), "\tScreens/b" in file.readText())
+        // (Here the app has started twice, so it hears twice that the screen was left; the second time may come after that look.)
+        Thread.sleep(300)
         val n = looks(b).size; ShadowSystemClock.advanceBy(600, TimeUnit.SECONDS); Thread.sleep(300); assertEquals("nothing looks while the app is closed", n, looks(b).size)
         // The next run takes up what was written.
         val next = start(); assertEquals(60_000L, next.table(1).lines.first { it.kind == Kind.Screens }.ms)

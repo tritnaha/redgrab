@@ -245,7 +245,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * grid (player, editor, delete screen), and the phone isn't in battery saver.
      */
     val previewsActive: Boolean
-        get() = previews && !sfw && player == null && editing == null && deleteRequest == null && !AppLock.locked && !powerSave()
+        get() = previews && !sfw && player == null && editing == null && deleteRequest == null && judging == null && !AppLock.locked && !powerSave()
 
     var wall by mutableStateOf(prefs.wall)
         internal set
@@ -495,11 +495,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var disliking by mutableStateOf<app.redgrab.ui.DislikeDraft?>(null)
     /** Which list of what is hidden is open: the dislikes, or the hidden tags. */
     var hidingShown by mutableStateOf<app.redgrab.ui.Hides?>(null)
+    /** "Judge clips" is open (VmJudging.kt); null = it isn't. */
+    var judging by mutableStateOf<Judging?>(null)
+        internal set
+    internal val judge by lazy { Judging(viewModelScope, library.judged, JudgeClips(this)) }
     @Volatile internal var bars: Pair<Triple<List<String>, Dislikes, Set<String>>, Bars>? = null
     @Volatile internal var exemptFor: Pair<Feed, Exempt>? = null
-    internal val gate = PictureGate(viewModelScope, { PictureCheck.of(getApplication()) }) { takeOut(it) }
+    internal val gate = PictureGate(viewModelScope, { PictureCheck.of(getApplication()) }, pace = PictureCheck.pace) { takeOut(it) }
     internal val learner = Learner()
     internal var learnJob: kotlinx.coroutines.Job? = null
+    /** Done as soon as it is known what pictures are judged by, or that there is nothing to judge by. */
+    internal var learnt: kotlinx.coroutines.Job? = null
     internal var modelJob: kotlinx.coroutines.Job? = null
     internal var viewJob: kotlinx.coroutines.Job? = null
     internal var tagsJob: kotlinx.coroutines.Job? = null

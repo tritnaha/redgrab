@@ -170,6 +170,26 @@ class PlayerBarsTest {
         app.redgrab.ui.PlayerBars.ms = null; vm.changeHideButtons(0); pass(30_000); assertTrue("never isn't noticed after the test's own time", buttons())
     }
 
+    /** Over a clip that is still being looked at they stay, as over one that is paused, and have their time once it is there. */
+    @Test fun theyStayWhileAClipIsCovered() {
+        val held = kotlinx.coroutines.CompletableDeferred<Unit>(); val men = DislikeWords.BLACK_MAN
+        // As far from that kind as a picture can be.
+        val far = LookHeads.read(activity.assets.open(LookHeads.NUMBERS).readBytes(), activity.assets.open(LookHeads.ABOUT).reader().readText()).trained(men)!!.w.let { w -> FloatArray(w.size) { -w[it] } }
+        PictureCheck.forTests = object : Looker {
+            override suspend fun picture(c: Clip): FloatArray? { held.await(); return far }
+            override suspend fun moments(c: Clip): List<FloatArray> = emptyList()
+            override suspend fun sentence(s: String): FloatArray? = null
+        }
+        try {
+            vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(DislikeWords.of(men)), 1)) }; until("the check isn't on") { vm.gate.on }
+            fun open(at: Int) { vm.player = PlayerSession(clips.map { it.id }, at, clips.associate { it.id to it.copy(thumb = "file:///nowhere/${it.id}.jpg") }, browsed = true); pass(200) }
+            open(0); assertEquals(ClipCheck.Waiting, vm.checkOpen(clips[0])); if (gone()) tap(0.5); pass(20_000); assertTrue("they leave a clip that isn't there yet", buttons())
+            // A swipe on to another one that waits.
+            swipe(0.8, 0.2); assertEquals("a clip that waits is skipped", 1, at); assertEquals(ClipCheck.Waiting, vm.checkOpen(clips[1])); pass(20_000); assertTrue(buttons())
+            held.complete(Unit); pass(200); assertEquals(ClipCheck.Fine, vm.checkOpen(clips[1])); pass(1_800); assertTrue("they leave at once when it is there", buttons()); pass(1_000); assertTrue("they stay for good", gone())
+        } finally { held.complete(Unit); PictureCheck.forTests = null; vm.gate.stop(); vm.learnJob?.cancel(); vm.viewJob?.cancel(); vm.modelJob?.cancel() }
+    }
+
     /** With a screen reader nothing leaves by itself: there would be nothing left to find. */
     @Test fun theyStayForAScreenReader() {
         shadowOf(activity.getSystemService(android.view.accessibility.AccessibilityManager::class.java)).apply { setEnabled(true); setTouchExplorationEnabled(true) }
@@ -219,7 +239,8 @@ class PlayerBarsTest {
         val videos = (0..2).map { clips[it].copy(id = "video$it", hd = "file://$file", duration = 8.0, sources = setOf("Liked")) }
         vm.player = null; pass(100); show(videos); pass(3_000); assertTrue("they don't leave a video", gone())
         tap(0.5); assertTrue(buttons()); pass(700); assertTrue("the first tap paused it", find("Paused") == null)
-        tap(0.5); pass(20_000); assertTrue("they leave while it is paused", buttons()); assertTrue("it isn't paused", find("Paused") != null); assertTrue(androids())
+        // (The file is opened in real time, which on a busy computer is longer than the time passed here; until then it says "loading".)
+        tap(0.5); until("it isn't paused") { find("Paused") != null }; pass(20_000); assertTrue("they leave while it is paused", buttons()); assertTrue("it isn't paused any more", find("Paused") != null); assertTrue(androids())
         tap(0.5); pass(3_000); assertTrue("they stay once it plays again", gone())
         window.pause(); pass(200); window.resume(); pass(5_000); assertTrue("not there after leaving the app", buttons()); assertTrue(androids())
         tap(0.97); assertEquals(2, at); repeat(10) { Thread.sleep(20); pass(100) }; assertTrue("they go at once with the next clip after leaving the app", buttons())

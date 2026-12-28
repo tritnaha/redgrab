@@ -100,6 +100,15 @@ class LookNetTest {
         assertEquals(listOf("opening", "survived"), g.said)
     }
 
+    /** The model alone, without the wait for its turn; what brings no answer isn't counted. */
+    @Test fun whatItTakesIsHeard() = runBlocking {
+        val took = java.util.Collections.synchronizedList(ArrayList<Long>()); var bad = false
+        val net = LookNet(scope, { file }, { Fake(60) { if (bad) error("bad") else floatArrayOf(1f) } }, { true }, Marks(), restMs = 0, took = { took += it })
+        val from = System.nanoTime(); List(4) { async(Dispatchers.Default) { net.ask() } }.awaitAll(); val all = (System.nanoTime() - from) / 1_000_000
+        assertEquals(4, took.size); assertTrue("$took of $all", took.all { it >= 55 } && took.sum() <= all)
+        bad = true; assertNull(net.ask()); assertEquals(4, took.size)
+    }
+
     @Test fun closedAfterAWhileWithoutWorkAndOpenedAgain() = runBlocking {
         val opened = ArrayList<Fake>()
         val net = LookNet(scope, { file }, { Fake().also { opened += it } }, { true }, Marks(), idleMs = 700)
@@ -218,7 +227,8 @@ class LookTest {
     private fun <Q> says(answer: () -> FloatArray) = object : LookEngine<Q> { override fun run(q: Q) = answer(); override fun close() {} }
     private val none = object : LookNet.Guard { override fun opening() {}; override fun survived() {}; override suspend fun sound() = true; override fun refuse() {} }
     private fun <Q> net(e: LookEngine<Q>, restMs: Long = 30_000) = LookNet(scope, { File("there") }, { e }, { true }, none, restMs = restMs)
-    private fun looker(e: LookEngine<FloatArray>, words: LookEngine<LongArray> = says { error("not asked for") }, restMs: Long = 30_000) = PhoneLooker(app, scope, net(e, restMs), net(words)) { true }
+    private val pace = LookPace()
+    private fun looker(e: LookEngine<FloatArray>, words: LookEngine<LongArray> = says { error("not asked for") }, restMs: Long = 30_000) = PhoneLooker(app, scope, net(e, restMs), net(words), pace = pace) { true }
 
     private fun drawn(w: Int, h: Int): Pair<IntArray, String> {
         val px = IntArray(w * h) { val x = it % w; val y = it / w; (0xff shl 24) or ((x * 255 / w) shl 16) or ((y * 255 / h) shl 8) or ((x + y) % 256) }
@@ -235,7 +245,7 @@ class LookTest {
         assertArrayEquals(Squash.toInput(px, 480, 270), e.asked.single(), 0f)
         // Seen before: neither loaded nor judged again.
         File(at.removePrefix("file://")).delete()
-        assertNotNull(l.picture(clip("a", at))); assertEquals(1, e.asked.size)
+        assertNotNull(l.picture(clip("a", at))); assertEquals(1, e.asked.size); assertEquals("1 clip looked at, 0 videos, 0 in vain", pace.line())
         // Nothing to look at.
         assertNull(l.picture(clip("b", at))); assertNull(l.picture(clip("c", null)))
         assertEquals(emptyList<FloatArray>(), l.moments(clip("d", null, hd = "https://example.net/a.jpg"))); assertEquals(1, e.asked.size)
@@ -278,7 +288,7 @@ class LookTest {
         val c = clip("a", null, sd = "https://example.net/a.mp4"); val e = Heard<FloatArray>(); val l = looker(e)
         assertEquals(3, l.moments(c).size); assertEquals(3, e.asked.size)
         assertArrayEquals(Squash.toInput(IntArray(2000) { 0xff000000.toInt() + 60 }, 50, 40), e.asked[1], 0f)
-        l.moments(c); assertEquals("Seen before", 3, e.asked.size)
+        l.moments(c); assertEquals("Seen before", 3, e.asked.size); assertEquals("0 clips looked at, 1 video, 0 in vain", pace.line())
         // The model fails at the second one. That is no reason to go by the first alone from then on.
         val n = AtomicInteger(); val m = looker(says { if (n.incrementAndGet() == 2) error("once") else floatArrayOf(1f) }, restMs = 0)
         assertEquals(1, m.moments(c).size); assertEquals(3, m.moments(c).size)
@@ -316,6 +326,8 @@ class LookTest {
             // Left, and Android says nothing of it: it doesn't while a download or a backup goes on.
             RedGrabApp.inFront = false
             repeat(100) { if (closed.get() == 0) delay(20) }; assertEquals(1, closed.get())
+            // How fast it was goes to the log then.
+            assertTrue(AppLog.read().lines().any { Regex(".*Picture check: \\d+ clips? looked at, .* in vain, one look .*").matches(it) })
             val b = async(Dispatchers.Default) { l.picture(clip("b", at)) }
             delay(300); assertFalse(b.isCompleted); assertEquals(1, opened.get())
             RedGrabApp.inFront = true

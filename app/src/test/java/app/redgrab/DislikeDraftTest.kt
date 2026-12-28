@@ -2,6 +2,7 @@ package app.redgrab
 
 import app.redgrab.ui.DislikeDraft
 import app.redgrab.ui.checkLine
+import app.redgrab.ui.checkMissing
 import app.redgrab.ui.megabytes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -63,6 +64,29 @@ class DislikeDraftTest {
         assertEquals(listOf(men), DislikeDraft(clip, men).wants)
         val own = DislikeWords.read("men with beards").first { it.concept == null }
         assertEquals(DislikeWords.label(own), DislikeDraft(clip, own).labels().single())
+    }
+
+    /** "Trans" and "gay" have a label of their own in the content filter; what only has to do with them hasn't. */
+    @Test fun someWordsHaveALabel() {
+        fun labels(typed: String) = DislikeDraft(clip).apply { type(typed) }.labels
+        for (t in listOf("trans", "shemale", "Shemales", "i don't like trans", "ladyboys")) assertEquals(t, listOf("trans"), labels(t))
+        for (t in listOf("gay", "gay men", "men only")) assertEquals(t, listOf("gay"), labels(t))
+        assertEquals(setOf("gay", "trans"), labels("gay, trans").toSet())
+        for (t in listOf("", "lesbian", "black men", "umbrellas", "trans women with umbrellas")) assertTrue(t, labels(t).isEmpty())
+        val d = DislikeDraft(clip); d.toggle(DislikeWords.of(DislikeWords.MEN_ONLY)); d.type("gay"); assertEquals("once", listOf("gay"), d.labelsOff)
+        d.toggleLabel("gay"); assertTrue(d.labelsOff.isEmpty()); d.toggleLabel("gay"); assertEquals(listOf("gay"), d.labelsOff)
+        d.toggle(DislikeWords.of(DislikeWords.MEN_ONLY)); d.takeOff(d.read.single()); assertTrue("nothing said, no label", d.labels.isEmpty())
+    }
+
+    /** Above a list that nothing can be hidden from yet. */
+    @Test fun whatIsMissingInOneLine() {
+        val r = LookModel.State.Ready; val m = LookModel.State.Missing
+        assertEquals("Picture check not downloaded", checkMissing(m, m, false))
+        assertEquals("Picture check: downloading 45% of 123 MB", checkMissing(LookModel.State.Fetching(LookHalf.Picture.bytes * 45 / 100 + 1, LookHalf.Picture.bytes), m, true))
+        assertEquals("Picture check: waiting for the download", checkMissing(LookModel.State.Waiting, m, false))
+        assertEquals("Picture check: the server refused it (HTTP 403)", checkMissing(LookModel.State.Failed("The server refused it (HTTP 403)"), m, false))
+        assertEquals("Picture check: doesn't run on this phone", checkMissing(LookModel.State.Unsupported, m, false))
+        assertEquals(null, checkMissing(r, m, false)); assertEquals("Own words: not downloaded · 70 MB", checkMissing(r, m, true)); assertEquals(null, checkMissing(r, r, true))
     }
 
     @Test fun howItStandsInOneLine() {

@@ -15,6 +15,8 @@ class Library(internal val ctx: Context) {
     val seen by lazy { SeenLog(RoomSeenStore(store)) }
     /** What you disliked online. Read from its file when first used. */
     val dislikes by lazy { DislikeStore(File(ctx.filesDir, "dislikes.json")) }
+    /** What you said of clips in "Judge clips". In no backup, Android's or the app's. */
+    val judged by lazy { JudgeStore(File(ctx.noBackupFilesDir, "judged.json")) }
     internal val thumbDir = File(ctx.filesDir, "thumbs")
     internal val previewDir = File(ctx.filesDir, "previews")
     /** Saved file name → (size in bytes, SHA-256), recorded when a download finishes. */

@@ -71,6 +71,13 @@ object BatteryUse {
         try { return withContext(Turns(b, kind)) { block() }.also { b.did(kind, clips) } } finally { b.end(kind, video); wake() }
     }
 
+    /** What this thread does in [block] belongs to work of this [kind] that is under way elsewhere ([during]): its processor time and its data. */
+    fun <T> here(kind: Kind, block: () -> T): T {
+        val b = book ?: return block()
+        val before = b.take(kind)
+        try { return block() } finally { b.back(before) }
+    }
+
     fun did(kind: Kind, n: Int = 1) { book?.did(kind, n) }
     /** For work that keeps its thread for long and neither moves data nor ends in between: what it computed is told so far. As often as you like; it looks at the clock first. */
     fun soFar() { book?.soFar() }

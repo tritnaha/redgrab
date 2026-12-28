@@ -278,6 +278,7 @@ class MainActivity : ComponentActivity() {
                 // "What don't you want to see?", and the lists of what is hidden.
                 vm.disliking?.takeIf { unlocked }?.let { app.redgrab.ui.DislikeSheet(vm, it) }
                 vm.hidingShown?.takeIf { unlocked }?.let { app.redgrab.ui.HidingSheet(vm, it) }
+                vm.judging?.takeIf { unlocked }?.let { app.redgrab.ui.JudgeScreen(vm, it, openSignIn) }
 
                 vm.whatsNew?.takeIf { unlocked }?.let { app.redgrab.ui.WhatsNewDialog(it, vm::closeWhatsNew) }
                 // Asked once (first use, or first start after the update that brought it); the answer is kept.

@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 
 /** How it stands with a clip of an online list, for its tile and the clip view. */
 sealed interface ClipCheck {
-    /** Its picture is being looked at: a plain tile. Never for longer than [PictureGate.WAIT_MS] once it is in view. */
+    /** Its picture is being looked at: a plain tile, however long that takes. */
     data object Waiting : ClipCheck
     /** Nothing against it (or nothing to check it by): shown as ever. */
     data object Fine : ClipCheck
@@ -21,6 +21,11 @@ sealed interface ClipCheck {
     data class Doubtful(val why: Why) : ClipCheck
     /** It is of such a kind, but was on screen before that was known: blurred like a doubtful one instead of being pulled from under your finger. */
     data class Hidden(val why: Why) : ClipCheck
+
+    companion object {
+        /** Its picture couldn't be looked at: blurred like a doubtful one until it can. No description says so, so none learns when it is shown. */
+        val NotChecked = Doubtful(Why(Why.Kind.Picture, "Not checked"))
+    }
 }
 
 /** What is against it, if anything is. */
@@ -32,6 +37,9 @@ class KindLine(val rule: Dislike, val line: LookLine) {
     private val wrong = rule.wrong.mapTo(HashSet()) { it.clip }
     val key = rule.key
     val why = Why(Why.Kind.Picture, rule.label, rule.key)
+
+    /** Whatever its picture shows, this has nothing against [c]: you said it was wrong about it, or for "Men only" its label and its words say that a woman is there. */
+    fun clears(c: Clip): Boolean = c.id in wrong || want.concept == DislikeWords.MEN_ONLY && c.sexuality.any { it.lowercase() in WITH_HER } && Evidence.namesWoman(c)
 
     /** [moments]: null as long as the video wasn't looked at. The words of a clip never count against it here; for "Men only" they protect it. */
     fun judge(c: Clip, still: FloatArray, moments: List<FloatArray>?): Verdict {
@@ -62,23 +70,30 @@ class KindLine(val rule: Dislike, val line: LookLine) {
 /**
  * Looks at the pictures of the list on screen by your descriptions, ahead of the scroll, and says of each clip how it stands
  * ([check]). A clip that clearly is of a kind you don't want is handed to [takeOut]; one that is on screen already is only shut.
- * Without a description it does nothing at all. Everything here runs on the main thread; the looking itself doesn't ([Looker]).
+ * Nothing is shown before it was looked at. Without a description it does nothing at all. Everything here runs on the main
+ * thread; the looking itself doesn't ([Looker]).
  */
-class PictureGate(private val scope: CoroutineScope, private val looker: () -> Looker, private val now: () -> Long = SystemClock::elapsedRealtime, private val takeOut: (Map<String, Why>) -> Unit) {
-    /** What is on screen. [open]: the clip that is open, then the ones after it. [exempt]: descriptions the list was opened for; they do count for [picks], the clips where it ends. */
-    data class View(val items: List<Clip> = emptyList(), val picks: List<Clip> = emptyList(), val visible: List<String> = emptyList(), val open: List<String> = emptyList(), val exempt: Set<String> = emptySet())
+class PictureGate(private val scope: CoroutineScope, private val looker: () -> Looker, private val now: () -> Long = SystemClock::elapsedRealtime, private val pace: LookPace = LookPace(), private val takeOut: (Map<String, Why>) -> Unit) {
+    /** What is on screen. [open]: the clip that is open, then the ones after it, whether the list still has them or not. [exempt]: descriptions the list was opened for; they do count for [picks], the clips where it ends. */
+    data class View(val items: List<Clip> = emptyList(), val picks: List<Clip> = emptyList(), val visible: List<String> = emptyList(), val open: List<Clip> = emptyList(), val exempt: Set<String> = emptySet())
 
     private class Mark(first: ClipCheck) {
         var check by mutableStateOf(first)
         /** The [round] it was judged in, and whether its video is needed for that. */
         var round = 0; var film = false
-        var busy = false
         /** Answers that didn't come, and not to be asked again before then. */
         var vain = 0; var rest = 0L
-        var inView = false
-        /** Judged, and out of the list in a moment. */
-        var leaves = false
+        /** When it was asked about, how long it has been looked at since, and whether any of that was a while in coming: what is remembered from before says nothing about how fast this is. */
+        var asked = 0L; var spent = 0L; var took = false
+        /** The descriptions its picture is needed for, worked out once for [of] in a round. */
+        var by: List<KindLine>? = null; var of: Clip? = null
+
+        /** To be looked at as if it never had been. What is said of it stays until then. */
+        fun anew() { round = 0; film = false; vain = 0; rest = 0; asked = 0; by = null }
     }
+
+    /** A clip that is being looked at now, since [from]. */
+    private class Work(val film: Boolean, val from: Long) { var job: Job? = null }
 
     /** Whether there is anything to judge by. */
     var on by mutableStateOf(false)
@@ -89,147 +104,182 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
     private var view = View()
     private val marks = HashMap<String, Mark>()
     private val going = LinkedHashMap<String, Why>()
-    private var jobs = HashSet<Job>()
-    private var stills = 0; private var films = 0
-    private var sweep: Job? = null
+    private val jobs = HashSet<Job>()
+    private val working = LinkedHashMap<String, Work>()
+    private var sweep: Job? = null; private var later: Job? = null
 
     /** How it stands with clip [id]. */
     fun check(id: String): ClipCheck = if (!on) ClipCheck.Fine else marks[id]?.check ?: ClipCheck.Fine
-    /** Swiping goes past it. */
+    /** Swiping goes past it. (Not past one that is still being looked at.) */
     fun passed(id: String) = check(id).let { it is ClipCheck.Doubtful || it is ClipCheck.Hidden }
+    /** Whether clip [id] was judged by the descriptions as they are now, or shown because you asked for it. */
+    internal fun judged(id: String) = id in shown || marks[id]?.round == round
 
     /** These clips are about to be listed: until they are looked at they aren't shown. Before the list changes, or they would be there for a moment. */
-    fun expect(clips: List<Clip>) { if (on) for (c in clips) marks.getOrPut(c.id) { Mark(if (c.id in shown) ClipCheck.Fine else ClipCheck.Waiting) } }
+    fun expect(clips: List<Clip>) = expectIds(clips.map { it.id })
+    fun expectIds(ids: List<String>) { if (on) for (id in ids) marks.getOrPut(id) { Mark(if (id in shown) ClipCheck.Fine else ClipCheck.Waiting) } }
 
-    /** Judges by [lines] from now on. What is on screen stays as it is until its new verdict is there; only what was against it by a description that is gone goes at once. [shown]: clips you want to see whatever they are. */
+    /**
+     * Judges by [lines] from now on. What has been on screen stays as it is until its new verdict is there; what hasn't isn't shown
+     * before that. A blur goes with the description it is there for. [shown]: clips you want to see whatever they are.
+     */
     fun judgeBy(lines: List<KindLine>, shown: Set<String>) {
         if (lines.isEmpty()) return stop()
-        val first = !on
-        this.lines = lines; this.shown = shown; round++
-        for (m in marks.values) { m.film = false; m.vain = 0; m.rest = 0; if (m.check.why?.let { w -> lines.none { it.key == w.rule } } == true) m.check = ClipCheck.Fine }
+        // Something more to judge by, or something learned.
+        val more = lines.any { l -> this.lines.none { it.key == l.key && it.line === l.line } }
+        this.lines = lines; this.shown = shown; round++; going.clear()
+        for (m in marks.values) {
+            m.anew()
+            // (The others may have something against it as well: they are asked first.)
+            if (m.check.why?.rule?.let { r -> lines.none { it.key == r } } == true) m.check = ClipCheck.Waiting
+        }
         on = true
-        if (first) {
-            // What hasn't been on screen yet isn't shown before it was looked at; what has been doesn't disappear for it.
-            val last = lastInView()
-            all().forEachIndexed { i, c -> marks.getOrPut(c.id) { Mark(if (i <= last || c.id == view.open.firstOrNull()) ClipCheck.Fine else ClipCheck.Waiting) } }
+        if (more) {
+            val stays = all().take(lastInView() + 1).mapTo(HashSet()) { it.id } + shown + listOfNotNull(view.open.firstOrNull()?.id)
+            // (Also what the list doesn't have now, for a tag or a filter: it may come back.)
+            for ((id, m) in marks) if (id !in stays && m.check == ClipCheck.Fine) m.check = ClipCheck.Waiting
+            for (c in all() + view.open) marks.getOrPut(c.id) { Mark(if (c.id in stays) ClipCheck.Fine else ClipCheck.Waiting) }
         }
         pump()
     }
 
     /** You want to see this one whatever it is. */
-    fun show(id: String) { shown = shown + id; marks[id]?.let { it.check = ClipCheck.Fine; it.leaves = false }; going -= id }
+    fun show(id: String) { shown = shown + id; marks[id]?.check = ClipCheck.Fine; going -= id }
+
+    /** Not any more: like one that was never looked at. */
+    fun unshow(id: String) { shown = shown - id; marks[id]?.run { anew(); check = ClipCheck.Waiting } }
 
     fun stop() { if (on || marks.isNotEmpty()) { reset(); on = false; lines = emptyList() } }
 
-    /** Another list: nothing of the last one is waited for. */
-    fun reset() {
-        jobs.toList().forEach { it.cancel() }; jobs.clear(); sweep?.cancel(); sweep = null
-        marks.clear(); going.clear(); stills = 0; films = 0; view = View()
+    /** Another list: nothing of the last one is waited for. [keep]: clips that stay on screen all the same, in the clip view over it. */
+    fun reset(keep: Collection<String> = emptyList()) {
+        jobs.toList().forEach { it.cancel() }; jobs.clear(); sweep = null; later = null
+        marks.keys.retainAll(keep.toSet()); marks.values.forEach(Mark::anew)
+        going.clear(); working.clear(); view = View()
     }
 
+    /** What couldn't be looked at so far has a chance again: the connection is back, or the app is. */
+    fun again() { for (m in marks.values) if (m.round != round && m.vain > 0) { m.vain = 0; m.rest = 0 }; pump() }
+
     /** What is on screen changed. */
-    fun look(v: View) {
-        if (!on) { view = v; return }
-        view = v
-        val came = (v.visible + v.open.take(1)).mapNotNull(marks::get).filter { !it.inView }
-        came.forEach { it.inView = true }
-        // From here on they may be plain for so long and no longer. (One on its way out isn't shown for its last moment.)
-        if (came.any { it.check == ClipCheck.Waiting }) run { delay(WAIT_MS); came.forEach { if (it.check == ClipCheck.Waiting && !it.leaves) it.check = ClipCheck.Fine } }
-        pump()
-    }
+    fun look(v: View) { view = v; pump() }
 
     private fun all() = if (view.picks.isEmpty()) view.items else view.items + view.picks
     private fun lastInView(): Int { val v = view.visible.toHashSet(); return if (v.isEmpty()) -1 else all().indexOfLast { it.id in v } }
 
     /** (A picture that is in memory is judged at once, which asks for the next one: a round, not a call within a call.) */
     private fun pump() {
+        if (!on) return
         if (pumping) { more = true; return }
         pumping = true
         try { do { more = false; fill() } while (more) } finally { pumping = false }
     }
     private var pumping = false; private var more = false
 
-    /** Starts what there is room for: the open clip and the next ones, what is on screen, then what comes after it. */
+    /**
+     * Starts what there is room for: the open clip and the next ones, what is on screen, then what comes after it. Of those there to
+     * see, the ones that haven't been asked about yet come before those asked in vain. The model takes one picture at a time: while
+     * one of them waits, nothing further down is begun, but for a single one when there is nothing else to load.
+     */
     private fun fill() {
-        if (!on) return
-        val all = all(); val last = lastInView()
-        val seen = view.visible.toHashSet(); val byId = HashMap<String, Clip>()
-        if (view.open.isNotEmpty() || seen.isNotEmpty()) for (c in all) if (c.id in seen || c.id in view.open) byId[c.id] = c
+        val all = all(); val last = lastInView(); val seen = view.visible.toHashSet()
         val order = LinkedHashMap<String, Clip>()
-        for (id in view.open + view.visible) byId[id]?.let { order[id] = it }
-        val near = order.size
+        for (c in view.open) order[c.id] = c
+        if (seen.isNotEmpty()) for (c in all) if (c.id in seen) order.putIfAbsent(c.id, c)
+        val near = order.size; val again = order.values.filter { c -> (marks[c.id]?.vain ?: 0) > 0 && c !== view.open.firstOrNull() }
+        for (c in again) { order -= c.id; order[c.id] = c }
         for (i in last + 1..minOf(last + AHEAD, all.lastIndex)) order.putIfAbsent(all[i].id, all[i])
+        var first = false
         for ((n, c) in order.values.withIndex()) {
-            if (stills >= STILLS && films >= FILMS) break
-            val m = marks.getOrPut(c.id) { Mark(ClipCheck.Fine) }
-            if (m.round == round || m.busy || m.vain >= TRIES || now() < m.rest) continue
-            val by = if (view.exempt.isEmpty() || view.items.none { it === c }) lines else lines.filter { it.key !in view.exempt }
-            // (Without a preview there is nothing to look at.)
-            if (c.id in shown || by.isEmpty() || c.thumb == null) { settle(c, m, ClipCheck.Fine); continue }
-            if (m.film) { if (films < FILMS && n < near + FILMS_AHEAD) film(c, m, by) } else if (stills < STILLS) still(c, m, by)
+            val m = marks.getOrPut(c.id) { Mark(ClipCheck.Waiting) }
+            if (m.round == round || m.vain >= TRIES || now() < m.rest) continue
+            if (c.id in working) { if (n < near) first = true; continue }
+            val by = judges(c, m)
+            if (c.id in shown || by.isEmpty()) { settle(c, m, ClipCheck.Fine); continue }
+            // Without a preview there is nothing to look at. (Its site may still say where there is one: then it is.)
+            if (c.thumb == null) { if (m.check == ClipCheck.Waiting) m.check = ClipCheck.NotChecked; continue }
+            if (m.film && n >= near + FILMS_AHEAD) continue
+            if (n < near) first = true
+            val most = if (first && n >= near) 1 else if (m.film) FILMS else STILLS
+            if (working.values.count { it.film == m.film } < most || n < near && makeWay(order.keys, m.film)) work(c, m, by)
         }
+    }
+
+    /** The descriptions that [c]'s picture is needed for. */
+    private fun judges(c: Clip, m: Mark): List<KindLine> = m.by?.takeIf { m.of === c } ?: lines.filter { l ->
+        !(l.key in view.exempt && view.picks.none { it.id == c.id }) && !l.clears(c) }.also { m.by = it; m.of = c }
+
+    /** What is on screen doesn't wait for a clip that was scrolled past: one that is still being looked at after [PAST_MS] is let go of. Not at once, or a long scroll would ask for hundreds and take none. */
+    private fun makeWay(wanted: Set<String>, film: Boolean): Boolean {
+        val (id, w) = working.entries.firstOrNull { (id, w) -> w.film == film && id !in wanted } ?: return false
+        val left = w.from + PAST_MS - now()
+        if (left > 0) { if (later?.isActive != true) later = run { delay(left); later = null; pump() }; return false }
+        w.job?.cancel(); working -= id; marks[id]?.asked = 0
+        return true
     }
 
     private fun run(what: suspend () -> Unit): Job = scope.launch { what() }.also { j -> if (j.isActive) { jobs += j; j.invokeOnCompletion { jobs -= j } } }
 
-    private fun still(c: Clip, m: Mark, by: List<KindLine>) {
-        m.busy = true; stills++; val r = round
-        run {
-            val v = looker().picture(c)
+    /** Has [c] looked at: its preview, or its video as well where that left a doubt. */
+    private fun work(c: Clip, m: Mark, by: List<KindLine>) {
+        val w = Work(m.film, now()); working[c.id] = w; val r = round
+        if (m.asked == 0L) { m.asked = w.from; m.spent = 0; m.took = false }
+        val j = run {
+            val v = looker().picture(c); val film = if (v != null && w.film) looker().moments(c) else null
             currentCoroutineContext().ensureActive()
-            m.busy = false; stills--
+            working -= c.id; m.spent += now() - w.from
             // (Asked by lines that have changed since: again, from what is in memory.)
-            if (v == null) inVain(m) else if (r == round) KindLine.judge(by, c, v, null).let { if (it == null) m.film = true else settle(c, m, it) }
+            if (v == null) inVain(m) else if (r == round) KindLine.judge(by, c, v, film).let { if (it == null && !w.film) m.film = true else {
+                if (m.took) pace.clip(m.asked, m.spent)
+                m.asked = 0; settle(c, m, it ?: ClipCheck.Fine)
+            } }
             pump()
         }
+        w.job = j; if (j.isActive) m.took = true
     }
 
-    private fun film(c: Clip, m: Mark, by: List<KindLine>) {
-        m.busy = true; films++; val r = round
-        run {
-            val v = looker().picture(c); val film = if (v == null) emptyList() else looker().moments(c)
-            currentCoroutineContext().ensureActive()
-            m.busy = false; films--
-            if (v == null) inVain(m) else if (r == round) settle(c, m, KindLine.judge(by, c, v, film) ?: ClipCheck.Fine)
-            pump()
-        }
-    }
-
-    /** No answer means "not now", never "nothing found": it is asked again a little later, a few times. */
+    /** No answer means "not now", never "nothing found": what was plain says so from now on, and it is asked again a little later, a few times. */
     private fun inVain(m: Mark) {
-        if (++m.vain >= TRIES) { if (m.check == ClipCheck.Waiting) m.check = ClipCheck.Fine; return }
+        pace.vain(); m.asked = 0
+        if (m.check == ClipCheck.Waiting) m.check = ClipCheck.NotChecked
+        if (++m.vain >= TRIES) return
         m.rest = now() + REST_MS
-        run { delay(REST_MS); pump() }
+        // (By the same clock it is asked by: the one behind [delay] may be a moment ahead of it.)
+        run { do delay(m.rest - now()) while (now() < m.rest); pump() }
     }
 
     private fun settle(c: Clip, m: Mark, found: ClipCheck) {
         // (Shown by you while it was being looked at.)
         val verdict = if (c.id in shown) ClipCheck.Fine else found
         m.round = round
-        m.leaves = verdict is ClipCheck.Hidden && mayGo(c.id, m)
-        if (!m.leaves) { going -= c.id; m.check = verdict; return }
-        going[c.id] = (verdict as ClipCheck.Hidden).why
+        if (verdict !is ClipCheck.Hidden || !mayGo(c.id, m)) { going -= c.id; if (verdict is ClipCheck.Hidden) shut(c.id, m, verdict) else m.check = verdict; return }
+        going[c.id] = verdict.why
         // Several at once: the list closes up now and then instead of at every clip.
         if (sweep?.isActive != true) sweep = run { delay(SWEEP_MS); sweep = null; clear() }
     }
 
     /** Taken out is what comes after the clips on screen, and what is still a plain tile there. Anything above would move the ones you look at. */
     private fun mayGo(id: String, m: Mark): Boolean {
-        if (id == view.open.firstOrNull()) return false
+        if (id == view.open.firstOrNull()?.id) return false
         val at = all().indexOfFirst { it.id == id }
         return at > lastInView() || id in view.visible && m.check == ClipCheck.Waiting
     }
 
+    /** Stays, blurred. Gone from the list and the clip view by itself meanwhile, it wasn't seen: it is looked at when it comes back, and goes then. */
+    private fun shut(id: String, m: Mark, how: ClipCheck.Hidden) {
+        if (view.open.any { it.id == id } || all().any { it.id == id }) m.check = how else { m.anew(); m.check = ClipCheck.Waiting }
+    }
+
     private fun clear() {
         val out = LinkedHashMap<String, Why>()
-        for ((id, why) in going) { val m = marks[id] ?: continue; if (mayGo(id, m)) out[id] = why else { m.leaves = false; m.check = ClipCheck.Hidden(why) } }
+        for ((id, why) in going) { val m = marks[id] ?: continue; if (mayGo(id, m)) out[id] = why else shut(id, m, ClipCheck.Hidden(why)) }
         going.clear()
-        if (out.isNotEmpty()) { out.keys.forEach(marks::remove); takeOut(out) }
+        // (One that comes back, or stays because its description was switched off just now, is looked at first.)
+        for (id in out.keys) marks[id]?.run { anew(); check = ClipCheck.Waiting }
+        if (out.isNotEmpty()) takeOut(out)
     }
 
     companion object {
-        /** So long a clip in view waits to be looked at. */
-        const val WAIT_MS = 3_000L
         /** So many clips after the last one on screen are looked at, and of so many the videos. */
         const val AHEAD = 40
         const val FILMS_AHEAD = 15
@@ -239,5 +289,7 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
         const val TRIES = 3
         const val REST_MS = 30_000L
         const val SWEEP_MS = 250L
+        /** So long a clip that was scrolled past may keep one on screen waiting. */
+        const val PAST_MS = 1_000L
     }
 }

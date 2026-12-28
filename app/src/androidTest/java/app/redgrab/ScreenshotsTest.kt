@@ -4441,6 +4441,21 @@ class ScreenshotsTest {
         }
     }
 
+    /** Where the picture check's own file was put on this device ("-e lookPicture"); without it the test is skipped. */
+    private fun lookFile(): String = InstrumentationRegistry.getArguments().getString("lookPicture").orEmpty().also { org.junit.Assume.assumeTrue("the picture check's file wasn't handed over", it.isNotEmpty()) }
+
+    /** Puts that file where the app keeps the one it downloads. */
+    private fun putLookFile(from: String) {
+        val half = LookHalf.Picture; val file = File(app.noBackupFilesDir, "look/${half.file}")
+        // Read as the shell reads it: the app itself may not be allowed to.
+        file.parentFile!!.mkdirs(); val sum = java.security.MessageDigest.getInstance("SHA-256")
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("cat $from")).use { i ->
+            java.security.DigestOutputStream(file.outputStream().buffered(), sum).use { i.copyTo(it, 1 shl 16) }
+        }
+        check(file.length() == half.bytes && sum.digest().joinToString("") { "%02x".format(it) } == half.sha256) { "the file handed over isn't the one the app would download: ${file.length()} bytes" }
+        check(PictureCheck.ready(app)) { "the picture check doesn't run on this device: ${android.os.Build.SUPPORTED_ABIS.toList()}" }
+    }
+
     /**
      * The real picture check on a real device: the file the app downloads, the library it runs on, and the picture prepared on the way. A
      * picture drawn here has to come out as the 512 numbers it has on a computer (assets/look-made.bin: ONNX Runtime 1.23.2 with the same
@@ -4448,19 +4463,11 @@ class ScreenshotsTest {
      * and says where with "-e lookPicture /data/local/tmp/look-picture-1.onnx" (behaviour-tests.sh does). Without it there is nothing to check.
      */
     @Test fun theRealPictureCheckGivesTheNumbersItHasOnAComputer() {
-        val from = InstrumentationRegistry.getArguments().getString("lookPicture").orEmpty()
-        org.junit.Assume.assumeTrue("the picture check's file wasn't handed over", from.isNotEmpty())
+        val from = lookFile()
         // (Open meanwhile: with the app off the screen the check waits.)
         withApp { _, _, _ ->
-            val half = LookHalf.Picture; val file = File(app.noBackupFilesDir, "look/${half.file}")
             try {
-                // Read as the shell reads it: the app itself may not be allowed to.
-                file.parentFile!!.mkdirs(); val sum = java.security.MessageDigest.getInstance("SHA-256")
-                android.os.ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("cat $from")).use { i ->
-                    java.security.DigestOutputStream(file.outputStream().buffered(), sum).use { i.copyTo(it, 1 shl 16) }
-                }
-                check(file.length() == half.bytes && sum.digest().joinToString("") { "%02x".format(it) } == half.sha256) { "the file handed over isn't the one the app would download: ${file.length()} bytes" }
-                check(PictureCheck.ready(app)) { "the picture check doesn't run on this device: ${android.os.Build.SUPPORTED_ABIS.toList()}" }
+                putLookFile(from)
 
                 // A sky, a sun and two hills, in whole numbers, so that it is the same picture everywhere.
                 val side = 300; val hills = IntArray(side * side) { i ->
@@ -4497,6 +4504,83 @@ class ScreenshotsTest {
                 Log.i("RedGrabTest", "picture check: ${own.joinToString { "%.5f".format(it) }} like the computer's, ${crossed.joinToString { "%.3f".format(it) }} like the other picture's; ${took.joinToString()} ms")
                 check(own.all { it > 0.999 } && crossed.all { it < 0.97 }) { "the numbers are off: $own like the computer's, $crossed like the other picture's" }
             } finally { kotlinx.coroutines.runBlocking { LookModel.remove(app) } }
+        }
+    }
+
+    /**
+     * The whole of it on the real list: RedGifs' "Newest" with "Unseen", as a visitor without an account, by the four main descriptions
+     * and the real model (handed over as above). At no moment while it is scrolled may a tile be there to see that wasn't looked at.
+     * What it notes, and what it says when it fails, are counts and times; no picture is taken of the screen, nor its texts read.
+     * If RedGifs doesn't let this device in, the test says so and is skipped.
+     */
+    @Test fun newestIsCheckedBeforeItIsSeen() {
+        val from = lookFile()
+        withApp { scenario, vm, _ ->
+            val lib = app.library; val rulesBefore = lib.dislikes.now(); val unseenBefore = vm.unseenOnly; val closed = redGifsClientForTests
+            fun note(what: String) = Log.i("RedGrabTest", "newest, checked first: $what")
+            fun skip(why: String): Nothing { note("skipped, $why"); throw org.junit.AssumptionViolatedException(why) }
+            fun <T> main(what: () -> T): T { var r: Result<T>? = null; scenario.onActivity { r = runCatching(what) }; return r!!.getOrThrow() }
+            fun tiles(): List<Clip> { val at = vm.onlineGrid.layoutInfo.visibleItemsInfo.mapNotNullTo(HashSet()) { it.key as? String }; return vm.discover.items.filter { it.id in at } }
+
+            val ua = android.webkit.WebSettings.getDefaultUserAgent(app)
+            val pass = try {
+                RedGifsApi.clientFor(ua).newCall(okhttp3.Request.Builder().url("https://api.redgifs.com/v2/auth/temporary").build()).execute().use { r ->
+                    if (r.isSuccessful) org.json.JSONObject(r.body!!.string()).getString("token") else skip("RedGifs refused a visitor: HTTP ${r.code}") }
+            } catch (e: java.io.IOException) { skip("RedGifs gave no answer: ${e.javaClass.simpleName}") }
+
+            // What was on screen, what of it was there to see, and what of that hadn't been looked at: noted at every frame.
+            val met = HashSet<String>(); val open = HashSet<String>(); val early = HashSet<String>(); var frames = 0
+            val watch = android.view.ViewTreeObserver.OnDrawListener {
+                val now = tiles(); if (now.isNotEmpty()) frames++
+                for (c in now) { met += c.id; if (vm.checkOf(c) == ClipCheck.Fine) { open += c.id; if (!vm.gate.on || !vm.gate.judged(c.id)) early += c.id } }
+            }
+            /** Until nothing on screen waits any more; the seconds it took. */
+            fun settled(most: Int): Double {
+                val t = System.nanoTime(); fun past() = (System.nanoTime() - t) / 1e9
+                while (true) {
+                    val error = main { vm.discover.error }; if (error != null) skip("RedGifs' list didn't load: $error")
+                    if (main { !vm.discover.hasMore && !vm.discover.loading && vm.discover.items.isEmpty() }) skip("RedGifs' list left nothing")
+                    if (main { tiles().let { l -> l.isNotEmpty() && l.none { vm.checkOf(it) == ClipCheck.Waiting } } }) return past()
+                    check(past() < most) { main { "after $most s ${tiles().count { vm.checkOf(it) == ClipCheck.Waiting }} of ${tiles().size} tiles still wait; ${PictureCheck.pace.line()}" } }
+                    Thread.sleep(200)
+                }
+            }
+            val loader = app.newImageLoader(app)
+            try {
+                putLookFile(from); PictureCheck.pace.forget()
+                redGifsClientForTests = null; coil3.SingletonImageLoader.setUnsafe(loader)
+                main {
+                    lib.prefs.userAgent = ua; lib.prefs.token = pass; vm.pageCache.clear(); LookModel.start(app)
+                    lib.dislikes.change { DislikeWords.MAIN.fold(Dislikes()) { l, w -> l.with(Dislike(Disliked.Kind(w), 1)) } }; vm.takeDislikes()
+                }
+                val end = System.currentTimeMillis() + 60_000
+                while (!main { vm.gate.on }) { check(System.currentTimeMillis() < end) { "the descriptions aren't judged by: ${LookModel.state(app).value}, ${vm.dislikes.kinds.size} of them" }; Thread.sleep(200) }
+                scenario.onActivity { it.window.decorView.viewTreeObserver.addOnDrawListener(watch) }
+                main { lib.prefs.unseenOnly = true; vm.unseenOnly = true; vm.openFeed(Feed.Search(""), OnlineOrder.New) }
+                tab("Online")
+                val first = settled(150); val then = ArrayList<Double>()
+                // On, a screen at a time, each in two quick swipes. (From the middle: at the edges a swipe is the system's.)
+                repeat(3) {
+                    val x = device.displayWidth / 2; val h = device.displayHeight
+                    repeat(2) { device.swipe(x, h * 7 / 10, x, h * 3 / 10, 12) }
+                    then += settled(90)
+                }
+                val said = main {
+                    val now = vm.discover.items.filter { it.id in met }.map(vm::checkOf); val none = now.count { it == ClipCheck.NotChecked }
+                    val hidden = vm.discover.out.values.count { it.kind == Why.Kind.Picture } + now.count { it is ClipCheck.Hidden }
+                    if (open.isEmpty() && hidden == 0 && none == now.size) skip("no picture could be looked at here: ${PictureCheck.pace.line()}")
+                    "${met.size} clips on screen, ${open.size} of them shown, $hidden hidden, ${now.count { it is ClipCheck.Doubtful } - none} blurred, $none not checked"
+                }
+                note("$said; first screen settled after %.1f s, the next after ${then.joinToString { "%.1f".format(it) }} s; $frames frames watched; ${PictureCheck.pace.line()}".format(first))
+                check(frames > 0 && early.isEmpty()) { "${early.size} clips were there to see before they were looked at, in $frames frames: $said" }
+            } finally {
+                scenario.onActivity { it.window.decorView.viewTreeObserver.removeOnDrawListener(watch) }
+                // Nothing of the clips stays: not their pictures, nor that they were shown.
+                main { vm.showOnline(emptyList()); lib.dislikes.change { rulesBefore }; vm.takeDislikes(); lib.prefs.unseenOnly = unseenBefore; vm.unseenOnly = unseenBefore; lib.prefs.token = "sample"; vm.pageCache.clear() }
+                redGifsClientForTests = closed; coil3.SingletonImageLoader.setUnsafe(coil3.ImageLoader.Builder(app).allowHardware(false).build())
+                loader.memoryCache?.clear(); loader.diskCache?.clear(); loader.shutdown(); lib.seen.clear()
+                kotlinx.coroutines.runBlocking { LookModel.remove(app) }
+            }
         }
     }
 }

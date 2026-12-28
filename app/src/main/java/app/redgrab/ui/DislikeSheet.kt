@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -29,6 +30,7 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.redgrab.Clip
+import app.redgrab.ContentPrefs
 import app.redgrab.Creators
 import app.redgrab.DislikeWords
 import app.redgrab.Disliked
@@ -65,6 +68,7 @@ import app.redgrab.Want
 import app.redgrab.checkOf
 import app.redgrab.dislike
 import app.redgrab.isHiddenTag
+import app.redgrab.stillShown
 import app.redgrab.undoDislike
 import app.redgrab.why
 import kotlin.math.roundToInt
@@ -81,6 +85,8 @@ class DislikeDraft(val clip: Clip, because: Want? = null) {
         private set
     /** Read in the text and taken off again. */
     private var off by mutableStateOf(emptySet<Want>())
+    /** What the content filter goes on showing all the same. */
+    private var kept by mutableStateOf(emptySet<String>())
     var tags by mutableStateOf(emptySet<String>())
         private set
     var creator by mutableStateOf(false)
@@ -96,6 +102,10 @@ class DislikeDraft(val clip: Clip, because: Want? = null) {
     /** Something was typed that nothing can be hidden by, or that would match nearly everything. */
     val vague: Boolean get() = text.isNotBlank() && (said.isEmpty() || said.any(Dislikes::tooWide))
     val wants: List<Want> get() = (DislikeWords.MAIN.filter { it in kinds } + read).distinct()
+    /** The labels of the content filter that stand for just what was said: "trans", and "gay" for men only. */
+    val labels: List<String> get() = wants.mapNotNull { LABELS[it.concept] }
+    /** Those of them that "Hide" switches off. */
+    val labelsOff: List<String> get() = labels.filter { it !in kept }
     /** The words half of the model is needed for these. */
     val ownWords: Boolean get() = wants.any { it.concept == null }
     val any: Boolean get() = onlyThis || creator || tags.isNotEmpty() || wants.isNotEmpty()
@@ -104,12 +114,13 @@ class DislikeDraft(val clip: Clip, because: Want? = null) {
     /** What was taken off stays off as long as it stands there: typed anew it is meant after all. */
     fun type(t: String) { text = t.take(MOST); off = off.intersect(said.toSet()); if (t.isNotBlank()) onlyThis = false }
     fun takeOff(w: Want) { off = off + w }
+    fun toggleLabel(l: String) { kept = if (l in kept) kept - l else kept + l }
     fun toggleTag(t: String) { tags = if (t in tags) tags - t else tags + t; if (t in tags) onlyThis = false }
     fun byCreator(on: Boolean) { creator = on; if (on) onlyThis = false }
     /** This clip and nothing else: whatever else was picked goes. */
     fun only(on: Boolean) { onlyThis = on; if (on) { kinds = emptySet(); type(""); tags = emptySet(); creator = false } }
 
-    private companion object { const val MOST = 300 }
+    private companion object { const val MOST = 300; val LABELS = mapOf(DislikeWords.MEN_ONLY to "gay", "trans" to "trans") }
 }
 
 /** Opens the question about [clip]. For a blurred one, with what it is blurred for ticked: to say that it is right. */
@@ -151,6 +162,12 @@ fun DislikeSheet(vm: MainViewModel, d: DislikeDraft) {
                     if (d.read.isNotEmpty()) CompactTouch { FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         d.read.forEach { w -> Taken(DislikeWords.label(w)) { d.takeOff(w) } }
                     } }
+                    // What RedGifs itself calls so goes by its label, on every site: offered while the content filter still shows it.
+                    val still = vm.stillShown(d.labels)
+                    if (still.isNotEmpty()) CompactTouch { FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        still.forEach { l -> Pick("Filter: ${ContentPrefs.label(l)} off", l in d.labelsOff) { d.toggleLabel(l) } }
+                    } }
+                    d.labels.filter { it !in vm.contentPrefs }.forEach { Quiet("RedGifs' label ${ContentPrefs.label(it)} is hidden already.") }
                     val fetch = (if (picture.there()) 0 else LookHalf.Picture.bytes) + (if (words.there() || !d.ownWords) 0 else LookHalf.Words.bytes)
                     if (fetch > 0) Quiet("The picture check downloads ${megabytes(fetch)} once.")
                 } else Quiet("The picture check doesn't run on this phone.")
@@ -170,7 +187,7 @@ fun DislikeSheet(vm: MainViewModel, d: DislikeDraft) {
                 Spacer(Modifier.width(8.dp))
                 Button(enabled = d.any, onClick = {
                     val wants = if (can) d.wants else emptyList()
-                    vm.dislike(d.clip, wants, d.creator, d.onlyThis, d.tags.toList())
+                    vm.dislike(d.clip, wants, d.creator, d.onlyThis, d.tags.toList(), if (can) d.labelsOff else emptyList())
                     val own = wants.any { it.concept == null }
                     if (wants.isEmpty() || picture.there() && (words.there() || !own)) close()
                     else {
@@ -231,6 +248,38 @@ internal fun checkLine(picture: LookModel.State, words: LookModel.State, own: Bo
         is LookModel.State.Failed -> s.why
     }
     return if (picture == LookModel.State.Ready && own && words != LookModel.State.Ready) "Own words: " + line(words, LookHalf.Words).replaceFirstChar(Char::lowercase) else line(picture, LookHalf.Picture)
+}
+
+/** What keeps pictures from being looked at, in one line; null when nothing does. [own]: there are descriptions in own words that the words half hasn't read yet. */
+internal fun checkMissing(picture: LookModel.State, words: LookModel.State, own: Boolean): String? = when {
+    !picture.there() -> if (picture == LookModel.State.Missing) "Picture check not downloaded" else "Picture check: " + checkLine(picture, words, false, 0).replaceFirstChar(Char::lowercase)
+    own && !words.there() -> checkLine(LookModel.State.Ready, words, true, 0)
+    else -> null
+}
+
+/** Whether anything does. Not asked, nor looked up on the phone, as long as there is no description to judge by. */
+@Composable
+internal fun isCheckMissing(own: Boolean): Boolean {
+    val ctx = LocalContext.current
+    val picture = remember { LookModel.state(ctx) }.collectAsStateWithLifecycle()
+    val words = remember { LookModel.state(ctx, LookHalf.Words) }.collectAsStateWithLifecycle()
+    return remember(own) { derivedStateOf { checkMissing(picture.value, words.value, own) != null } }.value
+}
+
+/** Above a list that shows everything because its pictures can't be looked at yet: why, and what can be done about it. */
+@Composable
+internal fun CheckMissing(own: Boolean, modifier: Modifier) {
+    val ctx = LocalContext.current
+    val picture by remember { LookModel.state(ctx) }.collectAsStateWithLifecycle()
+    val words by remember { LookModel.state(ctx, LookHalf.Words) }.collectAsStateWithLifecycle()
+    val line = checkMissing(picture, words, own) ?: return
+    val half = if (picture.there()) LookHalf.Words else LookHalf.Picture
+    val verb = when (if (half == LookHalf.Words) words else picture) { LookModel.State.Missing -> "Download"; is LookModel.State.Failed -> "Try again"; else -> null }
+    // (As high with the button as without: the clips below stay where they are.)
+    Row(modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+        if (verb != null) OutlinedButton(onClick = { LookModel.start(ctx, half) }) { Text(verb) }
+    }
 }
 
 /** A chip that is on or off, with a tick when it is on. */

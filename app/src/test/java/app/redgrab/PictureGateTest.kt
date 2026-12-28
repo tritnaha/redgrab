@@ -6,6 +6,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,9 +33,11 @@ class PictureGateTest {
         var held: CompletableDeferred<Unit>? = null
         val asked = ArrayList<String>(); val filmed = ArrayList<String>()
         var atOnce = 0; var most = 0
+        /** So many ms for each answer. */
+        var slow = 0L
         override suspend fun picture(c: Clip): FloatArray? {
             asked += c.id; atOnce++; most = maxOf(most, atOnce)
-            try { held?.await() } finally { atOnce-- }
+            try { held?.await(); if (slow > 0) delay(slow) } finally { atOnce-- }
             return score.getOrDefault(c.id, 0f).takeIf { !it.isNaN() }?.let { floatArrayOf(it) }
         }
         override suspend fun moments(c: Clip): List<FloatArray> { filmed += c.id; return films[c.id].orEmpty().map { floatArrayOf(it) } }
@@ -41,12 +48,13 @@ class PictureGateTest {
     private val eye = Eye()
     private val gone = LinkedHashMap<String, Why>()
     private var items = (0 until 100).map { clip("c$it") }
-    private val gate: PictureGate = PictureGate(scope, { eye }) { gone += it; items = items.filter { c -> c.id !in it }; look() }
+    private val pace = LookPace()
+    private val gate: PictureGate = PictureGate(scope, { eye }, pace = pace) { gone += it; items = items.filter { c -> c.id !in it }; look() }
     private var visible = listOf<String>(); private var open = listOf<String>(); private var exempt = setOf<String>(); private var picks = listOf<Clip>()
 
     private fun clip(id: String, tags: List<String> = emptyList(), labels: List<String> = emptyList()) = Clip(id = id, hd = null, sd = null, thumb = "https://x.invalid/$id.jpg", duration = 5.0, width = 9, height = 16,
         hasAudio = false, user = "", created = 0, sources = emptySet(), tags = tags, sexuality = labels)
-    private fun look() { gate.look(PictureGate.View(items, picks, visible, open, exempt)) }
+    private fun look() { gate.look(PictureGate.View(items, picks, visible, open.map { id -> items.firstOrNull { it.id == id } ?: clip(id) }, exempt)) }
     private fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
     private fun line(concept: String = DislikeWords.BLACK_MAN, wrong: List<String> = emptyList(), w: Float = 1f) =
         KindLine(Dislike(Disliked.Kind(DislikeWords.of(concept)), 1, wrong = wrong.map { Example(it, 1) }), LookLine(floatArrayOf(w), 0f, Cuts(1f, 2f, 3f, 2f, 3f)))
@@ -81,16 +89,14 @@ class PictureGateTest {
         assertEquals(listOf("c20", "c21", "c0"), eye.asked.takeLast(3)); assertEquals(3, eye.atOnce)
     }
 
-    @Test fun nobodyWaitsLongerThanThreeSeconds() {
+    @Test fun nothingIsShownBeforeItWasLookedAtHoweverLongThatTakes() {
         eye.score += mapOf("c0" to 5f, "c1" to 1.5f, "c9" to 5f); eye.held = CompletableDeferred()
         begin(line())
-        assertEquals("waiting", of("c0")); pass(2_900); assertEquals("waiting", of("c0")); pass(200)
-        assertEquals(listOf("fine", "fine", "waiting"), listOf("c0", "c1", "c9").map(::of))
-        // The answer comes later: what is on screen is shut, not pulled away; what is further down goes.
+        for (s in listOf(3L, 60L, 3_600L)) { pass(s * 1_000); assertEquals("after $s s", listOf("waiting", "waiting", "waiting"), listOf("c0", "c1", "c9").map(::of)) }
+        assertEquals("asked once, not again and again", 3, eye.asked.size); assertFalse(gate.passed("c0"))
+        // The answer comes: what is surely of that kind goes without ever having been there to see.
         eye.held!!.complete(Unit); eye.held = null; pass(1_000)
-        assertEquals("hidden: Black men", of("c0")); assertEquals("fine", of("c1"))
-        assertEquals(setOf("c9"), gone.keys)
-        assertTrue(gate.passed("c0"))
+        assertEquals("fine", of("c1")); assertEquals(setOf("c0", "c9"), gone.keys)
     }
 
     @Test fun whatIsAboveTheScreenStaysWhereItIs() {
@@ -129,14 +135,79 @@ class PictureGateTest {
         gate.judgeBy(emptyList(), emptySet()); assertFalse(gate.on); assertEquals("fine", of("c3"))
     }
 
-    @Test fun noAnswerIsNotAnAnswer() {
-        eye.score += mapOf("c0" to Float.NaN)
-        begin(line()); pass(1_000); assertEquals("waiting", of("c0")); pass(2_500); assertEquals("fine", of("c0"))
-        // Asked again after a while: then it can be told.
-        eye.score["c0"] = 1.2f; eye.films["c0"] = listOf(4f, 1f, 1f); pass(31_000); assertEquals("doubt: Black men", of("c0"))
-        // Never an answer: given up on after three times.
-        eye.score["c1"] = Float.NaN; gate.reset(); eye.asked.clear(); gate.expect(items); look(); pass(300_000)
-        assertEquals(3, eye.asked.count { it == "c1" }); assertEquals("fine", of("c1"))
+    @Test fun withoutAnAnswerItSaysThatItWasntChecked() {
+        for (c in listOf("c0", "c1", "c2", "c9", "c10")) eye.score[c] = Float.NaN
+        begin(line()); pass(100); val five = listOf("c0", "c1", "c2", "c9", "c10")
+        // At once, and in the way of a doubtful one: blurred, and passed over by a swipe. No description is told anything by showing it.
+        assertEquals(List(5) { "doubt: Not checked" }, five.map(::of)); assertTrue(gate.passed("c0")); assertNull(gate.check("c0").why!!.rule); assertEquals("fine", of("c3"))
+        // Asked again after a while, and then it can be told: what is in view is shut or shown, what is further down goes or is shown.
+        eye.score += mapOf("c0" to 1.2f, "c1" to 5f, "c2" to 0f, "c9" to 5f, "c10" to 0f); eye.films["c0"] = listOf(4f, 1f, 1f)
+        pass(29_000); assertEquals("doubt: Not checked", of("c0")); pass(2_000)
+        assertEquals(listOf("doubt: Black men", "hidden: Black men", "fine", "fine"), listOf("c0", "c1", "c2", "c10").map(::of)); assertEquals(setOf("c9"), gone.keys)
+    }
+
+    @Test fun afterTheLastTryItStaysNotChecked() {
+        eye.score["c1"] = Float.NaN
+        begin(line()); pass(3_600_000); assertEquals(3, eye.asked.count { it == "c1" }); assertEquals("doubt: Not checked", of("c1"))
+        // Shown when you ask for it, whatever comes of another look.
+        gate.show("c1"); assertEquals("fine", of("c1")); eye.score["c1"] = 5f; gate.judgeBy(listOf(line(), line(DislikeWords.INTERRACIAL)), setOf("c1")); pass(1_000); assertEquals("fine", of("c1"))
+    }
+
+    /** What a new, a changed or a deleted description does to them: none of it makes one that nobody looked at a clip that was. */
+    @Test fun notCheckedStaysThatUntilItIsLookedAt() {
+        eye.score += mapOf("c0" to Float.NaN, "c1" to Float.NaN); val other = line(DislikeWords.INTERRACIAL, w = .1f)
+        begin(line()); pass(100_000); assertEquals(3, eye.asked.count { it == "c0" })
+        // Another description, one of them deleted, one that learned: each asks anew, and until there is an answer nothing changes.
+        for (l in listOf(listOf(line(), other), listOf(other), listOf(line(DislikeWords.INTERRACIAL, w = .2f)))) {
+            eye.asked.clear(); gate.judgeBy(l, emptySet()); pass(100); assertEquals("doubt: Not checked", of("c0")); assertEquals(1, eye.asked.count { it == "c0" })
+        }
+        eye.score["c0"] = 0f; pass(31_000); assertEquals("fine", of("c0")); assertEquals("doubt: Not checked", of("c1"))
+        // Without any description there is nothing to check.
+        gate.judgeBy(emptyList(), emptySet()); assertEquals("fine", of("c1"))
+    }
+
+    /** Passed by one description isn't passed by the next: what is still to come waits for it, what has been on screen stays. */
+    @Test fun aSecondDescriptionLetsNothingByUnlookedAt() {
+        eye.score += mapOf("c2" to 1.5f, "c20" to 1.5f); val none = line(w = .1f); val some = line(DislikeWords.INTERRACIAL, w = 4f)
+        begin(none); pass(1_000); assertEquals(listOf("fine", "fine"), listOf("c2", "c20").map(::of))
+        eye.held = CompletableDeferred(); gate.judgeBy(listOf(none, some), emptySet())
+        assertEquals(listOf("fine", "waiting", "waiting"), listOf("c2", "c3", "c20").map(::of))
+        eye.held!!.complete(Unit); eye.held = null; pass(1_000); assertEquals("hidden: Interracial", of("c2")); assertTrue("c20" in gone)
+        // The same ones with nothing learned, or one less: what they let by isn't plain again for that.
+        assertEquals("fine", of("c21")); eye.held = CompletableDeferred()
+        for (l in listOf(listOf(none, some), listOf(some))) { gate.judgeBy(l, emptySet()); assertEquals("fine", of("c21")) }
+    }
+
+    /** Hundreds of tiles go by while three looks hang: the ones that are on screen in the end don't wait for those. */
+    @Test fun aLongScrollOverASlowNetworkLooksAtWhereItEnds() {
+        items = (0 until 600).map { clip("c$it") }; eye.held = CompletableDeferred(); begin(line())
+        for (i in 0 until 500 step 3) { visible = (i..i + 11).map { "c$it" }; look(); pass(16); assertTrue(visible.all { of(it) == "waiting" }) }
+        assertTrue("asked for ${eye.asked.size} on the way", eye.asked.size <= 3 + 3 * 4)
+        pass(1_100); assertEquals(visible.take(3), eye.asked.takeLast(3)); assertEquals("the ones left behind are let go of", 3, eye.atOnce)
+        eye.held!!.complete(Unit); eye.held = null; pass(1_000)
+        assertTrue(visible.all { of(it) == "fine" }); assertEquals("waiting", of("c100"))
+        // Come back to: looked at then.
+        visible = listOf("c100", "c101"); look(); pass(100); assertEquals("fine", of("c100"))
+    }
+
+    /** Nothing comes at all: each says so when its own look has failed, three at a time, and none is shown. */
+    @Test fun aDeadNetworkShowsNothing() {
+        eye.slow = 15_000; for (c in items) eye.score[c.id] = Float.NaN
+        begin(line()); visible = (0..11).map { "c$it" }; look()
+        // (Each once before any of them a second time.)
+        for (s in 1..200) { pass(1_000); assertTrue("after $s s", visible.none { of(it) == "fine" }); if (s >= 61) assertTrue("after $s s", visible.all { of(it) == "doubt: Not checked" }) }
+        assertTrue(gone.isEmpty())
+        // The network is back: what is on screen is told apart after all.
+        eye.slow = 0; eye.score.clear(); gate.reset(); gate.expect(items); look(); pass(100); assertTrue(visible.all { of(it) == "fine" })
+    }
+
+    /** The clip view: the next one is neither skipped nor shown while it is looked at, also when the list has lost it meanwhile. */
+    @Test fun theOpenClipIsLookedAtWhereverItIsFrom() {
+        eye.score += mapOf("x0" to 0f, "x1" to 5f, "x2" to 1.5f); eye.films["x2"] = listOf(2.5f, 2.5f, 2.5f); eye.held = CompletableDeferred()
+        begin(line(), seen = listOf("c0")); open = listOf("x0", "x1", "x2"); look()
+        assertEquals(List(3) { "waiting" }, open.map(::of)); assertTrue(open.none(gate::passed))
+        eye.held!!.complete(Unit); eye.held = null; pass(1_000)
+        assertEquals(listOf("fine", "hidden: Black men", "doubt: Black men"), open.map(::of)); assertTrue("not in the list, so not taken out of it", gone.isEmpty())
     }
 
     @Test fun aListOpenedForItAndTheClipsAfterIt() {
@@ -171,7 +242,9 @@ class PictureGateTest {
         eye.score += mapOf("c1" to 2.5f); val other = line(DislikeWords.INTERRACIAL, w = .1f)
         begin(line(), other); pass(500); assertEquals("doubt: Black men", of("c1"))
         visible = listOf("c20", "c21"); look(); pass(500)
-        gate.judgeBy(listOf(other), emptySet()); assertEquals("fine", of("c1")); assertFalse(gate.passed("c1"))
+        // (What the other one makes of it isn't known: it is a plain tile until somebody comes back to it.)
+        gate.judgeBy(listOf(other), emptySet()); assertEquals("waiting", of("c1")); assertFalse(gate.passed("c1"))
+        visible = listOf("c0", "c1"); look(); pass(500); assertEquals("fine", of("c1"))
         // The one that stays keeps its blur until it has judged anew.
         gate.judgeBy(listOf(line(), other), emptySet()); visible = listOf("c0", "c1"); look(); pass(500); assertEquals("doubt: Black men", of("c1"))
         eye.held = CompletableDeferred(); gate.judgeBy(listOf(line()), emptySet()); assertEquals("doubt: Black men", of("c1"))
@@ -183,10 +256,123 @@ class PictureGateTest {
         assertTrue(gone.isEmpty()); assertEquals("fine", of("n0")); assertEquals("fine", of("c0"))
     }
 
-    @Test fun aClipWithoutAPictureIsNotWaitedFor() {
-        items = listOf(clip("n0").copy(thumb = null), clip("n1")); eye.held = CompletableDeferred()
-        begin(line()); gate.reset(); gate.expect(items); look()
-        assertEquals("fine", of("n0")); assertEquals("waiting", of("n1")); assertFalse("n0" in eye.asked)
+    /** Without a preview there is nothing to look at; unless what the clip says of itself is answer enough, or its site still names one. */
+    @Test fun aClipWithoutAPreviewCantBeChecked() {
+        val her = listOf("Wife"); val straight = listOf("Straight")
+        items = listOf(clip("n0").copy(thumb = null), clip("n1"), clip("n2", her, straight).copy(thumb = null), clip("n3", her).copy(thumb = null), clip("n4", her, straight)); eye.score["n0"] = 5f
+        begin(line(DislikeWords.MEN_ONLY)); visible = items.map { it.id }; look(); pass(100)
+        assertEquals(listOf("doubt: Not checked", "fine", "fine", "doubt: Not checked", "fine"), items.map { of(it.id) }); assertEquals("only what a look can say something of", listOf("n1"), eye.asked)
+        // For another description that says nothing. (What was there to see before stays; opened anew it isn't.)
+        gate.judgeBy(listOf(line(DislikeWords.MEN_ONLY), line()), emptySet()); pass(100); assertEquals("fine", of("n2")); assertTrue("n4" in eye.asked)
+        gate.reset(); gate.expect(items); look(); pass(100); assertEquals("doubt: Not checked", of("n2")); assertEquals("fine", of("n4"))
+        items = items.map { if (it.id == "n0") clip("n0") else it }; look(); pass(100); assertEquals("hidden: Men only", of("n0"))
+    }
+
+    /** Counts and times: what came from memory says nothing about how fast this is. */
+    @Test fun howLongAClipTakesIsNoted() {
+        eye.slow = 200; items = items.take(4); eye.score["c1"] = Float.NaN; eye.score["c3"] = 1.5f
+        begin(line()); pass(1_000)
+        assertEquals("0 clips looked at, 0 videos, 1 in vain, a clip 200 ms (slowest 400 ms)", pace.line())
+        eye.slow = 0; gate.judgeBy(listOf(line(), line(DislikeWords.INTERRACIAL)), emptySet()); pass(1_000)
+        assertEquals("0 clips looked at, 0 videos, 2 in vain, a clip 200 ms (slowest 400 ms)", pace.line())
+    }
+
+    /** Judged by a description that is switched off before the list closes up: it stays, and isn't there to see until the others have had their look at it. */
+    @Test fun whatStaysAfterAllIsLookedAtAnew() {
+        eye.score += mapOf("c5" to 5f); var left = emptyMap<String, Why>(); val g = PictureGate(scope, { eye }) { left = it }
+        g.look(PictureGate.View(items)); g.judgeBy(listOf(line()), emptySet()); g.look(PictureGate.View(items, visible = listOf("c0", "c1"))); pass(1_000); assertEquals(setOf("c5"), left.keys)
+        assertEquals("nobody took it out, and it is shown", ClipCheck.Waiting, g.check("c5"))
+        eye.score["c5"] = 0f; g.look(PictureGate.View(items, visible = listOf("c4", "c5"))); pass(100); assertEquals(ClipCheck.Fine, g.check("c5"))
+    }
+
+    /** The two clocks of the phone don't tick at the same moment: a look put off for 30 s must not be a millisecond early, and then never be. */
+    @Test fun aLookPutOffIsTakenWhateverTheClocksSay() {
+        var behind = 0L; eye.score["c0"] = Float.NaN
+        val g = PictureGate(scope, { eye }, now = { android.os.SystemClock.elapsedRealtime() - behind }) {}; g.look(PictureGate.View(items.take(1))); g.judgeBy(listOf(line()), emptySet()); pass(100); assertEquals(ClipCheck.NotChecked, g.check("c0"))
+        behind = 1; eye.score["c0"] = 0f; pass(31_000); assertEquals(ClipCheck.Fine, g.check("c0"))
+    }
+
+    /** As on a phone: three previews and two videos loaded at once, the model takes one picture at a time ([look] ms), and what was seen is remembered. */
+    private inner class Phone(val look: Long, val load: Long, val video: Long, val film: Set<String>, val sure: Set<String> = emptySet(), val broken: Set<String> = emptySet(), val hangs: Set<String> = emptySet()) : Looker {
+        private val turn = Mutex(); private val loads = Semaphore(3); private val reads = Semaphore(2)
+        private val stills = HashMap<String, FloatArray>(); private val films = HashMap<String, List<FloatArray>>(); val looks = ArrayList<String>()
+        private suspend fun model(c: Clip) = turn.withLock { delay(look); looks += c.id }
+        override suspend fun picture(c: Clip): FloatArray? = stills[c.id] ?: loads.withPermit {
+            delay(if (c.id in hangs) 15_000 else load); if (c.id in hangs || c.id in broken) return@withPermit null
+            model(c); floatArrayOf(if (c.id in sure) 5f else if (c.id in film) 1.5f else 0f).also { stills[c.id] = it } }
+        override suspend fun moments(c: Clip): List<FloatArray> = films[c.id] ?: reads.withPermit { delay(video); repeat(3) { model(c) }; List(3) { floatArrayOf(0f) }.also { films[c.id] = it } }
+        override suspend fun sentence(s: String): FloatArray? = null
+    }
+
+    /** What is there to see doesn't wait for what comes later: that has its turn when there is nothing else to load, one at a time. */
+    @Test fun whatIsOnScreenDoesntWaitForWhatComesLater() {
+        val phone = Phone(300, 200, 1_000, film = setOf("c1", "c4", "c7", "c10", "c20")); val g = PictureGate(scope, { phone }) {}
+        val seen = (0..11).map { "c$it" }; g.expect(items); g.judgeBy(listOf(line()), emptySet()); g.look(PictureGate.View(items, visible = seen))
+        var ms = 0; while (seen.any { g.check(it) == ClipCheck.Waiting }) { pass(100); ms += 100; check(ms < 60_000) }
+        // 24 looks at them, 7.2 s; what comes later is looked at once they are done.
+        val between = phone.looks.count { it !in seen }; assertTrue("$between looks at others", between <= 6); assertTrue("$ms ms", ms < 10_500)
+        pass(20_000); assertEquals(ClipCheck.Fine, g.check("c40"))
+    }
+
+    /** Three hundred clips read a screen at a time and then rushed through; a third need their video, some have no picture to look at. Not one is there to see without a verdict, and none waits for ever. */
+    @Test fun threeHundredClipsOnAnOrdinaryPhone() {
+        fun through(name: String, screen: Int, look: Long, load: Long, video: Long, first: Double, most: Double) {
+            items = (0 until 300).map { clip("c$it") }; val ids = items.map { it.id }.shuffled(java.util.Random(7)); val pace = LookPace(); var at = 0; var gone = 0
+            val phone = Phone(look, load, video, film = ids.subList(27, 127).toSet(), sure = ids.subList(127, 157).toSet(), broken = ids.subList(0, 24).toSet(), hangs = ids.subList(24, 27).toSet())
+            fun seen() = items.subList(minOf(at, items.size), minOf(at + screen, items.size)).map { it.id }
+            lateinit var g: PictureGate; fun see() = g.look(PictureGate.View(items, visible = seen()))
+            g = PictureGate(scope, { phone }, pace = pace) { gone += it.size; items = items.filter { c -> c.id !in it }; see() }
+            g.expect(items); g.judgeBy(listOf(line()), emptySet())
+            val since = HashMap<String, Long>(); val waits = ArrayList<Long>(); val early = HashSet<String>(); var t = 0L
+            fun step(ms: Long) { see(); for (i in 0 until ms step 50) { pass(50); t += 50; val now = seen(); since.keys.retainAll(now.toSet())
+                for (id in now) when (g.check(id)) { ClipCheck.Waiting -> since.getOrPut(id) { t }; else -> { since.remove(id)?.let { waits += t - it }; if (g.check(id) == ClipCheck.Fine && !g.judged(id)) early += id } } } }
+            fun settled(): Double { val from = t; step(50); while (seen().any { g.check(it) == ClipCheck.Waiting }) { step(50); check(t - from < 120_000) { "$name: still waiting after two minutes" } }; return (t - from) / 1e3 }
+            val times = arrayListOf(settled()); repeat(6) { step(4_000); repeat(screen / 2) { at += 3; step(50) }; times += settled() }; repeat(33) { at += 3; step(50) }; val rushed = settled()
+            waits.sort(); println("GATE TIME 300 clips, $name: first screen settled after %.1f s, the next ones ${times.drop(1).joinToString { "%.1f".format(it) }} s, after a rush through a hundred %.1f s; a tile there to see waits %.1f s in the middle, %.1f s at most; $gone taken out, ${phone.looks.size} looks; ${pace.line()}"
+                .format(times[0], rushed, waits[waits.size / 2] / 1e3, waits.last() / 1e3))
+            assertTrue("$name: $early", early.isEmpty()); assertTrue("$name: $times", times[0] <= first && (times + rushed).max() <= most); g.stop()
+        }
+        through("12 on screen, 0.3 s a look", 12, 300, 400, 1_000, 10.0, 20.0)
+        through("12 on screen, 0.1 s a look", 12, 100, 300, 800, 5.0, 16.0)
+        through("35 on screen, 0.3 s a look", 35, 300, 400, 1_000, 30.0, 40.0)
+        through("12 on screen, 0.3 s a look, slow network", 12, 300, 1_500, 3_000, 20.0, 25.0)
+    }
+
+    /** The time a clip took is the time it was looked at: not how long its video waited for the scroll to come near, nor how long the app was away. */
+    @Test fun whatAClipWaitedForIsNoTime() {
+        eye.slow = 200; eye.score["c30"] = 1.5f; begin(line()); pass(600_000); assertEquals("waiting", of("c30")); assertEquals(43, eye.asked.size)
+        visible = listOf("c20", "c21"); look(); pass(5_000); assertEquals("fine", of("c30"))
+        assertTrue(pace.line(), pace.line()!!.endsWith("a clip 200 ms (slowest 400 ms)"))
+    }
+
+    /** Three tries, and the connection comes back after the last: another three, and what is known stays known. */
+    @Test fun askedAgainWhenThereIsAConnection() {
+        for (c in items) eye.score[c.id] = Float.NaN; eye.score["c0"] = 0f; begin(line()); pass(600_000); assertEquals(listOf("fine", "doubt: Not checked"), listOf("c0", "c1").map(::of))
+        eye.score.clear(); eye.score["c2"] = 5f; pass(600_000); assertEquals("doubt: Not checked", of("c1")); val before = eye.asked.count { it == "c0" }
+        gate.again(); pass(1_000); assertEquals(listOf("fine", "hidden: Black men", "fine"), listOf("c1", "c2", "c10").map(::of)); assertEquals(before, eye.asked.count { it == "c0" })
+    }
+
+    /** Another list under the clip view: what is open there, and what lies before and after it, is what it was, and looked at anew. */
+    @Test fun anotherListKeepsWhatTheClipViewShows() {
+        eye.score["c4"] = 1.5f; eye.films["c4"] = listOf(2.5f, 2.5f, 2.5f); begin(line()); visible = listOf("c4", "c5"); look(); pass(1_000); assertEquals("doubt: Black men", of("c4"))
+        eye.held = CompletableDeferred(); gate.reset(keep = listOf("c4", "c5", "c90")); items = listOf(clip("n0")); gate.expect(items); open = listOf("c5"); visible = emptyList(); look()
+        assertEquals(listOf("doubt: Black men", "fine", "waiting", "waiting"), listOf("c4", "c5", "c90", "n0").map(::of)); assertTrue("c5" in eye.asked)
+        eye.held!!.complete(Unit); eye.held = null
+    }
+
+    /** Out of the list for a tag, say, while another description came: what was said of it before that says nothing now. */
+    @Test fun whatWasOutOfTheListComesBackShut() {
+        begin(line()); pass(1_000); assertEquals("fine", of("c5")); val all = items
+        items = all.filter { it.id != "c5" }; look(); eye.score["c5"] = 5f; eye.held = CompletableDeferred(); gate.judgeBy(listOf(line(), line(DislikeWords.INTERRACIAL)), emptySet())
+        items = all; gate.expect(items); look(); assertEquals(listOf("waiting", "fine"), listOf("c5", "c1").map(::of))
+        eye.held!!.complete(Unit); eye.held = null; pass(1_000); assertTrue("c5" in gone)
+    }
+
+    /** Judged at the very moment the list was without it: it was never on screen, so it isn't there blurred when it comes back. */
+    @Test fun whatWasJudgedOutOfTheListIsNotBackInIt() {
+        eye.score["c2"] = 5f; eye.held = CompletableDeferred(); begin(line()); val all = items; assertTrue("c2" in eye.asked)
+        items = all.filter { it.id != "c2" }; visible = listOf("c0", "c1"); look(); eye.held!!.complete(Unit); eye.held = null; pass(1_000)
+        items = all; gate.expect(items); look(); assertEquals("waiting", of("c2")); pass(1_000); assertTrue("c2" in gone && "c2" !in items.map { it.id })
     }
 
     @Test fun scrollingThroughFiveHundredClipsCostsLittle() {

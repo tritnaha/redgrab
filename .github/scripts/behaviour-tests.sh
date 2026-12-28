@@ -34,12 +34,12 @@ ONLY_CLASS=$(echo "${ONLY_TEST:-}" | tr ',' '\n' | sed -n 's/^\(..*\)$/app.redgr
 HALF=""
 if [ -z "$ONLY_CLASS" ]; then case "${PART:-}" in 0|1) HALF="-e numShards 2 -e shardIndex $PART" ;; esac; fi
 
-# The picture check's own file, where the job has fetched it (release.yml): handed to the test that runs the real one, which skips itself without.
+# The picture check's own file, where the job has fetched it (release.yml): handed to the tests that run the real one, which skip themselves without.
 LOOK=""
 if [ -s look/look-picture-1.onnx ]; then
   adb push look/look-picture-1.onnx /data/local/tmp/look-picture-1.onnx > /dev/null && LOOK="-e lookPicture /data/local/tmp/look-picture-1.onnx"
 fi
-echo "The picture check's file: ${LOOK:-not here, its test is skipped}"
+echo "The picture check's file: ${LOOK:-not here, its tests are skipped}"
 
 run() {
   # Room for everything the run writes: with the standard size the first tests' notes were gone by the end (2026-12).

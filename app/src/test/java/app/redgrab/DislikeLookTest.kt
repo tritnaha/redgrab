@@ -137,7 +137,7 @@ class DislikeLookTest {
         val picture = LookModel.of(LookHalf.Picture).now; val words = LookModel.of(LookHalf.Words).now
         val want = DislikeWords.of(DislikeWords.BLACK_MAN)
 
-        // Within the three seconds that a clip stays plain at most.
+        // With two that are still being looked at.
         show(1f, online)
         vm.offline = false
         repeat(40) { idle(20); Thread.sleep(25) }
@@ -152,13 +152,29 @@ class DislikeLookTest {
         draw("picked") { vm.onlinePicked = setOf(clips[1].id) }
         vm.onlinePicked = emptySet()
 
+        // Nothing came of those two.
+        held.complete(Unit); idle(100)
+        draw("tiles-not-checked")
+        draw("tiles-not-checked-5-wide") { vm.changeColumns(5) }
+        vm.changeColumns(3)
+
         // The question.
         PictureCheck.forTests = null
         picture.value = LookModel.State.Missing; words.value = LookModel.State.Missing
+        // Without the picture check: everything is shown, and the list says so.
+        vm.relearn(); until("still judged") { !vm.gate.on }
+        for (t in listOf("redgrab", "spines", "contact", "house", "atlas")) draw("row-$t") { vm.changeTheme(t) }
+        vm.changeTheme("redgrab")
+        draw("row-coming") { picture.value = LookModel.State.Fetching(55_000_000, LookHalf.Picture.bytes) }
+        draw("row-failed") { picture.value = LookModel.State.Failed("The server refused it (HTTP 403)") }
+        picture.value = LookModel.State.Missing
         val d = DislikeDraft(clips[0])
         var over by mutableStateOf<(@androidx.compose.runtime.Composable () -> Unit)?>(null)
         draw("sheet") { vm.disliking = d }
         draw("sheet-words") { d.toggle(want); d.type("men with beards, tattoos"); d.toggleTag("Walking") }
+        draw("sheet-label-hidden") { d.type("trans") }
+        draw("sheet-label") { vm.filterHere(ContentPrefs.ALL.toSet()) }
+        vm.filterHere(ContentPrefs.DEFAULT)
         draw("sheet-vague") { d.type("people") }
         draw("sheet-atlas") { vm.changeTheme("atlas"); d.type("tattoos") }
         draw("sheet-house") { vm.changeTheme("house") }
@@ -170,7 +186,11 @@ class DislikeLookTest {
         show(2f, online)
         d.sent = false; picture.value = LookModel.State.Missing
         draw("sheet-large-font") { vm.disliking = d }
+        draw("sheet-label-large-font") { d.type("trans"); vm.filterHere(ContentPrefs.ALL.toSet()) }
+        d.type("people"); vm.filterHere(ContentPrefs.DEFAULT)
         draw("tiles-large-font") { vm.disliking = null }
+        draw("row-failed-large-font") { picture.value = LookModel.State.Failed("The server refused it (HTTP 403)") }
+        picture.value = LookModel.State.Missing
 
         // What was hidden in this list, and the filter it is a part of.
         show(1f) { DiscoverScreen(vm, {}, {}); over?.invoke() }
