@@ -37,7 +37,7 @@ object Traffic {
     }
 
     fun add(kind: Kind, n: Long, call: Boolean) {
-        if (n > 0) bytes.addAndGet(kind.ordinal, n)
+        if (n > 0) { bytes.addAndGet(kind.ordinal, n); BatteryUse.data(n) }
         if (call) calls.incrementAndGet(kind.ordinal)
         val now = System.currentTimeMillis()
         if (now - savedAt > 20_000) { savedAt = now; save() }

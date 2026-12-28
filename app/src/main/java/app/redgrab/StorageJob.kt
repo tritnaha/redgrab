@@ -55,7 +55,9 @@ class StorageWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         return ForegroundInfo(9, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = BatteryUse.during(BatteryUse.Kind.Move) { work() }
+
+    private suspend fun work(): Result {
         val lib = applicationContext.library
         val prefs = lib.prefs
         val parts = prefs.storageJob?.split('\n') ?: return Result.success().also { StorageJob.status.value = null }
@@ -67,6 +69,7 @@ class StorageWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         runCatching { setForeground(info("")) }
         var shown = 0L
         val progress: (String) -> Unit = { p ->
+            BatteryUse.soFar()
             StorageJob.status.value = (if (kind == StorageJob.EXPORT) "Exporting " else "Moving ") + p
             val now = android.os.SystemClock.elapsedRealtime()
             if (now - shown > 1500) { shown = now; runCatching { setForegroundAsync(info(p)) } }

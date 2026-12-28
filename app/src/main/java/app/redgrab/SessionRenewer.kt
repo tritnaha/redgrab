@@ -267,7 +267,7 @@ object SessionRenewer {
         val had = prefs.token
         val seen = Seen()
         val visit = visitForTests
-        val fresh = withTimeoutOrNull(40_000) { if (visit != null) visit() else capture(app, ua, seen) }
+        val fresh = withTimeoutOrNull(40_000) { if (visit != null) visit() else BatteryUse.during(BatteryUse.Kind.SignIn) { capture(app, ua, seen) } }
         // In shapes and counts: what tells this page from the sign-in screen's, which renews where this one doesn't (2026-12).
         if (visit == null) AppLog.i("The page out of sight: ${seen.further()}")
         // Signed out (or signed in afresh) while this ran: what it found is not put in place of that.

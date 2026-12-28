@@ -433,7 +433,7 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
                 open().use { input ->
                     input.skipNBytes(resume)
                     val buf = ByteArray(1 shl 16); var sent = resume
-                    while (true) { val n = input.read(buf); if (n < 0) break; sink.write(buf, 0, n); sent += n; progress(sent) }
+                    while (true) { val n = input.read(buf); if (n < 0) break; sink.write(buf, 0, n); BatteryUse.data(n.toLong()); sent += n; progress(sent) }
                 }
             }
         }

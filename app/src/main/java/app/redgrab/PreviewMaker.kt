@@ -224,7 +224,7 @@ object PreviewMaker {
     }
 
     /** Converts one clip. Throws when the phone can't read or convert it. */
-    private suspend fun make(app: Context, clip: Clip, source: Uri) {
+    private suspend fun make(app: Context, clip: Clip, source: Uri) = BatteryUse.during(BatteryUse.Kind.Previews, clips = 1, video = true) {
         val lib = app.library
         // The file itself says how long and how large it is (sites don't always).
         var durationMs = (clip.duration * 1000).toLong()

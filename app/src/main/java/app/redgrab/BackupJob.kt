@@ -266,7 +266,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     private fun notify(text: String) = BackupJob.notify(applicationContext, text)
 
     // One at a time: a run that was replaced finishes stopping before the next begins.
-    override suspend fun doWork(): Result = one.withLock { work() }
+    override suspend fun doWork(): Result = one.withLock { BatteryUse.during(BatteryUse.Kind.Backup) { work() } }
 
     private suspend fun work(): Result {
         val job = BackupJob.current(prefs)?.takeIf { !it.paused } ?: return Result.success()
@@ -274,7 +274,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         if (StorageJob.status.value != null) { BackupJob.status.value = "Waiting for the move"; return Result.retry() }
         runCatching { setForeground(info(job, "")) }
         val me = kotlinx.coroutines.currentCoroutineContext()
-        val check = { me.ensureActive() }
+        val check = { me.ensureActive(); BatteryUse.soFar() }
         var told = 0L
         val progress: (String) -> Unit = { p ->
             check()
@@ -293,6 +293,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     try {
                         run(job, cloud, check, progress) { b ->
                             sent++; bytes += b
+                            BatteryUse.did(BatteryUse.Kind.Backup)
                             note(job) { it.copy(sent = job.sent + sent, sentBytes = job.sentBytes + bytes, idle = 0) }
                         }
                     } finally { watch.cancel() }

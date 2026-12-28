@@ -178,6 +178,7 @@ fun EditorScreen(vm: MainViewModel, clip: Clip) {
     }
 
     val exo = remember { ExoPlayer.Builder(ctx).build().apply { repeatMode = Player.REPEAT_MODE_OFF; volume = 0f } }
+    CountPlaying(exo, BatteryUse.Kind.Editor)
     val restarts = remember { Restarts() }
     // Whether the player has been given a look: only then does it draw the picture through its effects.
     var looked by remember { mutableStateOf(false) }

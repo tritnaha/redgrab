@@ -300,7 +300,7 @@ object Smaller {
                     _state.update { it.copy(part = 0) }
                     val limit = (f.seconds * 20_000).toLong().coerceAtLeast(120_000)
                     val made = withTimeoutOrNull(limit) {
-                        runCatching { Codecs.alone { encode(app, item.uri, targetBps(level, f.width, f.height, f.fps), out) { p -> _state.update { it.copy(part = p) } } } }
+                        runCatching { Codecs.alone { BatteryUse.during(BatteryUse.Kind.Convert, clips = 1, video = true) { encode(app, item.uri, targetBps(level, f.width, f.height, f.fps), out) { p -> _state.update { it.copy(part = p) } } } } }
                     }
                     (made?.exceptionOrNull() as? CancellationException)?.let { throw it }
                     val result = made?.getOrNull()
@@ -310,7 +310,7 @@ object Smaller {
                         result == null || result.videoMimeType != MIME || result.width.toLong() * result.height != f.width.toLong() * f.height -> Why.Failed
                         // The size first: a file that is not smaller needs no measuring.
                         refuse(f.bytes, out.length(), 99.0) != null -> Why.NotSmaller
-                        else -> { db = withContext(Dispatchers.IO) { picture(app, item.uri, out, f) }; refuse(f.bytes, out.length(), db) }
+                        else -> { db = BatteryUse.during(BatteryUse.Kind.Convert) { withContext(Dispatchers.IO) { picture(app, item.uri, out, f) } }; refuse(f.bytes, out.length(), db) }
                     }
                     when {
                         made == null -> AppLog.w("A clip took too long to make smaller")

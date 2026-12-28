@@ -225,13 +225,13 @@ object AutoUpload {
 /** Looks at what is not in the cloud yet and starts what is due. Needs no connection itself: [BackupJob] waits for that. */
 class AutoBackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result = AutoUpload.one.withLock {
-        withContext(Dispatchers.IO) {
+        BatteryUse.during(BatteryUse.Kind.Backup) { withContext(Dispatchers.IO) {
             val ctx = applicationContext
             AutoUpload.dirty = false
             runCatching { look(ctx) }.onFailure { AppLog.w("Backing up as you save: ${it.message}"); AutoUpload.later(ctx, AutoState.pause(1)) }
             if (AutoUpload.dirty) AutoUpload.again(ctx)
             Result.success()
-        }
+        } }
     }
 
     /** Goes on replacing what is unencrypted, when nothing else runs; always over Wi-Fi. */

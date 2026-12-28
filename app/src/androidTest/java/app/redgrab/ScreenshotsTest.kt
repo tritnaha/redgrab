@@ -4223,6 +4223,66 @@ class ScreenshotsTest {
     }
 
     /**
+     * "Battery used" (Settings): a minute of a playing clip is counted as watching clips, with the time, the processor time and
+     * the video's, the work beside it on its own line, and the page and the copied text hold it. An emulator is always on its
+     * charger, where nothing is counted: it is told it isn't, and what its battery says then is no measure of anything.
+     */
+    @Test fun batteryIsCountedByActivity() = withApp { scenario, vm, mine ->
+        val book = BatteryUse.book ?: error("the app started without its battery figures")
+        fun line(k: BatteryUse.Kind) = book.table(1).lines.firstOrNull { it.kind == k }
+        try {
+            device.executeShellCommand("dumpsys battery unplug")
+            val feed = feed(mine).also { it[0] = playable(it[0]) }
+            scenario.onActivity { vm.showOnline(feed) }
+            tab("Online"); await("For you")
+            // The charger is looked at a second after Android tells of it.
+            Thread.sleep(3_000)
+            BatteryUse.clear()
+            Thread.sleep(12_000)
+            val list = (line(BatteryUse.Kind.Still)?.ms ?: 0) + (line(BatteryUse.Kind.Moving)?.ms ?: 0)
+            check(list in 8_000..40_000 && book.table(1).charging == 0L) { "12 s of the list were counted as $list ms, ${book.table(1).charging} ms of it on the charger" }
+            scenario.onActivity { vm.openOnlinePlayer(feed, 0) }
+            await("WhatsApp")
+            // Something at work beside it: its own time, and the clip's isn't less for it.
+            val done = kotlinx.coroutines.runBlocking { BatteryUse.during(BatteryUse.Kind.PictureCheck, clips = 12) { val end = android.os.SystemClock.uptimeMillis() + 3_000; var n = 0L; while (android.os.SystemClock.uptimeMillis() < end) n++; n } }
+            Thread.sleep(57_000)
+            val clip = line(BatteryUse.Kind.Clip) ?: error("no line for watching clips: ${book.table(1).lines.map { it.kind }}")
+            check(clip.ms in 55_000..150_000) { "a minute of a clip was counted as ${clip.ms} ms" }
+            check((clip.cpu ?: 0) in 100..clip.ms * Runtime.getRuntime().availableProcessors()) { "a minute of a clip took ${clip.cpu} ms of the processor" }
+            check((clip.video ?: 0) in 20_000..clip.ms) { "of ${clip.ms} ms of a clip ${clip.video} ms were counted as playing" }
+            val work = line(BatteryUse.Kind.PictureCheck) ?: error("no line for the work beside it")
+            check(done > 0 && work.done == 12L && work.ms in 2_900..20_000 && (work.cpu ?: 0) > 300) { "3 s of work were counted as ${work.ms} ms, ${work.cpu} ms of the processor, ${work.done} done" }
+            check((line(BatteryUse.Kind.Still)?.ms ?: 0) + (line(BatteryUse.Kind.Moving)?.ms ?: 0) <= list + 30_000) { "the list went on being counted under the clip" }
+            scenario.onActivity { vm.closePlayer() }
+            // Settings finds the row, and the row opens the page.
+            tab("Settings"); await("Accounts")
+            for (word in listOf("power", "usage", "drain")) {
+                scenario.onActivity { vm.settingsQuery = word }
+                check(look(By.textStartsWith("Battery used")) != null) { "the search for \"$word\" doesn't find it; ${onScreen()}" }
+            }
+            look(By.textStartsWith("Battery used"))!!.click()
+            await("14 days"); await("Watching clips"); await("Copy"); await("Clear")
+            shot("v15-battery")
+            val text = BatteryUse.report(app)
+            check("Watching clips: " in text && "Picture check: " in text && "Last looks" in text) { "the text to copy lacks something: ${text.length} letters" }
+            check(feed.none { it.id in text || it.user in text }) { "a clip or a creator is named in the text" }
+            check("Watching clips: " in BugReport.details(app)) { "the problem report has nothing of it" }
+            // What a look at the phone costs here; the owner's phone writes its own down (in the copied text).
+            val phone = PhoneMeters(app); repeat(20) { phone.phone() }
+            val wall = android.os.SystemClock.elapsedRealtimeNanos(); val cpu = android.os.Debug.threadCpuTimeNanos()
+            repeat(50) { phone.phone() }
+            val each = (android.os.SystemClock.elapsedRealtimeNanos() - wall) / 50_000.0; val own = (android.os.Debug.threadCpuTimeNanos() - cpu) / 50_000.0
+            Log.i("RedGrabTest", "battery: a minute of a clip ${clip.ms} ms, processor ${clip.cpu} ms, video ${clip.video} ms; a look at the phone %.0f µs, %.0f µs of it the app's; Android's own counts: ".format(each, own) + (phone.counts()?.keys ?: "no answer"))
+            device.pressBack()
+            check(device.wait(Until.gone(By.text("14 days")), 10_000) && look(By.textStartsWith("Battery used")) != null) { "Back didn't return to Settings; ${onScreen()}" }
+        } finally {
+            device.executeShellCommand("dumpsys battery reset")
+            BatteryUse.clear()
+            scenario.onActivity { vm.closePlayer(); vm.settingsQuery = ""; vm.settingsPage = null }
+        }
+    }
+
+    /**
      * "Compare formats" makes a clip again with each encoder the device has and measures what comes out against the
      * original: every try ends in a size and a likeness or in a reason, and H.264 (which every device has) is measured.
      * What the numbers are on the owner's phone is only seen there; this shows that the trial runs and measures.

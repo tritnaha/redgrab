@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.DataUsage
+import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -148,14 +149,17 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
     var settled by remember(query) { mutableStateOf(false) }
     LaunchedEffect(query) { kotlinx.coroutines.delay(250); settled = true }
     val confirmIdentity = LocalConfirmIdentity.current
+    // Each group, the list of groups and the search results keep their own place, also while the battery page is open.
+    val scroll = androidx.compose.runtime.key(page, searching) { rememberScrollState() }
+    var battery by rememberSaveable(page, searching) { mutableStateOf(false) }
+    if (battery) { BatteryScreen(vm) { battery = false }; return }
     Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = {
         TopAppBar(expandedHeight = TopBarHeight,
             title = { Text(if (searching) "Settings" else page?.title ?: "Settings") },
             navigationIcon = { if (page != null && !searching) IconButton(onClick = { vm.settingsPage = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to Settings") } })
     }) { pad ->
         Column(
-            // Each group, the list of groups and the search results keep their own place.
-            Modifier.padding(pad).fillMaxSize().verticalScroll(androidx.compose.runtime.key(page, searching) { rememberScrollState() }).padding(horizontal = 16.dp),
+            Modifier.padding(pad).fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp),
         ) {
             // Takes the focus a screen is given when it opens without a touch, so the search field (and the keyboard) doesn't.
             Box(Modifier.focusable())
@@ -838,6 +842,17 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                         headlineContent = { Text("Data used · ${app.redgrab.Format.size(used.first.values.sum())}") },
                         supportingContent = { Text(used.first.entries.joinToString("\n") { (k, v) -> "${k.label}: ${app.redgrab.Format.size(v)}" } + "\nSince $since") },
                         trailingContent = { TextButton(onClick = { app.redgrab.Traffic.reset() }) { Text("Reset") } },
+                    )
+                }
+                Find("battery used battery use power drain usage consumption processor cpu copy clear") {
+                    val (title, line) = batterySaid()
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable(onClickLabel = "Open") { battery = true },
+                        leadingContent = { Icon(Icons.Default.BatteryStd, null) },
+                        headlineContent = { Text(title) },
+                        supportingContent = { Text(line) },
+                        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
                     )
                 }
             }

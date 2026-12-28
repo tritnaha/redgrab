@@ -266,7 +266,7 @@ object FormatTrial {
             .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setEndPositionMs(lengthMs).build()).build()
         val edited = EditedMediaItem.Builder(item).setRemoveAudio(true).build()
         // Transformer wants a thread with a message loop; the conversion itself runs on its own threads.
-        return withContext(Dispatchers.Main) {
+        return BatteryUse.during(BatteryUse.Kind.Convert, clips = 1, video = true) { withContext(Dispatchers.Main) {
             val transformer = Transformer.Builder(app)
                 .setVideoMimeType(enc.codec.mime)
                 .setMuxerFactory(ClipExporter.compact())
@@ -286,6 +286,6 @@ object FormatTrial {
                 cont.invokeOnCancellation { ClipExporter.onMain { runCatching { transformer.cancel() } } }
                 transformer.start(edited, out.path)
             }
-        }
+        } }
     }
 }

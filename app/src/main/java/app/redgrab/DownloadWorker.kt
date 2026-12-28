@@ -206,7 +206,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         // (Under the lock a request is started with: one that is being queued this instant is in the queue before this run reads it.)
         synchronized(Companion) { executing = true }
         var result: Result? = null
-        try { result = run(); return result } finally { settle(result) }
+        try { result = BatteryUse.during(BatteryUse.Kind.Download) { run() }; return result } finally { settle(result) }
     }
 
     /** The run is over: what was asked for meanwhile is saved next, or joins what is left. */
@@ -337,6 +337,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                     }
                     lib.markSaved(clip.id, quality)
                     finishedOk++
+                    BatteryUse.did(BatteryUse.Kind.Download)
                     prefs.downloadSaved = carried + finishedOk
                     if (prefs.downloadFullSaid) prefs.downloadFullSaid = false
                     progress = progress.copy(saved = carried + finishedOk)

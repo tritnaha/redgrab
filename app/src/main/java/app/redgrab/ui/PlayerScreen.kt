@@ -251,6 +251,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
             playWhenReady = true
         }
     }
+    CountPlaying(exo, app.redgrab.BatteryUse.Kind.Clip)
     var playingQuality by remember { mutableStateOf<Quality?>(null) }
     /** Set when the current item is a picture file (GIF, WebP): shown with the image viewer, not the video player. */
     var imageUri by remember { mutableStateOf<Uri?>(null) }

@@ -413,6 +413,7 @@ object BugReport {
             "Layout" to "${if (prefs.wall) "wall" else "grid"}, ${prefs.columns} per row; previews ${if (prefs.previews) "on" else "off"}" +
                 " (${if (prefs.previewCount == 0) "all" else prefs.previewCount.toString()}), unsaved ${if (prefs.previewUnsaved) "on" else "off"}, copies ${if (prefs.previewCopies) "on" else "off"} (${s.localPreviews.size}); fill screen ${if (prefs.playerFill) "on" else "off"}, buttons ${if (prefs.hideButtonsMs == 0) "stay" else "${prefs.hideButtonsMs} ms"}, Android's bar ${if (prefs.androidBar) "with them" else "away"}, names ${if (prefs.namesOnClip) "with them" else "in details"}",
             "Auto-update" to (if (prefs.autoUpdate) "on" else "off"),
+            "Battery" to BatteryUse.brief(),
         ).joinToString("\n") { (k, v) -> "$k: $v" }
     }
 

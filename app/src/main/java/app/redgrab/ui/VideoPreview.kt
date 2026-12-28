@@ -200,7 +200,10 @@ fun VideoPreview(vm: MainViewModel, clip: Clip, allowStream: Boolean, modifier: 
         LaunchedEffect(clip.id, clip.copyFile, allowStream) {
             uri = withContext(Dispatchers.IO) { vm.library.localFile(clip)?.first } ?: clip.hd?.takeIf { allowStream && clip.copyFile == null }?.let(Uri::parse)
         }
-        uri?.let { coil3.compose.AsyncImage(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = modifier) }
+        uri?.let {
+            DisposableEffect(clip.id) { BatteryUse.play(BatteryUse.Kind.Moving, true, video = false); onDispose { BatteryUse.play(BatteryUse.Kind.Moving, false, video = false) } }
+            coil3.compose.AsyncImage(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = modifier)
+        }
         return
     }
     val ctx = LocalContext.current
@@ -219,6 +222,8 @@ fun VideoPreview(vm: MainViewModel, clip: Clip, allowStream: Boolean, modifier: 
             playWhenReady = true
         }
     }
+
+    CountPlaying(exo, BatteryUse.Kind.Moving)
 
     // A preview copy that won't play is thrown away and the clip's own file plays instead.
     var copyFailed by remember(clip.id) { mutableStateOf(false) }
@@ -295,6 +300,18 @@ fun VideoPreview(vm: MainViewModel, clip: Clip, allowStream: Boolean, modifier: 
             }
         },
     )
+}
+
+/** Tells the battery figures while [exo] plays (see [BatteryUse]): a decoder is at work then. */
+@Composable
+internal fun CountPlaying(exo: Player, kind: BatteryUse.Kind) = DisposableEffect(exo) {
+    var on = false
+    fun told(playing: Boolean) { if (playing != on) { on = playing; BatteryUse.play(kind, playing) } }
+    val l = object : Player.Listener { override fun onIsPlayingChanged(isPlaying: Boolean) = told(isPlaying) }
+    exo.addListener(l)
+    told(exo.isPlaying)
+    // (Closed players say nothing more.)
+    onDispose { exo.removeListener(l); told(false) }
 }
 
 /** Where a preview plays from: (URI, true if it's a file on the phone). */

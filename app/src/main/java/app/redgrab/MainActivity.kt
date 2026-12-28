@@ -218,6 +218,15 @@ class MainActivity : ComponentActivity() {
                     vm.backToClip()?.let { tab = it }
                 }
 
+                // What is on screen, for the battery figures.
+                val showing = when {
+                    AppLock.locked -> BatteryUse.Kind.Screens
+                    vm.editing != null -> BatteryUse.Kind.Editor
+                    vm.player != null -> BatteryUse.Kind.Clip
+                    gridTab -> BatteryUse.Kind.Still
+                    else -> BatteryUse.Kind.Screens
+                }
+                LaunchedEffect(showing) { BatteryUse.screen(showing) }
                 // Full-screen player on top of everything. Tapping a tag/performer in it jumps to Library.
                 vm.deleteRequest?.let { DeleteScreen(vm, it) }
                 vm.player?.let { PlayerScreen(vm, it) }

@@ -156,13 +156,13 @@ object ClipExporter {
         val picture = withContext(Dispatchers.IO) { blurred(openingFrame(src, firstUs)) }
         if (quick) {
             // It needs the phone's encoder for a moment: the previews stop for it as for any conversion.
-            val why = Codecs.alone { withContext(Dispatchers.IO) { runCatching {
+            val why = Codecs.alone { BatteryUse.during(BatteryUse.Kind.Convert) { withContext(Dispatchers.IO) { runCatching {
                 OpeningSplice.make(src, out, picture, mute)
                 if (!opensOnPlaceholder(out)) error("the copy does not open on the blurred picture")
                 if (!followsTheClip(src, out)) error("the copy doesn't show the clip after its opening")
                 if (mute && hasSound(out)) error("the copy still has sound")
-            }.exceptionOrNull() } }
-            if (why == null) { onProgress(100); return true }
+            }.exceptionOrNull() } } }
+            if (why == null) { BatteryUse.did(BatteryUse.Kind.Convert); onProgress(100); return true }
             if (why is kotlinx.coroutines.CancellationException) throw why
             out.delete()
             val said = "Blurred copy not made the quick way (${why.message ?: why.javaClass.simpleName}); the whole clip is encoded"
@@ -219,7 +219,7 @@ object ClipExporter {
     suspend fun removeSound(ctx: Context, src: File, out: File, onProgress: (Int) -> Unit = {}) {
         out.delete()
         val copied = withContext(Dispatchers.IO) {
-            runCatching { copyPicture(src, out) }.onFailure { out.delete(); AppLog.w("Picture of ${src.name} not copied as it is (${it.message}); written anew") }.isSuccess
+            runCatching { BatteryUse.during(BatteryUse.Kind.Convert, clips = 1) { copyPicture(src, out) } }.onFailure { out.delete(); AppLog.w("Picture of ${src.name} not copied as it is (${it.message}); written anew") }.isSuccess
         }
         if (!copied) {
             val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(src))).setRemoveAudio(true).build()
@@ -348,7 +348,7 @@ object ClipExporter {
     }
 
     /** [oneKeyFrame]: no key frame after the first is asked for, so the opening is the only frame a picture can be made from without decoding on. */
-    private suspend fun run(ctx: Context, edited: EditedMediaItem, out: File, onProgress: (Int) -> Unit, oneKeyFrame: Boolean = false) = Codecs.alone { coroutineScope {
+    private suspend fun run(ctx: Context, edited: EditedMediaItem, out: File, onProgress: (Int) -> Unit, oneKeyFrame: Boolean = false) = Codecs.alone { BatteryUse.during(BatteryUse.Kind.Convert, clips = 1, video = true) { coroutineScope {
         withContext(Dispatchers.Main) {
             val transformer = Transformer.Builder(ctx)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
@@ -383,7 +383,7 @@ object ClipExporter {
             }
         }
         onProgress(100)
-    } }
+    } } }
 
     /**
      * How every video the app makes is written: without the 400 KB the library otherwise keeps free at the start of each
