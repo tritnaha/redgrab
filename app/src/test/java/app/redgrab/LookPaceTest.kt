@@ -145,6 +145,18 @@ class LookPaceTest {
         }
     }
 
+    @Test fun onASlowLineThePicturesComeOneByOneAndNoMoreThanThem() {
+        val f = Film(); val asked = Collections.synchronizedList(ArrayList<Int>())
+        served(f.bytes, wait = 100, asked = asked).use { s ->
+            RangedVideo(OkHttpClient(), s.at("127.0.0.1"), 10_000, piece = 2_000, first = 1, more = 20, moments = MOMENTS, aside = { w -> pool.execute(w) }, quick = 50).use { v ->
+                v.readAt(0, ByteArray(1_000), 0, 1_000); Thread.sleep(300); assertEquals("Nothing ahead", 1, asked.size)
+                val places = FilmPlaces.of(f.bytes, MOMENTS)
+                for ((i, p) in places.withIndex()) { val c = ByteArray((p.last - p.first + 1).toInt()); assertEquals(c.size, v.readAt(p.first, c, 0, c.size)); assertArrayEquals(f.bytes.copyOfRange(p.first.toInt(), p.last.toInt() + 1), c); assertEquals(i + 2, asked.size) }
+                assertTrue("$asked", asked.drop(1).zip(places).all { (n, p) -> n <= p.last - p.first + 1 + 2 * 2_000 })
+            }
+        }
+    }
+
     @Test fun readHereAndThereAtOnceItIsAlwaysWhatIsThere() {
         val f = Film(); val asked = Collections.synchronizedList(ArrayList<Int>())
         served(f.bytes, asked = asked).use { s ->

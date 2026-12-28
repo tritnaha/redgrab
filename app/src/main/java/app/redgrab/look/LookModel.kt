@@ -158,6 +158,7 @@ object LookModel {
     internal fun guard(ctx: Context, half: LookHalf = LookHalf.Picture) = object : LookNet.Guard {
         override fun opening() { runCatching { mark(ctx, half).appendBytes(byteArrayOf(1)) } }
         override fun survived() { mark(ctx, half).delete() }
+        override fun unused() { runCatching { mark(ctx, half).run { if (length() > 1) java.io.RandomAccessFile(this, "rw").use { it.setLength(it.length() - 1) } else delete() } } }
         override suspend fun sound() = recheck(ctx, half)
         override fun refuse() { of(half).refused = true; of(half).now.value = State.Unsupported }
     }

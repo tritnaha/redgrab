@@ -197,6 +197,20 @@ class LookNetTest {
         shown.value = true; assertTrue(withTimeout(5000) { rest.awaitAll() }.all { it != null }); assertEquals(2, opened.size)
     }
 
+    /** It closes two seconds after the app has left, whoever still waits: those wait for the app then, and don't open it again. */
+    @Test fun whoStillWaitsWhenTheAppLeavesDoesntOpenItAgain() = runBlocking {
+        val shown = MutableStateFlow(true); val opened = java.util.Collections.synchronizedList(ArrayList<Fake>())
+        val net = LookNet(scope, { file }, { Fake(500).also { opened += it } }, { true }, Marks(), { shown.first { it } }, here = { shown.value })
+        val rest = List(8) { async(Dispatchers.Default) { net.ask() } }
+        while (opened.isEmpty()) delay(5)
+        delay(100); shown.value = false; withTimeout(4000) { net.close() }
+        delay(1200); assertEquals(1, opened.size); assertTrue(opened[0].closed); assertTrue(rest.any { it.isCompleted } && rest.any { !it.isCompleted })
+        net.warm(shown); assertEquals("Nor ahead of time", 1, opened.size)
+        shown.value = true; assertTrue(withTimeout(8000) { rest.awaitAll() }.all { it != null }); assertEquals(2, opened.size)
+    }
+    /** The app leaves just as the model is to be opened ahead. */
+    private suspend fun LookNet<LongArray>.warm(shown: MutableStateFlow<Boolean>) { val j = scope.launch { warm() }; delay(50); j.cancel(); assertFalse(shown.value) }
+
     @Test fun whoStopsWaitingIsLetGo() = runBlocking {
         val net = LookNet(scope, { file }, { Fake(100) }, { true }, Marks())
         val jobs = List(20) { launch(Dispatchers.Default) { net.ask() } }
@@ -644,6 +658,21 @@ class LookTest {
             delay(30); j.cancelAndJoin()
             assertEquals(LookModel.BYTES, f.length()); assertEquals(LookModel.State.Ready, state.value)
         } finally { look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    /** Opened ahead of time each time, and gone with the first picture. */
+    @Test fun openingAheadDoesntForgetThatTheAppWasClosed() = runBlocking {
+        LookModel.restartForTests(library = true); zeros(File(look, PICTURE), LookModel.BYTES); val gone = java.util.concurrent.CountDownLatch(1)
+        try {
+            for (start in 1..2) {
+                LookModel.restartForTests(library = true); assertEquals("start $start", LookModel.State.Ready, LookModel.state(app).value)
+                val inside = java.util.concurrent.CountDownLatch(1)
+                val net = LookNet<FloatArray>(scope, { LookModel.file(app) }, { object : LookEngine<FloatArray> { override fun run(q: FloatArray): FloatArray { inside.countDown(); gone.await(); return q }; override fun close() {} } }, { true }, LookModel.guard(app))
+                net.warm(); assertEquals("Open and unused is no crash", start - 1L, File(look, "picture-opening").length())
+                scope.launch { net.run(floatArrayOf(1f)) }; inside.await(); assertEquals(start.toLong(), File(look, "picture-opening").length())
+            }
+            LookModel.restartForTests(library = true); assertEquals(LookModel.State.Failed("It made the app close"), LookModel.state(app).value)
+        } finally { gone.countDown(); look.deleteRecursively(); LookModel.restartForTests(library = false) }
     }
 
     @Test fun aLibraryThatClosesTheAppIsLeftAloneUntilYouAsk() = runBlocking {
