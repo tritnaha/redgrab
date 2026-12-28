@@ -90,11 +90,24 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
   running on the computer, records made up. The quickest way to look at a changed screen.
 - `LOOKS=1 ./gradlew testDebugUnitTest --tests '*ClipButtonsLookTest'` draws the real clip view (upright, sideways, with and without Android's bar, large
   letters, the themes) and the section "Full screen" of Settings. `ClipButtonsPlaceTest` checks in every run that no button lies over another or is lost.
+- In the same way: `*DislikeLookTest` (the question, blurred and hidden clips, Dislikes, Hidden tags), `*JudgeScreenTest` ("Judge clips"), `*BatteryLookTest` ("Battery used").
 - What `LooksTest` draws is sample content around the themes' real pieces (`ui/Heads.kt`, the bottom bar, `ui/TileMarks.kt`, `ui/Reach.kt`),
   not the screens themselves. Use it to judge a look while making it; what works is still decided on the emulator
   (`themesOfTheirOwn` for the lists, `themesReachFurther` for the rest).
 - In a cloud session Maven Central may refuse Robolectric's large files (429). Google's mirror of it has them:
   `https://maven-central.storage-download.googleapis.com/maven2`, added for this machine only in `~/.gradle/init.d/` (not in the repository).
+
+## Dislike and the picture check (regular build)
+
+- Clips are judged by the picture on the phone alone (`look/Look.kt`, `PictureGate.kt`); no picture, description or answer goes to anybody.
+  The site's tags never judge a description; hidden tags are the owner's own list (`HiddenTags.kt`), kept the same as the account's "Blocked tags".
+- The two model files aren't in the APK or the repository. `.github/look` makes them from published weights, the workflow "Look model" puts them on
+  the pre-release `look-1`, and the app takes only files with the checksums in `.github/look/files.sha256`. A changed model is a new file under a new tag.
+- While a clip waits for its verdict it is covered: nothing in an online list may be seen before it was looked at. The emulator test
+  `newestIsCheckedBeforeItIsSeen` checks that on RedGifs' real list with the real model, and notes counts and times only.
+- Measured on clips of creators the check never saw, by RedGifs' tags, which are often wrong. "Judge clips" is there for figures by the owner's eyes;
+  what it copies starts with "RedGrab judged 1". A trial training on tags (2026-12) brought nothing: judged clips come first.
+- Battery figures (`BatteryUse.kt`) are the whole phone's, by activity. Work of a new kind is wrapped in `BatteryUse.during`.
 
 ## A setting
 

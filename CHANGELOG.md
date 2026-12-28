@@ -6,6 +6,24 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.124 (build 137) · 2026-12-28
+
+### Added
+- Dislike, on online clips and picked tiles: say what you don't want to see, as Black men, Black women, Interracial, Men only or in your own words, and the online lists hide it.
+- Clips are recognised by their picture, on the phone (123 MB, fetched once). Clear ones are hidden, doubtful ones blurred with the reason; "Show it" teaches the check.
+- With such a dislike on, online clips stay covered until they are checked; "Not checked" where that isn't possible.
+- Dislike also hides a clip's tags, its creator or only this clip, and can be undone. "3 hidden" by a list's name shows what was left out, and why.
+- Settings → Browsing → Hidden tags: tags whose clips you never see online, kept the same as "Blocked tags" of your RedGifs account.
+- Settings → Browsing → Dislikes → Judge clips: 400 clips to judge by eye, to see how often the picture check is right. Copy for training copies ids and answers only.
+- Settings → Browsing → Full screen: when the buttons over a clip hide, whether Android's bar shows, and the name and tags.
+- Settings → About and help → Battery used: time, processor, data and the phone's battery by activity, for 14 days. Kept on the phone; Copy to share it.
+
+### Changed
+- The buttons leave the clip after 2.5 seconds instead of 1.5, and a tap while they are hidden only brings them back.
+- No full-screen button while Fill the screen is on, where it changed nothing.
+- Back up as you save: new clips go up before the next file of a running backup or move, instead of after all of it.
+- The app is about 15 MB instead of 8: the picture check's library.
+
 ## 13.123 (build 136) · 2026-12-26
 
 ### Added
@@ -16,6 +34,8 @@ and a link to the code that made it.
 - Fill the screen: a wide clip is shown whole, across the full width.
 - Fill the screen and full screen: a tap beside a clip no longer closes it; the sides change clips, whatever its shape.
 - The buttons leave the clip after 1.5 seconds instead of 3, and fade faster.
+
+[Details](https://github.com/tritnaha/redgrab/commit/411a349)
 
 ## 13.122 (build 135) · 2026-12-26
 
