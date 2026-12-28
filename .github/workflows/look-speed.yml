@@ -1,0 +1,38 @@
+# How fast the picture check's model runs on an ARM processor, written down in different ways (.github/look-speed/variants.py).
+# For measuring only: no secrets, read-only, nothing is published and nothing of it gets into the app.
+name: Look speed
+
+on:
+  push:
+    branches: [online-sources]
+    paths: ['.github/look-speed/**', '.github/workflows/look-speed.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: look-speed
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Python packages
+        run: python -m pip install --disable-pip-version-check --only-binary :all: onnxruntime==1.23.2 onnx==1.24.0 numpy==2.5.5 ml-dtypes==0.7.0 sympy
+      - name: The published weights
+        run: |
+          url=$(sed -n 's/^SOURCE = "\(https:.*\)"$/\1/p' .github/look/make-model.py)
+          curl -fsSL --proto '=https' --retry 8 --retry-all-errors --retry-delay 15 -o "$RUNNER_TEMP/weights" "$url"
+      - name: Measure
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\)|Flags'
+          python .github/look-speed/variants.py "$RUNNER_TEMP/weights" "$RUNNER_TEMP/v" | tee "$GITHUB_STEP_SUMMARY"
