@@ -27,7 +27,8 @@ jobs:
         with:
           python-version: '3.13'
       - name: Python packages
-        run: python -m pip install --disable-pip-version-check --only-binary :all: onnxruntime==1.23.2 onnx==1.24.0 numpy==2.5.5 ml-dtypes==0.7.0 sympy
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary :all: onnxruntime==1.23.2 onnx==1.24.0 numpy==2.5.5 ml-dtypes==0.7.0 sympy
       - name: The published weights
         run: |
           url=$(sed -n 's/^SOURCE = "\(https:.*\)"$/\1/p' .github/look/make-model.py)
