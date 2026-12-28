@@ -6,6 +6,27 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.126 (build 139) · 2026-12-28
+
+### Added
+- Mode "In my cloud only": clips that are on RedGifs only are saved to your cloud by themselves, also those you have already. What you save yourself goes first.
+- Settings → Library → Space says how many of them are left, and what they wait for.
+
+### Changed
+- The picture check is quicker: a look takes about half the time, and a video is looked at only until its clip is settled. Its new file (91 MB) comes over Wi-Fi by itself.
+- What is on screen is checked before what comes after it.
+- "Online only" is now "On RedGifs only" and "Cloud only" is "In my cloud only", everywhere in the app. "Kept" is "All saved".
+- In the mode "In my cloud only", Save no longer asks about RedGifs, and nothing is offered to leave the phone for RedGifs.
+- With "Use mobile data" off, clips of synced collections wait for Wi-Fi also after you save one over mobile data.
+
+### Fixed
+- A clip stays covered when the picture check couldn't look at all it needed of its video, and is checked again.
+- Undo after a dislike also takes back what the picture check had learned from it.
+- At the end of an online list the clips you look at no longer slide when others are hidden.
+- A download queue for Wi-Fi keeps waiting for Wi-Fi after a pause, a restart, a lost connection and RedGifs' human check.
+- RedGifs' human check no longer takes away the card of a download that stopped for another reason.
+- A clip you delete while it is being downloaded stays deleted.
+
 ## 13.125 (build 138) · 2026-12-28
 
 ### Added
@@ -17,6 +38,8 @@ and a link to the code that made it.
 ### Fixed
 - After a change to your dislikes, clips that weren't on screen are checked before you see them, also further up and in the list before.
 - Switching the last dislike off stops the picture check's download (123 MB). After a failed one, switching a dislike on fetches it again.
+
+[Details](https://github.com/tritnaha/redgrab/commit/58ecc7f)
 
 ## 13.124 (build 137) · 2026-12-28
 

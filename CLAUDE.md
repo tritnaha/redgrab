@@ -103,7 +103,8 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
   The site's tags never judge a description; hidden tags are the owner's own list (`HiddenTags.kt`), kept the same as the account's "Blocked tags".
 - The two model files aren't in the APK or the repository. `.github/look` makes them from published weights, the workflow "Look model" puts them on
   the pre-release `look-2`, and the app takes only files with the checksums in `.github/look/files.sha256`. A changed model is a new file under a new tag.
-- `look-2` holds the same picture half as `look-1`, rounded otherwise: half the time for a look on ARM. A phone goes on using the old file until the new one has come (`LookHalf.before`).
+- `look-2` holds the same picture half as `look-1`, rounded otherwise: half the time for a look on ARM. A phone goes on using the old file until the new one has come (`LookHalf.before`);
+  that one is deleted with the new one's first answer. A new file that can't be used here gives way to the old one and isn't fetched again (`<file>.unfit`).
 - How long a look takes on ARM can be measured without a phone: a push that changes `.github/look-speed` times the variants in `variants.py` on GitHub's ARM machine, also with Android's own library.
   What counts in the end is the phone: the log's line "Picture check: … one look N ms, waiting for it …, a preview …, a video …".
 - While a clip waits for its verdict it is covered: nothing in an online list may be seen before it was looked at. The emulator test
@@ -114,6 +115,12 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
 - Measured on clips of creators the check never saw, by RedGifs' tags, which are often wrong. "Judge clips" is there for figures by the owner's eyes;
   what it copies starts with "RedGrab judged 1". A trial training on tags (2026-12) brought nothing: judged clips come first.
 - Battery figures (`BatteryUse.kt`) are the whole phone's, by activity. Work of a new kind is wrapped in `BatteryUse.during`.
+
+## Clips that go to the cloud by themselves (regular build)
+
+- In the mode "In my cloud only" (`Keep.Cloud`) the clips on RedGifs only go to the cloud 60 at a time (`CloudFill.kt` decides, `DownloadWorker.kt` runs them). They are a list
+  of the app's own (`Prefs.downloadOwn`), never part of the owner's queue, which always goes first. What Settings says of them comes from the same decision (`CloudFill.holds`).
+- A backup says which likes were never saved ("unsaved"); one made with 13.125 or earlier doesn't, so restored in that mode all its likes go to the cloud.
 
 ## A setting
 
