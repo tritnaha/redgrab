@@ -28,7 +28,7 @@ class LookPace {
     @Synchronized fun look(ms: Long) = looks.add(ms)
     /** A preview was loaded and made ready in [ms]. (The network, but for a few ms; from the phone it takes next to nothing.) */
     @Synchronized fun load(ms: Long) = loads.add(ms)
-    /** The moments of a video were read in [ms]. */
+    /** As many moments of a video as were needed were read in [ms]. */
     @Synchronized fun read(ms: Long) = reads.add(ms)
     /** A picture was ready and waited [ms] for the model. */
     @Synchronized fun waited(ms: Long) = waits.add(ms)

@@ -52,6 +52,11 @@ class KindLine(val rule: Dislike, val line: LookLine) {
         return if (v == Verdict.SURE) Verdict.DOUBT else v
     }
 
+    /** Whether more moments than these wouldn't change what [judge] says of [c]. */
+    private fun settled(c: Clip, still: FloatArray, moments: List<FloatArray>): Boolean = c.id in wrong || line.settled(still, moments) ||
+        // (Protected by its words it is never more than doubtful, and that it stays.)
+        want.concept == DislikeWords.MEN_ONLY && judge(c, still, moments) == Verdict.DOUBT && Evidence.namesWoman(c)
+
     companion object {
         private val WITH_HER = setOf("straight", "lesbian")
 
@@ -66,6 +71,10 @@ class KindLine(val rule: Dislike, val line: LookLine) {
             }
             return if (again) null else doubt?.let { ClipCheck.Doubtful(it) } ?: ClipCheck.Fine
         }
+
+        /** Whether these moments of the video are all that [judge] needs: it is surely one of them, or none has anything to gain from more. */
+        fun enough(lines: List<KindLine>, c: Clip, still: FloatArray, moments: List<FloatArray>): Boolean =
+            judge(lines, c, still, moments) is ClipCheck.Hidden || lines.all { it.settled(c, still, moments) }
     }
 }
 
@@ -254,7 +263,7 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
         val w = Work(m.film, now()); working[c.id] = w; val r = round
         if (m.asked == 0L) { m.asked = w.from; m.spent = 0; m.took = false }
         val j = run(Wanted { rank(c.id, w.film) }) {
-            val v = looker().picture(c); val film = if (v != null && w.film) looker().moments(c) else null
+            val v = looker().picture(c); val film = if (v != null && w.film) looker().moments(c) { KindLine.enough(by, c, v, it) } else null
             currentCoroutineContext().ensureActive()
             working -= c.id; m.spent += now() - w.from
             // (Asked by lines that have changed since: again, from what is in memory.)

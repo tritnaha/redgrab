@@ -62,12 +62,14 @@ interface Looker {
     suspend fun picture(c: Clip): FloatArray?
     /** Up to three moments of the clip's video, at [MOMENTS] of its length. Empty for a picture post, or when the video can't be read in time. */
     suspend fun moments(c: Clip): List<FloatArray>
+    /** The same, but no further than until [enough] is said of what there is so far. Asked again it goes on from there. */
+    suspend fun moments(c: Clip, enough: (List<FloatArray>) -> Boolean): List<FloatArray> = moments(c)
     /** A sentence, as it stands. The first one has the words half of the model fetched ([LookHalf.Words]): null until that is there. */
     suspend fun sentence(s: String): FloatArray?
 }
 
-/** Where in a clip the moments are taken, as a share of its length: where the cut-offs were measured. */
-val MOMENTS = doubleArrayOf(.12, .37, .62)
+/** Where in a clip the moments are taken, as a share of its length: where the cut-offs were measured. The one that tells the most comes first. */
+val MOMENTS = doubleArrayOf(.37, .12, .62)
 
 /** The picture check on this phone. All of it runs here; neither pictures nor descriptions are sent anywhere. */
 object PictureCheck {
@@ -287,7 +289,7 @@ internal class LookNet<Q>(private val scope: CoroutineScope, private val file: (
 internal class PhoneLooker(private val ctx: Context, private val scope: CoroutineScope, private val net: LookNet<FloatArray>, private val words: LookNet<LongArray>,
                            private val wordsWanted: () -> Unit = {}, private val pace: LookPace = LookPace(), private val ready: (LookHalf) -> Boolean) : Looker {
     private val stills = Recent<FloatArray>(4000)
-    private val films = Recent<List<FloatArray>>(1000)
+    private val films = Recent<Film>(1000)
     private val said = Recent<FloatArray>(100)
     /** When a video was read and nothing came of it: it isn't read again for a while. */
     private val vain = Recent<Long>(1000)
@@ -307,24 +309,32 @@ internal class PhoneLooker(private val ctx: Context, private val scope: Coroutin
             ?.let { net.run(it) }?.also { stills[c.id] = it; pace.still(); BatteryUse.did(BatteryUse.Kind.PictureCheck) } }
     }
 
-    override suspend fun moments(c: Clip): List<FloatArray> = films[c.id] ?: quietly(emptyList()) {
+    override suspend fun moments(c: Clip): List<FloatArray> = moments(c) { false }
+    override suspend fun moments(c: Clip, enough: (List<FloatArray>) -> Boolean): List<FloatArray> = films[c.id]?.said(enough) ?: quietly(emptyList()) {
         val address = video(c)
         if (address == null || !ready(LookHalf.Picture)) emptyList()
-        else filmed.of(c.id) { films[c.id] ?: reads.withPermit {
+        else filmed.of(c.id) { films[c.id]?.said(enough) ?: reads.withPermit {
             net.awake()
-            if (!net.able || vain[c.id]?.let { System.nanoTime() - it < AGAIN } == true) return@withPermit emptyList()
-            val out = ArrayList<FloatArray>(); var whole = true
-            var before: Bitmap? = null
+            val had = films[c.id]?.seen.orEmpty()
+            if (!net.able || vain[c.id]?.let { System.nanoTime() - it < AGAIN } == true) return@withPermit had
+            val out = ArrayList(had); var whole = true; var done = false
+            val looked = ArrayList<Pair<Bitmap, FloatArray>>()
             // Each is looked at while the next one is being read.
-            frames(address, c.duration, inVain = { vain[c.id] = System.nanoTime() }) { b ->
+            frames(address, c.duration, MOMENTS.drop(had.size).toDoubleArray(), inVain = { vain[c.id] = System.nanoTime() }) { b ->
                 // A clip with few places to start from gives one picture for two moments. It counts twice, as it did where the cut-offs were measured.
-                val v = if (before?.sameAs(b) == true) out.last() else net.run(input(b))
-                if (v == null) whole = false else { out += v; before = b }
-                whole
+                val v = looked.firstOrNull { it.first.sameAs(b) }?.second ?: net.run(input(b))
+                if (v == null) whole = false else { out += v; looked += b to v; done = enough(out) }
+                whole && !done
             }
             // Fewer because the model gave up half way: that isn't kept.
-            out.also { if (it.isNotEmpty() && whole) { films[c.id] = it; pace.film() } }
+            out.also { if (it.size > had.size && whole) { films[c.id] = Film(it, !done); if (had.isEmpty()) pace.film() } }
         } }
+    }
+
+    /** The moments of a video that were looked at, and whether that is [all] there is to be had. */
+    private class Film(val seen: List<FloatArray>, val all: Boolean) {
+        /** Null: more of them are wanted. */
+        fun said(enough: (List<FloatArray>) -> Boolean): List<FloatArray>? = seen.takeIf { all || it.size >= MOMENTS.size || enough(it) }
     }
 
     override suspend fun sentence(s: String): FloatArray? = said[s] ?: quietly(null) {
@@ -353,11 +363,11 @@ internal class PhoneLooker(private val ctx: Context, private val scope: Coroutin
     /** The small video, else the only one there is. Streams in parts (HLS) can't be read this way. */
     private fun video(c: Clip): String? = c.sd ?: c.hd?.takeIf { c.fileExt in Clip.VIDEO_EXT }
 
-    /** Hands on the pictures at [MOMENTS] as they come, from the nearest place before each that the video can be read from, until [each] has enough. What there is after [PATIENCE] is what it gets; [inVain] hears of data that came for nothing. */
-    private suspend fun frames(address: String, seconds: Double, inVain: () -> Unit, each: suspend (Bitmap) -> Boolean) {
-        val got = Channel<Bitmap>(MOMENTS.size); var n = 0
+    /** Hands on the pictures [at] these shares of its length as they come, from the nearest place before each that the video can be read from, until [each] has enough. What there is after [PATIENCE] is what it gets; [inVain] hears of data that came for nothing. */
+    private suspend fun frames(address: String, seconds: Double, at: DoubleArray, inVain: () -> Unit, each: suspend (Bitmap) -> Boolean) {
+        val got = Channel<Pair<Bitmap, Long>>(at.size); var n = 0; var read = 0L
         val began = System.nanoTime()
-        val film = RangedVideo(RedGifsApi.clientFor(ctx.userAgent), address, PATIENCE, piece = 32 * 1024, first = 3, more = 4, moments = MOMENTS) { what -> scope.launch(Dispatchers.IO) { what() } }
+        val film = RangedVideo(RedGifsApi.clientFor(ctx.userAgent), address, PATIENCE, piece = 32 * 1024, first = 3, more = 4, moments = at) { what -> scope.launch(Dispatchers.IO) { what() } }
         // On its own: Android's reader can't be interrupted, only starved. The caller doesn't wait for it to notice.
         val job = scope.launch(Dispatchers.IO) { BatteryUse.during(BatteryUse.Kind.PictureCheck) {
             try {
@@ -368,18 +378,18 @@ internal class PhoneLooker(private val ctx: Context, private val scope: Coroutin
                     val us = (number(MediaMetadataRetriever.METADATA_KEY_DURATION).takeIf { it > 0 } ?: (seconds * 1000).toLong()) * 1000
                     val w = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH).toInt(); val h = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT).toInt()
                     val how = MediaMetadataRetriever.BitmapParams().apply { preferredConfig = Bitmap.Config.ARGB_8888 }
-                    for (at in MOMENTS) {
+                    for (share in at) {
                         currentCoroutineContext().ensureActive()
-                        val t = (us * at).toLong(); val from = MediaMetadataRetriever.OPTION_PREVIOUS_SYNC
-                        got.trySend((if (maxOf(w, h) <= MOST) r.getFrameAtTime(t, from, how) else ChanFrames.fit(w, h, MOST).let { (fw, fh) -> r.getScaledFrameAtTime(t, from, fw, fh, how) }) ?: break)
+                        val t = (us * share).toLong(); val from = MediaMetadataRetriever.OPTION_PREVIOUS_SYNC
+                        val b = (if (maxOf(w, h) <= MOST) r.getFrameAtTime(t, from, how) else ChanFrames.fit(w, h, MOST).let { (fw, fh) -> r.getScaledFrameAtTime(t, from, fw, fh, how) }) ?: break
+                        got.trySend(b to since(began))
                     }
-                    if (!film.over) pace.read(since(began))
                 } finally { got.close(); runCatching { r.release() } }
             } catch (_: Throwable) { } finally { got.close() } // A video that can't be read has no moments; that is all there is to say.
         } }
         val end = scope.launch { delay(PATIENCE); film.close(); job.cancel(); got.close() }
-        try { for (b in got) { n++; if (!each(b)) break } } finally { end.cancel(); film.close(); job.cancel() }
-        if (n == 0 && film.came > 0) inVain()
+        try { for ((b, ms) in got) { n++; read = ms; if (!each(b)) break } } finally { end.cancel(); film.close(); job.cancel() }
+        if (n > 0) pace.read(read) else if (film.came > 0) inVain()
     }
 
     /** Who asks about a clip that is being looked at waits for what is found, instead of having it fetched and looked at twice. */

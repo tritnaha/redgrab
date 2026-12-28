@@ -40,7 +40,14 @@ class PictureGateTest {
             try { held?.await(); (slow + (late[c.id] ?: 0)).let { if (it > 0) delay(it) } } finally { atOnce-- }
             return score.getOrDefault(c.id, 0f).takeIf { !it.isNaN() }?.let { floatArrayOf(it) }
         }
-        override suspend fun moments(c: Clip): List<FloatArray> { filmed += c.id; if (slowFilms > 0) delay(slowFilms); return films[c.id].orEmpty().map { floatArrayOf(it) } }
+        override suspend fun moments(c: Clip) = moments(c) { false }
+        /** How many moments of each were looked at. */
+        val taken = HashMap<String, Int>()
+        override suspend fun moments(c: Clip, enough: (List<FloatArray>) -> Boolean): List<FloatArray> {
+            filmed += c.id; if (slowFilms > 0) delay(slowFilms)
+            val out = ArrayList<FloatArray>(); for (z in films[c.id].orEmpty()) { out += floatArrayOf(z); if (enough(out)) break }
+            taken[c.id] = out.size; return out
+        }
         override suspend fun sentence(s: String): FloatArray? = null
     }
 
@@ -66,6 +73,26 @@ class PictureGateTest {
     @Test fun withoutDescriptionsNothingIsLookedAt() {
         look(); gate.expect(items); gate.judgeBy(emptyList(), emptySet()); pass(5_000)
         assertFalse(gate.on); assertEquals("fine", of("c0")); assertTrue(eye.asked.isEmpty())
+    }
+
+    /** A video is looked at until nothing more can come of it, by all descriptions together. */
+    @Test fun aVideoIsLookedAtUntilTheClipIsSettled() {
+        eye.score += listOf("c4", "c5", "c6", "c7", "c8", "c9").associateWith { 1.5f }
+        eye.films += mapOf("c4" to listOf(5f, 0f, 0f), "c5" to listOf(0f, 0f, 0f), "c6" to listOf(2f, 0f, 9f), "c7" to listOf(1.5f, 1f, 1.6f), "c8" to listOf(.2f, 9f, 9f), "c9" to listOf(2.5f, 2.6f, 2.6f))
+        // (These lines stop below "no" only: 1.)
+        begin(line()); pass(3_000)
+        assertEquals(mapOf("c4" to 1, "c5" to 1, "c6" to 3, "c7" to 3, "c8" to 1, "c9" to 3), eye.taken.toMap())
+        assertEquals(setOf("c4", "c6"), gone.keys); assertEquals(listOf("fine", "fine", "fine", "doubt: Black men"), listOf("c5", "c7", "c8", "c9").map(::of))
+    }
+
+    /** "Men only", and its words name a woman: doubtful is the most it gets, and that it is after the first. Another description may still want the rest. */
+    @Test fun whatItsWordsProtectNeedsNoMoreThanADoubt() {
+        items = items.map { if (it.id in setOf("c4", "c5")) clip(it.id, tags = listOf("Blonde", "Girlfriend")) else it }
+        eye.score += mapOf("c4" to 2.5f, "c5" to 2.5f); eye.films += mapOf("c4" to listOf(2.2f, 9f, 9f), "c5" to listOf(1f, 1.2f, 9f))
+        begin(line(DislikeWords.MEN_ONLY)); pass(3_000)
+        assertEquals(mapOf("c4" to 1, "c5" to 3), eye.taken.toMap()); assertEquals(listOf("doubt: Men only", "doubt: Men only"), listOf("c4", "c5").map(::of)); assertTrue(gone.isEmpty())
+        gate.judgeBy(listOf(line(DislikeWords.MEN_ONLY), line()), emptySet()); pass(3_000)
+        assertEquals(mapOf("c4" to 2, "c5" to 3), eye.taken.toMap()); assertEquals(setOf("c4", "c5"), gone.keys)
     }
 
     @Test fun clearOnesGoDoubtfulOnesAreMarkedTheRestIsShown() {

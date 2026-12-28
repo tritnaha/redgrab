@@ -3,6 +3,7 @@ package app.redgrab
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -14,6 +15,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.random.Random
 
 /**
  * The expected scores are worked out by export_assets.py with whole matrices, from the numbers the app carries. Cut-offs are read
@@ -142,6 +144,27 @@ class LookHeadsTest {
         val c = Cuts(no = 0f, doubt = 1f, sure = 4f, doubt2 = 2f, sure2 = 3f)
         assertEquals(Verdict.NO, c.judge(1.5f, listOf(2.25f))); assertEquals(Verdict.DOUBT, c.judge(1.5f, listOf(2.5f)))
         assertEquals(Verdict.DOUBT, c.judge(2.5f, listOf(3.25f))); assertEquals(Verdict.SURE, c.judge(2.5f, listOf(3.5f)))
+    }
+
+    @Test
+    fun moreMomentsAreForWhatTheyCanStillChange() {
+        fun settled(z: Float, vararg m: Float, early: Float = .2f) = cuts.settled(z, m.toList(), early)
+        assertTrue(settled(2.5f)); assertTrue(settled(.99f)); assertTrue(settled(Float.NaN)) // the still picture did it
+        assertFalse(settled(2f)); assertFalse(settled(2f, Float.NaN)); assertFalse(settled(2f, 2f)); assertTrue(settled(2f, 2.4f)) // 2.2: sure
+        assertTrue(settled(1.2f, 1.3f)); assertFalse(settled(1.2f, 1.4f)); assertTrue(settled(1.2f, 1.3f, .1f)) // below 1.3, a fifth of the way up
+        assertFalse(settled(1.2f, 1f, early = 0f)); assertTrue(settled(1.2f, .7f, early = 0f)) // below "no"
+        // Never where it is blurred by now, however wide the borders of the still picture are.
+        assertFalse(Cuts(0f, 1f, 10f, 1f, 9f).settled(1.1f, listOf(1f), .2f)); assertTrue(Cuts(0f, 1f, 10f, 1f, 9f).settled(1.1f, listOf(.8f), .2f))
+        // Sure is sure, whatever comes after. And what isn't stopped is judged as ever.
+        val r = Random(3)
+        repeat(20_000) {
+            val z = 3f * r.nextFloat(); val all = List(3) { 4f * r.nextFloat() - 1 }; val end = cuts.judge(z, all)
+            for (n in 1..3) { val m = all.take(n); if (cuts.judge(z, m) == Verdict.SURE) assertEquals(Verdict.SURE, end); if (cuts.settled(z, m, .2f)) assertTrue(cuts.judge(z, m) != Verdict.DOUBT) }
+        }
+        // The four that were counted go further than any other line; one that has learned is another line.
+        fun early(l: LookLine): Boolean { val k = l.cuts; val at = k.no + .1f * (k.sure - k.no); val long = l.w.sumOf { it.toDouble() * it }; val x = FloatArray(l.w.size) { ((at + l.offset) / long * l.w[it]).toFloat() }; return l.settled(x, listOf(x)) }
+        for (k in heads.concepts) assertEquals(k, k in setOf("black man", "black woman", "interracial", "men only"), early(heads.trained(k)!!))
+        val men = heads.trained("black man")!!; assertFalse(early(heads.learned(men, listOf(FloatArray(512) { if (it == 7) 1f else 0f }), emptyList())))
     }
 
     @Test

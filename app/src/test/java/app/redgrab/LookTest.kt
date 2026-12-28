@@ -301,11 +301,30 @@ class LookTest {
         filmed(1_200_000, 3_700_000, 6_200_000)
         val c = clip("a", null, sd = "https://example.net/a.mp4"); val e = Heard<FloatArray>(); val l = looker(e)
         assertEquals(3, l.moments(c).size); assertEquals(3, e.asked.size)
-        assertArrayEquals(Squash.toInput(IntArray(2000) { 0xff000000.toInt() + 60 }, 50, 40), e.asked[1], 0f)
+        assertArrayEquals(Squash.toInput(IntArray(2000) { 0xff000000.toInt() + 60 }, 50, 40), e.asked[0], 0f)
         l.moments(c); assertEquals("Seen before", 3, e.asked.size); assertEquals("0 clips looked at, 1 video, 0 in vain", pace.line()!!.substringBefore(", a "))
         // The model fails at the second one. That is no reason to go by the first alone from then on.
         val n = AtomicInteger(); val m = looker(says { if (n.incrementAndGet() == 2) error("once") else floatArrayOf(1f) }, restMs = 0)
         assertEquals(1, m.moments(c).size); assertEquals(3, m.moments(c).size)
+    }
+
+    /** What settles a clip ends the reading of its video; who needs more later has only the rest looked at. */
+    @Test fun aVideoIsLookedAtNoFurtherThanNeeded() = runBlocking {
+        filmed(1_200_000, 3_700_000, 6_200_000)
+        val c = clip("a", null, sd = "https://example.net/a.mp4"); val e = Heard<FloatArray>(); val l = looker(e)
+        assertEquals(1, l.moments(c) { true }.size); assertEquals(1, e.asked.size)
+        assertEquals("in memory", 1, l.moments(c) { it.size == 1 }.size); assertEquals(1, e.asked.size)
+        assertEquals(2, l.moments(c) { it.size == 2 }.size); assertEquals(2, e.asked.size)
+        assertEquals(3, l.moments(c).size); assertEquals(3, e.asked.size)
+        // The most telling one first, and each of them once.
+        assertEquals(listOf(60, 0, 120).map { b -> Squash.toInput(IntArray(2000) { 0xff000000.toInt() + b }, 50, 40).toList() }, e.asked.map { it!!.toList() })
+        assertEquals("all of them are there", 3, l.moments(c) { true }.size); assertEquals(3, e.asked.size); assertEquals("0 clips looked at, 1 video, 0 in vain", pace.line()!!.substringBefore(", a "))
+        // The same picture for two moments is looked at once and counts twice.
+        filmed(1_200_000, 3_700_000, 6_200_000); ShadowMediaMetadataRetriever.addFrame("MediaDataSource", 6_200_000L, Bitmap.createBitmap(50, 40, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff000000.toInt() + 60) })
+        assertEquals(3, l.moments(clip("b", null, sd = "https://example.net/b.mp4")).size); assertEquals(5, e.asked.size)
+        // The model fails while the rest is looked at: what was known stays, and the rest is asked for again.
+        val n = AtomicInteger(); val m = looker(says { if (n.incrementAndGet() == 2) error("once") else floatArrayOf(1f) }, restMs = 0)
+        assertEquals(1, m.moments(c) { true }.size); assertEquals(1, m.moments(c).size); assertEquals(3, m.moments(c).size); assertEquals(4, n.get())
     }
 
     /** Android's reader with a video it can make nothing of: it reads here and there and gives up. */

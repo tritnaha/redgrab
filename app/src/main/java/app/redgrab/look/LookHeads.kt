@@ -18,15 +18,26 @@ data class Cuts(val no: Float, val doubt: Float, val sure: Float, val doubt2: Fl
         if (z >= sure) return Verdict.SURE
         if (!(z >= no)) return Verdict.NO // also when it isn't a number
         if (moments == null) return Verdict.LOOK_AGAIN
-        val seen = moments.filter { it.isFinite() }
-        if (seen.isEmpty()) return if (z >= doubt) Verdict.DOUBT else Verdict.NO
-        val two = (seen + z).sortedDescending().let { (it[0] + it[1]) / 2 }
+        val two = two(z, moments) ?: return if (z >= doubt) Verdict.DOUBT else Verdict.NO
         return if (two >= sure2) Verdict.SURE else if (two >= doubt2) Verdict.DOUBT else Verdict.NO
     }
+
+    /**
+     * Whether more moments than these needn't be looked at: the still picture settled it, it is sure (that mean can only rise), or it
+     * is so far down that it hardly ever comes up again. How far that is says [early], a share of the way from [no] to [sure].
+     */
+    fun settled(z: Float, moments: List<Float>, early: Float): Boolean {
+        if (z >= sure || !(z >= no)) return true
+        val two = two(z, moments) ?: return false
+        return two >= sure2 || two < minOf(no + early * (sure - no), doubt2)
+    }
+
+    /** The mean of the two highest; null when there is nothing but the still picture. */
+    private fun two(z: Float, moments: List<Float>): Float? = moments.filter { it.isFinite() }.let { seen -> if (seen.isEmpty()) null else (seen + z).sortedDescending().let { (it[0] + it[1]) / 2 } }
 }
 
-/** One description as it is measured on a picture: 0 is the ordinary clip, 1 the usual distance from it. */
-class LookLine(val w: FloatArray, val offset: Float, val cuts: Cuts) {
+/** One description as it is measured on a picture: 0 is the ordinary clip, 1 the usual distance from it. [early]: see [Cuts.settled]. */
+class LookLine(val w: FloatArray, val offset: Float, val cuts: Cuts, private val early: Float = 0f) {
     /** [picture]: what the model made of a picture, brought to length 1. */
     fun score(picture: FloatArray): Float {
         require(picture.size == w.size) { "${picture.size} numbers" }
@@ -35,6 +46,7 @@ class LookLine(val w: FloatArray, val offset: Float, val cuts: Cuts) {
     }
 
     fun judge(still: FloatArray, moments: List<FloatArray>?) = cuts.judge(score(still), moments?.map { score(it) })
+    fun settled(still: FloatArray, moments: List<FloatArray>) = cuts.settled(score(still), moments.map { score(it) }, early)
 }
 
 /**
@@ -119,6 +131,13 @@ class LookHeads private constructor(
 
     companion object {
         private const val TINY = 1e-9
+        /**
+         * [Cuts.settled] for the lines this was counted with, as they come. On 1,302 clips the four together then need 2.0 moments a video
+         * instead of 3, and not one clip of those kinds was hidden or blurred less for it (7 others less). Any other line, and one that has
+         * learned, stops only below [Cuts.no]: of what their videos hide that lost 1 in 750, as far up as for the four it would be 1 in 115.
+         */
+        private const val EARLY = .2f
+        private val COUNTED = setOf(DislikeWords.BLACK_MAN, DislikeWords.BLACK_WOMAN, DislikeWords.INTERRACIAL, DislikeWords.MEN_ONLY)
         /** The files among the app's assets: the numbers, and what they are. */
         const val NUMBERS = "look/heads.bin"
         const val ABOUT = "look/heads.json"
@@ -131,7 +150,7 @@ class LookHeads private constructor(
             fun next(n: Int) = FloatArray(n).also { f.get(it) }
             val mu = next(size); val star = next(size); val v = next(rank); val u = Array(rank) { next(size) }
             val known = LinkedHashMap<String, LookLine>()
-            for (i in 0 until heads.length()) heads.getJSONObject(i).let { known[it.getString("id")] = LookLine(next(size), it.getDouble("offset").toFloat(), cuts(it)) }
+            for (i in 0 until heads.length()) heads.getJSONObject(i).let { val id = it.getString("id"); known[id] = LookLine(next(size), it.getDouble("offset").toFloat(), cuts(it), if (id in COUNTED) EARLY else 0f) }
             val t = j.getJSONArray("templates")
             return LookHeads(mu, star, v, u, j.getDouble("rest"), j.getDouble("lift"), j.getDouble("half"), known, List(t.length()) { t.getString(it) }, cuts(j.getJSONObject("sentence")))
         }
