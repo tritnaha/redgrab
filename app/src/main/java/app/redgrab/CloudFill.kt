@@ -16,8 +16,8 @@ object CloudFill {
     @Volatile internal var free = FREE
     /** How long nothing is fetched after the last ones went wrong, or were taken out of the queue. */
     const val REST = AutoState.MAX_PAUSE
-    /** When to look again for what tells nobody that it changed: the free room, the session. */
-    const val AGAIN = 3_600_000L
+    /** When to look again for what tells nobody that it changed: the free room. (A session, a queue that ends and a clip that leaves do.) */
+    const val AGAIN = REST
 
     /** [ids]: to be saved now. [wait]: in how many millis to look again, where nothing else may call for it. */
     data class Next(val ids: List<String> = emptyList(), val wait: Long? = null)
@@ -29,18 +29,23 @@ object CloudFill {
     /** How many clips are on the phone that have yet to leave it, each with its edited copies. */
     fun leaving(s: LibraryState): Int = s.clips.filter { it.id in s.saved && it.id !in s.stays && it.copyOf !in s.stays }.mapTo(HashSet()) { it.copyOf ?: it.id }.size
 
+    /** They wait for Wi-Fi when either setting for many clips at once asks for it: the one for downloads, or the one for backups. */
+    fun wifiOnly(p: Prefs) = p.syncWifiOnly || p.autoBackupWifi
+
+    /** RedGifs is signed in and can be asked. Whatever changes that calls for the next look ([AutoUpload.more]). */
+    fun session(p: Prefs, state: AutoState) = p.signedIn && p.pendingVerification == null && Session.state(p) != Session.State.Expired && p.token.hashCode() != state.refused
+
     /**
-     * What is to be saved now. [state] has the last ones and when they were asked for, [room] is what is free on the phone; [idle]: nothing is
-     * being downloaded, waits for it or is paused; [session]: RedGifs is signed in and can be asked.
+     * What is to be saved now, with nothing else being downloaded. [state] has the last ones and when they were asked for, [room] is what is free
+     * on the phone, [session] whether RedGifs can be asked.
      */
-    fun next(s: LibraryState, state: AutoState, now: Long, room: Long, idle: Boolean, session: Boolean): Next {
-        // (The end of a download calls for the next look.)
-        val left = if (idle) left(s) else emptyList()
+    fun next(s: LibraryState, state: AutoState, now: Long, room: Long, session: Boolean): Next {
+        val left = if (session) left(s) else emptyList()
         if (left.isEmpty()) return Next()
         val since = now - state.askedAt
         if (since in 0 until REST && wentWrong(s, state.asked, left)) return Next(wait = REST - since)
         val n = minOf(left.size.toLong(), MOST - leaving(s).toLong(), (room - free) / CLIP).toInt()
-        if (!session || n < minOf(left.size, LEAST)) return Next(wait = AGAIN)
+        if (n < minOf(left.size, LEAST)) return Next(wait = AGAIN)
         // Those that came back without a word have their turn after the others.
         return Next(left.sortedBy { it in state.asked }.take(n))
     }
@@ -51,17 +56,26 @@ object CloudFill {
      */
     private fun wentWrong(s: LibraryState, asked: Set<String>, left: List<String>): Boolean {
         val failed = asked.count { it in s.failures }
-        return left.any { it in asked } || (failed > 0 && failed * 2 >= asked.size)
+        return left.any { it in asked } || (failed >= 3 && failed * 2 >= asked.size)
     }
 
-    /** What Settings says of the clips on RedGifs only in that mode. */
-    fun said(s: LibraryState, paused: Boolean, signedIn: Boolean): String {
+    /** What keeps them where they are for now, in the words of Settings; null: nothing. [dl]: the download as it stands. */
+    fun holds(p: Prefs, dl: DownloadProgress, onWifi: Boolean): String? = when {
+        p.uploadsPaused -> "uploads are paused"
+        p.signedIn && p.pendingVerification != null -> "RedGifs wants a human check"
+        !session(p, AutoUpload.state(p)) -> "sign in to RedGifs first"
+        dl.paused || (dl.problem && dl.left > 0) -> "the download is paused"
+        wifiOnly(p) && !onWifi -> "waiting for Wi-Fi"
+        else -> null
+    }
+
+    /** What Settings says of the clips on RedGifs only in that mode. [why]: what [holds] them. */
+    fun said(s: LibraryState, why: String? = null): String {
         val all = s.keptOnline.size; val go = left(s).size
         val failed = s.keptOnline.count { it in s.failed }; val gone = s.keptOnline.count { it in s.dead || (s.online[it] == false && it !in s.failed) }
         return listOfNotNull(counted(all, "clip"), when {
             go == 0 -> null
-            paused -> "uploads are paused"
-            !signedIn -> "sign in to RedGifs first"
+            why != null -> why
             else -> (if (go < all) "%,d ".format(go) else "") + if (go == 1) "goes to the cloud by itself" else "go to the cloud by themselves"
         }, "%,d failed".format(failed).takeIf { failed > 0 }, "%,d removed".format(gone).takeIf { gone > 0 }).joinToString(" · ")
     }

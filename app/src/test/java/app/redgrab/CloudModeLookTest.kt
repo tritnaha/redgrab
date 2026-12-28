@@ -78,7 +78,7 @@ class CloudModeLookTest {
         val app = RuntimeEnvironment.getApplication() as RedGrabApp
         val vm = MainViewModel(app); val lib = vm.library
         LookPhone.library(vm, app)
-        lib.prefs.token = "t"; vm.signedIn = true; vm.cloudSignedIn = true; vm.cloudEncrypted = true
+        lib.prefs.token = "t"; lib.prefs.userAgent = "ua"; vm.signedIn = true; vm.cloudSignedIn = true; vm.cloudEncrypted = true
         val new = lib.state.value.clips.first { it.id == "new" }
         // One clip in the cloud only, and 908 on RedGifs only.
         val far = (1..907).map { new.copy(id = "r$it") }
@@ -97,6 +97,13 @@ class CloudModeLookTest {
                 settings("save-$mode") { vm.saveChoice = MainViewModel.SaveChoice(listOf(new.copy(id = "found")), true) }
                 vm.saveChoice = null
             }
+            // What the clips on RedGifs only do in that mode, and the longest there is to say when they are held.
+            vm.keep = Keep.Cloud; lib.prefs.syncWifiOnly = false; lib.prefs.autoBackupWifi = false
+            settings("space-going") { vm.settingsQuery = "on redgifs only" }
+            val before = lib.state.value.failures
+            lib.prefs.pendingVerification = "s"; lib._state.update { it.copy(failures = before + (1..15).associate { n -> "r$n" to Failure("x", 1, 1, 1, dead = n > 3) }) }
+            settings("space-held") { vm.settingsQuery = "on redgifs only" }
+            lib.prefs.pendingVerification = null; lib._state.update { it.copy(failures = before) }; lib.prefs.syncWifiOnly = true; lib.prefs.autoBackupWifi = true; vm.keep = Keep.Backup
             settings("chips-Backup") { vm.settingsQuery = "save redgifs videos to" }
             settings("choice") { vm.keepShown = true }; vm.keepShown = false
             settings("move") { vm.cloudMoveAsk = CloudMoveAsk(listOf("a"), 4742, 40_100_000_000, false) }; vm.cloudMoveAsk = null

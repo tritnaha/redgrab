@@ -78,6 +78,7 @@ internal fun MainViewModel.setKeep(to: Keep) {
     prefs.cloudOnlyMode = to == Keep.Cloud
     // Clips that are taken off the phone to stay on RedGifs only would come back at once; and what is on RedGifs only is asked for without a rest.
     if (to == Keep.Cloud) { KeepOnline.stop(); offloadAsk = null }
+    DownloadWorker.letGo(library)
     AutoUpload.note(prefs) { it.copy(asked = emptySet(), askedAt = 0) }
     prefs.autoBackupDays = if (to == Keep.Phone) 0 else 1
     if (to != Keep.Phone) prefs.autoBackupFiles = true
@@ -146,3 +147,6 @@ fun MainViewModel.goesToCloud(id: String): Boolean = state.value.let { s -> s.mo
 
 fun MainViewModel.pauseUploads() = BackupJob.pause(getApplication())
 fun MainViewModel.resumeUploads() = BackupJob.unpause(getApplication())
+
+/** What keeps the clips on RedGifs only from going to the cloud for now, in the words of Settings; null: nothing. */
+fun MainViewModel.clipsHeld(): String? = CloudFill.holds(prefs, library.download.value, DownloadWorker.networkOk(getApplication(), wifiOnly = true))

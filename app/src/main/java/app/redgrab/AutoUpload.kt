@@ -90,6 +90,8 @@ data class AutoState(
     val failing: Set<String> = emptySet(), val retryAt: Long = 0, val holdUntil: Long = 0, val fails: Int = 0,
     /** The clips from RedGifs that were asked for last ([CloudFill]), and when. */
     val asked: Set<String> = emptySet(), val askedAt: Long = 0,
+    /** The mark of the session RedGifs turned down while they were fetched: nothing is asked for with it again. */
+    val refused: Int = 0,
 ) {
     enum class Step { Files, List, Wait, Nothing }
 
@@ -130,7 +132,7 @@ data class AutoState(
 
     fun toJson(): String = JSONObject().put("sent", sent).put("seen", seen).put("seenAt", seenAt).put("since", since).put("checkedAt", checkedAt)
         .put("waitingSince", waitingSince).put("told", told).put("failing", JSONArray(failing)).put("retryAt", retryAt).put("holdUntil", holdUntil).put("fails", fails)
-        .put("asked", JSONArray(asked)).put("askedAt", askedAt).toString()
+        .put("asked", JSONArray(asked)).put("askedAt", askedAt).put("refused", refused).toString()
 
     companion object {
         /** The list goes up once nothing has changed for so long, or after so long of changes without a break. */
@@ -151,7 +153,7 @@ data class AutoState(
             val f = j.getJSONArray("failing")
             AutoState(j.getString("sent"), j.getString("seen"), j.getLong("seenAt"), j.getLong("since"), j.getLong("checkedAt"), j.getLong("waitingSince"), j.getBoolean("told"),
                 (0 until f.length()).mapTo(HashSet()) { f.getString(it) }, j.getLong("retryAt"), j.getLong("holdUntil"), j.getInt("fails"),
-                j.optJSONArray("asked")?.strings()?.toSet().orEmpty(), j.optLong("askedAt"))
+                j.optJSONArray("asked")?.strings()?.toSet().orEmpty(), j.optLong("askedAt"), j.optInt("refused"))
         }.getOrDefault(AutoState())
     }
 }
@@ -196,6 +198,9 @@ object AutoUpload {
         dirty = true
         enqueue(ctx, NOW, delayMs, ExistingWorkPolicy.KEEP)
     }
+
+    /** Clips on RedGifs only may have their turn now, where they go to the cloud by themselves ([CloudFill]). */
+    internal fun more(ctx: Context) { ctx.library.let { if (it.prefs.keep == Keep.Cloud && it.state.value.keptOnline.isNotEmpty()) look(ctx) } }
 
     internal fun enqueue(ctx: Context, name: String, delayMs: Long, policy: ExistingWorkPolicy) {
         WorkManager.getInstance(ctx).enqueueUniqueWork(name, policy,
@@ -281,15 +286,18 @@ class AutoBackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         // (What is there unencrypted has to be replaced first: until then nothing leaves.)
         if (prefs.keep != Keep.Cloud || prefs.cloudPlain > 0) return Long.MAX_VALUE
         val lib = ctx.library
+        val wifi = CloudFill.wifiOnly(prefs)
+        // (The end of what is being saved calls for the next look.)
+        if (lib.state.value.keptOnline.isEmpty() || DownloadWorker.busy(lib, wifi)) return Long.MAX_VALUE
+        // What the cloud has from before isn't fetched and sent again: it is looked for there first.
+        if (lib.sentBefore().isNotEmpty()) { start(ctx, prefs, BackupJob.Kind.Move, wifi = prefs.autoBackupWifi, auto = true); return Long.MAX_VALUE }
+        DownloadWorker.letGo(lib)
         val before = AutoUpload.state(prefs)
-        val session = prefs.signedIn && prefs.pendingVerification == null && Session.state(prefs) != Session.State.Expired
-        val next = CloudFill.next(lib.state.value, before, now, ctx.filesDir.usableSpace, DownloadWorker.idle(ctx), session)
+        val next = CloudFill.next(lib.state.value, before, now, ctx.filesDir.usableSpace, CloudFill.session(prefs, before))
         if (next.ids.isEmpty()) return next.wait ?: Long.MAX_VALUE
         if (lib.folder() == null) return CloudFill.AGAIN
         AutoUpload.note(prefs) { it.copy(asked = next.ids.toSet(), askedAt = now) }
-        // (One that was once to stay on the phone has left it since.)
-        next.ids.filter { it in lib.state.value.stays }.let { if (it.isNotEmpty()) lib.setStay(it, null) }
-        if (DownloadWorker.startIfIdle(ctx, next.ids, wifiOnly = prefs.syncWifiOnly || prefs.autoBackupWifi)) AppLog.i("On RedGifs only: ${counted(next.ids.size, "clip")} on the way to the cloud")
+        if (DownloadWorker.startOwn(ctx, next.ids, wifi)) AppLog.i("On RedGifs only: ${counted(next.ids.size, "clip")} on the way to the cloud" + if (wifi) " (Wi-Fi only)" else "")
         else AutoUpload.note(prefs) { it.copy(asked = before.asked, askedAt = before.askedAt) }
         return Long.MAX_VALUE
     }

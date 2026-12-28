@@ -16,7 +16,7 @@ class CloudFillTest {
     /** [on] are on RedGifs only, [here] saved on the phone. */
     private fun lib(on: List<String>, here: List<String> = emptyList()) =
         LibraryState(clips = (here + on).map { clip(it) }, onlineOnly = on.toSet(), qualities = here.associateWith { setOf(Quality.HD) })
-    private fun next(s: LibraryState, state: AutoState = AutoState(), now: Long = t0, room: Long = plenty, idle: Boolean = true, session: Boolean = true) = CloudFill.next(s, state, now, room, idle, session)
+    private fun next(s: LibraryState, state: AutoState = AutoState(), now: Long = t0, room: Long = plenty, session: Boolean = true) = CloudFill.next(s, state, now, room, session)
     private fun fails(vararg f: Pair<String, Boolean>) = f.associate { (id, dead) -> id to fail(dead) }
     private fun fail(dead: Boolean) = Failure("x", 1, 1, 1, dead)
 
@@ -53,12 +53,8 @@ class CloudFillTest {
         assertEquals(1, next(lib(ids(1)), room = CloudFill.FREE + CloudFill.CLIP).ids.size)
     }
 
-    @Test fun nothingOnTopOfAQueueAndNothingWithoutASession() {
-        val s = lib(ids(30))
-        // The end of what is being saved calls for the next look: none is planned.
-        assertEquals(CloudFill.Next(), next(s, idle = false))
-        assertEquals(CloudFill.Next(wait = CloudFill.AGAIN), next(s, session = false))
-    }
+    /** Signed out, only you can change that: the app doesn't wake up to look whether you have, signing in calls for the look. */
+    @Test fun withoutASessionNothingIsAskedForAndNoLookIsPlanned() = assertEquals(CloudFill.Next(), next(lib(ids(30)), session = false))
 
     @Test fun whatIsGoneFailedOrIsToStayHereIsPassedOver() {
         val s = lib(listOf("ok", "gone", "failed", "never", "phone", "asked", "there"), here = listOf("saved"))
@@ -84,6 +80,8 @@ class CloudFillTest {
         // Half of them failed, or are said to be gone: more than the clips' own fault.
         val bad = lib(all.drop(10), here = all.take(10)).let { it.copy(failures = all.subList(10, 20).associateWith { fail(it == "r11") }) }
         assertEquals(CloudFill.Next(wait = 5 * hour), next(bad, after(20)))
+        // One or two of a short run say nothing: that is what is left when it gave way to something of yours.
+        assertEquals(30, next(lib(all.drop(10), here = all.take(8)).copy(failures = all.subList(8, 10).associateWith { fail(false) }), AutoState(asked = all.subList(8, 10).toSet(), askedAt = t0 - hour)).ids.size)
         // Fewer: they stay out, the others go on at once.
         val few = lib(all.drop(11), here = all.take(11)).let { it.copy(failures = all.subList(11, 20).associateWith { fail(false) }) }
         assertEquals(all.drop(20), next(few, after(20)).ids)
@@ -94,22 +92,23 @@ class CloudFillTest {
     }
 
     @Test fun whatWasAskedForLastIsKeptWithTheRest() {
-        val s = AutoState().listDone(t0, "A", emptySet()).copy(asked = setOf("r1", "r2"), askedAt = t0)
+        val s = AutoState().listDone(t0, "A", emptySet()).copy(asked = setOf("r1", "r2"), askedAt = t0, refused = -7)
         assertEquals(s, AutoState.fromJson(s.toJson()))
         // Written by the version before.
-        val old = org.json.JSONObject(s.toJson()).apply { remove("asked"); remove("askedAt") }.toString()
-        assertEquals(s.copy(asked = emptySet(), askedAt = 0), AutoState.fromJson(old))
+        val old = org.json.JSONObject(s.toJson()).apply { remove("asked"); remove("askedAt"); remove("refused") }.toString()
+        assertEquals(s.copy(asked = emptySet(), askedAt = 0, refused = 0), AutoState.fromJson(old))
         // What backing up notes doesn't touch it.
         assertEquals(s.asked, s.next(t0 + 1, setOf("a.mp4"), "B").state.filesDone(t0 + 2, emptySet()).listDone(t0 + 3, "B", emptySet()).gaveUp(t0 + 4).asked)
     }
 
     @Test fun settingsSaysHowManyAreLeftAndWhatTheyWaitFor() {
-        fun said(s: LibraryState, paused: Boolean = false, signedIn: Boolean = true) = CloudFill.said(s, paused, signedIn)
+        fun said(s: LibraryState, why: String? = null) = CloudFill.said(s, why)
         assertEquals("908 clips · go to the cloud by themselves", said(lib(ids(908))))
         assertEquals("1 clip · goes to the cloud by itself", said(lib(ids(1))))
         assertEquals("0 clips", said(lib(emptyList())))
-        assertEquals("1,200 clips · uploads are paused", said(lib(ids(1200)), paused = true))
-        assertEquals("3 clips · sign in to RedGifs first", said(lib(ids(3)), signedIn = false))
+        assertEquals("1,200 clips · uploads are paused", said(lib(ids(1200)), "uploads are paused"))
+        // Only what could go is held by anything.
+        assertEquals("1 clip · 1 removed", said(lib(ids(1)).copy(failures = fails("r1" to true)), "sign in to RedGifs first"))
         val some = lib(ids(9)).copy(failures = fails("r1" to false, "r2" to false, "r3" to true), online = mapOf("r3" to false, "r4" to false))
         assertEquals("9 clips · 5 go to the cloud by themselves · 2 failed · 2 removed", said(some))
         assertEquals("1 clip · 1 failed", said(lib(ids(1)).copy(failures = fails("r1" to false))))

@@ -293,6 +293,7 @@ object SessionRenewer {
         prefs.renewedAt = renewedAt
         siteSignedOut = false
         AppLog.i("RedGifs session renewed" + if (exp > 0) " (valid until ${java.util.Date(exp * 1000)})" else "")
+        AutoUpload.more(app)
         true
     }
 

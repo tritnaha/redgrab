@@ -91,6 +91,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import app.redgrab.BuildConfig
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -381,7 +383,8 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 // (Not where they are kept in the cloud only: there what is on RedGifs only goes to the cloud by itself.)
                 val toCloud = vm.keep == Keep.Cloud
                 val could = remember(s.clips, s.qualities, s.online, s.failures, toCloud) { if (toCloud) emptyList() else s.originals.filter(s::canOffload) }
-                val going = remember(s, toCloud, vm.uploadsPaused, vm.signedIn) { if (toCloud) app.redgrab.CloudFill.said(s, vm.uploadsPaused, vm.signedIn) else "" }
+                val standing by remember { vm.download.map { it.paused || (it.problem && it.left > 0) }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
+                val going = remember(s, toCloud, standing, vm.uploadsPaused, vm.signedIn, vm.sessionState, vm.verifyNeeded, vm.mobileData, vm.autoBackupWifi) { if (toCloud) app.redgrab.CloudFill.said(s, vm.clipsHeld()) else "" }
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = { Icon(Icons.Default.Cloud, null) },

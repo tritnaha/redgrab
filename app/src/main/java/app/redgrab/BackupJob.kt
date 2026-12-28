@@ -369,8 +369,10 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 // What is asked for while this runs has its turn after it.
                 val first = ahead(job, cloud!!, check, progress)
                 val want = if (job.auto) lib.dueToLeave(System.currentTimeMillis()).first else lib.tasks(CloudTask.MOVE).filterTo(HashSet()) { it in lib.state.value.saved }
-                val m = lib.moveToCloud(cloud, want, check, sent, first = first, progress = progress)
-                if (job.auto) { if (m.clips == 0) AutoUpload.note(prefs) { it.gaveUp(System.currentTimeMillis()) } }
+                // Clips on RedGifs only that are there from before need no way up.
+                val found = if (job.auto) lib.takeFromCloud(cloud, check, progress) else 0
+                val m = if (found > 0 && want.isEmpty()) CloudMoved(0, 0) else lib.moveToCloud(cloud, want, check, sent, first = first, progress = progress)
+                if (job.auto) { if (m.clips == 0 && found == 0) AutoUpload.note(prefs) { it.gaveUp(System.currentTimeMillis()) } }
                 // What couldn't go stays and isn't tried again; what is open goes once it is closed.
                 else lib.dropTasks(CloudTask.MOVE, want.filter { it !in lib.inUse })
                 Outcome(null, m.text, false)

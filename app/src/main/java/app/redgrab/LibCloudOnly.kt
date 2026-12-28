@@ -365,6 +365,58 @@ internal fun Library.trashInCloud(cloud: ElgigantenCloud, names: Set<String>, ch
     return gone
 }
 
+/** A file that went to the cloud before: its name in the save folder, its checksum and where it was put. */
+internal class SentBefore(val name: String, val md5: String, val at: Seals.At)
+
+/**
+ * Of the clips on RedGifs only, those whose file went to the cloud before they were taken off the phone, by the clip's ID: HD first, and the
+ * last one sent before the others. Known from this phone's own notes; whether it is still there, only the cloud can say ([takeFromCloud]).
+ */
+internal fun Library.sentBefore(seals: Seals? = prefs.crypt?.let { Seals(File(ctx.filesDir, "cloud-seals.tsv"), CloudHas.place(prefs.cloudUser, prefs.cloudFolder, it)) }): Map<String, List<SentBefore>> {
+    val s = _state.value
+    val names = HashMap<String, String>()
+    for (id in s.keptOnline) if (id !in s.stays) Quality.entries.forEach { names[it.fileName(id)] = id }
+    if (names.isEmpty() || seals == null) return emptyMap()
+    return seals.all().entries.toList().asReversed().mapNotNull { (md5, at) -> CloudLayout.clipAt("${CloudLayout.CLIPS}/${at.place}")?.first?.takeIf { it in names }?.let { SentBefore(it, md5, at) } }
+        .groupBy { names.getValue(it.name) }.mapValues { (id, l) -> l.sortedBy { f -> Quality.entries.indexOfFirst { it.fileName(id) == f.name } } }
+}
+
+/**
+ * Clips on RedGifs only that the cloud has from before ([sentBefore]) are in the cloud only from now on: nothing is fetched and sent again, and
+ * there is no second version of them there. One the cloud no longer has is forgotten, and comes from RedGifs. Returns how many were looked for.
+ */
+internal fun Library.takeFromCloud(cloud: ElgigantenCloud, check: () -> Unit, progress: (String) -> Unit): Int {
+    val seals = seals(cloud) ?: return 0
+    if (sentBefore(seals).isEmpty()) return 0
+    // (A file that is on the phone after all counts as saved.)
+    rescan()
+    val known = sentBefore(seals)
+    progress("Looking in ${ElgigantenCloud.NAME}")
+    val have = if (known.isEmpty()) emptyMap() else CloudSender(cloud, check).held(known.values.flatten().map { it.at.place })
+    val there = known.mapNotNull { (id, l) -> l.firstOrNull { f -> have[f.at.place].let { it != null && it.bytes == f.at.bytes && it.md5 == f.at.md5 } }?.let { id to it } }
+    val rows = synchronized(lock) {
+        val s = _state.value
+        val rows = there.filter { (id, _) -> id in s.keptOnline && id !in s.stays }.map { (id, f) ->
+            val at = keptSince(id) ?: System.currentTimeMillis()
+            CloudOnlyRow(f.name, id, f.at.bytes, at, f.md5, cloud.folder, f.at.place, f.at.md5, at)
+        }
+        val ids = rows.map { it.clip }
+        val dead = ids.filter { it in s.dead }
+        tx {
+            AppDb.sliced(rows) { store.putCloudOnly(it) }
+            AppDb.sliced(ids) { store.deleteOnlineOnly(it); store.deleteFailures(it) }
+        }
+        _state.update { st -> st.copy(cloudFiles = st.cloudFiles + rows.associateBy { it.name }, onlineOnly = st.onlineOnly - ids.toSet(), failures = st.failures - ids.toSet(), savedAt = st.savedAt + rows.associate { it.clip to it.at }) }
+        // RedGifs had said that they are gone: the cloud's copy is the only one.
+        dead.forEach { setOnline(it, false) }
+        rows
+    }
+    seals.forget((known - there.mapTo(HashSet()) { it.first }).values.flatten().map { it.md5 })
+    if (rows.isNotEmpty()) prefs.cloudListDue = true
+    AppLog.i("On RedGifs only: %,d clip(s) are in ${ElgigantenCloud.NAME} from before, %,d no longer".format(rows.size, known.size - there.size))
+    return maxOf(known.size, 1)
+}
+
 /** The files that are only in the cloud and that it hasn't got any more as they were. */
 internal fun Library.missingInCloud(cloud: ElgigantenCloud, of: Collection<CloudOnlyRow> = _state.value.cloudFiles.values, check: () -> Unit): List<FileFailed> =
     of.groupBy { it.folder }.flatMap { (folder, rows) ->

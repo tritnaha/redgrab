@@ -81,7 +81,7 @@ fun CollectionSheet(vm: MainViewModel, c: MainViewModel.Collecting) {
         val add = picked.filter { (id, on) -> on && (before[id] ?: 0) < n }.keys.toSet()
         val remove = picked.filter { (id, on) -> !on && (before[id] ?: 0) > 0 }.keys.toSet()
         if (c.online) return vm.keepOnline(clips, add)
-        if (c.save) return vm.saveOnline(clips.first(), c.quality, to = add)
+        if (c.save) return vm.saveOnline(clips.first(), c.quality, to = add, place = c.place)
         val shelves = s.shelves.associateBy { it.id }
         if (remove.any { id -> shelves[id]?.let { vm.removalReachesRedGifs(it, clips) } == true }) confirm = add to remove
         else vm.applyCollections(clips, add, remove)

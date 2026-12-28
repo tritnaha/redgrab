@@ -54,6 +54,8 @@ fun Library.offload(id: String): Long {
         tx {
             gone.forEach { store.deleteSavedFile(id, it.name) }
             if (!stuck) store.putOnlineOnly(listOf(OnlineOnlyRow(id, System.currentTimeMillis())))
+            // "Phone and cloud" was said of a clip that is on the phone.
+            if (!stuck && _state.value.stays[id] == Stay.PHONE) store.deleteStays(listOf(id))
         }
         forgetFiles(gone.map { it.fileName(id) })
         _state.update { s ->
@@ -63,6 +65,7 @@ fun Library.offload(id: String): Long {
                 partial = s.partial - id,
                 onlineOnly = if (stuck) s.onlineOnly else s.onlineOnly + id,
                 sizes = if (stuck) s.sizes else s.sizes - id,
+                stays = if (stuck || s.stays[id] != Stay.PHONE) s.stays else s.stays - id,
                 duplicates = findDuplicates(),
             )
         }

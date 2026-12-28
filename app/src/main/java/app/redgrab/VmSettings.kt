@@ -45,7 +45,7 @@ fun MainViewModel.changeBackToTabs(v: Boolean) { prefs.backToTabs = v; backToTab
 
 fun MainViewModel.changeStartView(v: String) { prefs.startView = v; startView = v }
 
-fun MainViewModel.changeMobileData(v: Boolean) { prefs.syncWifiOnly = !v; mobileData = v; SyncWorker.schedule(getApplication()) }
+fun MainViewModel.changeMobileData(v: Boolean) { prefs.syncWifiOnly = !v; mobileData = v; SyncWorker.schedule(getApplication()); AutoUpload.more(getApplication()) }
 
 fun MainViewModel.changeVolumeGuard(v: Boolean) { prefs.volumeGuard = v; volumeGuard = v }
 

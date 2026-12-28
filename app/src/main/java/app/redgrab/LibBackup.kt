@@ -28,7 +28,7 @@ internal fun Library.backupData(withFiles: Boolean): Backup.Data = synchronized(
         // As the library holds them (the same as its database): likes and collections, saved ones, imported files.
         clips = raw.mapIndexed { i, c -> ClipRow.of(c, ClipRow.LIBRARY, i) } + extras.mapIndexed { i, c -> ClipRow.of(c, ClipRow.EXTRA, i) } +
             imports.mapIndexed { i, c -> ClipRow.of(c, ClipRow.IMPORTED, i) },
-        hidden = store.hidden(), onlineOnly = store.onlineOnly(), cloudOnly = store.cloudOnly(), stays = store.stays(), copies = store.copies(), edits = store.edits(), niches = store.niches(),
+        hidden = store.hidden(), onlineOnly = store.onlineOnly(), unsaved = _state.value.let { s -> raw.map { it.id }.filter { it !in s.saved && it !in s.away } }, cloudOnly = store.cloudOnly(), stays = store.stays(), copies = store.copies(), edits = store.edits(), niches = store.niches(),
         overrides = store.overrides(), localCols = store.localCollections(), members = store.localMembers(), watched = store.watched(),
         shown = store.shownRows(), events = store.events(0, Int.MAX_VALUE), syncs = store.syncs(),
         dislikes = dislikes.now(), values = prefs.backupValues(),
@@ -438,7 +438,7 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
                 AppDb.sliced(data.stays.filter { it.id !in mineStay }) { store.putStays(it) }
                 val onPhone = { r: ClipRow -> if (r.kind == ClipRow.IMPORTED) r.file?.let { f -> f in there.first || fileUri(f)?.let(::exists) == true } == true else r.id in s.qualities || r.id in there.second }
                 val next = (store.clips(ClipRow.EXTRA).maxOfOrNull { it.pos } ?: -1) + 1
-                val (add, keep) = Backup.newClips(data.clips, have, onPhone, next)
+                val (add, keep) = Backup.newClips(data.clips, have, onPhone, next, data.unsaved.toHashSet())
                 AppDb.sliced(add) { store.putClips(it) }
                 val now = System.currentTimeMillis()
                 AppDb.sliced(keep.toList()) { part -> store.putOnlineOnly(part.map { OnlineOnlyRow(it, now) }) }

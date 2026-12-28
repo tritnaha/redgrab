@@ -151,6 +151,7 @@ fun MainViewModel.retryFailed(ids: kotlin.collections.Collection<String> = state
 
 fun MainViewModel.resumeDownload() {
     if (!DownloadWorker.resume(getApplication())) say("Nothing to resume.")
+    else if (prefs.downloadOwn.isNotEmpty() && CloudFill.wifiOnly(prefs) && !DownloadWorker.networkOk(getApplication(), wifiOnly = true)) say("Waiting for Wi-Fi")
 }
 
 fun MainViewModel.clearDownloadQueue() = DownloadWorker.clear(getApplication())

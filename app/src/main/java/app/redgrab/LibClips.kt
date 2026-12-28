@@ -17,12 +17,16 @@ fun Library.delete(originals: kotlin.collections.Collection<String>, copyIds: ko
         if (exists(uri) && runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, uri) }.getOrDefault(false)) removed++
     }
     val origSet = originals.toSet()
+    val had = _state.value.qualities
     for (id in origSet) {
         Quality.entries.forEach { q -> rm(q.fileName(id)); rm("$id${q.suffix}.part") }
     }
     val gone: List<EditCopy>
     var goneImports: List<Clip> = emptyList()
+    val came: List<String>
     synchronized(lock) {
+        erased = erased + origSet
+        came = origSet.filter { _state.value.qualities[it].orEmpty() != had[it].orEmpty() }
         gone = copies.filter { it.id in copyIds }
         val hadExtras = !hide && extras.any { it.id in origSet }
         copies = copies - gone.toSet()
@@ -58,6 +62,8 @@ fun Library.delete(originals: kotlin.collections.Collection<String>, copyIds: ko
                 cloudFiles = s.cloudFiles - cloudNames.toSet(), stays = s.stays - origSet, moving = s.moving - origSet)
         }
     }
+    // One whose download ended since its files were looked for.
+    for (id in came) Quality.entries.forEach { q -> rm(q.fileName(id)) }
     gone.forEach { rm(it.file) }
     goneImports.forEach { c -> c.copyFile?.let(::rm) }
     dropThumbs(origSet + gone.map { it.id })

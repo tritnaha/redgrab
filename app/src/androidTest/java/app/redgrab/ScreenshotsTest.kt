@@ -3989,10 +3989,10 @@ class ScreenshotsTest {
             }.build()
             lib.addExtra(far); lib.keepOnline(listOf(far.id))
             check(far.id in lib.state.value.keptOnline) { "it isn't on RedGifs only to begin with" }
-            within({ "the clip on RedGifs only isn't in the cloud: fetched $fetched, queued ${lib.readQueue()}, ${lib.download.value}, failed ${lib.state.value.failures[far.id]}, ${how()}" }, 180_000) { away(far) && prefs.backupJob == null }
+            within({ "the clip on RedGifs only isn't in the cloud: fetched $fetched, queued ${prefs.downloadOwn}, ${lib.download.value}, failed ${lib.state.value.failures[far.id]}, ${how()}" }, 180_000) { away(far) && prefs.backupJob == null }
             check(far.id !in lib.state.value.onlineOnly && lib.state.value.cloudOnly.getValue(far.id).single().bytes == sample.size.toLong()) { "it isn't there as it was: ${how()}" }
             Thread.sleep(8_000)
-            check(fetched.size == 1 && sent().count { far.id in it } == 1 && lib.readQueue().isEmpty() && away(far)) { "it was fetched ${fetched.size} times and sent ${sent().count { far.id in it }} times: ${how()}" }
+            check(fetched.size == 1 && sent().count { far.id in it } == 1 && prefs.downloadOwn.isEmpty() && lib.readQueue().isEmpty() && away(far)) { "it was fetched ${fetched.size} times and sent ${sent().count { far.id in it }} times: ${how()}" }
             check(here(clips[0]) && here(clips[2])) { "one from before left with it: ${how()}" }
             // Settings says how many are left in its row, and has no question about RedGifs any more.
             scenario.onActivity { vm.settingsQuery = "redgifs" }
