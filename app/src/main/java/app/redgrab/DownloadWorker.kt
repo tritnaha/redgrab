@@ -144,9 +144,12 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             return true
         }
 
-        /** Empties the app's own list. What is left of it wasn't taken out by you: nothing waits for hours because of that. */
+        /**
+         * Empties the app's own list; nothing else does. What is left of it is asked for again when its turn comes. With [rest] that is in some
+         * hours ([CloudFill]): you took it out, or that is how a run left it.
+         */
         @Synchronized
-        internal fun letGo(lib: Library) {
+        internal fun letGo(lib: Library, rest: Boolean = false) {
             val p = lib.prefs
             val own = p.downloadOwn
             // (With nothing left to resume, the card that offers it goes.)
@@ -155,8 +158,9 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             if (own.isEmpty()) return
             p.downloadOwn = emptyList()
             val s = lib.state.value
-            val rest = own.filterTo(HashSet()) { it in s.keptOnline && it !in s.failures }
-            if (rest.isNotEmpty()) AutoUpload.note(p) { it.copy(asked = it.asked - rest) }
+            val again = if (rest) emptySet() else own.filterTo(HashSet()) { it in s.keptOnline && it !in s.failures }
+            // (The hours count from now: the list may have waited for Wi-Fi all day.)
+            AutoUpload.note(p) { it.copy(asked = it.asked - again, askedAt = System.currentTimeMillis()) }
         }
 
         /** With no run working: what was set aside to follow one joins the stored queue, so it is counted and resumed with it. */
@@ -226,7 +230,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 p.resumeAfterVerify = false
                 val left = lib.readQueue()
                 if (left.isNotEmpty()) start(ctx, left, wifiOnly = p.downloadWifiOnly)
-            } else if (lib.download.value.problem) lib.updateDownload { DownloadProgress() }
+            } else if (lib.download.value.problem && lib.readQueue().isEmpty()) lib.updateDownload { DownloadProgress() } // (a queue of yours that stands keeps its card)
             AutoUpload.more(ctx)
         }
 
@@ -236,8 +240,8 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             ctx.library.clearQueue()
             p.downloadNext = emptyList()
             p.downloadNextWifi = emptyList()
-            // (Of the app's own list what you paused. It isn't asked for again for some hours: see [CloudFill].)
-            if (p.downloadOwnPaused || userPaused) { p.downloadOwn = emptyList(); p.downloadOwnPaused = false }
+            // Of the app's own list what you paused, for some hours. One that is only being stopped along with yours goes on after it.
+            if (p.downloadOwnPaused || userPaused) letGo(ctx.library, rest = p.downloadOwnPaused)
             ctx.library.noteQueued()
             ctx.library.updateDownload { DownloadProgress() }
             AutoUpload.more(ctx)
@@ -293,6 +297,8 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     private var own = false
     /** Stopped from outside, by Pause or by Android. */
     private var stopped = false
+    /** What the download last ended with, as it was shown before a run of the app's own list: shown again after it. */
+    private var before = DownloadProgress()
 
     override suspend fun doWork(): Result {
         // (Under the lock a request is started with: one that is being queued this instant is in the queue before this run reads it.)
@@ -317,12 +323,12 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 AppLog.i("${next.size} more clip(s) asked for meanwhile; continuing")
                 start(applicationContext, next, chain = true)
             } else {
-                // Collections switched to "sync" while this was running: save their clips next.
-                val more = lib.pendingWatched().filter { it !in attempted }
+                // Collections switched to "sync" while this was running: save their clips next. (Not after the app's own list: nobody asked for anything.)
+                val more = if (own) emptyList() else lib.pendingWatched().filter { it !in attempted }
                 if (nextWifi.isNotEmpty() || more.isNotEmpty()) {
                     p.downloadNextWifi = emptyList()
                     AppLog.i("${(nextWifi + more).distinct().size} more clip(s) queued; continuing")
-                    start(applicationContext, (nextWifi + more).distinct(), wifiOnly = nextWifi.isNotEmpty() || inputData.getBoolean("wifi", false), chain = true)
+                    start(applicationContext, (nextWifi + more).distinct(), wifiOnly = nextWifi.isNotEmpty() || p.syncWifiOnly || inputData.getBoolean("wifi", false), chain = true)
                 } else if (p.downloadOwnPaused) lib.updateDownload { standing(lib) { "Paused. $it clip(s) left." } } // still there, and still for you to resume
             }
         } else if (goesOn && next.isNotEmpty() && (own || p.downloadWifiOnly)) {
@@ -362,6 +368,8 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         // The RedGifs sign-in is only needed for RedGifs clips; other sites' clips download without it.
         val stored = lib.readQueue()
         own = stored.isEmpty()
+        // (A queue that was emptied leaves its run standing: that one doesn't take up what you paused.)
+        if (own && prefs.downloadOwnPaused) return@withContext Result.success()
         val queue = if (!own) stored else if (ownGoesOn()) ownLeft() else emptyList()
         val api = if (token != null && prefs.userAgent != null) RedGifsApi(token, ua) else null
         if (own && (queue.isEmpty() || api == null || folder == null)) {
@@ -406,16 +414,19 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         AppLog.i("Download started: ${todo.size} clips" + if (own) " from RedGifs only" else "")
         // What earlier runs of this queue saved: the numbers shown are for the queue, not for one run of it.
         val carried = if (own) 0 else prefs.downloadSaved
-        // A follow-up run with nothing left to do (everything it was asked for is saved by now) leaves the result that is showing alone.
-        if (todo.isEmpty() && carried > 0) {
+        // A run with nothing left to do (everything it was asked for is saved by now) leaves the result that is showing alone.
+        if (todo.isEmpty() && (carried > 0 || (!own && queue.all { lib.state.value.has(QueueLines.id(it)) }))) {
             lib.clearQueue()
             lib.updateDownload {
-                it.copy(running = false, waiting = false, paused = false, problem = false, left = 0, currentId = null, etaSec = -1,
+                if (carried == 0 && !it.message.startsWith("Saved")) DownloadProgress()
+                else it.copy(running = false, waiting = false, paused = false, problem = false, left = 0, currentId = null, etaSec = -1,
                     message = if (it.message.startsWith("Saved")) it.message else "Saved $carried clips.")
             }
             return@withContext Result.success()
         }
 
+        // (Not what a run stopped over: that is dealt with by now.)
+        if (own) before = lib.download.value.takeIf { !it.running && !it.waiting && !it.paused && !it.problem } ?: DownloadProgress()
         var progress = DownloadProgress(running = true, queued = todo.size, saved = carried, message = "Starting…")
         lib.updateDownload { progress }
         runCatching { setForeground(foreground(progress)) }
@@ -518,6 +529,10 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                         lib.dropPartial(clip.id)
                         // (One that was kept on RedGifs only has nothing else to stay in the library by: its collections are left as they are.)
                         if (!kept) prune(clip)
+                    } else if (own && e is HttpException && e.code == 429) {
+                        // Too much is asked of RedGifs, which says nothing of this clip: the rest comes in some hours.
+                        AppLog.w("RedGifs is rate limiting; the run stops")
+                        break
                     } else {
                         AppLog.e("Failed to save ${clip.id}: ${e.message}", e.takeUnless { it is HttpException || isNetworkError(it) })
                         lib.markFailed(clip.id, reasonFor(e, OnlineSource.of(clip.id).label))
@@ -528,13 +543,15 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             }
         } catch (e: AuthException) {
             AppLog.e("Download stopped: signed out or session expired")
+            // (The one that was refused: you may have signed in anew meanwhile.)
+            if (own) AutoUpload.note(prefs) { it.copy(refused = e.token ?: prefs.token.hashCode()) }
         } catch (e: VerificationRequiredException) {
             AppLog.w("Download paused: RedGifs asks for a human check")
         } catch (e: CancellationException) {
             if (own) {
                 val left = ownLeft()
                 if (userPaused && left.isNotEmpty()) { prefs.downloadOwn = left; prefs.downloadOwnPaused = true } else if (userPaused) letGo(lib)
-                lib.updateDownload { if (prefs.downloadOwnPaused) progress.copy(running = false, paused = true, left = left.size, currentId = null, etaSec = -1, message = "Paused. $finishedOk saved, ${left.size} left.") else DownloadProgress() }
+                lib.updateDownload { if (prefs.downloadOwnPaused) progress.copy(running = false, paused = true, left = left.size, currentId = null, etaSec = -1, message = "Paused. $finishedOk saved, ${left.size} left.") else before }
                 throw e
             }
             // Paused by you (or stopped by Android): remember what's left so "Resume" continues from here.
@@ -618,14 +635,14 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     private fun ownEnded(p: DownloadProgress, gaveWay: Boolean, lostNetwork: Boolean, full: Boolean, signedOut: Boolean, check: String?): Result {
         val prefs = lib.prefs
         val left = ownLeft().size
-        if (lostNetwork && prefs.downloadNext.isEmpty()) { lib.updateDownload { DownloadProgress() }; return Result.retry() }
+        if (lostNetwork && prefs.downloadNext.isEmpty()) { lib.updateDownload { before }; return Result.retry() }
         when {
             // It counts as gone wrong, so it is tried again in some hours and not at once.
-            full -> { prefs.downloadOwn = emptyList(); if (!prefs.downloadFullSaid) { prefs.downloadFullSaid = true; notifyDone(Notices.FULL) } }
-            signedOut -> { letGo(lib); AutoUpload.note(prefs) { it.copy(refused = prefs.token.hashCode()) }; notifyDone(Notices.done(0, 0, needsCheck = false, signedOut = true)) }
+            full -> { letGo(lib, rest = true); if (!prefs.downloadFullSaid) { prefs.downloadFullSaid = true; notifyDone(Notices.FULL) } }
+            signedOut -> { letGo(lib); notifyDone(Notices.done(0, 0, needsCheck = false, signedOut = true)) }
             check != null -> { letGo(lib); prefs.pendingVerification = check; notifyVerify() }
             gaveWay || lostNetwork -> letGo(lib)
-            else -> prefs.downloadOwn = emptyList()
+            else -> letGo(lib, rest = true)
         }
         AppLog.i("Download of clips on RedGifs only ended: ${p.saved} saved, ${p.failed} failed, $left left" + listOfNotNull("gives way".takeIf { gaveWay }, "storage full".takeIf { full }, "session refused".takeIf { signedOut }, "human check".takeIf { check != null }).joinToString("") { ", $it" })
         val message = when {
@@ -635,7 +652,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             p.failed > 0 -> "Saved ${p.saved} clips, ${p.failed} failed. Open the Failed filter to see why and retry."
             else -> ""
         }
-        lib.updateDownload { if (message.isEmpty()) DownloadProgress() else p.copy(running = false, currentId = null, etaSec = -1, message = message, problem = full || signedOut || check != null, left = if (check != null) left else 0) }
+        lib.updateDownload { if (message.isEmpty()) before else p.copy(running = false, currentId = null, etaSec = -1, message = message, problem = full || signedOut || check != null, left = if (check != null) left else 0) }
         return Result.success()
     }
 

@@ -189,7 +189,7 @@ fun BackupSettings(vm: MainViewModel) {
             if (vm.autoBackupFiles) lib.cloudWaiting?.size.let { n ->
                 ActionRow(if (n == 0) Icons.Default.CloudDone else Icons.Default.CloudQueue, "Saved clips", when (n) {
                     null -> "Not looked at yet."
-                    0 -> "All in the cloud." + if (lib.keptOnline.isEmpty()) "" else " %,d more on RedGifs only.".format(lib.keptOnline.size)
+                    0 -> "All in the cloud." + if (lib.keptOnline.isEmpty()) "" else " %,d more ${lib.onlineLabel.replaceFirstChar(Char::lowercase)}.".format(lib.keptOnline.size)
                     else -> counted(n, "clip") + " not in the cloud yet." + if (vm.backupAuto) "\n" + vm.backupStatus.orEmpty().lineSequence().first() else ""
                 }, null, "automatic backup uploaded waiting elgiganten cloud")
             }

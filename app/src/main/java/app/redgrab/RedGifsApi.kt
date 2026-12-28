@@ -18,7 +18,8 @@ class BadAnswerException(chars: Int) : Exception("The site's answer couldn't be 
 internal fun jsonObject(text: String): JSONObject = try { JSONObject(text) } catch (e: org.json.JSONException) { throw BadAnswerException(text.length) }
 internal fun jsonArray(text: String): JSONArray = try { JSONArray(text) } catch (e: org.json.JSONException) { throw BadAnswerException(text.length) }
 
-class AuthException(val code: Int = 401) : IOException("RedGifs rejected the sign-in (expired or signed out)")
+/** [token]: the mark of the token that was refused, where one was sent. */
+class AuthException(val code: Int = 401, val token: Int? = null) : IOException("RedGifs rejected the sign-in (expired or signed out)")
 class HttpException(val code: Int, msg: String,
                     /** For HTTP 416: the file's real size, from the Content-Range header ("bytes star/total"), or -1. */
                     val rangeTotal: Long = -1,
@@ -293,7 +294,7 @@ class RedGifsApi(private val token: String, private val userAgent: String,
             http.newCall(req).execute().use { r ->
                 val body = r.text()
                 when {
-                    r.code == 401 || r.code == 403 -> throw AuthException(r.code)
+                    r.code == 401 || r.code == 403 -> throw AuthException(r.code, token.hashCode())
                     r.code == 429 -> {
                         // With a "subject", RedGifs wants a human check; without, it's plain rate limiting.
                         val subject = runCatching { JSONObject(body).optJSONObject("error")?.optString("subject") }.getOrNull()

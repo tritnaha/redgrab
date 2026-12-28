@@ -363,6 +363,18 @@ class CloudFillRunTest {
     private fun cut(): Nothing { net(null); throw java.net.UnknownHostException("no net") }
     /** Android runs what it has queued. */
     private fun goOn() = download(waitsForWifi())
+    /** What Settings says of them. */
+    private fun said(onWifi: Boolean = true) = CloudFill.said(state, CloudFill.holds(lib, onWifi))
+    /** The run is paused by you while it fetches [id]. */
+    private fun pauseAt(id: String) { whenFetched = { if (it == id) { DownloadWorker.stop(app); throw kotlinx.coroutines.CancellationException("stopped") } }; runCatching { download() }; whenFetched = {} }
+    private fun hoursPass(h: Int) = AutoUpload.note(prefs) { it.copy(askedAt = it.askedAt - h * 3_600_000L) }
+    /** RedGifs doesn't accept the token [of] (null: any). */
+    private fun refuses(of: String? = null) {
+        val ok = redGifsClientForTests!!
+        redGifsClientForTests = OkHttpClient.Builder().addInterceptor { c ->
+            if (of == null || c.request().header("Authorization") == "Bearer $of") Response.Builder().request(c.request()).protocol(Protocol.HTTP_1_1).code(401).message("x").body("{}".toResponseBody(null)).build()
+            else ok.newCall(c.request()).execute() }.build()
+    }
 
     @Test fun whatWaitsForWifiNeverGoesWithWhatYouAskForOverAnyConnection() {
         batch(wifi = true); known("mine"); net(false)
@@ -376,7 +388,7 @@ class CloudFillRunTest {
         assertEquals(listOf("mine"), fetched.toList())
         // Then they wait for Wi-Fi again.
         rest(); assertEquals("all but the place yours has here until it has gone up", 59, queue().size); assertTrue(waitsForWifi()); assertEquals(1, fetched.size)
-        assertEquals("80 clips · waiting for Wi-Fi", CloudFill.said(state, CloudFill.holds(prefs, lib.download.value, onWifi = false)))
+        assertEquals("80 clips · waiting for Wi-Fi", said(onWifi = false))
         assertFalse("nothing says so in the library: nobody asked for them", lib.download.value.waiting)
     }
 
@@ -404,7 +416,7 @@ class CloudFillRunTest {
         download(wifi = true)
         assertEquals("s", prefs.pendingVerification); assertTrue(queue().isEmpty()); assertFalse(prefs.resumeAfterVerify)
         assertTrue(lib.download.value.let { it.problem && it.left == 60 })
-        assertEquals("80 clips · RedGifs wants a human check", CloudFill.said(state, CloudFill.holds(prefs, lib.download.value, true)))
+        assertEquals("80 clips · RedGifs wants a human check", said())
         repeat(2) { look() }; assertTrue(queue().isEmpty())
         whenFetched = {}; net(false); AutoUpload.dirty = false; DownloadWorker.checked(app)
         assertTrue("nobody looks", AutoUpload.dirty); assertEquals(DownloadProgress(), lib.download.value)
@@ -457,7 +469,7 @@ class CloudFillRunTest {
         whenFetched = { if (it == ids[1]) { DownloadWorker.stop(app); throw kotlinx.coroutines.CancellationException("stopped") } }
         runCatching { download() }; whenFetched = {}; fetched.clear()
         assertEquals("Paused. 1 saved, 59 left.", lib.download.value.message)
-        all(); assertEquals(59, queue().size); assertEquals("79 clips · the download is paused", CloudFill.said(state, CloudFill.holds(prefs, lib.download.value, true)))
+        all(); assertEquals(59, queue().size); assertEquals("79 clips · the download is paused", said())
         // You save one: it alone.
         DownloadWorker.start(app, listOf("mine")); download(); repeat(3) { look() }
         assertEquals(listOf("mine"), fetched.toList()); assertEquals(59, queue().size)
@@ -475,7 +487,7 @@ class CloudFillRunTest {
     @Test fun pausingUploadsStopsItToo() {
         val ids = batch()
         prefs.uploadsPaused = true
-        assertEquals("80 clips · uploads are paused", CloudFill.said(state, CloudFill.holds(prefs, lib.download.value, true)))
+        assertEquals("80 clips · uploads are paused", said())
         download(); assertTrue(fetched.isEmpty()); assertTrue(queue().isEmpty())
         // Paused while it runs: after the clip that is on its way.
         prefs.uploadsPaused = false; look(); assertEquals(60, queue().size)
@@ -492,7 +504,7 @@ class CloudFillRunTest {
         assertEquals("RedGifs session expired. Sign in again.", lib.download.value.message); assertEquals(0, lib.download.value.left); assertTrue(queue().isEmpty())
         // With that session nothing is tried again, now or later.
         AutoUpload.note(prefs) { it.copy(askedAt = 0) }; all(); assertEquals(2, fetched.size); assertTrue(queue().isEmpty())
-        assertEquals("3 clips · sign in to RedGifs first", CloudFill.said(state, CloudFill.holds(prefs, lib.download.value, true)))
+        assertEquals("3 clips · sign in to RedGifs first", said())
         // A new one calls for the look, and it goes on where it was.
         whenFetched = {}; visitForTests = { "t2" }; AutoUpload.dirty = false; SessionRenewer.forget()
         assertTrue(runBlocking { SessionRenewer.renew(app, asked = true) }); assertTrue("nobody looks", AutoUpload.dirty)
@@ -508,6 +520,129 @@ class CloudFillRunTest {
         all()
         assertEquals(setOf("aa"), state.failed); assertEquals(setOf("bb", "cc"), state.cloudOnly.keys)
         assertEquals("1 clip · 1 failed", CloudFill.said(state))
+    }
+
+    /** What is synced comes with a sync, or once you ask: never because a run of the app's own list ended. */
+    @Test fun aRunOfItsOwnQueuesNothingOfYours() {
+        known("w1", "w2"); lib.setWatched("mine", true); net(true)
+        DownloadWorker.start(app, listOf("w1", "w2")); DownloadWorker.stop(app); DownloadWorker.clear(app)
+        val ids = (100..104).map { "c$it" }; online(ids); lib.markFailed("w1", "x"); quiet(); look(); assertEquals(ids, queue())
+        // Mobile data is turned off as it runs over it.
+        net(false); whenFetched = { if (it == ids[1]) prefs.syncWifiOnly = true }
+        download(); assertEquals(ids.take(2), fetched.toList()); assertTrue(mine().isEmpty()); assertEquals(1, state.failures.getValue("w1").attempts)
+        // Switched to be synced while one works: that asks for them, and they come next.
+        whenFetched = {}; prefs.syncWifiOnly = false; rest(); assertTrue(queue().isNotEmpty())
+        whenFetched = { DownloadWorker.start(app, lib.pendingWatched()) }; download(); assertEquals(listOf("w1", "w2"), mine())
+    }
+
+    /** One you save over mobile data doesn't bring the clips of a synced collection over it. */
+    @Test fun whatIsSyncedWaitsForWifiWhateverRanBefore() {
+        prefs.cloudOnlyMode = false; known("w1", "w2", "x"); lib.setWatched("mine", true); prefs.syncWifiOnly = true; net(false)
+        DownloadWorker.start(app, listOf("x")); download(); assertEquals(listOf("x"), fetched.toList())
+        assertEquals(listOf("w1", "w2"), mine()); assertTrue(waitsForWifi())
+    }
+
+    /** The list waited for Wi-Fi all day: the hours of rest are counted from when it was taken out, or went wrong. */
+    @Test fun theRestBeginsWhenTheRunEnds() {
+        val ids = batch(); pauseAt(ids[1]); assertEquals(59, queue().size); hoursPass(7)
+        DownloadWorker.clear(app); repeat(2) { look() }; assertTrue(queue().isEmpty()); assertEquals("79 clips · tried again later", said())
+        hoursPass(6); rest(); assertEquals("all but the place of the one that is here", 59, queue().size)
+        // A bad hour at RedGifs.
+        val next = queue().toSet(); hoursPass(7); gone = ids.toSet(); download(); repeat(2) { look() }
+        assertTrue(queue().isEmpty()); assertEquals(next, state.dead)
+    }
+
+    /** RedGifs says that it is asked too much: it isn't asked on, and no clip is marked for it. */
+    @Test fun whenRedGifsIsAskedTooMuchTheRunStops() {
+        online(listOf("aa", "bb", "cc")); quiet(); look(); assertEquals(3, queue().size)
+        var asked = 0; whenFetched = { asked++; throw HttpException(429, "too much") }; download()
+        assertEquals("one clip, tried three times", 3, asked); assertTrue(state.failures.isEmpty()); assertEquals(DownloadProgress(), lib.download.value)
+        repeat(2) { look() }; assertTrue(queue().isEmpty()); assertEquals("3 clips · tried again later", said())
+    }
+
+    /** Your queue stands over something else: the human check has nothing to do with its card, which is the way to go on with it. */
+    @Test fun theHumanCheckLeavesTheCardOfYourQueue() {
+        prefs.cloudOnlyMode = false; net(true); full("one", "two")
+        val card = lib.download.value; assertTrue("$card", card.problem && card.left == 2)
+        prefs.pendingVerification = "s"; DownloadWorker.checked(app)
+        assertEquals(card, lib.download.value); assertEquals(listOf("one", "two"), mine())
+    }
+    /** The phone is full as these are saved. */
+    private fun full(vararg ids: String) { known(*ids); DownloadWorker.start(app, ids.toList()); whenFetched = { throw java.io.IOException("ENOSPC (No space left on device)") }; download(); whenFetched = {} }
+
+    @Test fun settingsSaysSoWhenTheyDontGo() {
+        val ids = batch(); net(true); assertEquals("80 clips · go to the cloud by themselves", said())
+        download(); assertEquals("20 clips · go to the cloud by themselves", said())
+        // Your own queue stands, and its card was closed.
+        full("one", "two"); assertEquals("20 clips · the download is paused", said())
+        lib.updateDownload { DownloadProgress() }; rest(); assertTrue(queue().isEmpty()); assertEquals(2, mine().size); assertEquals(20, state.keptOnline.size); assertEquals("20 clips · the download is paused", said())
+        // While it waits it goes on by itself, and so do they.
+        assertTrue(DownloadWorker.resume(app)); assertEquals("20 clips · go to the cloud by themselves", said()); DownloadWorker.stop(app); DownloadWorker.clear(app)
+        // The phone has no room for them.
+        CloudFill.free = Long.MAX_VALUE / 2; look(); assertTrue(queue().isEmpty()); assertEquals("20 clips · not enough free space on the phone", said()); CloudFill.free = 0
+        // The cloud can't be reached.
+        AutoUpload.note(prefs) { it.gaveUp(System.currentTimeMillis()) }; look(); assertTrue(queue().isEmpty()); assertEquals("20 clips · tried again later", said())
+        AutoUpload.note(prefs) { it.copy(holdUntil = 0) }; assertEquals("20 clips · go to the cloud by themselves", said())
+        all(); assertEquals(ids.toSet(), state.cloudOnly.keys); assertEquals("0 clips", said())
+    }
+
+    /** You sign in while the app is still trying to renew the session that ran out: the new one isn't the one RedGifs refused. */
+    @Test fun theSessionThatWasRefusedIsTheOneThatIsRemembered() {
+        online(listOf("aa", "bb"), hd = false); quiet(); look(); SessionRenewer.forget()
+        refuses(of = "t"); visitForTests = { prefs.token = "t2"; null }
+        download(); assertTrue(fetched.isEmpty())
+        look(); assertEquals(listOf("aa", "bb"), queue()); assertEquals("2 clips · go to the cloud by themselves", said())
+        // Renewed out of sight, and the new one is refused as well: that is the end of it.
+        refuses(); visitForTests = { "t3" }; SessionRenewer.forget(); download()
+        assertEquals("t3", prefs.token); repeat(2) { look() }; assertTrue(queue().isEmpty()); assertEquals("2 clips · sign in to RedGifs first", said())
+    }
+
+    /** RedGifs refused a session for a while only: accepted again at your request, it counts, though it is the same one. */
+    @Test fun aSessionThatIsAcceptedAgainCounts() {
+        online(listOf("aa", "bb"), hd = false); quiet(); look(); SessionRenewer.forget()
+        val works = redGifsClientForTests; refuses(); visitForTests = { null }; download(); look(); assertTrue(queue().isEmpty()); assertEquals("2 clips · sign in to RedGifs first", said())
+        redGifsClientForTests = works; visitForTests = { "t" }
+        fun renew(asked: Boolean) { SessionRenewer.forget(); assertTrue(runBlocking { SessionRenewer.renew(app, asked) }); prefs.tokenExp = System.currentTimeMillis() / 1000 + 86_400; look() }
+        // (Renewed without being asked for, each refusal would bring the next try.)
+        renew(asked = false); assertTrue(queue().isEmpty())
+        renew(asked = true); assertEquals(listOf("aa", "bb"), queue())
+    }
+
+    /** One saved without a connection and taken out again leaves its run with Android: that one doesn't fetch what you paused. */
+    @Test fun aRunWithoutAQueueLeavesWhatYouPaused() {
+        val ids = batch(); pauseAt(ids[1]); fetched.clear(); known("mine"); net(null)
+        DownloadWorker.start(app, listOf("mine")); lib.setQueue(emptyList()); lib.markFailed("mine", Library.SKIPPED, dead = true)
+        net(true); goOn()
+        assertTrue(fetched.isEmpty()); assertTrue(prefs.downloadOwnPaused); assertEquals(ids.drop(1).take(59), queue()); assertTrue(lib.download.value.let { it.paused && it.left == 59 })
+        assertTrue(DownloadWorker.resume(app)); all(); assertEquals(ids.toSet(), state.cloudOnly.keys)
+    }
+
+    /** "Clear all" among the clips that wait to be saved, while the app's own run works: that isn't about these. */
+    @Test fun whatYouSetAsideIsntTheAppsOwnList() {
+        val ids = batch()
+        whenFetched = { if (it == ids[1]) { DownloadWorker.stop(app); DownloadWorker.clear(app); throw kotlinx.coroutines.CancellationException("stopped") } }
+        runCatching { download() }; whenFetched = {}; assertTrue(queue().isEmpty()); assertEquals(DownloadProgress(), lib.download.value)
+        rest(); assertEquals("all but the place of the one that is here", 59, queue().size)
+    }
+
+    @Test fun whatYourOwnRunSaidIsStillThereAfterwards() {
+        online((100..104).map { "c$it" }); quiet(); known("one", "two"); net(true); whenFetched = { if (it == "two") throw HlsSaver.Unsupported("x") }
+        DownloadWorker.start(app, listOf("one", "two")); download(); whenFetched = {}
+        val card = lib.download.value; assertEquals("Saved 1 clips, 1 failed. Open the Failed filter to see why and retry.", card.message)
+        // Through a run that loses its connection, and the one that follows.
+        rest(); assertEquals(5, queue().size); whenFetched = { cut() }; assertEquals(androidx.work.ListenableWorker.Result.retry(), download()); assertEquals(card, lib.download.value)
+        whenFetched = {}; net(true); download(); assertEquals(6, state.saved.size + state.cloudOnly.size); assertEquals(card, lib.download.value)
+        // Not what is over: signed in again, nothing says that the session has expired.
+        lib.updateDownload { DownloadProgress() }; online(listOf("late")); rest(); visitForTests = { null }; whenFetched = { throw AuthException() }; download(); whenFetched = {}
+        assertTrue(lib.download.value.problem); prefs.token = "t2"; look(); assertEquals(listOf("late"), queue()); download(); assertEquals(DownloadProgress(), lib.download.value)
+    }
+
+    /** You ask for the very clip that is on its way: it is saved, and nothing more is said. A run that could save nothing still says so. */
+    @Test fun askingForTheOneOnItsWaySaysNothing() {
+        val ids = batch(); net(true); whenFetched = { if (it == ids[1]) DownloadWorker.start(app, listOf(ids[1])) }
+        download(); whenFetched = {}; assertTrue(ids[1] in state.saved); assertEquals(listOf(ids[1]), mine()); goOn()
+        assertTrue(mine().isEmpty()); assertEquals(DownloadProgress(), lib.download.value); assertEquals(2, fetched.size)
+        lib.addExtra(plain("none").copy(hd = null)); DownloadWorker.start(app, listOf("none")); download(); assertEquals("Saved 0 clips.", lib.download.value.message)
     }
 
     // ---- clips that go, or are there already ----
@@ -573,6 +708,50 @@ class CloudFillRunTest {
         assertTrue(lib.sentBefore().isEmpty())
     }
 
+    private fun taken(id: String): String { lib.askCloud(CloudTask.FETCH, listOf(id)); look(); runBlocking { BackupWorker(app, params()).doWork() }; return file(id).readText() }
+    private fun put(id: String, text: String) { file(id).writeText(text); lib.markSaved(id, Quality.HD) }
+
+    /** 13.125 left the note "stays on the phone" with clips that it took off the phone: they are looked for in the cloud all the same, and the note goes. */
+    @Test fun oneTheCloudHasIsTakenFromThereWhateverWasNotedOfIt() {
+        prefs.cloudOnlyMode = false; val ids = (100..104).map { "c$it" }; online(ids)
+        ids.forEach { put(it, "clip $it as it was") }; all(); assertEquals(5, up().size); ids.forEach { lib.offload(it) }
+        lib.setStay(ids.take(4), Stay.PHONE); lib.setStay(ids.drop(4), Stay.NEVER)
+        prefs.cloudOnlyMode = true; all()
+        assertTrue("fetched again: $fetched", fetched.isEmpty()); assertEquals(5, up().size)
+        for (s in listOf(state, restarted())) { assertEquals(ids.take(4).toSet(), s.cloudOnly.keys); assertEquals(mapOf(ids[4] to Stay.NEVER), s.stays); assertEquals(setOf(ids[4]), s.keptOnline) }
+    }
+
+    /** One you ask to save while the app looks for it in the cloud goes where you want it. */
+    @Test fun oneYouSaveIsntTakenOverMeanwhile() {
+        prefs.cloudOnlyMode = false; online(listOf("aa", "bb")); for (id in listOf("aa", "bb")) put(id, "clip $id as it was")
+        all(); lib.offload("aa"); lib.offload("bb"); prefs.cloudOnlyMode = true; look(); assertEquals(BackupJob.Kind.Move, BackupJob.current(prefs)?.kind)
+        // The look in the cloud ends while its file, which RedGifs has made anew, is on its way: "Phone and cloud".
+        DownloadWorker.start(app, listOf("aa")); lib.setStay(listOf("aa"), Stay.PHONE)
+        whenFetched = { runBlocking { BackupWorker(app, params()).doWork() } }; download(); whenFetched = {}
+        assertEquals(setOf("bb"), state.cloudOnly.keys); assertEquals(setOf("aa"), state.saved); assertTrue(state.cloudFiles.values.none { it.clip == "aa" })
+        all(); assertEquals(setOf("aa"), state.saved); assertEquals("clip aa", file("aa").readText()); assertEquals(mapOf("aa" to Stay.PHONE), state.stays)
+    }
+
+    /** With edits uploaded as files, the cloud may hold more than one file of a clip under its name: it is the whole clip that counts. */
+    @Test fun anEditInTheCloudIsntTakenForItsClip() {
+        prefs.cloudOnlyMode = false; prefs.uploadEdits = true
+        val whole = "the whole clip"; val cut = EditParams(0, 1000, 0, 0, mute = true)
+        fun edit(id: String, to: String) { val c = state.clips.first { it.id == id }; val r = lib.recipeAfter(c, cut)!!; lib.replaceFile(c, File(app.cacheDir, "e.mp4").also { it.writeText(to) }); lib.noteEdit(Quality.HD.fileName(id), to.length.toLong(), r); lib.rescan() }
+        fun original(id: String) { lib.replaceFile(state.clips.first { it.id == id }, File(app.cacheDir, "o.mp4").also { it.writeText("$whole $id") }); lib.store.deleteEdit(Quality.HD.fileName(id)); lib.rescan() }
+        val ids = listOf("one", "thentrim", "trimback", "trimfirst", "firstback", "twice", "goneback", "goneedit"); online(ids)
+        for (id in ids) put(id, "$whole $id"); for (id in listOf("trimfirst", "firstback", "goneedit")) edit(id, "short $id")
+        rest(); for (id in listOf("thentrim", "trimback", "twice", "goneback")) edit(id, "trimmed $id"); rest(); edit("twice", "even less"); for (id in listOf("trimback", "firstback", "goneback")) original(id); rest()
+        assertEquals("each file once", 8 + 4 + 2, up().size)
+        ids.forEach { lib.offload(it) }; for (id in listOf("goneback", "goneedit")) lib.markFailed(id, "gone", dead = true)
+        // What RedGifs has is the whole clip too.
+        prefs.cloudOnlyMode = true; prefs.uploadEdits = false; all()
+        assertEquals(ids.toSet(), state.cloudOnly.keys)
+        // From the cloud where that is the whole clip for sure; else from RedGifs. What it no longer has: the most there is.
+        assertEquals(setOf("trimback", "trimfirst", "firstback"), fetched.toSet())
+        for (id in listOf("one", "thentrim", "twice", "goneback")) assertEquals("$whole $id", taken(id)); assertEquals("short goneedit", taken("goneedit"))
+        for (id in fetched.toList()) assertEquals("clip $id", taken(id))
+    }
+
     /** "Phone and cloud", picked for one that is on RedGifs only: a look while the sheet that follows is open doesn't take it back. */
     @Test fun whereYouWantOneIsntTakenBack() {
         online(listOf("aa", "bb")); quiet()
@@ -602,5 +781,7 @@ class CloudFillRunTest {
         val r = lib.restoreBackup({ zip.inputStream() }, setOf(Backup.Part.Clips)) {}
         assertEquals(41 to 3, r.clips to r.keptOnline); assertEquals(setOf(ids[0], ids[1], "mine"), state.keptOnline); assertEquals(38, state.newCount)
         look(); assertEquals(setOf(ids[0], ids[1], "mine"), queue().toSet())
+        // A backup made there before RedGifs has been synced says the same.
+        val again = lib.backupData(withFiles = false); assertTrue(lib.raw.isEmpty()); assertEquals(ids.drop(2), again.unsaved)
     }
 }

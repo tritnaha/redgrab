@@ -950,7 +950,7 @@ private fun SavedStates(vm: MainViewModel, s: LibraryState, basic: Boolean) {
         { Text("In my cloud only · %,d".format(s.cloudOnly.size)) })
     if (s.keptOnline.isNotEmpty()) FilterChip(vm.filter == Filter.Online,
         { vm.filter = if (vm.filter == Filter.Online) Filter.Saved else Filter.Online },
-        { Text("On RedGifs only · %,d".format(s.keptOnline.size)) },
+        { Text("${s.onlineLabel} · %,d".format(s.keptOnline.size)) },
         leadingIcon = { Icon(Icons.Default.Cloud, null, Modifier.size(16.dp)) })
     if (s.unseen.isNotEmpty()) FilterChip(vm.filter == Filter.Unseen,
         { vm.filter = if (vm.filter == Filter.Unseen) Filter.Saved else Filter.Unseen },

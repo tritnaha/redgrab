@@ -28,11 +28,20 @@ internal fun Library.backupData(withFiles: Boolean): Backup.Data = synchronized(
         // As the library holds them (the same as its database): likes and collections, saved ones, imported files.
         clips = raw.mapIndexed { i, c -> ClipRow.of(c, ClipRow.LIBRARY, i) } + extras.mapIndexed { i, c -> ClipRow.of(c, ClipRow.EXTRA, i) } +
             imports.mapIndexed { i, c -> ClipRow.of(c, ClipRow.IMPORTED, i) },
-        hidden = store.hidden(), onlineOnly = store.onlineOnly(), unsaved = _state.value.let { s -> raw.map { it.id }.filter { it !in s.saved && it !in s.away } }, cloudOnly = store.cloudOnly(), stays = store.stays(), copies = store.copies(), edits = store.edits(), niches = store.niches(),
+        hidden = store.hidden(), onlineOnly = store.onlineOnly(), unsaved = unsaved(), cloudOnly = store.cloudOnly(), stays = store.stays(), copies = store.copies(), edits = store.edits(), niches = store.niches(),
         overrides = store.overrides(), localCols = store.localCollections(), members = store.localMembers(), watched = store.watched(),
         shown = store.shownRows(), events = store.events(0, Int.MAX_VALUE), syncs = store.syncs(),
         dislikes = dislikes.now(), values = prefs.backupValues(),
     )
+}
+
+/**
+ * Likes and clips of your collections that are saved nowhere. After a restore they are among the [Library.extras] until RedGifs has been synced; one that
+ * is there because you saved it from Online isn't such a clip: it is wanted.
+ */
+private fun Library.unsaved(): List<String> {
+    val s = _state.value
+    return (raw + extras.filter { c -> c.sources.none { it in OnlineSource.SAVED_LABELS } }).map { it.id }.filter { it !in s.saved && it !in s.away }
 }
 
 /** The files a backup with files takes: each clip and picture at the top of the save folder and in its imported folder, folders in there too. */

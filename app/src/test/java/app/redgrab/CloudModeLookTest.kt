@@ -103,7 +103,13 @@ class CloudModeLookTest {
             val before = lib.state.value.failures
             lib.prefs.pendingVerification = "s"; lib._state.update { it.copy(failures = before + (1..15).associate { n -> "r$n" to Failure("x", 1, 1, 1, dead = n > 3) }) }
             settings("space-held") { vm.settingsQuery = "on redgifs only" }
-            lib.prefs.pendingVerification = null; lib._state.update { it.copy(failures = before) }; lib.prefs.syncWifiOnly = true; lib.prefs.autoBackupWifi = true; vm.keep = Keep.Backup
+            // One of another site among them, and no room on the phone.
+            val one = lib.state.value; val other = new.copy(id = OnlineSource.Reddit.prefix + "x"); CloudFill.free = Long.MAX_VALUE / 2; lib.prefs.pendingVerification = null
+            lib._state.update { it.copy(clips = it.clips + other, onlineOnly = it.onlineOnly + other.id) }
+            settings("space-full") { vm.settingsQuery = "on their sites only" }; settings("backup-full") { vm.settingsQuery = "automatic uploaded" }
+            screen("list-full", { LibraryScreen(vm, androidx.compose.material3.SnackbarHostState(), {}, {}, {}) })
+            CloudFill.free = CloudFill.FREE; lib._state.value = one
+            lib._state.update { it.copy(failures = before) }; lib.prefs.syncWifiOnly = true; lib.prefs.autoBackupWifi = true; vm.keep = Keep.Backup
             settings("chips-Backup") { vm.settingsQuery = "save redgifs videos to" }
             settings("choice") { vm.keepShown = true }; vm.keepShown = false
             settings("move") { vm.cloudMoveAsk = CloudMoveAsk(listOf("a"), 4742, 40_100_000_000, false) }; vm.cloudMoveAsk = null
