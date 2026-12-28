@@ -167,6 +167,8 @@ object LookModel {
     /** As when the app has just started, on a phone the library fits ([library]) or doesn't. */
     internal fun restartForTests(library: Boolean) {
         found = library
+        // (Of the start before: what it finds would be said of this one.)
+        kotlinx.coroutines.runBlocking { for (k in halves.values) k.earlier?.cancelAndJoin() }
         for (k in halves.values) { k.asked = false; k.refused = false; k.crashes = -1; k.idleTries = 0; k.now.value = State.Missing; k.newer.value = null }
     }
 
