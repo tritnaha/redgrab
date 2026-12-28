@@ -36,7 +36,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
-/** What makes the picture check quick: whose turn it is with the model, a video's pieces side by side, and looking while the next picture is read. */
+/** What makes the picture check quick: whose turn it is with the model, a video's pieces, and looking while the next picture is read. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], application = RedGrabApp::class)
@@ -124,7 +124,7 @@ class LookPaceTest {
         assertEquals(emptyList<LongRange>(), FilmPlaces.of(Random(2).nextBytes(5_000), MOMENTS))
     }
 
-    // ---- its pieces side by side ----
+    // ---- its pieces ----
 
     private fun served(film: ByteArray, wait: Long = 0, asked: MutableList<Int> = Collections.synchronizedList(ArrayList())) = LocalServer(false) { q ->
         val (from, to) = q.headers.getValue("range").removePrefix("bytes=").split('-').map { it.toInt() }
@@ -132,23 +132,10 @@ class LookPaceTest {
         Answer(206, film.copyOfRange(from, end), mapOf("Content-Range" to "bytes $from-${end - 1}/${film.size}"))
     }
 
-    @Test fun whatComesNextIsFetchedWhileTheTableIsRead() {
-        val f = Film(); val asked = Collections.synchronizedList(ArrayList<Int>())
-        served(f.bytes, wait = 300, asked = asked).use { s ->
-            RangedVideo(OkHttpClient(), s.at("127.0.0.1"), 10_000, piece = 2_000, first = 1, more = 1, moments = MOMENTS, aside = { w -> pool.execute(w) }).use { v ->
-                val b = ByteArray(1_000); val from = System.nanoTime(); assertEquals(1_000, v.readAt(0, b, 0, 1_000)); assertArrayEquals(f.bytes.copyOf(1_000), b)
-                for (p in FilmPlaces.of(f.bytes, MOMENTS)) { val c = ByteArray((p.last - p.first + 1).toInt()); assertEquals(c.size, v.readAt(p.first, c, 0, c.size)); assertArrayEquals(f.bytes.copyOfRange(p.first.toInt(), p.last.toInt() + 1), c) }
-                val ms = (System.nanoTime() - from) / 1_000_000
-                // One request after the other would be 300 ms for each.
-                assertTrue("$ms ms for ${asked.size} requests", ms < 300L * asked.size - 200); assertTrue(asked.sum() < f.bytes.size)
-            }
-        }
-    }
-
-    @Test fun onASlowLineThePicturesComeOneByOneAndNoMoreThanThem() {
+    @Test fun thePicturesComeOneByOneAndNoMoreThanThem() {
         val f = Film(); val asked = Collections.synchronizedList(ArrayList<Int>())
         served(f.bytes, wait = 100, asked = asked).use { s ->
-            RangedVideo(OkHttpClient(), s.at("127.0.0.1"), 10_000, piece = 2_000, first = 1, more = 20, moments = MOMENTS, aside = { w -> pool.execute(w) }, quick = 50).use { v ->
+            RangedVideo(OkHttpClient(), s.at("127.0.0.1"), 10_000, piece = 2_000, first = 1, more = 20, moments = MOMENTS).use { v ->
                 v.readAt(0, ByteArray(1_000), 0, 1_000); Thread.sleep(300); assertEquals("Nothing ahead", 1, asked.size)
                 val places = FilmPlaces.of(f.bytes, MOMENTS)
                 for ((i, p) in places.withIndex()) { val c = ByteArray((p.last - p.first + 1).toInt()); assertEquals(c.size, v.readAt(p.first, c, 0, c.size)); assertArrayEquals(f.bytes.copyOfRange(p.first.toInt(), p.last.toInt() + 1), c); assertEquals(i + 2, asked.size) }
@@ -160,7 +147,7 @@ class LookPaceTest {
     @Test fun readHereAndThereAtOnceItIsAlwaysWhatIsThere() {
         val f = Film(); val asked = Collections.synchronizedList(ArrayList<Int>())
         served(f.bytes, asked = asked).use { s ->
-            RangedVideo(OkHttpClient(), s.at("127.0.0.1"), 60_000, piece = 1_500, first = 3, more = 4, moments = MOMENTS, aside = { w -> pool.execute(w) }).use { v ->
+            RangedVideo(OkHttpClient(), s.at("127.0.0.1"), 60_000, piece = 1_500, first = 3, more = 4, moments = MOMENTS).use { v ->
                 val r = Random(2)
                 List(200) {
                     val at = r.nextInt(f.bytes.size); val n = r.nextInt(1, 9_000)
@@ -191,7 +178,7 @@ class LookPaceTest {
         return PhoneLooker(app, scope, LookNet(scope, { File("there") }, { model }, { true }, sure), LookNet<LongArray>(scope, { File("there") }, { error("no") }, { true }, sure)) { true }
     }
     private fun clip(id: String) = Clip(id = id, hd = null, sd = "https://example.net/$id.mp4", thumb = null, duration = 5.0, width = 1, height = 1, hasAudio = false, user = "", created = 0, sources = emptySet())
-    private fun timed(l: PhoneLooker, id: String, stuck: Int = 0): Pair<Int, Long> = runBlocking { Slow.asked.set(0); Slow.stuck = stuck; val from = System.nanoTime(); l.moments(clip(id)).size to (System.nanoTime() - from) / 1_000_000 }
+    private fun timed(l: PhoneLooker, id: String, stuck: Int = 0): Pair<Int, Long> = runBlocking { Slow.asked.set(0); Slow.stuck = stuck; val from = System.nanoTime(); l.moments(clip(id))!!.size to (System.nanoTime() - from) / 1_000_000 }
 
     @Test @Config(shadows = [Slow::class]) fun eachMomentIsLookedAtWhileTheNextIsRead() {
         val l = looker(300); timed(l, "first")

@@ -252,7 +252,7 @@ internal fun checkLine(picture: LookModel.State, words: LookModel.State, own: Bo
     return when {
         picture != LookModel.State.Ready -> line(picture, LookHalf.Picture)
         own && words != LookModel.State.Ready -> "Own words: " + line(words, LookHalf.Words).replaceFirstChar(Char::lowercase)
-        newer == LookModel.State.Missing -> "Faster file (${megabytes(LookHalf.Picture.bytes)}) comes over Wi-Fi"
+        newer == LookModel.State.Missing -> "Faster file over Wi-Fi"
         newer != null -> "Faster file: " + line(newer, LookHalf.Picture).replaceFirstChar(Char::lowercase)
         else -> line(picture, LookHalf.Picture)
     }

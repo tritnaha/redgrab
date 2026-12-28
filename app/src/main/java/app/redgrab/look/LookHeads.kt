@@ -132,9 +132,10 @@ class LookHeads private constructor(
     companion object {
         private const val TINY = 1e-9
         /**
-         * [Cuts.settled] for the lines this was counted with, as they come. On 1,302 clips the four together then need 2.0 moments a video
-         * instead of 3, and not one clip of those kinds was hidden or blurred less for it (7 others less). Any other line, and one that has
-         * learned, stops only below [Cuts.no]: of what their videos hide that lost 1 in 750, as far up as for the four it would be 1 in 115.
+         * [Cuts.settled] for the lines this was counted with, as they come. On 1,299 clips the four together then need 2 moments a video
+         * instead of 3, and not one clip of those kinds was hidden or blurred less for it. With only one of the four on, up to 1 in 100 clips
+         * of its kind is open instead of blurred, and none instead of hidden. Any other line, and one that has learned, stops only below
+         * [Cuts.no]: of what their videos hide that lost 1 in 750, as far up as for the four it would be 1 in 115.
          */
         private const val EARLY = .2f
         private val COUNTED = setOf(DislikeWords.BLACK_MAN, DislikeWords.BLACK_WOMAN, DislikeWords.INTERRACIAL, DislikeWords.MEN_ONLY)

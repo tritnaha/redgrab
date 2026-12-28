@@ -132,12 +132,12 @@ class JudgingTest {
 
     /** The made-up eye: what it was asked to look at, and how many at a time. */
     private inner class Eye : Looker {
-        val looked = ArrayList<String>(); val filmed = ArrayList<String>(); var held: CompletableDeferred<Unit>? = null; var blind = false
+        val looked = ArrayList<String>(); val filmed = ArrayList<String>(); var held: CompletableDeferred<Unit>? = null; var blind = false; var away = false
         /** So long it takes for one look. */
         var takes = 0L
         var atOnce = 0; var most = 0
         override suspend fun picture(c: Clip): FloatArray? { looked += c.id; atOnce++; most = maxOf(most, atOnce); try { held?.await(); if (takes > 0) delay(takes) } finally { atOnce-- }; return if (blind) null else score(c.id) }
-        override suspend fun moments(c: Clip): List<FloatArray> { filmed += c.id; return if (c.id.hashCode() % 9 == 0) emptyList() else List(3) { score(c.id + it) } }
+        override suspend fun moments(c: Clip): List<FloatArray>? { filmed += c.id; return if (away) null else if (c.id.hashCode() % 9 == 0) emptyList() else List(3) { score(c.id + it) } }
         override suspend fun sentence(s: String): FloatArray? = error("nothing is said here")
     }
 
@@ -238,6 +238,15 @@ class JudgingTest {
         pass(300_000); assertEquals(setOf(Judging.TRIES), site.eye.looked.groupingBy { it }.eachCount().values.toSet()); assertNull(store.now().list[0].saw)
         // The next time it is opened, once more.
         j.close(); site.eye.blind = false; j.open(); until("not looked at") { store.now().list[0].saw != null }
+    }
+
+    /** A video that can't be had now says nothing about the clip: what the check makes of it isn't noted before that. */
+    @Test fun aVideoThatCantBeHadNowIsNotNotedAsAnAnswer() {
+        site.eye.away = true; val j = begin(); j.begun(); repeat(12) { j.ready(); j.answer(); pass(300) }; pass(20_000)
+        val open = store.now().list.filter { it.saw == null }.map { it.clip }
+        assertTrue("no video was asked for", site.eye.filmed.isNotEmpty()); assertTrue(open.isNotEmpty() && open.all { it in site.eye.filmed })
+        assertTrue(store.now().list.none { it.clip in site.eye.filmed && it.saw != null })
+        site.eye.away = false; j.close(); j.open(); until("not looked at") { store.now().list.none { it.clip in open && it.saw == null } }
     }
 
     @Test fun afterARestartItGoesOnWhereItWas() {

@@ -99,7 +99,7 @@ class DislikeDraftTest {
         assertEquals("No connection", checkLine(LookModel.State.Failed("No connection"), r, true, 0))
         for (h in LookHalf.entries) assertTrue(checkLine(r, m, h == LookHalf.Words, 193_000_000).length <= 40)
         // The new file is still to come while the one before does the work.
-        assertEquals("Faster file (91 MB) comes over Wi-Fi", checkLine(r, r, true, 5, m)); assertEquals("Faster file: downloading 50% of 91 MB", checkLine(r, m, false, 5, LookModel.State.Fetching(LookHalf.Picture.bytes / 2 + 1)))
+        assertEquals("Faster file over Wi-Fi", checkLine(r, r, true, 5, m)); assertEquals("Faster file: downloading 50% of 91 MB", checkLine(r, m, false, 5, LookModel.State.Fetching(LookHalf.Picture.bytes / 2 + 1)))
         assertEquals("Faster file: couldn't be downloaded", checkLine(r, m, false, 5, LookModel.State.Failed("Couldn't be downloaded")))
         assertEquals("What is missing altogether comes first", "Own words: not downloaded · 70 MB", checkLine(r, m, true, 5, m)); assertEquals("No connection", checkLine(LookModel.State.Failed("No connection"), r, true, 0, m))
     }

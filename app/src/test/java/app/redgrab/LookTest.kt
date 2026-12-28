@@ -300,31 +300,31 @@ class LookTest {
     @Test fun theMomentsOfAVideo() = runBlocking {
         filmed(1_200_000, 3_700_000, 6_200_000)
         val c = clip("a", null, sd = "https://example.net/a.mp4"); val e = Heard<FloatArray>(); val l = looker(e)
-        assertEquals(3, l.moments(c).size); assertEquals(3, e.asked.size)
+        assertEquals(3, l.moments(c)!!.size); assertEquals(3, e.asked.size)
         assertArrayEquals(Squash.toInput(IntArray(2000) { 0xff000000.toInt() + 60 }, 50, 40), e.asked[0], 0f)
         l.moments(c); assertEquals("Seen before", 3, e.asked.size); assertEquals("0 clips looked at, 1 video, 0 in vain", pace.line()!!.substringBefore(", a "))
         // The model fails at the second one. That is no reason to go by the first alone from then on.
         val n = AtomicInteger(); val m = looker(says { if (n.incrementAndGet() == 2) error("once") else floatArrayOf(1f) }, restMs = 0)
-        assertEquals(1, m.moments(c).size); assertEquals(3, m.moments(c).size)
+        assertNull("not by the first alone", m.moments(c)); assertEquals(3, m.moments(c)!!.size)
     }
 
     /** What settles a clip ends the reading of its video; who needs more later has only the rest looked at. */
     @Test fun aVideoIsLookedAtNoFurtherThanNeeded() = runBlocking {
         filmed(1_200_000, 3_700_000, 6_200_000)
         val c = clip("a", null, sd = "https://example.net/a.mp4"); val e = Heard<FloatArray>(); val l = looker(e)
-        assertEquals(1, l.moments(c) { true }.size); assertEquals(1, e.asked.size)
-        assertEquals("in memory", 1, l.moments(c) { it.size == 1 }.size); assertEquals(1, e.asked.size)
-        assertEquals(2, l.moments(c) { it.size == 2 }.size); assertEquals(2, e.asked.size)
-        assertEquals(3, l.moments(c).size); assertEquals(3, e.asked.size)
+        assertEquals(1, l.moments(c) { true }!!.size); assertEquals(1, e.asked.size)
+        assertEquals("in memory", 1, l.moments(c) { it.size == 1 }!!.size); assertEquals(1, e.asked.size)
+        assertEquals(2, l.moments(c) { it.size == 2 }!!.size); assertEquals(2, e.asked.size)
+        assertEquals(3, l.moments(c)!!.size); assertEquals(3, e.asked.size)
         // The most telling one first, and each of them once.
         assertEquals(listOf(60, 0, 120).map { b -> Squash.toInput(IntArray(2000) { 0xff000000.toInt() + b }, 50, 40).toList() }, e.asked.map { it!!.toList() })
-        assertEquals("all of them are there", 3, l.moments(c) { true }.size); assertEquals(3, e.asked.size); assertEquals("0 clips looked at, 1 video, 0 in vain", pace.line()!!.substringBefore(", a "))
+        assertEquals("all of them are there", 3, l.moments(c) { true }!!.size); assertEquals(3, e.asked.size); assertEquals("0 clips looked at, 1 video, 0 in vain", pace.line()!!.substringBefore(", a "))
         // The same picture for two moments is looked at once and counts twice.
         filmed(1_200_000, 3_700_000, 6_200_000); ShadowMediaMetadataRetriever.addFrame("MediaDataSource", 6_200_000L, Bitmap.createBitmap(50, 40, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff000000.toInt() + 60) })
-        assertEquals(3, l.moments(clip("b", null, sd = "https://example.net/b.mp4")).size); assertEquals(5, e.asked.size)
+        assertEquals(3, l.moments(clip("b", null, sd = "https://example.net/b.mp4"))!!.size); assertEquals(5, e.asked.size)
         // The model fails while the rest is looked at: what was known stays, and the rest is asked for again.
         val n = AtomicInteger(); val m = looker(says { if (n.incrementAndGet() == 2) error("once") else floatArrayOf(1f) }, restMs = 0)
-        assertEquals(1, m.moments(c) { true }.size); assertEquals(1, m.moments(c).size); assertEquals(3, m.moments(c).size); assertEquals(4, n.get())
+        assertEquals(1, m.moments(c) { true }!!.size); assertNull("one is no answer to who wants more", m.moments(c)); assertEquals("and stays one to who doesn't", 1, m.moments(c) { true }!!.size); assertEquals(3, m.moments(c)!!.size); assertEquals(4, n.get())
     }
 
     /** Android's reader with a video it can make nothing of: it reads here and there and gives up. */
@@ -338,10 +338,10 @@ class LookTest {
             val c = clip("a", null, sd = s.at("127.0.0.1"))
             // Not at all while the model can't be used: what came would be of no use.
             var bad = true; val l = looker(says { if (bad) error("bad") else floatArrayOf(1f) }, restMs = 1000)
-            assertNull(l.picture(clip("b", drawn(50, 50).second))); assertEquals(0, l.moments(c).size); assertEquals(0, s.asked.size)
+            assertNull(l.picture(clip("b", drawn(50, 50).second))); assertNull(l.moments(c)); assertEquals(0, s.asked.size)
             bad = false; delay(1100)
-            assertEquals(0, l.moments(c).size); assertEquals(4, s.asked.size)
-            assertEquals(0, l.moments(c).size); assertEquals(4, s.asked.size)
+            assertEquals(0, l.moments(c)!!.size); assertEquals(4, s.asked.size)
+            assertEquals(0, l.moments(c)!!.size); assertEquals(4, s.asked.size)
         }
     }
 
@@ -359,11 +359,11 @@ class LookTest {
         LocalServer(false) { a -> val (f, t) = a.headers.getValue("range").removePrefix("bytes=").split('-').map { it.toInt() }; Answer(206, film.copyOfRange(f, minOf(t + 1, film.size)), mapOf("Content-Range" to "bytes $f-${minOf(t, film.size - 1)}/${film.size}")) }.use { s ->
             val c = clip("a", null, sd = s.at("127.0.0.1")); var room = false
             val l = PhoneLooker(app, scope, LookNet<FloatArray>(scope, { File("there") }, { says { floatArrayOf(1f) } }, { room }, none), net(says { error("not asked for") })) { true }
-            repeat(5) { assertEquals(0, l.moments(c).size) }
+            repeat(5) { assertNull(l.moments(c)) }
             assertEquals("the video was read although nothing could be looked at", 0, s.asked.size)
-            room = true; assertEquals(3, l.moments(c).size)
+            room = true; assertEquals(3, l.moments(c)!!.size)
             // Open already: it needs no more room.
-            room = false; assertEquals(3, l.moments(clip("b", null, sd = s.at("127.0.0.1"))).size)
+            room = false; assertEquals(3, l.moments(clip("b", null, sd = s.at("127.0.0.1")))!!.size)
         }
     }
 
@@ -409,7 +409,7 @@ class LookTest {
         LookModel.start(app)
         assertEquals(LookModel.State.Unsupported, LookModel.state(app).value)
         val l = PictureCheck.of(app)
-        assertNull(l.picture(clip("a", drawn(50, 50).second))); assertNull(l.sentence("a dog")); assertEquals(emptyList<FloatArray>(), l.moments(clip("a", null, hd = "https://example.net/a.mp4")))
+        assertNull(l.picture(clip("a", drawn(50, 50).second))); assertNull(l.sentence("a dog")); assertNull(l.moments(clip("a", null, hd = "https://example.net/a.mp4")))
         app.onTrimMemory(80); PictureCheck.close(); LookModel.remove(app)
         assertEquals(0L, LookModel.bytes(app)); assertEquals(LookModel.State.Unsupported, LookModel.state(app).value)
         PictureCheck.forTests = object : Looker { override suspend fun picture(c: Clip) = null; override suspend fun moments(c: Clip) = emptyList<FloatArray>(); override suspend fun sentence(s: String) = null }
@@ -506,15 +506,15 @@ class LookTest {
             assertNotNull(l.picture(clip("b", thumb))); assertEquals(listOf(old.name), opened)
             // There it is: the next picture is looked at with it, and the old one is gone.
             val seen = java.util.Collections.synchronizedSet(HashSet<LookModel.State>())
-            // (Settings measures what is there at the moment "newer" is over: the old one must be gone by then.)
-            val left = java.util.Collections.synchronizedList(ArrayList<Boolean>()); val watch = launch(Dispatchers.Unconfined) { newer.collect { if (it == null) left += old.exists() } }
+            // (Settings measures what is there at the moment "newer" is over: the old one doesn't count by then.)
+            val left = java.util.Collections.synchronizedList(ArrayList<Long>()); val watch = launch(Dispatchers.Unconfined) { newer.collect { if (it == null) left += LookModel.bytes(app) } }
             assertEquals(CheckedFetch.End.Done, LookModel.attempt(app) { seen += state.value; seen += newer.value!! })
             assertTrue(LookModel.State.Ready in seen && seen.any { it is LookModel.State.Fetching }); assertNull(newer.value); assertEquals(LookModel.State.Ready, state.value)
-            watch.cancel(); assertEquals(listOf(false), left)
-            assertFalse(old.exists()); assertEquals(new, LookModel.file(app)); assertNotNull(l.picture(clip("c", thumb))); assertEquals(listOf(old.name, new.name), opened)
-            // The app was closed between the two: the old one goes at the next start.
-            LookModel.restartForTests(library = true); zeros(old, before); LookModel.state(app); assertEquals(new, LookModel.file(app)); LookModel.renew(app)
-            withTimeout(5_000) { while (old.exists()) delay(20) }; assertNull(newer.value)
+            watch.cancel(); assertEquals(listOf(LookModel.BYTES), left)
+            assertTrue("kept until the new one has answered", old.exists()); assertEquals(new, LookModel.file(app)); assertNotNull(l.picture(clip("c", thumb))); assertFalse(old.exists()); assertEquals(listOf(old.name, new.name), opened)
+            // The app was closed between the two: nothing is fetched again, and the old one goes with the next answer.
+            LookModel.restartForTests(library = true); PictureCheck.close(); zeros(old, before); LookModel.state(app); assertEquals(new, LookModel.file(app)); LookModel.renew(app); assertNull(newer.value)
+            assertNotNull(l.picture(clip("d", thumb))); assertFalse(old.exists())
             // Only the old one there, and damaged: that is said, and the new one is what "Try again" fetches.
             new.delete(); zeros(old, before); LookModel.fetcherForTests = null; assertFalse(LookModel.guard(app).sound()); assertFalse(old.exists()); assertEquals(LookModel.State.Failed("The file was damaged"), state.value)
             LookModel.start(app); assertEquals(LookModel.State.Waiting, state.value)
@@ -538,6 +538,58 @@ class LookTest {
             var told = false; LookModel.attempt(app) { if (!told) { told = true; LookModel.guard(app).refuse() } }
             assertTrue(told); assertEquals(LookModel.State.Unsupported, state.value); assertNull(LookModel.file(app))
         } finally { LookModel.fetcherForTests = null; LookModel.remove(app); look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    /** The new file can't be used on this phone, or makes the app close: the one before goes on doing its work, and the new one isn't fetched again. */
+    @Test fun aNewFileThatDoesntWorkHereGivesWayToTheOneBefore() = runBlocking {
+        LookModel.restartForTests(library = true); runCatching { WorkManager.initialize(app, Configuration.Builder().build()) }
+        val old = File(look, LookHalf.Picture.old!!); val before = LookHalf.Picture.before!!.bytes; val new = File(look, PICTURE); val mark = File(look, "picture-opening")
+        val none = object : LookNet.Guard by LookModel.guard(app) { override suspend fun sound() = true }
+        var broken = "opening"; val opened = java.util.Collections.synchronizedList(ArrayList<String>())
+        fun net() = LookNet<FloatArray>(scope, { LookModel.file(app) }, { f -> opened += f.name; if (f == new && broken == "opening") error("not on this phone"); says { if (f == new) error("not on this phone") else floatArrayOf(1f) } }, { true }, none, restMs = 0)
+        try {
+            for (how in listOf("opening", "answering")) {
+                broken = how; opened.clear(); LookModel.restartForTests(library = true); zeros(old, before); LookModel.state(app); LookModel.renew(app); assertEquals(how, LookModel.State.Missing, LookModel.newer().value)
+                LookModel.fetcherForTests = almostThere(); assertEquals(CheckedFetch.End.Done, LookModel.attempt(app) {}); assertEquals(new, LookModel.file(app))
+                val n = net(); repeat(3) { assertNull(n.run(floatArrayOf(0f))) }
+                assertNotNull("$how: nobody goes on", n.run(floatArrayOf(0f))); assertEquals(List(3) { new.name } + old.name, opened)
+                assertEquals(LookModel.State.Ready, LookModel.state(app).value); assertFalse(new.exists()); assertTrue(old.exists())
+                LookModel.renew(app); assertNull("fetched again", LookModel.newer().value)
+                LookModel.restartForTests(library = true); LookModel.state(app); LookModel.renew(app); assertNull("fetched again after a start", LookModel.newer().value)
+                n.close(); LookModel.remove(app); assertEquals("nothing left behind", listOf("removed"), look.list()!!.toList())
+            }
+            // It closes the app twice.
+            zeros(old, before); zeros(new, LookModel.BYTES); mark.writeText("11"); LookModel.restartForTests(library = true)
+            assertEquals(LookModel.State.Ready, LookModel.state(app).value); assertEquals(old, LookModel.file(app)); assertFalse(new.exists()); assertFalse(mark.exists())
+            // So does the one before: then it is off.
+            mark.writeText("11"); LookModel.restartForTests(library = true); assertEquals(LookModel.State.Failed("It made the app close"), LookModel.state(app).value)
+        } finally { LookModel.fetcherForTests = null; LookModel.remove(app); look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    /** Turned off after two crashes, and the new file's download is cut: it still says why it is off, and what is there is used by "Try again". */
+    @Test fun aDownloadThatIsCutDoesntHideThatTheCheckIsOff() = runBlocking {
+        val mark = File(look, "picture-opening"); val old = File(look, LookHalf.Picture.old!!); val closed = LookModel.State.Failed("It made the app close")
+        try {
+            zeros(old, LookHalf.Picture.before!!.bytes); mark.writeText("11"); LookModel.restartForTests(library = true); val state = LookModel.state(app); assertEquals(closed, state.value)
+            LookModel.fetcherForTests = { f -> CheckedFetch(LookModel.plainClient(), "https://127.0.0.1:1/file", LookModel.BYTES, "00", f) { Long.MAX_VALUE } }
+            LookModel.attempt(app) {}; assertEquals(closed, state.value)
+            LookModel.start(app); assertEquals(LookModel.State.Ready, state.value); assertEquals(old, LookModel.file(app))
+        } finally { LookModel.fetcherForTests = null; LookModel.remove(app); look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    /** Whoever opened it ahead leaves while it opens: that is no crash. */
+    @Test fun leavingWhileItOpensIsNoCrash() = runBlocking {
+        val noted = AtomicInteger(); val g = object : LookNet.Guard { override fun opening() { noted.incrementAndGet() }; override fun survived() { noted.set(0) }; override fun unused() { noted.decrementAndGet() }; override suspend fun sound() = true; override fun refuse() {} }
+        val net = LookNet<FloatArray>(scope, { File("there") }, { Thread.sleep(300); says { floatArrayOf(1f) } }, { true }, g)
+        val j = launch(Dispatchers.Default) { net.warm() }; while (noted.get() == 0) delay(5); j.cancel(); j.join(); net.close(); assertEquals(0, noted.get())
+    }
+
+    /** Many ask how it is at the moment the app starts: all of them hear of the file that is there. */
+    @Test fun theFirstToAskIsNotTheOnlyOneToHearOfTheFile() = runBlocking {
+        try {
+            zeros(File(look, PICTURE), LookModel.BYTES)
+            repeat(200) { LookModel.restartForTests(library = true); val go = java.util.concurrent.CountDownLatch(1); val all = List(4) { async(Dispatchers.IO) { go.await(); LookModel.state(app).value } }; go.countDown(); assertEquals(List(4) { LookModel.State.Ready }, all.awaitAll()) }
+        } finally { look.deleteRecursively(); LookModel.restartForTests(library = false) }
     }
 
     /** The old file turns out to be damaged while the new one comes slowly: whoever wants a picture looked at is told at once. */

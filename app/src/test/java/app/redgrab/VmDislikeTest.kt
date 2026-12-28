@@ -699,6 +699,9 @@ class VmDislikeTest {
             vm.switchKind(men, false); rest { newer.value == null }; assertNull(newer.value); assertTrue(job().none { !it.isFinished }); assertTrue(old.exists())
             // On again: asked for anew.
             vm.switchKind(men, true); rest { newer.value != null }; assertEquals(LookModel.State.Missing, newer.value); assertTrue(androidx.work.WorkInfo.State.ENQUEUED in job())
+            // The check was turned off after two crashes, and nothing is said of the new file: what still waits for Wi-Fi goes all the same.
+            File(look, "picture-opening").writeText("11"); LookModel.restartForTests(library = true); assertTrue(LookModel.state(app).value is LookModel.State.Failed); assertNull(newer.value)
+            vm.switchKind(men, false); rest { job().none { !it.isFinished } }; assertTrue("${job()}", job().none { !it.isFinished })
         } finally { asked { LookModel.remove(app) }; look.deleteRecursively(); LookModel.restartForTests(library = false) }
     }
 

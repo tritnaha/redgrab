@@ -267,7 +267,7 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
             currentCoroutineContext().ensureActive()
             working -= c.id; m.spent += now() - w.from
             // (Asked by lines that have changed since: again, from what is in memory.)
-            if (v == null) inVain(m) else if (r == round && !held) KindLine.judge(by, c, v, film).let { if (it == null && !w.film) m.film = true else {
+            if (v == null || w.film && film == null) inVain(m) else if (r == round && !held) KindLine.judge(by, c, v, film).let { if (it == null && !w.film) m.film = true else {
                 if (m.took) pace.clip(m.asked, m.spent)
                 m.asked = 0; settle(c, m, it ?: ClipCheck.Fine)
             } }

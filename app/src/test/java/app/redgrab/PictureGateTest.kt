@@ -43,8 +43,10 @@ class PictureGateTest {
         override suspend fun moments(c: Clip) = moments(c) { false }
         /** How many moments of each were looked at. */
         val taken = HashMap<String, Int>()
-        override suspend fun moments(c: Clip, enough: (List<FloatArray>) -> Boolean): List<FloatArray> {
-            filmed += c.id; if (slowFilms > 0) delay(slowFilms)
+        /** Videos that can't be had now. */
+        val away = HashSet<String>()
+        override suspend fun moments(c: Clip, enough: (List<FloatArray>) -> Boolean): List<FloatArray>? {
+            filmed += c.id; if (slowFilms > 0) delay(slowFilms); if (c.id in away) return null
             val out = ArrayList<FloatArray>(); for (z in films[c.id].orEmpty()) { out += floatArrayOf(z); if (enough(out)) break }
             taken[c.id] = out.size; return out
         }
@@ -86,6 +88,14 @@ class PictureGateTest {
     }
 
     /** "Men only", and its words name a woman: doubtful is the most it gets, and that it is after the first. Another description may still want the rest. */
+    /** Too little to go by is no answer: the clip is shown when the rest was there and nothing was found, not before. */
+    @Test fun aVideoThatCantBeHadNowOpensNothing() {
+        eye.score["c0"] = 1.5f; eye.films["c0"] = listOf(1.6f, 5f, 5f); eye.score["c1"] = 1.5f; eye.films["c1"] = listOf(0f, 0f, 0f); eye.away += listOf("c0", "c1")
+        begin(line()); pass(1_000); assertEquals(ClipCheck.NotChecked, gate.check("c0")); assertEquals(ClipCheck.NotChecked, gate.check("c1"))
+        eye.away.clear(); pass(120_000)
+        assertTrue("$gone ${of("c0")}", "c0" in gone || of("c0").startsWith("hidden")); assertEquals("fine", of("c1"))
+    }
+
     @Test fun whatItsWordsProtectNeedsNoMoreThanADoubt() {
         items = items.map { if (it.id in setOf("c4", "c5")) clip(it.id, tags = listOf("Blonde", "Girlfriend")) else it }
         eye.score += mapOf("c4" to 2.5f, "c5" to 2.5f); eye.films += mapOf("c4" to listOf(2.2f, 9f, 9f), "c5" to listOf(1f, 1.2f, 9f))

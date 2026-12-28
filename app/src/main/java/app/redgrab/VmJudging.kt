@@ -329,7 +329,7 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
     private suspend fun see(c: Clip): Seen? {
         val still = from.looker().picture(c) ?: return null
         var film: List<FloatArray>? = null
-        val check = KindLine.judge(lines, c, still, null) ?: KindLine.judge(lines, c, still, from.looker().moments(c).also { film = it }) ?: ClipCheck.Fine
+        val check = KindLine.judge(lines, c, still, null) ?: KindLine.judge(lines, c, still, (from.looker().moments(c) ?: return null).also { film = it }) ?: ClipCheck.Fine
         return Seen(Saw.of(check), JudgeKind.CHECKED.zip(lines).associate { (k, l) -> k to JudgePick.far(l.line.cuts, l.line.score(still), film?.map(l.line::score)) })
     }
 

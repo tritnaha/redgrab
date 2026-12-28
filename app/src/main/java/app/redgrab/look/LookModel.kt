@@ -106,8 +106,10 @@ object LookModel {
     /** What is known of a half. */
     internal class Known {
         val now = MutableStateFlow<State>(State.Missing)
-        /** How it is with the new file while the one before is still used, and [now] is ready all the while; null when there is no such thing. */
+        /** How it is with the new file while the one before is still used, whatever [now] says of that; null when there is no such thing. */
         val newer = MutableStateFlow<State?>(null)
+        /** It was asked for by hand: on any connection. */
+        @Volatile var hand = false
         @Volatile var asked = false
         @Volatile var refused = false
         /** Looks up whether it was asked for before the app was last closed. */
@@ -154,13 +156,29 @@ object LookModel {
     /** Grows by one before a half is opened and goes once that went well: what is left of it when the app starts was a crash. */
     private fun mark(ctx: Context, half: LookHalf) = File(dir(ctx), "${half.name.lowercase()}-opening")
     /** Twice in a row is no accident. The app must not be closed by this at every start, so it is off until [start] is asked for. */
-    private fun crashed(ctx: Context, half: LookHalf): Boolean = of(half).run { if (crashes < 0) crashes = mark(ctx, half).length(); crashes >= 2 }
+    private fun crashed(ctx: Context, half: LookHalf): Boolean = of(half).run {
+        if (crashes < 0) synchronized(this) { if (crashes < 0) { val n = mark(ctx, half).length(); crashes = if (n >= 2 && back(ctx, half)) { mark(ctx, half).delete(); 0 } else n } }
+        crashes >= 2
+    }
+
+    /** The new file doesn't work on this phone: the one before, kept until the new one has answered, is used again. False when it isn't there. */
+    private fun back(ctx: Context, half: LookHalf): Boolean {
+        val new = whole(ctx, half) ?: return false
+        if (old(ctx, half) == null || !new.delete()) return false
+        AppLog.w("Picture check: the new file doesn't work on this phone, the one before is used again")
+        runCatching { unfit(ctx, half).createNewFile() }
+        return true
+    }
+    /** There when the new file didn't work here: it isn't fetched again. */
+    private fun unfit(ctx: Context, half: LookHalf) = File(dir(ctx), "${half.file}.unfit")
 
     internal fun guard(ctx: Context, half: LookHalf = LookHalf.Picture) = object : LookNet.Guard {
         override fun opening() { runCatching { mark(ctx, half).appendBytes(byteArrayOf(1)) } }
         override fun survived() { mark(ctx, half).delete() }
         override fun unused() { runCatching { mark(ctx, half).run { if (length() > 1) java.io.RandomAccessFile(this, "rw").use { it.setLength(it.length() - 1) } else delete() } } }
         override suspend fun sound() = recheck(ctx, half)
+        override fun answered(file: File) { if (file == target(ctx, half)) old(ctx, half)?.delete() }
+        override fun instead() = back(ctx, half)
         override fun refuse() { of(half).refused = true; of(half).now.value = State.Unsupported }
     }
 
@@ -169,7 +187,7 @@ object LookModel {
         found = library
         // (Of the start before: what it finds would be said of this one.)
         kotlinx.coroutines.runBlocking { for (k in halves.values) k.earlier?.cancelAndJoin() }
-        for (k in halves.values) { k.asked = false; k.refused = false; k.crashes = -1; k.idleTries = 0; k.now.value = State.Missing; k.newer.value = null }
+        for (k in halves.values) { k.asked = false; k.refused = false; k.crashes = -1; k.idleTries = 0; k.hand = false; k.now.value = State.Missing; k.newer.value = null }
     }
 
     /** There once the files were removed, or their download stopped, by hand; until they are asked for again. */
@@ -177,13 +195,13 @@ object LookModel {
     /** Whether they were removed by hand: then the start of the app is no reason to fetch them again. */
     fun removed(ctx: Context): Boolean = off(ctx).exists()
 
-    /** What both halves take on the phone now, an unfinished download included. */
-    fun bytes(ctx: Context): Long = dir(ctx).listFiles()?.sumOf { it.length() } ?: 0
+    /** What both halves take on the phone now, an unfinished download included. (Not what goes with the next picture.) */
+    fun bytes(ctx: Context): Long { val going = LookHalf.entries.filter { whole(ctx, it) != null }.mapNotNull { old(ctx, it) }; return dir(ctx).listFiles()?.filter { it !in going }?.sumOf { it.length() } ?: 0 }
 
     /** How it is with one half. The picture check is ready as soon as the picture half is. */
     fun state(ctx: Context, half: LookHalf = LookHalf.Picture): StateFlow<State> = of(half).run {
-        if (!asked) {
-            asked = true
+        // (Whoever asks meanwhile waits: it would hear of no file.)
+        if (!asked) synchronized(this) { if (!asked) {
             now.value = when {
                 !works(ctx, half) -> State.Unsupported
                 crashed(ctx, half) -> State.Failed(CLOSED)
@@ -195,7 +213,8 @@ object LookModel {
                 val pending = runCatching { WorkManager.getInstance(ctx).getWorkInfosForUniqueWorkFlow(half.job).first().any { !it.state.isFinished } }.getOrDefault(false)
                 if (pending) now.compareAndSet(State.Missing, State.Waiting)
             }
-        }
+            asked = true
+        } }
         now
     }
 
@@ -233,12 +252,11 @@ object LookModel {
     /** Fetches the new file while the one before goes on being used: by itself over Wi-Fi, and [now] on any connection. */
     fun renew(ctx: Context, now: Boolean = false) {
         val half = LookHalf.Picture; val k = of(half)
-        if (state(ctx, half).value != State.Ready || old(ctx, half) == null) return
-        // (It came, and the app was closed before the old one was gone.)
-        if (whole(ctx, half) != null) { scope.launch { replaced(ctx, half) }; return }
+        // (There already, it is used, and the one before goes with its first answer.)
+        if (state(ctx, half).value != State.Ready || old(ctx, half) == null || whole(ctx, half) != null || unfit(ctx, half).exists()) return
         when (k.newer.value) { null -> {}; State.Checking, is State.Fetching -> return; else -> if (!now) return }
         k.idleTries = 0
-        k.newer.value = if (now) State.Waiting else State.Missing
+        k.hand = now; k.newer.value = if (now) State.Waiting else State.Missing
         enqueue(ctx, half, if (now) NetworkType.CONNECTED else NetworkType.UNMETERED, if (now) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP) { k.newer.value = State.Failed(NOT_STARTED) }
     }
 
@@ -249,21 +267,15 @@ object LookModel {
         of(half).busy.withLock { File(target(ctx, half).path + ".part").delete(); of(half).newer.value = null }
     }
 
-    /** The new file is there: from the next picture on it is used, and the one before goes. */
-    private suspend fun replaced(ctx: Context, half: LookHalf) {
-        if (old(ctx, half) == null) return
-        // (First, and without [Known.busy]: who has the model open may be waiting for that.)
-        PictureCheck.close()
-        of(half).busy.withLock { if (whole(ctx, half) != null) old(ctx, half)?.delete() }
-    }
-
     private fun enqueue(ctx: Context, half: LookHalf, on: NetworkType, policy: ExistingWorkPolicy, failed: () -> Unit) {
         val req = OneTimeWorkRequestBuilder<LookModelWorker>().setInputData(workDataOf(LookModelWorker.HALF to half.name))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(on).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).build()
-        runCatching { WorkManager.getInstance(ctx).enqueueUniqueWork(half.job, policy, req) }
-            .onFailure { AppLog.w("Picture check: the download couldn't be started", it); failed() }
+        fun no(t: Throwable) { AppLog.w("Picture check: the download couldn't be started", t); failed() }
+        // (That there is no room on the phone to note it, for one, is only heard of afterwards.)
+        runCatching { WorkManager.getInstance(ctx).enqueueUniqueWork(half.job, policy, req) }.onFailure(::no)
+            .onSuccess { scope.launch { try { it.await() } catch (e: CancellationException) { throw e } catch (t: Throwable) { no(t) } } }
     }
 
     /**
@@ -303,10 +315,10 @@ object LookModel {
     internal suspend fun attempt(ctx: Context, half: LookHalf = LookHalf.Picture, progress: (Int) -> Unit): CheckedFetch.End {
         state(ctx, half)
         return of(half).run { busy.withLock {
-            // The one before is in use: the picture check is ready all the while, and only [Known.newer] says how far this is.
-            val quiet = now.value == State.Ready && whole(ctx, half) == null
+            // The one before is there: how the picture check is doesn't change by this, and only [Known.newer] says how far it is.
+            val quiet = whole(ctx, half) == null && old(ctx, half) != null
             // (The check may have been turned off meanwhile, or before: that it came doesn't change that. "Try again" does.)
-            fun say(s: State) { if (!quiet) newer.value = null else if (s != State.Ready) { newer.value = s; return }
+            fun say(s: State) { if (!quiet) newer.value = null else if (s != State.Ready) { newer.value = if (s == State.Waiting && !hand) State.Missing else s; return }
                 now.value = if (s != State.Ready) s else if (!works(ctx, half)) State.Unsupported else if (crashed(ctx, half)) State.Failed(CLOSED) else s }
             // Stopped before it began: it has nothing to say.
             currentCoroutineContext().ensureActive()
@@ -322,7 +334,12 @@ object LookModel {
                 }
                 idleTries = if (f.kept > before) 0 else idleTries + 1
                 say(when (end) {
-                    CheckedFetch.End.Done -> { AppLog.i("Picture check: file downloaded (${Format.size(half.bytes)})"); State.Ready }
+                    CheckedFetch.End.Done -> {
+                        AppLog.i("Picture check: file downloaded (${Format.size(half.bytes)})")
+                        // It is judged by itself: how often the one before made the app close is no fault of the new one. And one that did so twice is nothing to go back to.
+                        if (quiet) { if (crashed(ctx, half)) old(ctx, half)?.delete() else mark(ctx, half).delete() }
+                        State.Ready
+                    }
                     is CheckedFetch.End.Later -> { AppLog.i("Picture check: download interrupted (${end.why})"); if (idleTries >= TRIES) State.Failed(NOT_NOW) else State.Waiting }
                     is CheckedFetch.End.Stop -> { AppLog.w("Picture check: download stopped (${end.why})"); State.Failed(end.why) }
                 })
@@ -337,7 +354,8 @@ object LookModel {
                 say(State.Failed(NOT_NOW))
                 CheckedFetch.End.Stop(NOT_NOW)
             }
-        } }.also { if (it == CheckedFetch.End.Done) try { replaced(ctx, half) } finally { of(half).newer.value = null } }
+        // From the next picture on the new one is used. (Without [Known.busy]: who has the model open may be waiting for that.)
+        } }.also { if (it == CheckedFetch.End.Done) try { if (old(ctx, half) != null) PictureCheck.close() } finally { of(half).newer.value = null } }
     }
 }
 

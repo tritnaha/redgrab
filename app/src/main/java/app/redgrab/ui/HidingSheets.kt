@@ -272,7 +272,7 @@ private fun PictureCheckRow(own: Boolean, ask: (Question) -> Unit) {
                             IconButton(onClick = askRemove) { Icon(Icons.Default.DeleteOutline, "Remove file") }
                         }
                         // In large letters one under the other: side by side they leave the line no room.
-                        if (LocalDensity.current.fontScale > 1.4f) Column(horizontalAlignment = Alignment.End) { Both() } else Row(verticalAlignment = Alignment.CenterVertically) { Both() }
+                        if (LocalDensity.current.fontScale > 1.2f) Column(horizontalAlignment = Alignment.End) { Both() } else Row(verticalAlignment = Alignment.CenterVertically) { Both() }
                     }
                     else TextButton(onClick = askRemove) { Text("Remove file") }
                 else -> TextButton(onClick = remove) { Text("Stop") }

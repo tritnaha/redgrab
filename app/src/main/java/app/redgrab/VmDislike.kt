@@ -321,11 +321,11 @@ internal fun MainViewModel.takeDislikes(asked: Boolean = false) {
     if (now.kinds.any { k -> before.kinds.none { it.key == k.key } }) {
         if (PictureCheck.forTests == null && if (first) model == LookModel.State.Missing && !LookModel.removed(app) else model == LookModel.State.Missing || model is LookModel.State.Failed) LookModel.start(app)
     }
-    // (The app is newer than the file it has: the next one comes while that does its work.)
-    if (now.kinds.isNotEmpty()) { if (PictureCheck.forTests == null) LookModel.renew(app) }
-    else if (LookModel.newer().value != null) viewModelScope.launch { LookModel.stopRenewing(app); if (dislikes.kinds.isNotEmpty()) LookModel.renew(app) }
-    // Still on its way for the last one, that is gone or off: it is wanted no more. (Another one meanwhile: then it is after all.) The words half is for own words alone.
     fun coming(half: LookHalf) = LookModel.state(app, half).value.let { it == LookModel.State.Waiting || it is LookModel.State.Fetching }
+    // (The app is newer than the file it has: the next one comes while that does its work. With nobody left who wants it the job goes, whatever the state says of it.)
+    if (now.kinds.isNotEmpty()) { if (PictureCheck.forTests == null) LookModel.renew(app) }
+    else if (!coming(LookHalf.Picture)) viewModelScope.launch { LookModel.stopRenewing(app); if (dislikes.kinds.isNotEmpty()) LookModel.renew(app) }
+    // Still on its way for the last one, that is gone or off: it is wanted no more. (Another one meanwhile: then it is after all.) The words half is for own words alone.
     fun own() = dislikes.kinds.any { (it.what as Disliked.Kind).want.concept == null }
     if (now.kinds.isEmpty() && coming(LookHalf.Picture)) viewModelScope.launch { LookModel.remove(app, byHand = false); if (dislikes.kinds.isNotEmpty()) LookModel.start(app) }
     else if (!own() && coming(LookHalf.Words)) viewModelScope.launch { LookModel.remove(app, listOf(LookHalf.Words), byHand = false); if (own()) LookModel.wordsWanted(app) }

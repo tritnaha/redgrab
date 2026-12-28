@@ -319,14 +319,14 @@ class DislikeScreensTest {
         try {
             vm.switchKind(men, true); picture.value = LookModel.State.Ready; words.value = LookModel.State.Ready; newer.value = LookModel.State.Missing
             vm.hidingShown = Hides.Dislikes; pass(600)
-            assertEquals(listOf("Faster file (91 MB) comes over Wi-Fi", "Download", "Remove file"), row())
+            assertEquals(listOf("Faster file over Wi-Fi", "Download", "Remove file"), row())
             press("Remove file"); assertNotNull(saying("Remove the picture check?")); press("Cancel")
             newer.value = LookModel.State.Failed("Couldn't be downloaded"); pass(300); assertEquals(listOf("Faster file: couldn't be downloaded", "Try again", "Remove file"), row())
             newer.value = LookModel.State.Fetching(1); pass(300); assertEquals(listOf("Faster file: downloading 0% of 91 MB", "Remove file"), row())
             // A description in own words: its half comes first, in the line and for the button.
             vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(Want(null, "tall hats")), 1)) }; newer.value = LookModel.State.Missing
             words.value = LookModel.State.Waiting; pass(300); assertEquals(listOf("Own words: waiting for the download", "Remove file"), row())
-            words.value = LookModel.State.Ready; pass(300); assertEquals(listOf("Faster file (91 MB) comes over Wi-Fi", "Download", "Remove file"), row())
+            words.value = LookModel.State.Ready; pass(300); assertEquals(listOf("Faster file over Wi-Fi", "Download", "Remove file"), row())
         } finally { newer.value = null }
     }
 
