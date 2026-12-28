@@ -101,6 +101,25 @@ class SeenTest {
         assertEquals(listOf("c", "d"), ids(true))
     }
 
+    /** Gone by blurred: not new any more, but nothing of it was seen, so your taste doesn't hear of it until it is. */
+    @Test
+    fun whatWentByBlurredIsNotNewAndSaysNothingAboutYourTaste() {
+        var now = 1_000L
+        val rows = Rows(); val log = SeenLog(rows) { now }
+        fun events(disliked: Set<String> = emptySet()) = Taste.events(emptyList(), emptyMap(), log.rows(), now, disliked)
+        log.shown(listOf(clip("a"))); log.passed(listOf(clip("a"), clip("b", tags = listOf("Dusk")), clip("c"))); log.passed(emptyList())
+        assertEquals(3, log.size); assertFalse("it stays in the list it went by in", log.before("b", 500)); assertTrue(log.before("b", 2_000))
+        assertEquals("shown is what it was before", listOf(1, 0, 0), listOf("a", "b", "c").map { rows.rows[it]!!.times })
+        assertEquals(listOf("maker-a"), events().map { it.user })
+        // Disliked, it does say something.
+        assertEquals(listOf("maker-a" to 0.0, "maker-b" to 0.0), events(setOf("b")).map { it.user to it.liked })
+        // Shown after all, or opened: from then on it counts like any other, with what it is about.
+        now = 3_000; log.shown(listOf(clip("b"))); log.opened(clip("c"))
+        assertEquals(listOf("maker-a" to 0.0, "maker-b" to 0.0, "maker-c" to 0.5), events().map { it.user to it.liked }); assertEquals(listOf("Dusk"), events()[1].tags)
+        assertEquals("when it first went by doesn't move", 1_000L, rows.rows["b"]!!.firstAt)
+        assertTrue(SeenLog(rows) { now }.before("b", 2_000))
+    }
+
     @Test
     fun whatWasOpenedAndSharedIsCountedByPeriodAndListedNewestFirst() {
         val day = 86_400_000L

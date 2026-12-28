@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -76,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.redgrab.Clip
 import app.redgrab.Dislike
+import app.redgrab.DislikeWords
 import app.redgrab.Disliked
 import app.redgrab.Dislikes
 import app.redgrab.Evidence
@@ -95,10 +97,12 @@ import app.redgrab.hideTag
 import app.redgrab.openHidden
 import app.redgrab.showAnyway
 import app.redgrab.switchDislike
+import app.redgrab.switchKind
 import app.redgrab.syncHiddenTags
 import app.redgrab.tagsInStep
 import app.redgrab.takeDislikes
 import app.redgrab.unhideTag
+import app.redgrab.unlearnDislike
 import app.redgrab.whenItsYou
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
@@ -133,10 +137,10 @@ internal fun HidingRows(vm: MainViewModel) {
     }
 }
 
-/** What there is of each sort; or, while pictures can't be looked at for one of them, how it stands with that. */
+/** What is on of each sort; or, while pictures can't be looked at for one of them, how it stands with that. */
 private fun Dislikes.line(picture: LookModel.State, words: LookModel.State): String {
     if (kinds.isNotEmpty()) checkMissing(picture, words, false)?.let { return it }
-    val n = list.groupingBy { it.what::class }.eachCount()
+    val n = list.filter { it.on }.groupingBy { it.what::class }.eachCount()
     return listOfNotNull(n[Disliked.Kind::class]?.let { counted(it, "kind") }, n[Disliked.By::class]?.let { counted(it, "creator") }, n[Disliked.One::class]?.let { counted(it, "clip") }).joinToString(", ").ifEmpty { "None" }
 }
 
@@ -153,17 +157,29 @@ private fun Sheet(title: String, onClose: () -> Unit, content: @Composable () ->
         }
     }
 
-/** Everything disliked, each with a switch and a way to forget it, and the picture check the descriptions go by. */
+/** The kinds that are always offered and everything else disliked, each with a switch and a way to forget it, and the picture check the descriptions go by. */
 @Composable
 private fun DislikesSheet(vm: MainViewModel) {
     val all = vm.dislikes.list
     var asked by remember { mutableStateOf<Question?>(null) }
     val once = rememberOnce()
+    // Without the library for this phone's processor no kind can be recognised: only what is there already is listed then.
+    val can = remember { LookModel.state(vm.getApplication()).value != LookModel.State.Unsupported || PictureCheck.forTests != null }
     Sheet(Hides.Dislikes.title, { vm.hidingShown = null }) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            if (all.isEmpty()) Text("None yet. Dislike an online clip to add one.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
-            all.filter { it.what !is Disliked.One }.forEach { d ->
-                DislikeRow(d, waits = d.key in vm.dislikesWaiting, onSwitch = { vm.switchDislike(d.key, it) }) {
+            DislikeWords.MAIN.forEach { w ->
+                val new = Dislike(Disliked.Kind(w), 0, on = false); val had = vm.dislikes[new.key]
+                if (had == null && !can) return@forEach
+                val d = had ?: new; val learned = d.disliked.size + d.wrong.size
+                DislikeRow(d, waits = d.key in vm.dislikesWaiting, onSwitch = { vm.switchKind(w, it) }, forget = "Forget what ${d.label} learned", onForget = if (learned == 0) null else ({
+                    if (learned > 1) asked = Question("Forget what \"${d.label}\" learned?", "From ${counted(learned, "clip")}.", "Forget") { vm.unlearnDislike(d.key) }
+                    else once { vm.unlearnDislike(d.key) }
+                }))
+            }
+            val others = all.filter { it.what !is Disliked.One && (it.what as? Disliked.Kind)?.want !in DislikeWords.MAIN }
+            if (others.isEmpty()) Quiet("Own words and creators: dislike an online clip.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+            others.forEach { d ->
+                DislikeRow(d, waits = d.key in vm.dislikesWaiting, onSwitch = { vm.switchDislike(d.key, it) }, forget = "Delete ${d.label}") {
                     // What it has learned is gone with it: that is asked about. A creator is hidden again with a tap.
                     if (d.disliked.size + d.wrong.size > 1) asked = Question("Delete \"${d.label}\"?", "What it learned from ${counted(d.disliked.size + d.wrong.size, "clip")} goes too.", "Delete") { vm.deleteDislike(d.key) }
                     else once { vm.deleteDislike(d.key) }
@@ -195,21 +211,31 @@ private class Question(val title: String, val text: String?, val verb: String, v
 /** Lets the clips that were hidden for themselves show again. */
 private fun MainViewModel.forgetSingles() { library.dislikes.change { all -> Dislikes(all.list.filter { it.what !is Disliked.One }) }; takeDislikes() }
 
+/** What a description hides that hasn't learned anything yet, in a few words. */
+private fun covers(what: Disliked): String = when ((what as? Disliked.Kind)?.want?.concept) {
+    DislikeWords.BLACK_MAN -> "Clips with a black man"
+    DislikeWords.BLACK_WOMAN -> "Clips with a black woman"
+    DislikeWords.INTERRACIAL -> "Black and white together"
+    DislikeWords.MEN_ONLY -> "One man or more, no woman"
+    else -> "By the picture"
+}
+
 @Composable
-private fun DislikeRow(d: Dislike, waits: Boolean, onSwitch: (Boolean) -> Unit, onDelete: () -> Unit) = ListItem(
+private fun DislikeRow(d: Dislike, waits: Boolean, onSwitch: (Boolean) -> Unit, forget: String, onForget: (() -> Unit)?) = ListItem(
     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     leadingContent = { Icon(if (d.what is Disliked.By) Icons.Default.AccountCircle else Icons.Default.ThumbDown, null) },
     headlineContent = { Text(d.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
     supportingContent = {
         Text(when (val w = d.what) {
             is Disliked.By -> w.creator.source.label
-            else -> if (waits) "Waiting for the picture check" else listOfNotNull("${counted(d.disliked.size, "clip")} disliked".takeIf { d.disliked.isNotEmpty() }, "%,d wrong".format(d.wrong.size).takeIf { d.wrong.isNotEmpty() }).joinToString(", ").ifEmpty { "By the picture" }
+            else -> if (waits) "Waiting for the picture check" else listOfNotNull("${counted(d.disliked.size, "clip")} disliked".takeIf { d.disliked.isNotEmpty() }, "%,d wrong".format(d.wrong.size).takeIf { d.wrong.isNotEmpty() }).joinToString(", ").ifEmpty { covers(w) }
         })
     },
     trailingContent = {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Switch(d.on, onSwitch, modifier = Modifier.semantics { contentDescription = "Hide ${d.label}" })
-            IconButton(onClick = onDelete) { Icon(Icons.Default.DeleteOutline, "Delete ${d.label}") }
+            // (Nothing to forget: the switch stays in line with the others.)
+            if (onForget == null) Spacer(Modifier.size(48.dp)) else IconButton(onClick = onForget) { Icon(Icons.Default.DeleteOutline, forget) }
         }
     },
 )

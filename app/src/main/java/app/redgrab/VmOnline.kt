@@ -53,6 +53,13 @@ fun MainViewModel.noteShown(listed: List<Clip>) {
     viewModelScope.launch(Dispatchers.IO) { runCatching { library.seen.shown(clips); seenCount = library.seen.size } }
 }
 
+/** These clips' tiles have been in view for a moment, blurred for a kind you don't want: they aren't new to you any more. One that couldn't be checked still is. */
+fun MainViewModel.notePassed(listed: List<Clip>) {
+    val clips = listed.filter { gate.blurred(it.id) }
+    if (sfw || clips.isEmpty()) return
+    viewModelScope.launch(Dispatchers.IO) { runCatching { library.seen.passed(clips); seenCount = library.seen.size } }
+}
+
 /** [clip] has been open in the clip view for a moment. */
 fun MainViewModel.noteOpened(clip: Clip) {
     if (sfw) return

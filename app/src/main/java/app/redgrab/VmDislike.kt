@@ -98,6 +98,19 @@ fun MainViewModel.switchDislike(key: String, on: Boolean) {
     takeDislikes()
 }
 
+/** Switches a kind of clip that is always offered ([DislikeWords.MAIN]) on or off. It needn't have been said of a clip before. */
+fun MainViewModel.switchKind(want: Want, on: Boolean) {
+    val what = Disliked.Kind(want); val now = System.currentTimeMillis()
+    library.dislikes.change { all -> all[what.key]?.let { all.with(it.switch(on, now)) } ?: if (on) all.with(Dislike(what, now)) else all }
+    takeDislikes()
+}
+
+/** Forgets what a description has learned, and the clips it was said of. It stays as it is otherwise: on, or off. */
+fun MainViewModel.unlearnDislike(key: String) {
+    library.dislikes.change { all -> all[key]?.let { all.with(Dislike(it.what, it.made, it.on, it.switched)) } ?: all }
+    takeDislikes()
+}
+
 /** Forgets something disliked, with what it has learned. */
 fun MainViewModel.deleteDislike(key: String) {
     library.dislikes.change { it.without(key) }

@@ -25,6 +25,17 @@ class SeenLog(private val store: SeenStore, private val clock: () -> Long = Syst
         store.shownAgain((clips - new.toSet()).map { it.id }, now)
     }
 
+    /**
+     * These clips' tiles have been in view, but blurred: a list of what is new leaves them out from now on. Nothing of them was shown,
+     * so they are kept as shown no times and say nothing about what you like ([Taste.events]). Writes to the phone's storage as well.
+     */
+    fun passed(clips: List<Clip>) {
+        if (clips.isEmpty()) return
+        val now = clock()
+        val new = synchronized(lock) { clips.filter { first.putIfAbsent(it.id, now) == null } }
+        store.addShown(new.map { row(it, now).copy(times = 0) })
+    }
+
     /** [clip] was opened in the clip view. */
     fun opened(clip: Clip) {
         val now = clock()

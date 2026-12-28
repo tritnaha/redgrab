@@ -138,6 +138,32 @@ class DislikeSeenTest {
         assertEquals("clips that were there to see have moved", emptyList<String>(), moved)
     }
 
+    /** With "Unseen" on, a blurred clip that went by doesn't come back; one that couldn't be checked, or that was never in view, does. */
+    @Test fun aBlurredClipThatWentByIsNotNewAgain() {
+        PictureCheck.forTests = object : Looker {
+            override suspend fun picture(c: Clip) = when (c.id) { "er-look1" -> scoring { (it.doubt + it.sure) / 2 }; "er-look2" -> null; "er-look30" -> scoring { (it.doubt + it.sure) / 2 }; else -> scoring { it.no - 1 } }
+            override suspend fun moments(c: Clip): List<FloatArray> = emptyList()
+            override suspend fun sentence(s: String): FloatArray? = null
+        }
+        vm.prefs.unseenOnly = true; vm.unseenOnly = true
+        vm.switchKind(DislikeWords.of(DislikeWords.BLACK_MAN), true)
+        list(List(40, ::clip))
+        fun until(what: String, ok: () -> Boolean) { repeat(400) { if (ok()) return; phone!!.pass(25); all(); Thread.sleep(5) }; error("$what: ${vm.library.seen.size} seen, ${vm.onlineGrid.layoutInfo.visibleItemsInfo.size} in view") }
+        phone = LookPhone(LookPhone.UPRIGHT).also { it.show(vm) { DiscoverScreen(vm, {}, {}) } }
+        until("no description to judge by") { vm.gate.on }
+        vm.openFeed(feed, OnlineOrder.Trending)
+        until("not judged") { vm.gate.blurred("er-look1") && vm.checkOf(clip(2)) == ClipCheck.NotChecked && vm.checkOf(clip(0)) == ClipCheck.Fine }
+        until("not noted") { vm.library.seen.before("er-look0", Long.MAX_VALUE) && vm.library.seen.before("er-look1", Long.MAX_VALUE) }
+        phone!!.pass(1_500); Thread.sleep(50)
+        assertTrue("one that couldn't be checked is still new", !vm.library.seen.before("er-look2", Long.MAX_VALUE)); assertTrue(!vm.library.seen.before("er-look30", Long.MAX_VALUE))
+        assertTrue("it left the list it went by in", vm.discover.items.any { it.id == "er-look1" })
+        assertEquals("your taste heard of it", 0, vm.library.seen.rows().single { it.id == "er-look1" }.times)
+        // The list opened anew: those that were there are gone from it, the two others aren't.
+        Thread.sleep(5); list(List(40, ::clip)); vm.openFeed(feed, OnlineOrder.Trending); until("not listed") { vm.discover.items.isNotEmpty() }
+        val now = vm.discover.items.map { it.id }
+        assertTrue("$now", "er-look0" !in now && "er-look1" !in now && "er-look2" in now && "er-look30" in now)
+    }
+
     private fun lin(v: Int): Double {
         val x = v / 255.0
         return if (x <= 0.04045) x / 12.92 else Math.pow((x + 0.055) / 1.055, 2.4)

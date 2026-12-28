@@ -114,6 +114,8 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
     fun check(id: String): ClipCheck = if (!on) ClipCheck.Fine else marks[id]?.check ?: ClipCheck.Fine
     /** Swiping goes past it. (Not past one that is still being looked at.) */
     fun passed(id: String) = check(id).let { it is ClipCheck.Doubtful || it is ClipCheck.Hidden }
+    /** Blurred for what it may be, or is. (Not because it couldn't be looked at.) */
+    fun blurred(id: String) = check(id).why?.rule != null
     /** Whether clip [id] was judged by the descriptions as they are now, or shown because you asked for it. */
     internal fun judged(id: String) = id in shown || marks[id]?.round == round
 

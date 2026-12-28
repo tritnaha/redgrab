@@ -332,6 +332,26 @@ class DislikeScreensTest {
         press("Hidden tags"); assertNull(vm.hidingShown); assertNotNull(vm.identityAsk); vm.identityAsk = null
     }
 
+    /** The four kinds are switched on in Settings as they are, without a clip to start from, and off again. */
+    @Test fun theFourKindsNeedNoClip() {
+        PictureCheck.forTests = eye
+        until("nothing is listed") { ids().isNotEmpty() }
+        val all = ids(); settings = true; vm.settingsPage = SettingsGroup.Browsing; pass(600)
+        assertTrue(vm.dislikes.isEmpty); press("Dislikes")
+        for (k in listOf("Black men", "Black women", "Interracial", "Men only")) { assertNotNull(k, saying(k)); assertNull(saying("Forget what $k learned")) }
+        press("Hide Black men")
+        assertEquals(listOf("Black men"), vm.dislikes.kinds.map { it.label }); assertTrue("a clip was needed", vm.dislikes.list.single().disliked.isEmpty())
+        // Back at the list, from its start.
+        fun list(to: Boolean) { vm.hidingShown = null; settings = !to; pass(600); if (to) opened() }
+        list(true); until("nothing is hidden") { ids() == all - listOf(3, 5) && vm.checkOf(clips[4]) is ClipCheck.Doubtful }
+        list(false); press("Dislikes"); press("Hide Men only"); assertEquals(setOf("Men only", "Black men"), vm.dislikes.kinds.mapTo(HashSet()) { it.label })
+        vm.hidingShown = null; pass(600); assertNotNull(saying("2 kinds"))
+        press("Dislikes"); press("Hide Men only"); press("Hide Black men"); assertTrue(vm.dislikes.kinds.isEmpty()); until("not back") { ids() == all }
+        vm.hidingShown = null; pass(600); assertNull("what is off is counted", saying("2 kinds"))
+        // Kept, and there again when the app starts.
+        assertEquals(listOf(false, false), vm.library.dislikes.now().list.map { it.on })
+    }
+
     @Test fun bothListsAreReachedFromSettings() {
         PictureCheck.forTests = eye
         vm.dislike(clips[0], listOf(men), creator = true); vm.dislike(clips[1], onlyThis = true); vm.hideTag("hills2")
@@ -340,10 +360,14 @@ class DislikeScreensTest {
         press("Dislikes"); assertEquals(Hides.Dislikes, vm.hidingShown)
         assertNotNull(saying("Picture check")); assertNotNull(saying("Single clips"))
         press("Hide Black men"); assertTrue(vm.dislikes.kinds.isEmpty()); press("Hide Black men"); assertEquals(1, vm.dislikes.kinds.size)
+        assertNull("there are others", saying("Own words and creators: dislike an online clip."))
         press("Delete @somebody0"); assertTrue(vm.dislikes.creators.isEmpty())
         fun ones() = vm.dislikes.list.count { it.what is Disliked.One }
         press("Show single clips again"); assertEquals("before the question was answered", 1, ones()); press("Show"); assertEquals(0, ones())
-        press("Delete Black men"); assertTrue(vm.dislikes.isEmpty); assertNotNull(saying("None yet. Dislike an online clip to add one."))
+        // One of the four stays there, on, and has forgotten the clip it was said of.
+        press("Forget what Black men learned"); assertEquals(listOf(true to 0), vm.dislikes.list.map { it.on to it.disliked.size }); assertNull(saying("Forget what Black men learned"))
+        assertNotNull(saying("Own words and creators: dislike an online clip."))
+        press("Hide Black men"); assertTrue(vm.dislikes.kinds.isEmpty())
         vm.hidingShown = null; pass(600)
         press("Hidden tags"); assertNotNull(saying("Same as RedGifs' blocked tags")); assertNotNull(saying("Needs the RedGifs sign-in"))
         press("Remove #hills2"); assertTrue(vm.hiddenTags.isEmpty()); until("not back") { ids() == (0..8).toList() }

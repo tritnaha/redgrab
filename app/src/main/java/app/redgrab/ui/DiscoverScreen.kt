@@ -242,21 +242,24 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
     val life = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val listed by androidx.compose.runtime.rememberUpdatedState(d.items + picks)
     LaunchedEffect(grid, d.openedAt) {
-        val dwell = Dwell()
+        val dwell = Dwell(); val blurred = Dwell()
         while (true) {
             kotlinx.coroutines.delay(250)
             val front = vm.player == null && vm.editing == null && !vm.sfw && !vm.nicheBrowserOpen && !app.redgrab.AppLock.locked &&
                 life.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
-            if (!front) { dwell.pause(); continue }
+            if (!front) { dwell.pause(); blurred.pause(); continue }
             val info = grid.layoutInfo
-            val inView = info.visibleItemsInfo.mapNotNullTo(HashSet()) { item ->
+            val inView = info.visibleItemsInfo.mapNotNull { item ->
                 val top = item.offset.y
                 val bottom = top + item.size.height
-                // (A plain or blurred tile hasn't shown its clip: its second begins when it does.)
-                (item.key as? String)?.takeIf { vm.gate.check(it) == ClipCheck.Fine && (minOf(bottom, info.viewportEndOffset) - maxOf(top, info.viewportStartOffset)) * 2 >= item.size.height }
+                (item.key as? String)?.takeIf { (minOf(bottom, info.viewportEndOffset) - maxOf(top, info.viewportStartOffset)) * 2 >= item.size.height }
             }
-            val due = dwell.tick(inView, android.os.SystemClock.uptimeMillis())
+            // (A plain tile hasn't shown its clip: its second begins when it does. A blurred one has a second of its own.)
+            val now = android.os.SystemClock.uptimeMillis()
+            val due = dwell.tick(inView.filterTo(HashSet()) { vm.gate.check(it) == ClipCheck.Fine }, now)
             if (due.isNotEmpty()) vm.noteShown(listed.filter { it.id in due })
+            val passed = blurred.tick(inView.filterTo(HashSet(), vm.gate::blurred), now)
+            if (passed.isNotEmpty()) vm.notePassed(listed.filter { it.id in passed })
         }
     }
     // Counting taps on a preview: which clip, how many so far, and the wait for a further one.

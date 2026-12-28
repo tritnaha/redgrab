@@ -164,6 +164,8 @@ class Taste private constructor(private val stats: Map<Key, Stat>, val base: Dou
             }
             for (r in shown) {
                 if (r.id in mine || OnlineSource.of(r.id) != OnlineSource.RedGifs) continue
+                // Only ever there blurred ([SeenLog.passed]): it wasn't seen, so it wasn't passed over either.
+                if (r.times == 0 && r.opened == 0 && r.id !in disliked) continue
                 val liked = if (r.opened > 0 && r.id !in disliked) (0.5 + 0.15 * r.loops.coerceIn(0, 2)) else 0.0
                 out += Event(r.user, r.tags.split(SeenLog.SEP).filter { it.isNotBlank() }, r.niches.split(SeenLog.SEP).filter { it.isNotBlank() }, liked, r.lastAt)
             }
