@@ -321,7 +321,7 @@ internal fun MainViewModel.takeDislikes(asked: Boolean = false) {
     if (now.kinds.any { k -> before.kinds.none { it.key == k.key } }) {
         if (PictureCheck.forTests == null && if (first) model == LookModel.State.Missing && !LookModel.removed(app) else model == LookModel.State.Missing || model is LookModel.State.Failed) LookModel.start(app)
     }
-    fun coming(half: LookHalf) = LookModel.state(app, half).value.let { it == LookModel.State.Waiting || it is LookModel.State.Fetching }
+    fun coming(half: LookHalf) = LookModel.state(app, half).value.let { it == LookModel.State.Waiting || it is LookModel.State.Fetching || it == LookModel.State.Checking }
     // (The app is newer than the file it has: the next one comes while that does its work. With nobody left who wants it the job goes, whatever the state says of it.)
     if (now.kinds.isNotEmpty()) { if (PictureCheck.forTests == null) LookModel.renew(app) }
     else if (!coming(LookHalf.Picture)) viewModelScope.launch { LookModel.stopRenewing(app); if (dislikes.kinds.isNotEmpty()) LookModel.renew(app) }
@@ -352,6 +352,8 @@ internal fun MainViewModel.relearn() {
     learnJob = viewModelScope.launch {
         if (!withContext(Dispatchers.IO) { PictureCheck.ready(app) }) { gate.stop(); dislikesWaiting = kinds.mapTo(HashSet()) { it.key }; return@launch }
         val lines = withContext(Dispatchers.Default) { runCatching { kinds.mapNotNull { d -> learner.line(app, d)?.let { KindLine(d, it) } } }.onFailure { AppLog.e("The descriptions couldn't be read", it) }.getOrDefault(emptyList()) }
+        // (Behind what is being done right now: when both of these are quick, that goes on without a break, and the clip view would still be at the clip that was just disliked.)
+        withContext(Dispatchers.Main) {}
         dislikesWaiting = kinds.mapTo(HashSet()) { it.key } - lines.mapTo(HashSet()) { it.key }
         // (It has to know what of the list is there to see right now: the rest isn't shown before it was looked at.)
         gate.look(onScreen())

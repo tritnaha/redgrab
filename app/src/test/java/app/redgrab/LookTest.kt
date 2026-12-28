@@ -485,6 +485,36 @@ class LookTest {
         } finally { LookModel.fetcherForTests = null; look.deleteRecursively(); LookModel.restartForTests(library = false) }
     }
 
+    /** The one before fails, and then the new one comes: it has its own three tries. And what answers with no number at all doesn't work either. */
+    @Test fun eachFileIsHeldToWhatItDidItself() = runBlocking {
+        val old = File(look, LookHalf.Picture.old!!); val before = LookHalf.Picture.before!!.bytes; val new = File(look, PICTURE); val opened = java.util.Collections.synchronizedList(ArrayList<String>())
+        val sound = object : LookNet.Guard by LookModel.guard(app) { override suspend fun sound() = true }; var bad = 0; var none = false
+        fun net() = LookNet<FloatArray>(scope, { LookModel.file(app) }, { f -> opened += f.name; says { if (none && f == new) floatArrayOf(Float.NaN) else if (bad > 0) { bad--; error("bad") } else floatArrayOf(1f) } }, { true }, sound, restMs = 0)
+        suspend fun LookNet<FloatArray>.ask() = run(floatArrayOf(0f))
+        fun again() { look.deleteRecursively(); look.mkdirs(); LookModel.restartForTests(library = true); zeros(old, before); LookModel.state(app); opened.clear(); LookModel.fetcherForTests = almostThere() }
+        try {
+            again(); var n = net(); bad = 3; repeat(2) { assertNull(n.ask()) }; LookModel.attempt(app) {}; n.close()
+            assertNull(n.ask()); assertEquals("the first time", new, LookModel.file(app)); assertNotNull(n.ask()); assertEquals(listOf(old.name, old.name, new.name, new.name), opened); assertFalse(old.exists())
+            // It comes while the one before is open, and that fails for the third time: the new one was never tried.
+            again(); n = net(); assertNotNull(n.ask()); bad = 3; repeat(2) { assertNull(n.ask()) }; bad = 0; assertNotNull(n.ask()); bad = 2; repeat(2) { assertNull(n.ask()) }; bad = 1
+            zeros(new, LookModel.BYTES); LookModel.newer().let { assertNull(it.value) }; n.ask(); assertEquals(new, LookModel.file(app)); assertNotNull(n.ask()); assertEquals(LookModel.State.Ready, LookModel.state(app).value)
+            again(); n = net(); none = true; zeros(new, LookModel.BYTES); repeat(3) { assertNull(n.ask()) }; assertNotNull("the one before goes on", n.ask()); assertEquals(old, LookModel.file(app)); assertFalse(new.exists())
+            // A job that Android still had from before: what doesn't work here isn't fetched once more.
+            assertEquals(CheckedFetch.End.Stop("It doesn't work on this phone"), LookModel.attempt(app) {}); assertEquals(old, LookModel.file(app)); assertFalse(new.exists()); assertNull(LookModel.newer().value); assertEquals(LookModel.State.Ready, LookModel.state(app).value)
+        } finally { LookModel.fetcherForTests = null; LookModel.remove(app); look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    /** The new file has come, and nobody wants the check any more: no next picture takes the one before away, so it goes at once. */
+    @Test fun bothFilesDontStayForNobody() = runBlocking {
+        LookModel.restartForTests(library = true); runCatching { WorkManager.initialize(app, Configuration.Builder().build()) }
+        val old = File(look, LookHalf.Picture.old!!)
+        try {
+            zeros(old, LookHalf.Picture.before!!.bytes); LookModel.state(app); LookModel.stopRenewing(app); assertTrue("the only one there is", old.exists())
+            LookModel.fetcherForTests = almostThere(); LookModel.attempt(app) {}; assertTrue(old.exists()); LookModel.stopRenewing(app)
+            assertEquals(listOf(PICTURE), look.list()!!.toList()); assertEquals(LookModel.State.Ready, LookModel.state(app).value)
+        } finally { LookModel.fetcherForTests = null; LookModel.remove(app); look.deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
     /** The app is newer than the file on the phone. */
     @Test fun theFileThatIsThereDoesItsWorkUntilTheNewOneHasCome() = runBlocking {
         LookModel.restartForTests(library = true); runCatching { WorkManager.initialize(app, Configuration.Builder().build()) }

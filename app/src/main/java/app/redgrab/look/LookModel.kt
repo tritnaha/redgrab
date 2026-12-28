@@ -187,7 +187,8 @@ object LookModel {
         found = library
         // (Of the start before: what it finds would be said of this one.)
         kotlinx.coroutines.runBlocking { for (k in halves.values) k.earlier?.cancelAndJoin() }
-        for (k in halves.values) { k.asked = false; k.refused = false; k.crashes = -1; k.idleTries = 0; k.hand = false; k.now.value = State.Missing; k.newer.value = null }
+        // (In one go: whoever still asks from before must not find half of it.)
+        for (k in halves.values) synchronized(k) { k.refused = false; k.crashes = -1; k.idleTries = 0; k.hand = false; k.now.value = State.Missing; k.newer.value = null; k.asked = false }
     }
 
     /** There once the files were removed, or their download stopped, by hand; until they are asked for again. */
@@ -260,11 +261,11 @@ object LookModel {
         enqueue(ctx, half, if (now) NetworkType.CONNECTED else NetworkType.UNMETERED, if (now) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP) { k.newer.value = State.Failed(NOT_STARTED) }
     }
 
-    /** Nobody wants it any more: the new file isn't fetched, and what came of it goes. The one before stays. */
+    /** Nobody wants it any more: the new file isn't fetched, and what came of it goes. The one before stays; not so if the new one is there already, for no next picture would take it away. */
     suspend fun stopRenewing(ctx: Context) = withContext(NonCancellable + Dispatchers.IO) {
         val half = LookHalf.Picture
         try { withTimeoutOrNull(5000) { WorkManager.getInstance(ctx).cancelUniqueWork(half.job).await() } } catch (e: Exception) { AppLog.w("Picture check: the download couldn't be stopped", e) }
-        of(half).busy.withLock { File(target(ctx, half).path + ".part").delete(); of(half).newer.value = null }
+        of(half).busy.withLock { File(target(ctx, half).path + ".part").delete(); if (whole(ctx, half) != null) old(ctx, half)?.delete(); of(half).newer.value = null }
     }
 
     private fun enqueue(ctx: Context, half: LookHalf, on: NetworkType, policy: ExistingWorkPolicy, failed: () -> Unit) {
@@ -322,6 +323,8 @@ object LookModel {
                 now.value = if (s != State.Ready) s else if (!works(ctx, half)) State.Unsupported else if (crashed(ctx, half)) State.Failed(CLOSED) else s }
             // Stopped before it began: it has nothing to say.
             currentCoroutineContext().ensureActive()
+            // Android still had this job from before that was found out.
+            if (quiet && unfit(ctx, half).exists()) { newer.value = null; return@withLock CheckedFetch.End.Stop("It doesn't work on this phone") }
             // What an older version of the app fetched is of no use to this one. The other half stays as it is, finished or not.
             dir(ctx).listFiles()?.forEach { f -> if (LookHalf.entries.none { wanted(ctx, it, f) }) f.delete() }
             val f = fetcher(ctx, half)

@@ -98,9 +98,12 @@ class VmDislikeTest {
     private val blackMen = DislikeWords.of(DislikeWords.BLACK_MAN)
 
     @get:org.junit.Rule val noRoute = NoRoute()
-    @Before fun open() { vm = MainViewModel(app); idle() }
+    /** All that were made here. One left behind asks for the model in its own test's folder, and what it finds would be said of the next test's. */
+    private val made = ArrayList<MainViewModel>()
+    private fun another() = MainViewModel(app).also { made += it }
+    @Before fun open() { vm = another(); idle() }
     @After fun close() {
-        PictureCheck.forTests = null; vm.gate.stop(); vm.learnJob?.cancel(); vm.viewJob?.cancel(); vm.modelJob?.cancel(); vm.tagsJob?.cancel()
+        PictureCheck.forTests = null; for (vm in made) { vm.gate.stop(); vm.learnJob?.cancel(); vm.viewJob?.cancel(); vm.modelJob?.cancel(); vm.tagsJob?.cancel() }
         // (Not taken away but shut: what this view model still asks for afterwards must not reach the site.)
         redGifsClientForTests = OkHttpClient.Builder().addInterceptor { throw java.io.IOException("shut") }.build()
     }
@@ -141,7 +144,7 @@ class VmDislikeTest {
         vm.closePlayer(); vm.dislike(on("a"), onlyThis = true); assertEquals("b c d", ids())
         until("not stored") { stored().clips.keys == setOf("er-a") }
         // The next list, and a new start of the app, leave it out from the beginning.
-        val vm2 = MainViewModel(app); until("not read") { !vm2.dislikes.isEmpty }
+        val vm2 = another(); until("not read") { !vm2.dislikes.isEmpty }
         vm.openFeed(feed); shown("b c d")
         // What was hidden can be opened, and shown again: the list has it back.
         vm.openHidden(on("a")); assertEquals(listOf("er-a"), vm.player!!.ids); assertEquals(ClipCheck.Fine, vm.checkOpen(on("a")))
@@ -236,7 +239,7 @@ class VmDislikeTest {
     @Test fun aFileRemovedByHandStaysAway() {
         fun fresh() { LookModel.restartForTests(library = true) }
         fun now() = LookModel.state(app).value
-        fun start(): MainViewModel { fresh(); return MainViewModel(app).also { v -> until("not read") { v.dislikes.kinds.isNotEmpty() }; idle(200) } }
+        fun start(): MainViewModel { fresh(); return another().also { v -> until("not read") { v.dislikes.kinds.isNotEmpty() }; idle(200) } }
         try {
             runCatching { androidx.work.WorkManager.initialize(app, androidx.work.Configuration.Builder().build()) }
             LookModel.fetcherForTests = { f -> CheckedFetch(OkHttpClient(), "https://127.0.0.1:9/", LookModel.BYTES, "", f) { Long.MAX_VALUE } }
@@ -357,7 +360,7 @@ class VmDislikeTest {
         PictureCheck.forTests = eye; eye.held = kotlinx.coroutines.CompletableDeferred()
         vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(blackMen), 1)) }; until("not ready") { vm.gate.on }
         repeat(5) {
-            val v = MainViewModel(app); v.pageCache.put(v.pageCache.key(feed, OnlineOrder.Trending, 1, null, v.pageSalt(v.discover.copy(feed = feed))), OnlinePage(listOf(e("a"), e("b")), 1, 1))
+            val v = another(); v.pageCache.put(v.pageCache.key(feed, OnlineOrder.Trending, 1, null, v.pageSalt(v.discover.copy(feed = feed))), OnlinePage(listOf(e("a"), e("b")), 1, 1))
             v.openFeed(feed, OnlineOrder.Trending)
             until("no list") { v.discover.items.isNotEmpty().also { there -> if (there) assertEquals(List(2) { ClipCheck.Waiting }, v.discover.items.map(v::checkOf)) } }
             v.gate.stop(); v.learnJob?.cancel(); v.viewJob?.cancel(); v.modelJob?.cancel()
@@ -682,8 +685,24 @@ class VmDislikeTest {
             LookModel.fetcherForTests = { f -> CheckedFetch(OkHttpClient(), "https://127.0.0.1:9/", LookModel.BYTES, "", f) { Long.MAX_VALUE } }; LookModel.restartForTests(library = true)
             vm.switchKind(men, true); LookModel.of(LookHalf.Picture).now.value = LookModel.State.Fetching(1_000, 2_000); vm.switchKind(men, false); vm.switchKind(men, true)
             MainViewModel::class.java.superclass!!.superclass!!.declaredMethods.first { it.name.startsWith("clear") && it.parameterCount == 0 }.also { it.isAccessible = true }.invoke(vm); rest()
-            assertEquals(LookModel.State.Missing, now()); vm = MainViewModel(app); repeat(200) { if (now() == LookModel.State.Missing) { idle(50); Thread.sleep(10) } }; assertTrue(now() != LookModel.State.Missing)
+            assertEquals(LookModel.State.Missing, now()); vm = another(); repeat(200) { if (now() == LookModel.State.Missing) { idle(50); Thread.sleep(10) } }; assertTrue(now() != LookModel.State.Missing)
         } finally { asked { LookModel.remove(app) }; LookModel.fetcherForTests = null; File(app.noBackupFilesDir, "look").deleteRecursively(); LookModel.restartForTests(library = false) }
+    }
+
+    /** Switched off in the moment the file that has just come is being checked, and on again: it isn't waited for without anybody fetching it. */
+    @Test fun switchedOffWhileTheFileIsBeingChecked() {
+        fun now() = LookModel.state(app).value
+        fun rest(ok: () -> Boolean) { repeat(200) { if (ok()) return; idle(50); Thread.sleep(10) } }
+        fun jobs() = androidx.work.WorkManager.getInstance(app).getWorkInfosForUniqueWork(LookHalf.Picture.job).get().map { it.state }
+        val men = DislikeWords.of(DislikeWords.BLACK_MAN); val look = File(app.noBackupFilesDir, "look")
+        try {
+            runCatching { androidx.work.WorkManager.initialize(app, androidx.work.Configuration.Builder().build()) }
+            LookModel.fetcherForTests = { f -> CheckedFetch(OkHttpClient(), "https://127.0.0.1:9/", LookModel.BYTES, "", f) { Long.MAX_VALUE } }; LookModel.restartForTests(library = true)
+            vm.switchKind(men, true); rest { now() == LookModel.State.Waiting }; assertEquals(LookModel.State.Waiting, now())
+            LookModel.of(LookHalf.Picture).now.value = LookModel.State.Checking
+            vm.switchKind(men, false); rest { jobs().all { it.isFinished } && now() == LookModel.State.Missing }; assertEquals(LookModel.State.Missing, now()); assertTrue("${jobs()}", jobs().all { it.isFinished })
+            vm.switchKind(men, true); rest { jobs().any { !it.isFinished } }; assertEquals(LookModel.State.Waiting, now()); assertTrue("nobody fetches it: ${jobs()}", jobs().any { !it.isFinished })
+        } finally { asked { LookModel.remove(app) }; LookModel.fetcherForTests = null; look.deleteRecursively(); LookModel.restartForTests(library = false) }
     }
 
     /** The faster file waits for Wi-Fi, and the last description is switched off: it isn't fetched for nothing. */

@@ -67,7 +67,7 @@ class LookPaceTest {
             List(2_000) { n ->
                 val rank = r.nextInt(100); val quits = r.nextInt(3) == 0; val after = r.nextLong(20)
                 scope.launch {
-                    val j = launch { t.take({ rank }) { most.accumulateAndGet(inside.incrementAndGet(), ::maxOf); if (n % 7 == 0) delay(1) else Thread.yield(); inside.decrementAndGet(); done.incrementAndGet() } }
+                    val j = launch { t.take({ rank }) { most.accumulateAndGet(inside.incrementAndGet(), ::maxOf); try { if (n % 7 == 0) delay(1) else Thread.yield() } finally { inside.decrementAndGet() }; done.incrementAndGet() } }
                     if (quits) { delay(after); j.cancel() }
                 }
             }.joinAll()
@@ -188,5 +188,47 @@ class LookPaceTest {
         assertEquals(MOMENTS.size, timed(looker(2_500), "c").first)
         // One that never comes: what there is after six seconds is what it gets.
         timed(l, "b", stuck = 3).let { (n, ms) -> assertEquals(2, n); assertTrue("$ms", ms in 5_500..8_000) }
+    }
+
+    /** Android's reader, that reads a picture where it stands in the file. One of those in [lacking] it can't make out. */
+    @Implements(MediaMetadataRetriever::class) class Parts {
+        private lateinit var s: MediaDataSource
+        @Implementation protected fun setDataSource(s: MediaDataSource) { this.s = s; if (s.readAt(0, ByteArray(1_000), 0, 1_000) != 1_000) throw RuntimeException("not a video") }
+        @Implementation protected fun extractMetadata(k: Int): String? = when (k) { MediaMetadataRetriever.METADATA_KEY_DURATION -> "10000"; MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH -> "50"; MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT -> "40"; else -> null }
+        @Implementation protected fun getFrameAtTime(t: Long, o: Int, p: MediaMetadataRetriever.BitmapParams): Bitmap? {
+            if (t in lacking) return null
+            val c = ByteArray(1_000); try { s.readAt(t / 10, c, 0, 1_000) } catch (_: java.io.IOException) { return null }
+            return Bitmap.createBitmap(50, 40, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff000000.toInt() + (c[0].toInt() and 255)) }
+        }
+        @Implementation protected fun release() {}
+        companion object { val lacking = HashSet<Long>() }
+    }
+    /** A film of a megabyte that is different at each moment, from a server that answers while [ok] says so of the how-manieth request. */
+    private fun parted(ok: (Int) -> Boolean): Pair<LocalServer, AtomicInteger> {
+        val film = ByteArray(1_000_000) { (it / 100_000 * 20).toByte() }; val n = AtomicInteger()
+        return LocalServer(false) { q -> if (!ok(n.incrementAndGet())) Answer(503, ByteArray(0)) else { val (from, to) = q.headers.getValue("range").removePrefix("bytes=").split('-').map { it.toInt() }
+            val end = minOf(to + 1, film.size); Answer(206, film.copyOfRange(from, end), mapOf("Content-Range" to "bytes $from-${end - 1}/${film.size}")) } } to n
+    }
+
+    /** The connection goes after the first of three moments: that one is no answer for the whole clip. What came is kept, and the rest is asked for again. */
+    @Test @Config(shadows = [Parts::class]) fun aLineThatBreaksOffIsNotTheEndOfTheVideo() = runBlocking {
+        Parts.lacking.clear(); var back = false; val (s, n) = parted { back || it <= 2 }
+        s.use {
+            val l = looker(0); val c = clip("cut").copy(sd = s.at("127.0.0.1"))
+            assertEquals(null, l.moments(c)); val cut = n.get(); assertEquals(3, cut)
+            assertEquals("still away", null, l.moments(c)); back = true; val before = n.get()
+            assertEquals(MOMENTS.size, l.moments(c)!!.size); assertEquals("the start and the two that were missing", 3, n.get() - before)
+            l.moments(c); assertEquals("kept", 3, n.get() - before)
+        }
+    }
+
+    /** Two moments were enough at first; another description wants the third, which this video doesn't have: then two is all there is, and it isn't read again and again. */
+    @Test @Config(shadows = [Parts::class]) fun aVideoWithoutTheLastMomentIsJudgedByWhatItHas() = runBlocking {
+        Parts.lacking.clear(); Parts.lacking += 6_200_000L; val (s, n) = parted { true }
+        try { s.use {
+            val l = looker(0); val c = clip("short").copy(sd = s.at("127.0.0.1"))
+            assertEquals(2, l.moments(c) { it.size == 2 }!!.size); assertEquals(2, l.moments(c)!!.size)
+            val asked = n.get(); assertEquals(2, l.moments(c)!!.size); assertEquals(asked, n.get())
+        } } finally { Parts.lacking.clear() }
     }
 }

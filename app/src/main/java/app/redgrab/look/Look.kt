@@ -232,7 +232,8 @@ internal class LookNet<Q>(private val scope: CoroutineScope, private val file: (
         if (!proven && !noted) { guard.opening(); noted = true }
         try {
             val began = System.nanoTime()
-            toOne(e.run(q)).also { failures = 0; took((System.nanoTime() - began) / 1_000_000); if (it != null && !proven) from?.let(guard::answered) }
+            // (An answer that is no number is none: a phone on which that is all there is needs the other file as well.)
+            (toOne(e.run(q)) ?: throw ArithmeticException()).also { failures = 0; took((System.nanoTime() - began) / 1_000_000); if (!proven) from?.let(guard::answered) }
         } catch (t: Throwable) {
             AppLog.w("Picture check: failed (${t.javaClass.simpleName})")
             shut(); failed(t); null
@@ -259,7 +260,10 @@ internal class LookNet<Q>(private val scope: CoroutineScope, private val file: (
     /** Not again for a while; after the third time in a row not at all until the app starts again. Too little memory passes, so that never counts. */
     private fun failed(t: Throwable) {
         notBefore = System.nanoTime() + restMs * 1_000_000
-        if (t !is OutOfMemoryError && ++failures >= 3) { if (guard.instead()) { failures = 0; notBefore = System.nanoTime() } else { off = true; guard.refuse() } }
+        if (t is OutOfMemoryError || ++failures < 3) return
+        // (Another file may have come since this one was opened: then that is the one to go on with.)
+        val next = file()
+        if (next != null && next != from || guard.instead()) { failures = 0; notBefore = System.nanoTime() } else { off = true; guard.refuse() }
     }
 
     private suspend fun opened(): LookEngine<Q>? {
@@ -267,10 +271,12 @@ internal class LookNet<Q>(private val scope: CoroutineScope, private val file: (
         val f = file() ?: return null
         if (!roomy()) { if (!short) { short = true; AppLog.i("Picture check: too little free memory for now") }; return null }
         short = false
+        // (How often the one before failed is no fault of this one.)
+        if (f != from) { from = f; failures = 0 }
         val began = System.nanoTime()
         return try {
             guard.opening(); noted = true
-            open(f).also { engine = it; from = f; proven = false; AppLog.i("Picture check: opened in ${(System.nanoTime() - began) / 1_000_000} ms") }
+            open(f).also { engine = it; proven = false; AppLog.i("Picture check: opened in ${(System.nanoTime() - began) / 1_000_000} ms") }
         } catch (t: Throwable) {
             AppLog.w("Picture check: can't be opened (${t.javaClass.simpleName})")
             guard.survived()
@@ -330,17 +336,22 @@ internal class PhoneLooker(private val ctx: Context, private val scope: Coroutin
             val out = ArrayList(had); var whole = true; var done = false
             val looked = ArrayList<Pair<Bitmap, FloatArray>>()
             // Each is looked at while the next one is being read.
-            frames(address, c.duration, MOMENTS.drop(had.size).toDoubleArray(), inVain = { if (had.isEmpty()) vain[c.id] = System.nanoTime() }) { b ->
+            val left = frames(address, c.duration, MOMENTS.drop(had.size).toDoubleArray(), inVain = { if (had.isEmpty()) vain[c.id] = System.nanoTime() }) { b ->
                 // A clip with few places to start from gives one picture for two moments. It counts twice, as it did where the cut-offs were measured.
                 val v = looked.firstOrNull { it.first.sameAs(b) }?.second ?: net.run(input(b))
                 if (v == null) whole = false else { out += v; looked += b to v; done = enough(out) }
                 whole && !done
             }
             // Fewer because the model gave up half way, or none of the rest: that isn't kept, and is no answer.
-            if (!whole || had.isNotEmpty() && out.size == had.size) null
+            if (!whole || left == Left.Late && had.isNotEmpty() && out.size == had.size) null
+            // The line broke off: what came is kept, and the rest is asked for again.
+            else if (left == Left.Lost && out.isNotEmpty()) { films[c.id] = Film(out, false); null }
             else out.also { if (it.isNotEmpty()) { films[c.id] = Film(it, !done); if (had.isEmpty()) pace.film() } }
         } }
     }
+
+    /** Why no more of a video came: there is no more to be had, or enough was; the time was up; the line broke off. */
+    private enum class Left { None, Late, Lost }
 
     /** The moments of a video that were looked at, and whether that is [all] there is to be had. */
     private class Film(val seen: List<FloatArray>, val all: Boolean) {
@@ -375,8 +386,8 @@ internal class PhoneLooker(private val ctx: Context, private val scope: Coroutin
     private fun video(c: Clip): String? = c.sd ?: c.hd?.takeIf { c.fileExt in Clip.VIDEO_EXT }
 
     /** Hands on the pictures [at] these shares of its length as they come, from the nearest place before each that the video can be read from, until [each] has enough. What there is after [PATIENCE] is what it gets; [inVain] hears of data that came for nothing. */
-    private suspend fun frames(address: String, seconds: Double, at: DoubleArray, inVain: () -> Unit, each: suspend (Bitmap) -> Boolean) {
-        val got = Channel<Pair<Bitmap, Long>>(at.size); var n = 0; var read = 0L; var all = false
+    private suspend fun frames(address: String, seconds: Double, at: DoubleArray, inVain: () -> Unit, each: suspend (Bitmap) -> Boolean): Left {
+        var left = Left.None; val got = Channel<Pair<Bitmap, Long>>(at.size); var n = 0; var read = 0L; var all = false
         val began = System.nanoTime()
         val film = RangedVideo(RedGifsApi.clientFor(ctx.userAgent), address, PATIENCE, piece = 32 * 1024, first = 3, more = 4, moments = at)
         // On its own: Android's reader can't be interrupted, only starved. The caller doesn't wait for it to notice.
@@ -399,9 +410,10 @@ internal class PhoneLooker(private val ctx: Context, private val scope: Coroutin
             } catch (_: Throwable) { } finally { got.close() } // A video that can't be read has no moments; that is all there is to say.
         } }
         val end = scope.launch { delay(PATIENCE); film.close(); job.cancel(); got.close() }
-        try { for ((b, ms) in got) { n++; read = ms; all = !each(b) || n == at.size; if (all) break } } finally { end.cancel(); film.close(); job.cancel() }
+        try { for ((b, ms) in got) { n++; read = ms; all = !each(b) || n == at.size; if (all) break }; if (!all) left = if (film.lost) Left.Lost else if (film.over) Left.Late else Left.None } finally { end.cancel(); film.close(); job.cancel() }
         // (One that was cut short says nothing about how long they take.)
         if (all) pace.read(read) else if (n == 0 && film.came > 0) inVain()
+        return left
     }
 
     /** Who asks about a clip that is being looked at waits for what is found, instead of having it fetched and looked at twice. */
@@ -457,6 +469,8 @@ internal class RangedVideo(private val http: OkHttpClient, private val address: 
     @Volatile var came = 0L; private set
     @Volatile private var closed = false
     val over get() = closed
+    /** A request failed, with time left and not too much read: it is the line, not the video. */
+    @Volatile var lost = false; private set
 
     override fun getSize(): Long { if (whole < 0) having(0); return whole }
 
@@ -482,7 +496,7 @@ internal class RangedVideo(private val http: OkHttpClient, private val address: 
         val far = if (no == 0L) first else places.firstOrNull { no in it.first / piece..it.last / piece }?.let { (it.last / piece - no + 1).toInt() } ?: more
         val r = synchronized(pieces) { pieces[no] ?: ask(no, far)!!.also { mine = true } }
         if (mine) { r.go(); if (no == 0L && moments != null) try { places = FilmPlaces.of(r.bytes(), moments) } catch (_: IOException) {} }
-        try { r.bytes() } catch (e: IOException) { closed = true; throw e }
+        try { r.bytes() } catch (e: IOException) { if (!closed && came < most && System.nanoTime() < until) lost = true; closed = true; throw e }
         return r
     }
 
