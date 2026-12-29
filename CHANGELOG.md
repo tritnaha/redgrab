@@ -6,6 +6,30 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.128 (build 141) · 2026-12-29
+
+### Added
+- Settings → Library → Space shows where your clips are: how many are in your cloud, which of them are on this phone too, and which aren't.
+- A tap on one of those numbers opens the gallery with just those clips. "Removed online" and "On RedGifs only" do the same.
+- "Sync" compares every saved file with your cloud by checksum, shows what differs, and asks what to do: upload, remove from the phone, or download.
+- "Upload everything again" in that question reads every saved file anew and offers it to your cloud once more. What it already holds isn't sent twice.
+- "In my cloud only" saves new likes to your cloud by itself. Settings → Backup → "Save new likes to my cloud" turns that off.
+- Changing to "In my cloud only" says how many clips your cloud has already and how many are uploaded first, or that there is no backup yet.
+
+### Changed
+- "Free up" is now "Remove from phone" and says that the copies in your cloud stay. "Save" is now "Download" and brings clips back from your cloud.
+- Each mode shows only its own settings. In "Phone", no clip goes to your cloud by itself; "Back up" with files still sends them when you start it.
+- "Back up as you save" and "Include files" are gone: the mode says it. In "Phone", collections and settings can still be backed up by themselves.
+- Clip view: the description stays closed until you press "Description".
+- Clip view: niches and tags you don't follow come first, those you follow after them. A plus follows a niche, a tick shows that you do.
+
+### Fixed
+- Clips that you keep on the phone only are never taken off it, and their edited copies no longer go to the cloud when the mode changes.
+- Changing the mode to "Phone" stops a removal that is waiting or under way.
+- After a backup that was cut short, Settings no longer gives numbers as if all of it had been counted.
+- The "In the cloud" filter lists a clip only when its edited copies are there too, so lists and numbers agree.
+- A file that your cloud had already is no longer counted as sent in "Last backup".
+
 ## 13.127 (build 140) · 2026-12-29
 
 ### Changed
@@ -20,6 +44,8 @@ and a link to the code that made it.
 - Clips you save from the cloud to the phone are no longer said to be missing from the cloud while the rest is still coming.
 - "In my cloud only" counts a clip and its edited copies as one, everywhere.
 - Lists filtered by "In the cloud", "Not in the cloud" or "Removed online" follow a backup or a check while it runs.
+
+[Details](https://github.com/tritnaha/redgrab/commit/e2444cf)
 
 ## 13.126 (build 139) · 2026-12-28
 
