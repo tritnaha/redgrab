@@ -6,6 +6,21 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.127 (build 140) · 2026-12-29
+
+### Changed
+- The line under the title says "in cloud only": clips that are no longer on the phone. When there's no room, it leaves out whole parts instead of ending in the middle.
+- Settings → Library → Space says whether the clips on this phone are in the cloud too, and how many aren't yet.
+- "Removed online" counts imported files and removed clips apart, also those that are no longer on the phone.
+- The filter "Only on this phone" is now "Imported or removed", and "Not in the cloud yet" is "Not in the cloud".
+
+### Fixed
+- Clips you keep on the phone only no longer count as in the cloud, nor do edited copies of them.
+- A clip you just saved is said to be in the cloud only once that was checked. Nothing is claimed when the cloud sign-in has run out or the save folder can't be reached.
+- Clips you save from the cloud to the phone are no longer said to be missing from the cloud while the rest is still coming.
+- "In my cloud only" counts a clip and its edited copies as one, everywhere.
+- Lists filtered by "In the cloud", "Not in the cloud" or "Removed online" follow a backup or a check while it runs.
+
 ## 13.126 (build 139) · 2026-12-28
 
 ### Added
@@ -26,6 +41,8 @@ and a link to the code that made it.
 - A download queue for Wi-Fi keeps waiting for Wi-Fi after a pause, a restart, a lost connection and RedGifs' human check.
 - RedGifs' human check no longer takes away the card of a download that stopped for another reason.
 - A clip you delete while it is being downloaded stays deleted.
+
+[Details](https://github.com/tritnaha/redgrab/commit/2bcc087)
 
 ## 13.125 (build 138) · 2026-12-28
 

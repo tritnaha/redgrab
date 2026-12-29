@@ -121,6 +121,8 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
 - In the mode "In my cloud only" (`Keep.Cloud`) the clips on RedGifs only go to the cloud 60 at a time (`CloudFill.kt` decides, `DownloadWorker.kt` runs them). They are a list
   of the app's own (`Prefs.downloadOwn`), never part of the owner's queue, which always goes first. What Settings says of them comes from the same decision (`CloudFill.holds`).
 - A backup says which likes were never saved ("unsaved"); one made with 13.125 or earlier doesn't, so restored in that mode all its likes go to the cloud.
+- Where a clip is, is said in one place (`LibraryState`: `inCloud`, `place`, `savedWhere`, `savedLines`). "In the cloud" is said only of what `lookAtCloud()` has compared; not known is null,
+  and then nothing is claimed. "In cloud only" means no file on the phone. A clip and its edited copies count as one. `*CloudModeLookTest.whereTheSavedClipsAre` draws it (with `LOOKS=1`).
 
 ## A setting
 
