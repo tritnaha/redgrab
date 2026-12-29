@@ -79,13 +79,13 @@ private suspend fun MainViewModel.addOnRedGifs(rgId: String, name: String, clips
     if (clips.isEmpty()) return 0
     val col = state.value.collections.firstOrNull { it.id == rgId } ?: RgCollection(rgId, name)
     val done = ArrayList<String>()
-    for ((i, c) in clips.withIndex()) {
+    clips.forEach { library.puttingIn[it.id] = Unit }
+    try { for ((i, c) in clips.withIndex()) {
         runCatching { withRedGifs(getApplication<Application>()) { it.addToCollection(rgId, c.id) } }
             .onSuccess { done += c.id }
             .onFailure { e -> AppLog.w("Could not add ${c.id} to the RedGifs collection ${AppLog.name(name)}: ${e.message}") }
         if (i < clips.lastIndex) delay(250)
-    }
-    library.noteInCollection(done, col)
+    } } finally { library.noteInCollection(done, col); clips.forEach { library.puttingIn -= it.id } }
     if (done.isNotEmpty()) AppLog.i("Added ${done.size} clip(s) to the RedGifs collection ${AppLog.name(name)}")
     return clips.size - done.size
 }

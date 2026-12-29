@@ -3916,6 +3916,67 @@ class ScreenshotsTest {
         }
     }
 
+    /** "Also add to RedGifs": the collection is chosen in Settings, those from before go into it, and so does a clip that is saved then. */
+    @Test fun savedClipsGoIntoOneCollection() = withApp { scenario, vm, mine ->
+        val lib = app.library; val prefs = lib.prefs
+        val into = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val folderBefore = prefs.folderUri; val labelBefore = prefs.folderLabel
+        val taken = java.util.concurrent.atomic.AtomicInteger(Int.MAX_VALUE)
+        fun within(what: () -> String, ms: Long = 60_000, ok: () -> Boolean) = check((1..(ms / 250).toInt()).any { ok() || run { Thread.sleep(250); false } }) { what() }
+        fun how() = "added $into, left ${lib.store.collectTasks().size}, ${AutoCollect.progress.value}; on screen: ${onScreen()}"
+        redGifs = { req ->
+            val path = req.url.encodedPath
+            if (req.method == "POST" && path == "/v2/me/collections/rgall/gifs") {
+                // (It stands still after so many, for a look at it.)
+                while (into.size >= taken.get()) Thread.sleep(50)
+                into += org.json.JSONObject(okio.Buffer().also { req.body!!.writeTo(it) }.readUtf8()).getString("gifId"); 200 to "{}"
+            } else 200 to "{}"
+        }
+        try {
+            AutoCollect.settle = 0; AutoCollect.gap = 50
+            prefs.folderUri = PrivateDocs.TREE; prefs.folderLabel = "Inside the app"
+            lib.addCollection(RgCollection("rgall", "Everything saved")); lib.addCollection(RgCollection("rgother", "Another"))
+            scenario.onActivity { prefs.includeCollections = true; vm.includeCollections = true; vm.settingsPage = null; vm.settingsQuery = "also add to redgifs" }
+            tab("Settings"); await("Also add to RedGifs"); await("Choose")
+            check(!device.hasObject(By.text("Add the ones I have"))) { "offered before a collection is chosen; on screen: ${onScreen()}" }
+            device.findObject(By.text("Choose")).click(); await("Everything saved"); await("New collection")
+            shot("v16-collect-choose")
+            device.findObject(By.text("Everything saved")).click()
+            within({ "it isn't chosen: ${how()}" }) { prefs.autoCollect == "rgall" && vm.autoCollect.second == "Everything saved" }
+            await("Add the ones I have")
+            check(into.isEmpty()) { "added without being asked: ${how()}" }
+            val old = lib.state.value.toCollect("rgall", prefs.autoCollectAt).map { it.id }.toSet(); check(old.size > 5) { "only ${old.size} to add" }
+
+            taken.set(4)
+            device.findObject(By.text("Add")).click(); await("Stop")
+            within({ "they aren't added: ${how()}" }) { into.size == 4 }
+            shot("v16-collect-going")
+            taken.set(Int.MAX_VALUE)
+            within({ "not all were added: ${how()}" }, 120_000) { lib.store.collectTasks().isEmpty() }
+            check(into.toSet() == old && into.size == old.size) { "not each of them once: ${how()}" }
+            within({ "the row for them stays: ${how()}" }) { fresh(); !device.hasObject(By.text("Add the ones I have")) }
+
+            // Saved now: it goes there too, by itself.
+            val new = sample(45, "found", setOf("Discover"))
+            lib.addExtra(new); check(lib.markFetched(new, Quality.HD))
+            within({ "one that is saved isn't added: ${how()}" }) { into.lastOrNull() == new.id }
+            within({ "it isn't noted: ${how()}" }) { lib.state.value.clips.first { it.id == new.id }.colIds == setOf("rgall") }
+            check(Origin.Unsorted.matches(lib.state.value, lib.state.value.clips.first { it.id == new.id })) { "it counts as sorted" }
+
+            // Off again.
+            scenario.onActivity { vm.settingsQuery = "also add to redgifs" }
+            device.findObject(By.text("Change")).click(); await("New collection"); device.findObjects(By.text("Off")).last().click()
+            within({ "it stays on: ${how()}" }) { prefs.autoCollect == null }
+            val n = into.size; val last = sample(46, "found", setOf("Discover")); lib.addExtra(last); lib.markFetched(last, Quality.HD); Thread.sleep(3_000)
+            check(into.size == n) { "added although it is off: ${how()}" }
+        } finally {
+            taken.set(Int.MAX_VALUE); AutoCollect.stop(app); lib.setAutoCollection(null); redGifs = null
+            AutoCollect.settle = 60_000; AutoCollect.gap = 1_500; prefs.folderUri = folderBefore; prefs.folderLabel = labelBefore
+            lib.delete(listOf(sample(45, "found", emptySet()).id, sample(46, "found", emptySet()).id), emptyList(), hide = false); lib.forgetCollection("rgall"); lib.forgetCollection("rgother")
+            scenario.onActivity { vm.settingsQuery = ""; vm.settingsPage = null }
+        }
+    }
+
     /**
      * Clips kept in the cloud only: picked ones leave the phone once the cloud has them, play from there, and come back as
      * they were. In the mode "In my cloud only" a new clip leaves by itself and the ones from before stay, and one that is on RedGifs

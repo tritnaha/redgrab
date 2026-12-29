@@ -62,7 +62,7 @@ fun MainViewModel.refresh(quiet: Boolean = false, full: Boolean = false) {
         // What a delete still has to take out of your account goes first: the sync then reads the account as it should be.
         withContext(Dispatchers.IO) { runCatching { unlistOnRedGifs() } }
         library.refresh(full, asked = !quiet).also { sessionState = Session.state(prefs); sessionText = Session.describe(prefs) }.onSuccess {
-            needsSignIn = false
+            needsSignIn = false; AutoCollect.wake(getApplication())
             val s = state.value
             // Auto-sync: anything new in the collections you marked gets downloaded right away.
             val pending = library.pendingWatched()
@@ -272,7 +272,7 @@ private fun MainViewModel.undoDelete(ids: List<String>) {
         // Only what hasn't been finished meanwhile can come back.
         val back = synchronized(pendingLock) { ids.filter { it in prefs.pendingDelete }.also { prefs.pendingDelete = prefs.pendingDelete - it.toSet() } }
         if (back.isEmpty()) return@launch
-        library.unhide(back + library.copyIdsOf(back))
+        library.unhide(back + library.copyIdsOf(back)); AutoCollect.wake(getApplication())
         say(if (back.size == 1) "Restored" else "Restored %,d clips".format(back.size))
     }
 }

@@ -485,7 +485,9 @@ fun Library.restoreBackup(open: () -> InputStream, parts: Set<Backup.Part>, from
         reloadAfterRestore()
     }
     if (Backup.Part.History in parts) seen.prune()
+    val collect = prefs.autoCollect
     prefs.restoreValues(data.values, settings = Backup.Part.Settings in parts, follows = Backup.Part.Follows in parts)
+    if (prefs.autoCollect != collect) autoCollectionChanged()
     if (Backup.Part.Follows in parts && !data.dislikes.isEmpty) dislikes.change { Dislikes.merge(it, data.dislikes) }
     adoptImported()
     AppLog.i("Restore: %,d clips added (%,d without a file), %,d file(s) put back, %,d already there, %,d checked, %,d failed, %,d collection(s)".format(added, online, written, there, checked, failed.size, cols))

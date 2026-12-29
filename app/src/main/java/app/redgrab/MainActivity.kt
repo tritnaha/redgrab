@@ -267,7 +267,7 @@ class MainActivity : ComponentActivity() {
                 // Before a RedGifs video is saved: to the phone, or kept online only. And taking saved files off the phone.
                 vm.saveChoice?.takeIf { unlocked }?.let { app.redgrab.ui.SaveChoiceDialog(vm, it) }
                 if (unlocked) app.redgrab.ui.OffloadDialogs(vm)
-                if (unlocked) app.redgrab.ui.CloudOnlyDialogs(vm)
+                if (unlocked) { app.redgrab.ui.CloudOnlyDialogs(vm); app.redgrab.ui.AutoCollectDialog(vm) }
                 if (unlocked) app.redgrab.ui.SmallerDialogs(vm)
                 // "What don't you want to see?", and the lists of what is hidden.
                 vm.disliking?.takeIf { unlocked }?.let { app.redgrab.ui.DislikeSheet(vm, it) }
@@ -324,7 +324,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart(); RedGrabApp.inFront = true; ReopenReceiver.clearNotice(this)
-        AutoUpload.changed(this)
+        AutoUpload.changed(this); AutoCollect.wake(this)
         vm.subtracktThere = SubtracktShare.there(this)
         // "Start in SFW mode" also applies when the app was only left, not closed.
         val p = vm.library.prefs

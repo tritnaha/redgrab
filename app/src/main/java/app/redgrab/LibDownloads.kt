@@ -39,7 +39,9 @@ internal fun Library.markFetched(clip: Clip, q: Quality, since: Long? = null): B
                 val clips = compose()
                 _state.update { it.copy(clips = clips) }
             }
+            val first = !_state.value.has(clip.id)
             markSaved(clip.id, q, since)
+            if (first) (_state.value.clips.firstOrNull { it.id == clip.id } ?: clip).let(::noteToCollect)
             return true
         }
         forgetFiles(listOf(q.fileName(clip.id)))

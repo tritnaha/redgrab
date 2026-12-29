@@ -22,6 +22,12 @@ class Library(internal val ctx: Context) {
     /** Saved file name → (size in bytes, SHA-256), recorded when a download finishes. */
     internal var fileIndex: Map<String, Pair<Long, String>> = emptyMap()
     internal val refreshLock = Mutex()
+    /** Syncs that wait for [refreshLock]: what holds it for something that can wait lets go. */
+    internal val syncWaits = java.util.concurrent.atomic.AtomicInteger()
+    /** RedGifs collections that something was put into or taken out of since the last sync began: the lists that one read are from before. */
+    internal val touched: MutableMap<String, Unit> = java.util.concurrent.ConcurrentHashMap()
+    /** Clips that are being put into a RedGifs collection by hand, one after another. */
+    internal val puttingIn: MutableMap<String, Unit> = java.util.concurrent.ConcurrentHashMap()
 
     /** Guards raw/extras/overrides/copies/hidden and the history file: they're touched from UI, sync and the download worker. */
     internal val lock = Any()
@@ -91,7 +97,7 @@ class Library(internal val ctx: Context) {
                 unseen = store.unseen().toSet(),
                 online = store.onlineChecks().associate { it.id to (it.state == StillOnline.THERE) },
                 onlineOnly = store.onlineOnly().toSet(),
-                cloudFiles = store.cloudOnly().associateBy { it.name }, stays = store.stays().associate { it.id to it.how }, moving = readMoving(),
+                cloudFiles = store.cloudOnly().associateBy { it.name }, stays = store.stays().associate { it.id to it.how }, moving = readMoving(), autoCollect = prefs.autoCollect,
             )
             // A queue left over from a stopped or interrupted run: offer to resume it.
             // (With what was asked for during a run that never got to finish.)

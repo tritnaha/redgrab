@@ -52,7 +52,7 @@ object Backup {
         "previewCopies", "previewCount", "playerFill", "hideButtonsMs", "androidBar", "namesOnClip", "quickBlur", "playerInfo", "tripleTapSave", "endSuggestions", "wall", "columns",
         "controls", "searchAt", "filterRow", "floating", "settingsFront", "sort", "saveMode", "saveWhere", "streamCacheMb", "sexGif",
         "theme", "backToTabs", "startView", "onlineSource", "historyDays", "redGifsPictures", "minSide", "onlineWay", "largestFirst", "videosOnly",
-        "unseenOnly", "contentPrefs", "contentPrefsAsked", "autoUpdate", "appLock", "appLockAfterSec",
+        "unseenOnly", "autoCollect", "autoCollectName", "autoCollectOf", "autoCollectAt", "contentPrefs", "contentPrefsAsked", "autoUpdate", "appLock", "appLockAfterSec",
     )
 
     /** What you follow, hide and searched for: per site ("follow.<site>", "creatorSeen.<site>", "recent.<site>"), tags, hidden tags, and the Online history. */

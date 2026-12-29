@@ -102,6 +102,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var keep by mutableStateOf(prefs.keep)
         internal set
     var keepShown by mutableStateOf(false)
+    /** The RedGifs collection that saved clips go into: its ID and name, and whether it is being chosen. */
+    var autoCollect by mutableStateOf(prefs.autoCollect to prefs.autoCollectName)
+        internal set
+    var choosingCollect by mutableStateOf(false)
     internal var keepNext: Keep? = null
     var keepAsk by mutableStateOf<KeepAsk?>(null)
     /** Saved clips waiting for "keep in the cloud only?". */

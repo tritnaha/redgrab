@@ -101,7 +101,7 @@ class SettingsRulesTest {
         val own = setOf("ua", "verifySubject", "folderLabel", "downloadSaved", "downloadFullSaid", "downloadOwnPaused", "updateRejected", "resumeAfterVerify", "likedSiteTotal", "legacyImported",
             "lastSaveTo", "savedTop", "lastSeenBuild", "sexCategories", "storageJob", "lastExport", "redditUser", "cloudTokenUrl",
             // Backing up itself: this phone's own choices and its records.
-            "autoBackupDays", "autoBackupFiles", "autoBackupWifi", "autoState", "uploadEdits", "uploadsPaused", "cloudAdd", "likesWaiting", "autoLists", "comparedAt", "cloudLate", "backupJob", "backupWriting", "lastBackup", "lastBackupFailed", "lastRestore",
+            "autoBackupDays", "autoBackupFiles", "autoBackupWifi", "autoState", "uploadEdits", "uploadsPaused", "cloudAdd", "likesWaiting", "collectState", "autoLists", "comparedAt", "cloudLate", "backupJob", "backupWriting", "lastBackup", "lastBackupFailed", "lastRestore",
             "cloudClips", "cloudHeld", "cloudListDue", "cloudOnlyMode", "cloudFolder", "cloudPhone", "cloudPlain", "cloudEncrypting",
             // Whether the site has heard of the filter that was picked here.
             "contentPrefsUnsent")

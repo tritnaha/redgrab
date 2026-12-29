@@ -151,11 +151,17 @@ data class LibraryState(
     val cloudFiles: Map<String, CloudOnlyRow> = emptyMap(),
     /** Clips that stay where the mode wouldn't have them ([Stay]). */
     val stays: Map<String, Int> = emptyMap(),
+    /** The RedGifs collection every saved RedGifs clip goes into ([Prefs.autoCollect]). */
+    val autoCollect: String? = null,
     /** Clips on their way to the cloud (true) or back to the phone (false), or waiting for it. */
     val moving: Map<String, Boolean> = emptyMap(),
 ) {
     /** Every collection, the app's own first. */
     val shelves: List<Shelf> by lazy { Shelf.all(localCollections, collections) }
+    /** The collection every saved RedGifs clip goes into ([AutoCollect]), as it is listed here. */
+    val autoShelf: Shelf? by lazy { autoCollect?.let { id -> shelves.firstOrNull { it.rgId == id } } }
+    /** The collections you put a clip into: not the one that RedGifs clips go into by themselves. (An edited copy goes by its clip.) */
+    fun sorted(c: Clip): Set<String> = (autoShelf?.id ?: autoCollect).let { if (it != null && it in c.cols && (canKeepOnline(c) || c.copyOf?.let { o -> !c.imported && !o.startsWith("imp-") && OnlineSource.of(o) == OnlineSource.RedGifs } == true)) c.cols - it else c.cols }
 
     /** Downloads that failed and may still work. */
     // (Of the clips that are listed: a clip that has left the library since leaves no count behind.)

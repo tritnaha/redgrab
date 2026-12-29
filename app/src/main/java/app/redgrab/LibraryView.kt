@@ -11,8 +11,8 @@ enum class Origin(val label: String) {
 
     fun matches(s: LibraryState, c: Clip): Boolean = when (this) {
         All -> true
-        // In no collection: what is still to be sorted.
-        Unsorted -> c.cols.isEmpty()
+        // In no collection of its own: what is still to be sorted.
+        Unsorted -> s.sorted(c).isEmpty()
         Liked -> c.liked
         Collections -> c.colIds.isNotEmpty()
         Synced -> (Library.WATCH_LIKES in s.watched && c.liked) || c.colIds.any { it in s.watched }
@@ -143,7 +143,7 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
             // By the name of the collection a clip is in, A to Z; what is in none comes last. Last saved first within each.
             Sort.Collection -> {
                 val names = s.shelves.associate { it.id to it.name.lowercase() }
-                fun key(c: Clip) = c.cols.mapNotNull { names[it] }.minOrNull()
+                fun key(c: Clip) = s.sorted(c).mapNotNull { names[it] }.minOrNull()
                 list.sortedWith(compareBy<Clip> { key(it) == null }.thenBy { key(it).orEmpty() }.thenByDescending { s.savedAt[it.id] ?: 0L })
             }
         }

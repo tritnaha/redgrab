@@ -423,6 +423,7 @@ fun Library.addCollection(c: RgCollection) = synchronized(lock) {
     val list = _state.value.collections
     if (list.any { it.id == c.id }) return@synchronized
     saveCollections(list + c)
+    if (c.count == 0) prefs.collectionCounts = prefs.collectionCounts + (c.id to 0)
     _state.update { it.copy(collections = list + c) }
 }
 
@@ -434,10 +435,16 @@ fun Library.noteInCollection(clipIds: kotlin.collections.Collection<String>, col
     if (clipIds.isEmpty()) return@synchronized
     val ids = clipIds.toHashSet()
     var added = 0
-    fun mark(c: Clip) = if (c.id in ids && col.id !in c.colIds) { added++; c.copy(sources = c.sources + col.name, colIds = c.colIds + col.id) } else c
-    raw = raw.map(::mark)
-    if (added > 0) saveLibrary()
-    if (extras.any { it.id in ids }) { extras = extras.map(::mark); saveExtras() }
+    fun mark(c: Clip) = if (c.id in ids && col.id !in c.colIds) { added++; c.copy(sources = c.sources - Clip.UNLIKED + col.name, colIds = c.colIds + col.id) } else c
+    // One that was only saved here is one of your RedGifs clips from now on, as the next sync will have it.
+    // (Unless your collections aren't read: then it wouldn't find it.)
+    val (moved, stay) = extras.partition { it.id in ids && canKeepOnline(it) && prefs.includeCollections }
+    raw = raw.map(::mark) + moved.map(::mark); val listed = added; val left = stay.map(::mark)
+    if (added > 0 || moved.isNotEmpty()) saveLibrary()
+    if (moved.isNotEmpty() || stay.any { it.id in ids }) { extras = left; saveExtras() }
+    if (added > 0) touched[col.id] = Unit
+    // (Counted as RedGifs will count, or the next sync would read the whole collection again. It has to where a clip isn't in RedGifs' own list yet.)
+    prefs.collectionCounts.let { counts -> counts[col.id]?.let { if (it >= 0) prefs.collectionCounts = counts + (col.id to it + listed) } }
     val cols = _state.value.collections.map { if (it.id == col.id) it.copy(count = it.count + added) else it }
     saveCollections(cols)
     val clips = compose()
@@ -589,16 +596,16 @@ object ExportPlan {
 
     /**
      * The folders (below the export folder) a file goes into: "Site/Collection" for every collection
-     * its clip is in, "Site/Unsorted" when it is in none. [clip] null = a file no clip accounts for: "Other".
+     * in [cols] (that its clip is in), "Site/Unsorted" when it is in none. [clip] null = a file no clip accounts for: "Other".
      */
-    fun folders(clip: Clip?, shelfNames: Map<String, String>): List<String> {
+    fun folders(clip: Clip?, shelfNames: Map<String, String>, cols: Set<String> = clip?.cols.orEmpty()): List<String> {
         if (clip == null) return listOf("Other")
         val site = when {
             "Imported" in clip.sources || clip.id.startsWith("imp-") -> "Imported"
             else -> OnlineSource.of(clip.copyOf ?: clip.id).label
         }
-        val cols = clip.cols.mapNotNull { shelfNames[it] }.map(::folder).distinct().sorted()
-        return (cols.ifEmpty { listOf("Unsorted") }).map { "${folder(site)}/$it" }
+        val names = cols.mapNotNull { shelfNames[it] }.map(::folder).distinct().sorted()
+        return (names.ifEmpty { listOf("Unsorted") }).map { "${folder(site)}/$it" }
     }
 
     /** Each saved file of the library → its clip (file path relative to the save folder). */
@@ -636,7 +643,7 @@ suspend fun Library.exportTo(to: Uri, sorted: Boolean = false, onProgress: (Stri
     val shelfNames = state.shelves.associate { it.id to it.name }
     // One entry per place a file goes: the folder below [to], and the file.
     val jobs = files.flatMap { (doc, path) ->
-        if (sorted) ExportPlan.folders(owners[path], shelfNames).map { it to doc } else listOf(path.substringBeforeLast('/', "") to doc)
+        if (sorted) ExportPlan.folders(owners[path], shelfNames, owners[path]?.let(state::sorted).orEmpty()).map { it to doc } else listOf(path.substringBeforeLast('/', "") to doc)
     }
     jobs.forEachIndexed { i, (sub, doc) ->
         onProgress("%,d of %,d".format(i + 1, jobs.size))

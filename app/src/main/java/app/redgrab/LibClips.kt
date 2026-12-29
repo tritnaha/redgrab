@@ -55,7 +55,7 @@ fun Library.delete(originals: kotlin.collections.Collection<String>, copyIds: ko
             if (hide) store.putHidden(hidden.map(::HiddenRow))
             if (hadExtras) saveExtras()
             AppDb.sliced(goneImports.map { it.id }) { store.deleteClips(it) }
-            AppDb.sliced(origSet) { store.deleteUnseen(it); store.deleteOnlineChecks(it); store.deleteOnlineOnly(it); store.deleteStays(it); store.deleteCloudTasks(CloudTask.MOVE, it); store.deleteCloudTasks(CloudTask.FETCH, it) }
+            AppDb.sliced(origSet) { store.deleteUnseen(it); store.deleteOnlineChecks(it); store.deleteOnlineOnly(it); store.deleteStays(it); store.deleteCloudTasks(CloudTask.MOVE, it); for (w in AutoCollect.NEW..AutoCollect.AGAIN) store.deleteCloudTasks(w, it); store.deleteCloudTasks(CloudTask.FETCH, it) }
             AppDb.sliced(goneIds) { store.deleteStays(it) }
             AppDb.sliced(heirs) { store.putStays(it) }
             AppDb.sliced(cloudNames) { store.deleteCloudOnly(it) }
@@ -152,6 +152,9 @@ fun Library.noteUnliked(clipIds: kotlin.collections.Collection<String>) = synchr
     _state.update { it.copy(clips = clips, likedTotal = (it.likedTotal - gone).coerceAtLeast(0)) }
 }
 
+/** The marks of a clip that was saved from online and isn't in your likes: they stay when it leaves a collection of yours. */
+internal fun savedLabels(c: Clip): Set<String> = if (c.liked) emptySet() else c.sources.filterTo(HashSet()) { it in OnlineSource.SAVED_LABELS }
+
 /**
  * Clips among [clipIds] that are in neither your likes nor a RedGifs collection any more are no longer listed from your
  * account. As after a sync: one whose file is on the phone, or that is in a collection made in the app, is kept, marked
@@ -165,7 +168,7 @@ fun Library.forgetUnlisted(clipIds: kotlin.collections.Collection<String>) = syn
     raw = raw.filter { it.id !in outIds }
     saveLibrary()
     val q = _state.value.qualities
-    val kept = out.filter { !q[it.id].isNullOrEmpty() || !members[it.id].isNullOrEmpty() || it.id in _state.value.cloudOnly }.map { it.copy(sources = setOf(Clip.UNLIKED)) }
+    val kept = out.filter { !q[it.id].isNullOrEmpty() || (!members[it.id].isNullOrEmpty() && it.id !in hidden) || it.id in _state.value.cloudOnly }.map { it.copy(sources = savedLabels(it).ifEmpty { setOf(Clip.UNLIKED) }) }
     if (kept.isNotEmpty()) { extras = extras.filter { it.id !in outIds } + kept; saveExtras() }
     val clips = compose()
     _state.update { it.copy(clips = clips) }

@@ -528,7 +528,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     val lights by androidx.compose.animation.core.animateFloatAsState(
         if (alone) 1f else if (l.mark == ClipMark.Stub && playing && !clip.isImage) 0.9f else 0.6f, androidx.compose.animation.core.tween(600), label = "lights")
     val shelfOrder = remember(s.shelves) { s.shelves.map { it.id } }
-    val mark = MarkState(saved, clip.liked, l.band(clip.cols, shelfOrder, clip.liked), copies = 0, number = session.index + 1, length = "", silent = false)
+    val mark = MarkState(saved, clip.liked, l.band(s.sorted(clip), shelfOrder, clip.liked), copies = 0, number = session.index + 1, length = "", silent = false)
     // Clear of the camera cut-out and of Android's bars. Where those come together with the buttons their place is kept from the start,
     // so that nothing slides away under the finger.
     val edges = if (alone && !vm.androidBar) WindowInsets.safeDrawing else WindowInsets.safeDrawing.union(WindowInsets.systemBarsIgnoringVisibility)
@@ -795,8 +795,9 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     }
                     // (Each clip's from its beginning.)
                     key(clip.id) { Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        // The collections it is in first, then its niches (RedGifs communities) and tags.
-                        s.shelves.filter { it.id in clip.cols }.forEach { shelf ->
+                        // The collections it is in first, then its niches (RedGifs communities) and tags. (Last the one that every saved clip goes into.)
+                        val own = s.sorted(clip)
+                        @Composable fun Shelves(of: List<app.redgrab.Shelf>) = of.forEach { shelf ->
                             // Spines: in the colour of the collection's band.
                             Text(shelf.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                                 modifier = Modifier.clip(l.chip).background((l.band(setOf(shelf.id), shelfOrder, false) ?: RgRed).copy(alpha = 0.55f))
@@ -804,6 +805,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                                     .clickable { vm.fromPlayer { shelf.rgId?.takeIf { vm.canBrowseOnline(OnlineSource.RedGifs) }?.let { vm.openCollectionOnline(it, shelf.name) } ?: vm.browse(Facet(Facet.Kind.Collection, shelf.id)) } }
                                     .padding(horizontal = 8.dp, vertical = 4.dp))
                         }
+                        Shelves(s.shelves.filter { it.id in own })
                         labels.forEach { (n, niche, nicheId) ->
                             if (niche) {
                                 // Follow it from here: on RedGifs, so "Following" changes with it. (Not before the list of followed niches is read.)
@@ -823,6 +825,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                                 if (vm.followsTag(n)) Icon(Icons.Default.Check, "Following", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.padding(start = 4.dp).size(14.dp))
                             }
                         }
+                        Shelves(s.shelves.filter { it.id in clip.cols && it.id !in own })
                     } }
                 }
                 }

@@ -224,7 +224,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         fun checked(ctx: Context) {
             val lib = ctx.library
             val p = lib.prefs
-            p.pendingVerification = null
+            p.pendingVerification = null; AutoCollect.wake(ctx)
             // Only a run that this check interrupted (not an old, finished queue). What waited for Wi-Fi still does: passing the check doesn't ask for mobile data.
             if (p.resumeAfterVerify) {
                 p.resumeAfterVerify = false

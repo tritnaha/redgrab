@@ -132,6 +132,18 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
   above the first like already known (`SyncPlan.newLikes`): RedGifs has no "liked since", and after a list that was cut short or another account's, old likes would count as new.
 - Each mode (`Keep`) shows only its own settings, and what is hidden keeps its value. In "Phone" no clip goes to the cloud by itself; a backup with files by hand still sends them. Clips that are in the cloud only can be downloaded in every mode.
 
+## The RedGifs collection saved clips go into (regular build)
+
+- Settings → Downloads → "Also add to RedGifs" (`AutoCollect.kt`, `VmAutoCollect.kt`, `ui/AutoCollectSettings.kt`). What is still to be added stands in the table `cloud_queue` with `what` 4 (saved since, first),
+  6 ("Add the ones I have"), 5 and 7 (one of either that was refused: asked once more, then left out); "Stop" is about 6 and 7. Code for the cloud reads only `what` below 4. RedGifs takes one clip at a time: 1.5 seconds between two, 20 at a time
+  under the sync's lock, and a sync that waits goes first. Every check stands right before the request, so "Stop", signing out or another choice end it at once.
+- It is for the account it was chosen on (`Prefs.autoCollectOf`, a mark, not a name). A clip saved after the choice and put into another RedGifs collection isn't added, by "Add the ones I have" neither; one saved
+  before is. What RedGifs answers for a clip that is in it already isn't known; 409 or "already" in the text counts as in.
+- 404 or 410 is looked into: the collection first (gone: nothing more is asked), then the clip (gone: noted as with "Removed online"). An error of the site (5xx) while it still lists your collections is about the clip: a refusal, asked again six hours later. Five refusals in a row, a limit or a site that is down mean a pause that grows
+  until it takes one again; refusals of older clips don't hold up what is saved now.
+- `noteInCollection` moves a clip saved from online into RedGifs' own list (`raw`); its mark ("Discover") stays with it. What is changed here during a sync (`Library.touched`; a clip deleted for good) is taken over at its end, and that collection is stored with the count -1: the next one reads it.
+- `LibraryState.sorted(c)` are the collections a clip was put into by hand: "Unsorted", sorting by collection and the export's folders go by it. Tests: `AutoCollectTest`; drawings: `*AutoCollectLookTest` (with `LOOKS=1`).
+
 ## A setting
 
 New buttons and options follow the settings that are there (the owner's rule); `SettingsRulesTest` checks what can be read from the code.

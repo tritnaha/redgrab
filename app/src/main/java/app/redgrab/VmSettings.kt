@@ -136,7 +136,12 @@ fun MainViewModel.changeHiddenFromGallery(hide: Boolean) {
     }
 }
 
-fun MainViewModel.changeIncludeCollections(v: Boolean) { prefs.includeCollections = v; includeCollections = v }
+fun MainViewModel.changeIncludeCollections(v: Boolean) {
+    val on = v && !prefs.includeCollections
+    prefs.includeCollections = v; includeCollections = v
+    // What is in them isn't known until they are read.
+    if (on && signedIn) refresh(quiet = true)
+}
 
 fun MainViewModel.changeAppLock(v: Boolean) { prefs.appLock = v; appLock = v; AppLog.i(if (v) "App lock on" else "App lock off") }
 

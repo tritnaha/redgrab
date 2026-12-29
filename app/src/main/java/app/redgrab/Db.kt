@@ -188,7 +188,7 @@ data class CloudOnlyRow(@PrimaryKey val name: String, val clip: String, val byte
 @Entity(tableName = "stay")
 data class StayRow(@PrimaryKey val id: String, val how: Int)
 
-/** Something asked for that is still to be done with the cloud ([CloudTask]): [key] is a clip's ID, or a file's place in the save folder. */
+/** Something asked for that is still to be done with the cloud ([CloudTask]), or with a RedGifs collection ([AutoCollect]): [key] is a clip's ID, or a file's place in the save folder. */
 @Entity(tableName = "cloud_queue", primaryKeys = ["key", "what"])
 data class CloudTaskRow(val key: String, val what: Int, val at: Long)
 
@@ -304,7 +304,11 @@ interface Store {
     @Query("SELECT * FROM stay") fun stays(): List<StayRow>
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putStays(rows: List<StayRow>)
     @Query("DELETE FROM stay WHERE id IN (:ids)") fun deleteStays(ids: List<String>)
-    @Query("SELECT * FROM cloud_queue ORDER BY at, rowid") fun cloudTasks(): List<CloudTaskRow>
+    @Query("SELECT * FROM cloud_queue WHERE what < 4 ORDER BY at, rowid") fun cloudTasks(): List<CloudTaskRow>
+    /** Clips to be added to a RedGifs collection ([AutoCollect]), those saved just now first. */
+    @Query("SELECT * FROM cloud_queue WHERE what >= 4 ORDER BY what, at, rowid") fun collectTasks(): List<CloudTaskRow>
+    @Query("SELECT COUNT(*) FROM cloud_queue WHERE what >= :from") fun collectCount(from: Int = 4): Int
+    @Query("SELECT COUNT(*) FROM cloud_queue WHERE what = :what AND `key` = :key") fun hasTask(what: Int, key: String): Int
     @Insert(onConflict = OnConflictStrategy.IGNORE) fun putCloudTasks(rows: List<CloudTaskRow>)
     @Query("DELETE FROM cloud_queue WHERE what = :what AND `key` IN (:keys)") fun deleteCloudTasks(what: Int, keys: List<String>)
     @Query("DELETE FROM cloud_queue WHERE what = :what") fun clearCloudTasks(what: Int)

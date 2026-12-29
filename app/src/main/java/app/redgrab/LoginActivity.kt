@@ -367,7 +367,7 @@ class LoginActivity : ComponentActivity() {
         AppLog.i("RedGifs login, in names only: the token carries ${Session.fieldsOf(good)}; the site keeps $keeps; its session holds $session; " +
             "${SessionRenewer.cookieNames().size} cookies; browser as at the last sign-in: ${ua == today}")
         logAsked()
-        AutoUpload.signedIn(this)
+        AutoUpload.signedIn(this); AutoCollect.wake(this)
         setResult(RESULT_OK)
         finish()
         return null

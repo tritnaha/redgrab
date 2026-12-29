@@ -175,7 +175,7 @@ fun MainViewModel.saveOnline(clip: Clip, q: Quality? = null, to: Set<String>? = 
     if (ask || saveMode == SaveMode.ASK) { collecting = MainViewModel.Collecting(listOf(clip), save = true, quality = q, place = place); return }
     val last = if (saveMode == SaveMode.LAST) SaveMode.lastTarget(prefs.lastSaveTo, state.value.shelves, canCollect(clip)) else null
     if (last != null) say("Saving to ${last.name}", "Change") { organise(clip) }
-    else say(if (when (place) { null -> goesToCloud(clip.id); SaveTo.Usual -> keep == Keep.Cloud; else -> place == SaveTo.CloudOnly }) "Saving to the cloud" else "Saving", "Add to collection") { organise(clip) }
+    else say((if (when (place) { null -> goesToCloud(clip.id); SaveTo.Usual -> keep == Keep.Cloud; else -> place == SaveTo.CloudOnly }) "Saving to the cloud" else "Saving").let { it + alsoTo(listOf(clip)) }, "Add to collection") { organise(clip) }
     startSave(clip, q, setOfNotNull(last?.id), place = place)
 }
 
@@ -195,7 +195,7 @@ fun MainViewModel.saveOnlineMany(clips: List<Clip>, asked: Boolean = false, plac
     todo.forEach { startSave(it, null, emptySet(), batch = todo.size > 1) }
     // Several at once follow the mobile-data setting: without Wi-Fi they are queued, and that is said.
     val waits = todo.size > 1 && !mobileData && todo.any { !OnlineSource.keepsOwnFile(it) } && !DownloadWorker.networkOk(getApplication(), wifiOnly = true)
-    say((if (waits) "Queued %,d. Waiting for Wi-Fi." else "Saving %,d").format(todo.size), "Add to collection") { collect(todo) }
+    say((if (waits) "Queued %,d. Waiting for Wi-Fi." else "Saving %,d").format(todo.size) + alsoTo(todo), "Add to collection") { collect(todo) }
 }
 
 /**

@@ -548,7 +548,7 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                         saved = clip.id in s.saved,
                         // Its edited copies are reached through it (the clip view lists them), unless they are listed here themselves.
                         copies = if (vm.filter == Filter.Edited) 0 else s.copiesOf[clip.id]?.size ?: 0,
-                        band = look.band(clip.cols, shelfOrder, clip.liked),
+                        band = look.band(s.sorted(clip), shelfOrder, clip.liked),
                         number = (numberOf[clip.id] ?: 0) + 1,
                         partial = clip.id in s.partial,
                         sfw = vm.sfw,

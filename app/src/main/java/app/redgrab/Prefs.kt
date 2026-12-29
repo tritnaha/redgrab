@@ -415,6 +415,14 @@ class Prefs(context: Context) : RedditStore, CloudStore {
     var comparedAt: Long by long("comparedAt")
     /** Files went up that aren't noted as being there yet: the numbers are the least it can be. */
     var cloudLate: Boolean by bool("cloudLate", false)
+    /** The RedGifs collection that every saved RedGifs clip goes into ([AutoCollect]); null = none. Its name, and a mark of the account it is on. */
+    var autoCollect: String? by text("autoCollect")
+    var autoCollectName: String? by text("autoCollectName")
+    var autoCollectOf: String? by text("autoCollectOf")
+    /** When it was chosen. */
+    var autoCollectAt: Long by long("autoCollectAt")
+    /** How far that has got ([CollectState]). */
+    var collectState: String? by text("collectState")
     /** Files left the phone, or came back, since the last list went to the cloud. */
     var cloudListDue: Boolean by bool("cloudListDue", false)
     /** When it was last looked whether the files that are only in the cloud are still there. */

@@ -58,7 +58,7 @@ internal fun Library.copyClip(e: EditCopy, orig: Clip?) = Clip(
 
 /** Re-reads likes and collections from RedGifs and re-checks the folder. */
 /** Syncs with RedGifs. Quick unless [full] is asked for or due (see [SyncPlan]). */
-suspend fun Library.refresh(full: Boolean = false, asked: Boolean = false): Result<Unit> = refreshLock.withLock { BatteryUse.during(BatteryUse.Kind.Sync) {
+suspend fun Library.refresh(full: Boolean = false, asked: Boolean = false): Result<Unit> = turn { BatteryUse.during(BatteryUse.Kind.Sync) {
     // A session that has run out, or is about to, is renewed out of sight first. [asked]: you started this sync yourself.
     if (Session.due(prefs)) SessionRenewer.renew(ctx, asked)
     // What the sync downloads, for the log (anything else the app fetched meanwhile is in it too).
@@ -68,6 +68,12 @@ suspend fun Library.refresh(full: Boolean = false, asked: Boolean = false): Resu
     (if (first.exceptionOrNull() is AuthException && SessionRenewer.renew(ctx, asked)) sync(full) else first)
         .also { AppLog.i("Sync downloaded ${Traffic.since(bytes, calls)}") }
 } }
+
+/** Runs [what] while nothing else changes the lists; what can wait makes way ([Library.syncWaits]). */
+private suspend fun <T> Library.turn(what: suspend () -> T): T {
+    syncWaits.incrementAndGet(); var in_ = false
+    try { return refreshLock.withLock { in_ = true; syncWaits.decrementAndGet(); what() } } finally { if (!in_) syncWaits.decrementAndGet() }
+}
 
 internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
     withContext(Dispatchers.IO) {
@@ -84,7 +90,8 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
             }
             var likedTotal = 0
             val extras = FeedExtras()
-            val (before0, knownLikes) = synchronized(lock) { raw to (raw + this@sync.extras).filter { it.liked }.mapTo(HashSet()) { it.id } }
+            val (before0, knownLikes, countsBefore) = synchronized(lock) { touched.clear(); Triple(raw, (raw + this@sync.extras).filter { it.liked }.mapTo(HashSet()) { it.id }, prefs.collectionCounts) }
+            val cols0 = _state.value.collections.mapTo(HashSet()) { it.id }
             val started = System.currentTimeMillis()
             // Everything, or only what is new? (See SyncPlan.)
             val full = SyncPlan.needsFull(asked, prefs.lastFullSync, started, before0.size)
@@ -113,7 +120,6 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
                 val cols = api.myCollections()
                 collectionsTotal = cols.size
                 val counted = ArrayList<RgCollection>()
-                val countsBefore = prefs.collectionCounts
                 val countsNow = HashMap<String, Int>()
                 for ((i, c) in cols.withIndex()) {
                     val members = before0.filter { c.id in it.colIds }
@@ -130,8 +136,11 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
                     counted += c.copy(count = inIt.size, thumb = c.thumb ?: inIt.firstOrNull()?.thumb)
                 }
                 countsToStore = countsNow
-                saveCollections(counted)
-                _state.update { it.copy(collections = counted) }
+                // (One made here meanwhile is on RedGifs, but wasn't when its list was read.)
+                synchronized(lock) {
+                    val all = counted + _state.value.collections.filter { c -> c.id !in cols0 && counted.none { it.id == c.id } }
+                    saveCollections(all); _state.update { it.copy(collections = all) }
+                }
             }
             AppLog.i((if (full) "Full sync" else "Quick sync") + ": likes " + (if (likesReadInFull) "read in full" else "checked from the top") +
                 ", $collectionsRead of $collectionsTotal collection(s) read")
@@ -165,15 +174,39 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
             // by a download running during this sync aren't lost.
             synchronized(lock) {
                 nicheNames = names
-                val before = raw.mapTo(HashSet()) { it.id }
+                // What was done here while this went on: RedGifs' lists were read before that. Deleted for good:
+                val known0 = before0.mapTo(HashSet()) { it.id }; raw.mapTo(HashSet()) { it.id }.let { here -> merged.keys.removeAll { it in known0 && it !in here } }
+                // put into a collection of yours, or taken out of it:
+                if (touched.isNotEmpty()) {
+                    val name = _state.value.collections.associate { it.id to it.name }
+                    for (now in raw) {
+                        val c = merged[now.id] ?: continue; val cols = c.colIds - touched.keys + now.colIds.filter { it in touched }
+                        if (cols == c.colIds) continue
+                        val as_ = c.copy(sources = c.sources - (c.colIds - cols).mapNotNull(name::get).toSet() + cols.mapNotNull(name::get), colIds = cols)
+                        if (as_.liked || cols.isNotEmpty()) merged[now.id] = as_ else merged.remove(now.id)
+                    }
+                }
+                // and one that was only saved here until then.
+                val (late, was) = raw.partition { it.id !in merged && it.id !in known0 && it.colIds.isNotEmpty() }
+                val before = was.mapTo(HashSet()) { it.id }
+                // (Those that were only kept here aren't new when a collection of yours lists them.)
+                val had = before + this@sync.extras.map { it.id }
                 val qualities = if (looked != null) savedNow(looked) else mergeQ(readHistory(), scan.first)
                 // A clip that left your likes and collections (unliked, or removed from the site) stays in the library
                 // while its file is on the phone or it is in a collection of yours: keeping it is what saving is for.
-                val kept = raw.filter { it.id !in merged && it.id !in hidden && (!qualities[it.id].isNullOrEmpty() || !members[it.id].isNullOrEmpty() || it.id in _state.value.cloudOnly) }
-                    .map { it.copy(sources = setOf(Clip.UNLIKED), colIds = emptySet()) }
-                raw = merged.values.toList()
+                // (One saved from online keeps that mark, also while it is only in a collection of yours, not in your likes.)
+                val from = HashMap<String, Set<String>>(); for (c in raw + this@sync.extras) savedLabels(c).let { if (it.isNotEmpty()) from[c.id] = it }
+                // (So does one saved from online that was taken out of its collection here before it was downloaded.)
+                val kept = was.filter { it.id !in merged && it.id !in hidden && (!qualities[it.id].isNullOrEmpty() || !members[it.id].isNullOrEmpty() || it.id in _state.value.cloudOnly || (it.colIds.isEmpty() && savedLabels(it).isNotEmpty())) }
+                    .map { it.copy(sources = from[it.id] ?: setOf(Clip.UNLIKED), colIds = emptySet()) }
+                raw = merged.values.map { c -> from[c.id]?.takeIf { !c.liked }?.let { c.copy(sources = c.sources + it) } ?: c } + late
                 saveLibrary()
-                countsToStore?.let { prefs.collectionCounts = it }
+                // (One that was changed meanwhile is read again by the next sync, whatever its number.)
+                prefs.collectionCounts = countsToStore?.let { read -> read.mapValues { (id, n) -> if (id in touched) -1 else n } + prefs.collectionCounts.filterKeys { it !in read && it !in countsBefore } }.orEmpty()
+                if (touched.isNotEmpty()) {
+                    val cols = _state.value.collections.map { col -> if (col.id in touched) col.copy(count = raw.count { col.id in it.colIds }) else col }
+                    saveCollections(cols); _state.update { it.copy(collections = cols) }
+                }
                 // A clip saved from online, or kept after an unlike, that is in your likes (again) is a normal library clip.
                 if (kept.isNotEmpty() || this@sync.extras.any { it.id in merged }) {
                     val keptIds = kept.mapTo(HashSet()) { it.id }
@@ -185,10 +218,10 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
                 val after = merged.keys
                 savedCount = after.count { !qualities[it].isNullOrEmpty() }
                 // "New" = arrived in this sync. The very first sync doesn't count: everything would be new.
-                val arrived = if (before.isEmpty()) emptySet() else after - before
+                val arrived = if (before.isEmpty()) emptySet() else after - had
                 val unseen = (_state.value.unseen + arrived).filterTo(HashSet()) { it in after }
                 tx { store.clearUnseen(); store.putUnseen(unseen.map(::UnseenRow)) }
-                val record = SyncRecord(now, raw.size, (after - before).size, (before - after).size, savedCount)
+                val record = SyncRecord(now, raw.size, (after - had).size, (before - after).size, savedCount)
                 val history = (listOf(record) + _state.value.history).take(100)
                 store.putSyncs(listOf(SyncRow(record.time, record.total, record.added, record.removed, record.saved)))
                 store.trimSyncs()

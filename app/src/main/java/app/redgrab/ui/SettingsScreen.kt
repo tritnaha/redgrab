@@ -591,6 +591,7 @@ fun SettingsScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenLog: () -> Uni
                 SwitchRow(Icons.Default.CollectionsBookmark, "Include my collections",
                     "Listed with your likes, each clip once.",
                     vm.includeCollections, onChange = vm::changeIncludeCollections)
+                if (vm.signedIn && vm.includeCollections) Find("also add to redgifs collection saved clips every add the ones i have choose change") { AutoCollectRows(vm, s) }
                 Row_(Icons.Default.Downloading, "Interrupted downloads resume",
                     "From where they stopped.")
             }

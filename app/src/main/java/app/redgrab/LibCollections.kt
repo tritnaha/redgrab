@@ -84,8 +84,9 @@ fun Library.noteOutOfCollection(clipIds: kotlin.collections.Collection<String>, 
     fun unmark(c: Clip) = if (c.id in ids && col.id in c.colIds) { gone++; c.copy(sources = c.sources - col.name, colIds = c.colIds - col.id) } else c
     raw = raw.map(::unmark)
     // Stored too: otherwise the clips would be back in the collection at the next start, until a sync read it again.
-    if (gone > 0) saveLibrary()
+    if (gone > 0) { saveLibrary(); touched[col.id] = Unit }
     if (extras.any { it.id in ids }) { extras = extras.map(::unmark); saveExtras() }
+    prefs.collectionCounts.let { counts -> counts[col.id]?.let { if (it >= 0) prefs.collectionCounts = counts + (col.id to (it - gone).coerceAtLeast(0)) } }
     val cols = _state.value.collections.map { if (it.id == col.id) it.copy(count = (it.count - gone).coerceAtLeast(0)) else it }
     saveCollections(cols)
     val clips = compose()

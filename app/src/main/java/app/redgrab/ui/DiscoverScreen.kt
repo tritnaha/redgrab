@@ -752,7 +752,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                 val check = vm.checkOf(c)
                 OnlineTile(c, check, wall = vm.wall, corner = m.corner, compact = columns >= 5, even = even, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
                     saved = s.has(c.id), queued = c.id in queued && !s.has(c.id) && c.id !in s.failures, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
-                    band = mine?.let { look.band(it.cols, shelfOrder, it.liked) }, number = i + 1,
+                    band = mine?.let { look.band(s.sorted(it), shelfOrder, it.liked) }, number = i + 1,
                     preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                     spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
                 ) { if (picking) vm.toggleOnlinePick(c.id) else if (check.why != null) vm.showAnyway(c) else tap(c, d.items) }
@@ -801,7 +801,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                         val check = vm.checkOf(c)
                         OnlineTile(c, check, wall = vm.wall, corner = m.corner, compact = columns >= 5, even = even, liked = mine?.liked == true, inCollection = mine != null && mine.colIds.isNotEmpty(),
                             saved = s.has(c.id), queued = c.id in queued && !s.has(c.id) && c.id !in s.failures, sfw = vm.sfw, fresh = !vm.sfw && vm.isNew(c, d.openedAt),
-                            band = mine?.let { look.band(it.cols, shelfOrder, it.liked) }, number = d.items.size + i + 1,
+                            band = mine?.let { look.band(s.sorted(it), shelfOrder, it.liked) }, number = d.items.size + i + 1,
                             preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                             spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
                         ) { if (picking) vm.toggleOnlinePick(c.id) else if (check.why != null) vm.showAnyway(c) else tap(c, picks) }
