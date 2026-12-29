@@ -97,7 +97,7 @@ class DislikeSeenTest {
     @Before fun begin() {
         Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).copyPixelsToBuffer(java.nio.ByteBuffer.allocateDirect(16))
         LookModel.state(app); LookModel.state(app, LookHalf.Words); picture.value = LookModel.State.Missing; words.value = LookModel.State.Missing
-        vm = MainViewModel(app); vm.offline = false
+        vm = Vms.of(app); vm.offline = false
     }
     @After fun close() {
         vm.disliking = null; vm.hidingShown = null; vm.player = null; phone?.pass(100); phone?.close(); PictureCheck.forTests = null; picture.value = LookModel.State.Missing; words.value = LookModel.State.Missing
@@ -424,7 +424,7 @@ class DislikeSeenTest {
         assertTrue("it is back", vm.discover.items.any { it.id == "er-look2" })
         // The app is started anew.
         val old = vm; phone!!.close(); old.gate.stop(); old.learnJob?.cancel(); old.viewJob?.cancel(); old.modelJob?.cancel()
-        vm = MainViewModel(app); vm.offline = false; list(List(12, ::clip))
+        vm = Vms.of(app); vm.offline = false; list(List(12, ::clip))
         phone = LookPhone(LookPhone.UPRIGHT).also { it.show(vm) { DiscoverScreen(vm, {}, {}) } }
         repeat(80) { phone!!.pass(25); Thread.sleep(5) }
         vm.openFeed(feed, OnlineOrder.Trending); until { vm.discover.items.isNotEmpty() && vm.discover.items.all { vm.gate.judged(it.id) } && vm.discover.items.none { vm.checkOf(it) == ClipCheck.Waiting } }

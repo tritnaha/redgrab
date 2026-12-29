@@ -97,7 +97,7 @@ class DislikeLookTest {
         // buffer is handed to it, and now and then doesn't find them from the thread that decodes a picture.
         Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).let { b -> b.copyPixelsToBuffer(java.nio.ByteBuffer.allocateDirect(b.byteCount)); b.copyPixelsToBuffer(java.nio.IntBuffer.allocate(4)) }
         val clips = listOf("ann", "maybe", "bob", "slow", "surely", "cleo", "maybe", "dora", "slow", "eve", "fay", "gus").mapIndexed(::clip)
-        vm = MainViewModel(app)
+        vm = Vms.of(app)
         PictureCheck.forTests = eye
         vm.pageCache.put(vm.pageCache.key(feed, OnlineOrder.Trending, 1, null, vm.pageSalt(vm.discover.copy(feed = feed))), OnlinePage(clips, 1, 1))
         vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(DislikeWords.of(DislikeWords.BLACK_MAN)), 1, disliked = listOf(Example("er-1", 1), Example("er-2", 1)), wrong = listOf(Example("er-3", 1)))) }

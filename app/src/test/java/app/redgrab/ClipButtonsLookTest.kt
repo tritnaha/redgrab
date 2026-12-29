@@ -79,7 +79,7 @@ class ClipButtonsLookTest {
 
     /** Settings → Browsing → Full screen, in each theme that has a look of its own, at the normal and the largest font. */
     @Test fun theSettings() {
-        val vm = MainViewModel(RuntimeEnvironment.getApplication() as RedGrabApp)
+        val vm = Vms.of(RuntimeEnvironment.getApplication() as RedGrabApp)
         for (font in listOf(1f, 2f)) {
             val phone = LookPhone(LookPhone.UPRIGHT, font)
             phone.show(vm) { SettingsScreen(vm, {}, {}, false) }
@@ -92,7 +92,7 @@ class ClipButtonsLookTest {
     /** The details: the description closed and opened, and niches and tags that are followed after those that aren't. */
     @Test fun theDetails() {
         val app = RuntimeEnvironment.getApplication() as RedGrabApp
-        val vm = MainViewModel(app); LookPhone.library(vm, app); val lib = vm.library
+        val vm = Vms.of(app); LookPhone.library(vm, app); val lib = vm.library
         lib.prefs.token = "t"; lib.prefs.userAgent = "ua"; vm.signedIn = true; vm.offline = false
         lib.learnNiches(mapOf("a" to "Slow landscapes", "b" to "Night Owls", "c" to "Sea views")); lib._state.update { s -> s.copy(clips = s.clips.map { it.copy(niches = listOf("Slow landscapes", "Night Owls", "Sea views")) }) }
         vm.discover = vm.discover.copy(niches = listOf(NicheInfo("a", "Slow landscapes", null, 20, 6), NicheInfo("c", "Sea views", null, 20, 6)), nichesLoaded = true); vm.followedTags = listOf("hills", "morning")
@@ -109,7 +109,7 @@ class ClipButtonsLookTest {
     /** Android's bar or not, the name and tags or not, the details open or closed; upright and turned. */
     @Test fun theForms() {
         val app = RuntimeEnvironment.getApplication() as RedGrabApp
-        val vm = MainViewModel(app)
+        val vm = Vms.of(app)
         LookPhone.library(vm, app)
         for (font in listOf(1f, 2f)) for (turned in listOf(false, true)) {
             val phone = LookPhone(if (turned) LookPhone.SIDEWAYS else LookPhone.UPRIGHT, font)

@@ -60,7 +60,7 @@ class AccountTest {
     }
 
     @get:org.junit.Rule val noRoute = NoRoute()
-    @Before fun open() { vm = MainViewModel(app); idle() }
+    @Before fun open() { vm = Vms.of(app); idle() }
     @After fun close() { visitForTests = null; vm.tagsJob?.cancel(); redGifsClientForTests = OkHttpClient.Builder().addInterceptor { throw java.io.IOException("shut") }.build() }
     private fun idle(ms: Long = 1) { androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS) }
     private fun until(what: String, ok: () -> Boolean) { repeat(400) { idle(); if (ok()) return; Thread.sleep(10) }; error("$what: $asked · ${vm.hiddenTags} · $blocked") }

@@ -100,7 +100,7 @@ class VmDislikeTest {
     @get:org.junit.Rule val noRoute = NoRoute()
     /** All that were made here. One left behind asks for the model in its own test's folder, and what it finds would be said of the next test's. */
     private val made = ArrayList<MainViewModel>()
-    private fun another() = MainViewModel(app).also { made += it }
+    private fun another() = Vms.of(app).also { made += it }
     @Before fun open() { vm = another(); idle() }
     @After fun close() {
         PictureCheck.forTests = null; for (vm in made) { vm.gate.stop(); vm.learnJob?.cancel(); vm.viewJob?.cancel(); vm.modelJob?.cancel(); vm.tagsJob?.cancel() }

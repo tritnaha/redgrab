@@ -41,7 +41,7 @@ class CloudModeLookTest {
         System.setProperty("roborazzi.test.record", "true")
         val app = RuntimeEnvironment.getApplication() as RedGrabApp
         shadowOf(app.packageManager).addActivityIfNotPresent(android.content.ComponentName(app, ComponentActivity::class.java))
-        val vm = MainViewModel(app)
+        val vm = Vms.of(app)
         val clip = Clip(id = "aa", hd = "https://x.example/aa.mp4", sd = null, thumb = null, duration = 3.0, width = 10, height = 10, hasAudio = true, user = "someone", created = 1, sources = setOf("Liked"))
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         activity.setContent { RedGrabTheme(vm.themeId) { Box {
@@ -77,7 +77,7 @@ class CloudModeLookTest {
      */
     @Test fun wherePlacesAreNamed() {
         val app = RuntimeEnvironment.getApplication() as RedGrabApp
-        val vm = MainViewModel(app); val lib = vm.library
+        val vm = Vms.of(app); val lib = vm.library
         LookPhone.library(vm, app)
         lib.prefs.token = "t"; lib.prefs.userAgent = "ua"; vm.signedIn = true; vm.cloudSignedIn = true; vm.cloudEncrypted = true
         val new = lib.state.value.clips.first { it.id == "new" }
@@ -128,7 +128,7 @@ class CloudModeLookTest {
     /** How many clips are on the phone, and which of them are in the cloud too or in the cloud only: under the title and in Settings. */
     @Test fun whereTheSavedClipsAre() {
         val app = RuntimeEnvironment.getApplication() as RedGrabApp
-        val vm = MainViewModel(app); val lib = vm.library
+        val vm = Vms.of(app); val lib = vm.library
         LookPhone.library(vm, app)
         lib.prefs.token = "t"; lib.prefs.userAgent = "ua"; vm.signedIn = true; vm.cloudSignedIn = true; vm.cloudEncrypted = true; vm.keep = Keep.Backup; vm.autoBackup = true; vm.autoBackupFiles = true
         val one = lib.state.value.clips.first { it.id == "new" }
@@ -162,7 +162,7 @@ class CloudModeLookTest {
     /** What is asked before clips leave the phone or come back, in all its forms: after "Sync", with another mode, and for the clips picked; and the page while they are on their way. */
     @Test fun whatIsAskedOfTheSavedClips() {
         val app = RuntimeEnvironment.getApplication() as RedGrabApp
-        val vm = MainViewModel(app); val lib = vm.library
+        val vm = Vms.of(app); val lib = vm.library
         LookPhone.library(vm, app)
         vm.signedIn = true; vm.cloudSignedIn = true; vm.cloudEncrypted = true; vm.keep = Keep.Backup; vm.autoBackup = true; vm.autoBackupFiles = true
         val one = lib.state.value.clips.first { it.id == "new" }

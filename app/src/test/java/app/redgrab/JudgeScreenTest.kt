@@ -83,7 +83,7 @@ class JudgeScreenTest {
     @Before fun open() {
         LookModel.state(app); LookModel.state(app, LookHalf.Words); picture.value = LookModel.State.Missing
         PictureCheck.forTests = eye
-        vm = MainViewModel(app); vm.offline = false
+        vm = Vms.of(app); vm.offline = false
     }
     @After fun close() {
         vm.stopJudging(); vm.hidingShown = null; phone?.pass(100); phone?.close()

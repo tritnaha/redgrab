@@ -58,7 +58,7 @@ class PlayerBarsTest {
     @Before fun open() {
         val app = RuntimeEnvironment.getApplication() as RedGrabApp
         shadowOf(app.packageManager).addActivityIfNotPresent(android.content.ComponentName(app, ComponentActivity::class.java))
-        vm = MainViewModel(app)
+        vm = Vms.of(app)
         clips = (0..2).map { i ->
             Clip(id = "chan$i", hd = "file:///nowhere/$i.gif", sd = null, thumb = null, duration = 0.0, width = 900, height = 1600, hasAudio = false,
                 user = "somebody$i", created = 1L + i, sources = setOf("4chan"), tags = listOf("hills$i"))

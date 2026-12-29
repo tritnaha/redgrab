@@ -74,7 +74,7 @@ class BatteryLookTest {
         val app = RuntimeEnvironment.getApplication() as RedGrabApp
         shadowOf(app.packageManager).addActivityIfNotPresent(android.content.ComponentName(app, ComponentActivity::class.java))
         val b = sample(); BatteryUse.book = b
-        val vm = MainViewModel(app); vm.settingsQuery = "battery"
+        val vm = Vms.of(app); vm.settingsQuery = "battery"
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         fun drawn(name: String) { repeat(8) { shadowOf(Looper.getMainLooper()).idleFor(400, TimeUnit.MILLISECONDS); Thread.sleep(30) }; captureScreenRoboImage("build/looks/battery-$name.png") }
         activity.setContent { RedGrabTheme(vm.themeId) { SettingsScreen(vm, {}, {}, false) } }

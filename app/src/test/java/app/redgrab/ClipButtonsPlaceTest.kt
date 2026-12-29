@@ -41,7 +41,7 @@ class ClipButtonsPlaceTest {
     }
 
     @Test fun everyButtonCanBePressed() {
-        val vm = MainViewModel(app); LookPhone.library(vm, app); val out = arrayListOf<String>()
+        val vm = Vms.of(app); LookPhone.library(vm, app); val out = arrayListOf<String>()
         vm.changeNamesOnClip(true)
         for (turned in listOf(false, true)) for (font in listOf(1f, 1.3f, 2f)) {
             val phone = LookPhone(if (turned) LookPhone.SIDEWAYS else LookPhone.UPRIGHT, font)

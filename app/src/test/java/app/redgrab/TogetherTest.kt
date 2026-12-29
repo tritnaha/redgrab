@@ -103,7 +103,7 @@ class TogetherTest {
     @Before fun open() {
         shadowOf(app.packageManager).addActivityIfNotPresent(android.content.ComponentName(app, ComponentActivity::class.java))
         android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888).copyPixelsToBuffer(java.nio.ByteBuffer.allocateDirect(16))
-        vm = MainViewModel(app); vm.offline = false
+        vm = Vms.of(app); vm.offline = false
         LookModel.state(app); LookModel.state(app, LookHalf.Words); picture.value = LookModel.State.Missing; words.value = LookModel.State.Missing
         opened()
         val c = Robolectric.buildActivity(ComponentActivity::class.java)

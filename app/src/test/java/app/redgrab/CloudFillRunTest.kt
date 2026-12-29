@@ -343,7 +343,7 @@ class CloudFillRunTest {
     /** Save has nothing to ask about RedGifs there. What was remembered for the other modes is still there with them. */
     @Test fun saveGoesToTheCloudAtOnceWhateverWasRemembered() {
         prefs.saveWhere = SaveWhere.ONLINE; prefs.saveMode = SaveMode.JUST
-        val vm = MainViewModel(app)
+        val vm = Vms.of(app)
         fun idle(ok: () -> Boolean) { val end = System.nanoTime() + 10_000_000_000; while (!ok()) { assertTrue("not in time", System.nanoTime() < end); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(5) } }
         fun found(id: String) = Clip(id = id, hd = "https://x.example/$id.mp4", sd = null, thumb = null, duration = 3.0, width = 10, height = 10, hasAudio = true, user = "u", created = 1, sources = setOf("Discover"))
         idle { vm.state.value === lib.state.value }
@@ -796,7 +796,7 @@ class CloudFillRunTest {
     /** "Phone and cloud", picked for one that is on RedGifs only: a look while the sheet that follows is open doesn't take it back. */
     @Test fun whereYouWantOneIsntTakenBack() {
         online(listOf("aa", "bb")); quiet()
-        val vm = MainViewModel(app)
+        val vm = Vms.of(app)
         fun idle(ok: () -> Boolean) { val end = System.nanoTime() + 10_000_000_000; while (!ok()) { assertTrue("not in time", System.nanoTime() < end); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(5) } }
         idle { vm.state.value === lib.state.value }
         val c = state.clips.first { it.id == "aa" }

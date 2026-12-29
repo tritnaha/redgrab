@@ -43,7 +43,7 @@ class CloudSyncTest {
         prefs.cloudRefresh = "R"; prefs.cloudUser = "u1"; prefs.setCloudKeys(ByteArray(80) { it.toByte() })
         prefs.autoBackupDays = 1; prefs.autoBackupFiles = true; prefs.autoBackupWifi = false; prefs.cloudOnlyMode = false; prefs.previewCopies = false
         AutoState.quiet = 0; StayOnPhone.ms = 0
-        vm = MainViewModel(app); idle { vm.state.value === lib.state.value }
+        vm = Vms.of(app); idle { vm.state.value === lib.state.value }
         assertEquals(Keep.Backup, vm.keep)
     }
 
@@ -60,7 +60,7 @@ class CloudSyncTest {
     private fun clip(id: String) = Clip(id = id, hd = "https://x.example/$id.mp4", sd = null, thumb = null, duration = 3.0, width = 10, height = 10, hasAudio = true, user = "u", created = 1, sources = setOf("Liked"), colIds = setOf("mine"))
     /** Saved a while ago. */
     private fun save(vararg ids: String, text: String = "clip") {
-        ids.forEach { id -> lib.addExtra(clip(id)); file(id).writeText("$text $id"); lib.markSaved(id, Quality.HD) }
+        ids.forEach { id -> lib.addExtra(clip(id)); file(id).writeText("$text $id"); file(id).setLastModified(1_700_000_000_000); lib.markSaved(id, Quality.HD) }
         lib._state.update2 { s -> s.copy(savedAt = s.savedAt + ids.associateWith { 1_700_000_000_000 }, sizes = s.sizes + ids.associateWith { file(it).length() }) }
     }
     private fun kotlinx.coroutines.flow.MutableStateFlow<LibraryState>.update2(f: (LibraryState) -> LibraryState) { value = f(value) }
@@ -97,7 +97,7 @@ class CloudSyncTest {
         assertEquals(listOf(1, 2, 1, 0, 0, 0, 0), s.counts()); assertEquals(setOf("cc", "dd"), s.missing.ids); assertEquals(setOf("bb"), s.changed.ids); assertEquals(n, stand.uploads.size)
         assertEquals("the page says the same", 1 to 3, state.whereabouts.let { it.too!!.clips to it.only!!.clips })
         // Closed before it was answered: it is asked again.
-        val again = MainViewModel(app); settle(); again.onResume(); assertEquals(vm.compared, again.compared); again.viewModelScope.cancel()
+        val again = Vms.of(app); settle(); again.onResume(); assertEquals(vm.compared, again.compared); again.viewModelScope.cancel()
         // Nothing of it goes up by itself meanwhile; after a while it does, and is no longer asked about.
         look(); assertNull(BackupJob.current(prefs))
         lib.keepCompared(vm.compared!!.copy(at = System.currentTimeMillis() - CloudCompared.WAITS - 1)); rest(); settle()

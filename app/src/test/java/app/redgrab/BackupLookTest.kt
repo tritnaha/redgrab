@@ -35,7 +35,7 @@ class BackupLookTest {
         System.setProperty("roborazzi.test.record", "true")
         val app = RuntimeEnvironment.getApplication() as RedGrabApp
         shadowOf(app.packageManager).addActivityIfNotPresent(android.content.ComponentName(app, ComponentActivity::class.java))
-        val vm = MainViewModel(app)
+        val vm = Vms.of(app)
         val now = System.currentTimeMillis()
         val cloud = BackupRecord(now - 2 * 3_600_000, restore = false, cloud = true, folder = "RedGrab", withFiles = true, auto = false,
             clips = 1240, files = 980, done = 980, sent = 42, bytes = 512_000_000, checked = 980)
