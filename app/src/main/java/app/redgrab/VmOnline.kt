@@ -1137,7 +1137,7 @@ fun MainViewModel.blurShare(id: String, v: Boolean) = shareItems { if (it.clip.i
 fun MainViewModel.editForShare(id: String) {
     val c = shareChoice?.items?.firstOrNull { it.clip.id == id }?.clip ?: return
     if (c.isImage) return
-    if (c.id !in state.value.saved) return say(if (c.id in state.value.cloudOnly) "Save it to the phone first, then edit it." else "Save the clip first, then edit it.")
+    if (c.id !in state.value.saved) return say(if (c.id in state.value.cloudOnly) "Download it to the phone first, then edit it." else "Save the clip first, then edit it.")
     player = null
     shareEditing = id
     editing = c

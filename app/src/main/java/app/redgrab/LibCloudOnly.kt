@@ -26,13 +26,13 @@ object CloudTask {
 
 /** What a move did: clips that left the phone and the bytes that freed; [left]: clips that stayed, of them [open] in use; [why]: the reason for the others. */
 data class CloudMoved(val clips: Int, val bytes: Long, val left: Int = 0, val open: Int = 0, val why: String? = null) {
-    val text get() = listOfNotNull("Moved ${counted(clips, "clip")}", Format.size(bytes).takeIf { bytes > 0 }, "%,d left on the phone".format(left).takeIf { left > 0 }).joinToString(" · ") +
+    val text get() = listOfNotNull("${counted(clips, "clip")} removed from the phone", Format.size(bytes).takeIf { bytes > 0 }, "%,d left on the phone".format(left).takeIf { left > 0 }).joinToString(" · ") +
         why?.let { ". $it" }.orEmpty()
 }
 
 /** What came back to the phone. */
 data class CloudFetched(val clips: Int, val bytes: Long, val failed: List<FileFailed>) {
-    val text get() = listOfNotNull("${counted(clips, "clip")} saved to the phone", Format.size(bytes).takeIf { bytes > 0 }, "%,d failed".format(failed.size).takeIf { failed.isNotEmpty() }).joinToString(" · ") +
+    val text get() = listOfNotNull("${counted(clips, "clip")} downloaded to the phone", Format.size(bytes).takeIf { bytes > 0 }, "%,d failed".format(failed.size).takeIf { failed.isNotEmpty() }).joinToString(" · ") +
         failed.firstOrNull()?.let { ". ${it.why}" }.orEmpty()
 }
 
@@ -79,10 +79,11 @@ internal fun Library.forCloud(items: List<BackupItem>): List<BackupItem> {
     return items.filter { i -> owners[i.path].let { it?.id !in never && it?.copyOf !in never } }
 }
 
-/** The clips the phone has files of, each file with its clip; what was deleted a moment ago (and may be undone) isn't among them. */
+/** The clips the phone has files of, each file with its clip; what was deleted a moment ago (and may be undone) isn't among them, nor what is to stay on the phone only. */
 private fun Library.filesOf(ids: Set<String>): List<Pair<BackupItem, Clip>> {
-    val owners = ExportPlan.fileOwners(_state.value)
-    return backupFiles().mapNotNull { i -> owners[i.path]?.takeIf { it.id in ids }?.let { i to it } }
+    val s = _state.value
+    val owners = ExportPlan.fileOwners(s)
+    return backupFiles().mapNotNull { i -> owners[i.path]?.takeIf { it.id in ids && !s.phoneOnly(it) }?.let { i to it } }
 }
 
 /**
@@ -226,9 +227,11 @@ internal fun Library.moveToCloud(cloud: ElgigantenCloud, ids: Set<String>, check
         failed += r.ok.filter { it.path !in r.sure }.map { FileFailed(it.path, "The cloud names no checksum") }
         take(r.ok.filter { it.path in r.sure })
     }
-    val open = left.count { it in inUse }
-    AppLog.i("Moved to ${ElgigantenCloud.NAME}: %,d of %,d clip(s), %s freed, %,d file(s) sent, %,d in use, %,d failed".format(clips.values.distinctBy { it.id }.size - left.size, clips.values.distinctBy { it.id }.size, Format.size(freed), rest.size, open, failed.size))
-    return CloudMoved(clips.values.distinctBy { it.id }.size - left.size, freed, left.size, open, failed.firstOrNull()?.why)
+    // (A clip with its edited copies is one, as it is wherever they are counted.)
+    val all = clips.values.toSet(); val stayed = all.filter { it.id in left }
+    val open = tiles(stayed.filter { it.id in inUse }, all); val went = tiles(all) - tiles(stayed, all)
+    AppLog.i("Moved to ${ElgigantenCloud.NAME}: %,d of %,d clip(s), %s freed, %,d file(s) sent, %,d in use, %,d failed".format(went, tiles(all), Format.size(freed), rest.size, open, failed.size))
+    return CloudMoved(went, freed, tiles(stayed, all), open, failed.firstOrNull()?.why)
 }
 
 /** [lines] in parts of so many files and bytes, each sent and taken off the phone before the next. */
@@ -259,7 +262,7 @@ internal fun Library.fetchFromCloud(cloud: ElgigantenCloud, ids: Set<String>, st
     for ((i, r) in rows.withIndex()) {
         check()
         var shown = ""
-        fun tell(got: Long) = stepText("Saving to the phone", i + 1, rows.size, before + got, total).let { if (it != shown) { shown = it; progress(it) } }
+        fun tell(got: Long) = stepText("Downloading to the phone", i + 1, rows.size, before + got, total).let { if (it != shown) { shown = it; progress(it) } }
         tell(0)
         val at = cloud.at(r.folder)
         if (fileUri(r.name)?.let(::exists) == true) {
@@ -286,9 +289,10 @@ internal fun Library.fetchFromCloud(cloud: ElgigantenCloud, ids: Set<String>, st
         if (_state.value.cloudFiles.values.none { it.clip == r.clip }) dropTasks(CloudTask.FETCH, listOf(r.clip))
     }
     if (clips.isNotEmpty()) { prefs.cloudListDue = true; measure() }
-    AppLog.i("Back from ${ElgigantenCloud.NAME}: %,d clip(s), %s, %,d failed".format(clips.size, Format.size(bytes), failed.size))
+    val back = tiles(_state.value.clips.filter { it.id in clips })
+    AppLog.i("Back from ${ElgigantenCloud.NAME}: %,d clip(s), %s, %,d failed".format(back, Format.size(bytes), failed.size))
     cut?.let { throw CloudCut(it) }
-    return CloudFetched(clips.size, bytes, failed)
+    return CloudFetched(back, bytes, failed)
 }
 
 private const val DIFFERENT = "It arrived different"

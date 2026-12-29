@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -98,6 +99,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -111,6 +113,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -222,6 +227,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var seeking by remember { mutableStateOf<Float?>(null) }
+    // The description is closed until it is asked for, for each clip anew. While it is open the buttons stay.
+    var told by remember(clip.id) { mutableStateOf(false) }
     var flash by remember { mutableStateOf<ImageVector?>(null) }
     var flashKey by remember { mutableLongStateOf(0L) }
     var currentSource by remember { mutableStateOf(Source.Stream) }
@@ -451,6 +458,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
     val still = !playing && !clip.isImage
     val shown = !alone || barsUp || still || error != null
     val shownNow by rememberUpdatedState(shown)
+    val reading by rememberUpdatedState(told && vm.playerInfo && clip.description.isNotBlank())
     val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     // (With a screen reader never: once they are gone it finds nothing here, and Android names no time of its own for one.)
     val reader = ctx.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
@@ -464,7 +472,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         used[0] = android.os.SystemClock.uptimeMillis()
         while (true) {
             val left = used[0] + stay - android.os.SystemClock.uptimeMillis()
-            if (left > 0) delay(left) else if (seeking != null) delay(500) else break
+            if (left > 0) delay(left) else if (seeking != null || reading) delay(500) else break
         }
         barsUp = false
     }
@@ -746,11 +754,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                                 if (l.mark == ClipMark.Dot && !clip.isCopy) ClipSign(mark) {}
                             }
                         }
-                        if (info && clip.description.isNotBlank()) {
-                            Text(clip.description, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 3,
-                                overflow = TextOverflow.Ellipsis)
-                        }
-                        if (info) Text(
+                        if (info) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                          Text(
                             buildString {
                                 // Some sites don't say how long a clip is; the length is left out then.
                                 listOfNotNull(
@@ -763,7 +768,14 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                                 ).joinTo(this, " · ")
                             },
                             color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp,
-                        )
+                          )
+                          if (clip.description.isNotBlank()) Row(Modifier.clip(l.chip).clickable(onClickLabel = if (told) "Hide" else "Show") { told = !told }.background(Color.White.copy(alpha = 0.15f)).padding(start = 8.dp, end = 4.dp),
+                              verticalAlignment = Alignment.CenterVertically) {
+                              Text("Description", color = Color.White, fontSize = 12.sp, maxLines = 1)
+                              Icon(if (told) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                          }
+                        }
+                        if (info && told) Text(clip.description, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
                     }
                     // The theme's own mark, or the same status icon as the grids: heart / bookmark / globe, green and filled once saved.
                     if (!clip.isCopy && l.mark != ClipMark.Dot) ClipSign(mark) {
@@ -775,40 +787,43 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                 val fromNiche = (vm.discover.feed as? Feed.Niche)?.takeIf { rgOnline && cameFromFeed }?.name
                 LaunchedEffect(rgOnline, clip.niches.isNotEmpty() || fromNiche != null) { if (rgOnline && (clip.niches.isNotEmpty() || fromNiche != null)) vm.loadFollowedNiches() }
                 if (named && (clip.tags.isNotEmpty() || clip.niches.isNotEmpty() || clip.cols.isNotEmpty() || fromNiche != null)) {
-                    Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        // The collections it is in and its niches (RedGifs communities) first, then tags.
+                    // The niche whose list this clip was opened from stands first, also when the clip doesn't name it. What you follow comes after what you don't:
+                    // as it was when the clip was opened, so that nothing moves away under the finger that follows it.
+                    val niches = listOfNotNull(fromNiche) + clip.niches.filter { !it.equals(fromNiche, true) }
+                    val labels = remember(clip.id, niches, clip.tags, vm.discover.nichesLoaded) {
+                        clipLabels(niches.map { ClipLabel(it, true, vm.library.nicheId(it)) } + clip.tags.map { ClipLabel(it, false) }) { if (it.niche) it.nicheId != null && vm.follows(it.nicheId) else vm.followsTag(it.name) }
+                    }
+                    // (Each clip's from its beginning.)
+                    key(clip.id) { Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // The collections it is in first, then its niches (RedGifs communities) and tags.
                         s.shelves.filter { it.id in clip.cols }.forEach { shelf ->
                             // Spines: in the colour of the collection's band.
                             Text(shelf.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                                 modifier = Modifier.clip(l.chip).background((l.band(setOf(shelf.id), shelfOrder, false) ?: RgRed).copy(alpha = 0.55f))
                                     // A collection that is also on RedGifs opens there; one made in the app only is your clips in it.
                                     .clickable { vm.fromPlayer { shelf.rgId?.takeIf { vm.canBrowseOnline(OnlineSource.RedGifs) }?.let { vm.openCollectionOnline(it, shelf.name) } ?: vm.browse(Facet(Facet.Kind.Collection, shelf.id)) } }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp))
                         }
-                        // The niche whose list this clip was opened from stands first, also when the clip doesn't name it.
-                        (listOfNotNull(fromNiche) + clip.niches.filter { !it.equals(fromNiche, true) }).forEach { n ->
-                            val nicheId = remember(n) { vm.library.nicheId(n) }
-                            // Follow it from here: on RedGifs, so "Following" changes with it. (Not before the list of followed niches is read.)
-                            val canFollow = nicheId != null && rgOnline && vm.discover.nichesLoaded
-                            val following = nicheId != null && vm.follows(nicheId)
-                            Row(Modifier.clip(l.chip).background(RgPurple.copy(alpha = if (following) 0.8f else 0.45f)), verticalAlignment = Alignment.CenterVertically) {
-                                Text("◆ $n", color = Color.White, fontSize = 12.sp, maxLines = 1,
-                                    // (A niche of your own has no list on RedGifs: your clips of it.)
-                                    modifier = Modifier.clickable { vm.fromPlayer { if (rgOnline && nicheId != null) vm.openNicheOnline(n) else vm.browse(Facet(Facet.Kind.Niche, n)) } }
-                                        .padding(start = 10.dp, end = if (canFollow) 8.dp else 10.dp, top = 4.dp, bottom = 4.dp))
-                                if (canFollow) Text(if (following) "Following" else "Follow", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                                    modifier = Modifier.background(Color.White.copy(alpha = if (following) 0f else 0.22f))
-                                        .clickable(enabled = nicheId !in vm.followBusy, onClickLabel = if (following) "Unfollow $n" else "Follow $n") { vm.toggleFollowNamed(n) }
-                                        .padding(start = 8.dp, end = 10.dp, top = 4.dp, bottom = 4.dp))
+                        labels.forEach { (n, niche, nicheId) ->
+                            if (niche) {
+                                // Follow it from here: on RedGifs, so "Following" changes with it. (Not before the list of followed niches is read.)
+                                val canFollow = nicheId != null && rgOnline && vm.discover.nichesLoaded
+                                val following = nicheId != null && vm.follows(nicheId)
+                                Row(Modifier.clip(l.chip).background(RgPurple.copy(alpha = if (following) 0.35f else 0.7f)), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(if (canFollow) n else "◆ $n", color = Color.White, fontSize = 12.sp, maxLines = 1,
+                                        // (A niche of your own has no list on RedGifs: your clips of it.)
+                                        modifier = Modifier.clickable { vm.fromPlayer { if (rgOnline && nicheId != null) vm.openNicheOnline(n) else vm.browse(Facet(Facet.Kind.Niche, n)) } }
+                                            .padding(start = 8.dp, end = if (canFollow) 4.dp else 8.dp, top = 4.dp, bottom = 4.dp))
+                                    if (canFollow) Icon(if (following) Icons.Default.Check else Icons.Default.Add, if (following) "Unfollow $n" else "Follow $n", tint = Color.White,
+                                        modifier = Modifier.clickable(enabled = nicheId !in vm.followBusy) { vm.toggleFollowNamed(n) }.padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp).size(16.dp))
+                                }
+                            } else Row(Modifier.clip(l.chip).background(Color.White.copy(alpha = 0.15f)).clickable { vm.fromPlayer { if (goOnline) vm.searchOnline(n, clipSite) else vm.browse(Facet(Facet.Kind.Tag, n)) } }
+                                .padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(n, color = Color.White, fontSize = 12.sp, maxLines = 1)
+                                if (vm.followsTag(n)) Icon(Icons.Default.Check, "Following", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.padding(start = 4.dp).size(14.dp))
                             }
                         }
-                        clip.tags.forEach { t ->
-                            Text(t, color = Color.White, fontSize = 12.sp,
-                                modifier = Modifier.clip(l.chip).background(Color.White.copy(alpha = 0.15f))
-                                    .clickable { vm.fromPlayer { if (goOnline) vm.searchOnline(t, clipSite) else vm.browse(Facet(Facet.Kind.Tag, t)) } }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp))
-                        }
-                    }
+                    } }
                 }
                 }
                 val frac = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
@@ -1048,3 +1063,9 @@ private fun SideArrow(shown: Boolean, icon: ImageVector, what: String, x: Float,
         }
     }
 }
+
+/** A niche or a tag that stands under a clip. [nicheId]: of a niche that RedGifs has. */
+internal data class ClipLabel(val name: String, val niche: Boolean, val nicheId: String? = null)
+
+/** In the order they stand there: what you don't follow first, then what you follow, each as it came. */
+internal fun clipLabels(all: List<ClipLabel>, follows: (ClipLabel) -> Boolean): List<ClipLabel> = all.partition { !follows(it) }.let { (new, known) -> new + known }

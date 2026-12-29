@@ -30,6 +30,8 @@ fun Library.delete(originals: kotlin.collections.Collection<String>, copyIds: ko
         gone = copies.filter { it.id in copyIds }
         val hadExtras = !hide && extras.any { it.id in origSet }
         copies = copies - gone.toSet()
+        // A copy that stays goes on being kept as its original was ([Stay]).
+        val heirs = _state.value.stays.let { stays -> copies.filter { it.originalId in origSet && it.id !in stays }.mapNotNull { c -> stays[c.originalId]?.let { StayRow(c.id, it) } } }
         goneImports = imports.filter { it.id in origSet }
         if (goneImports.isNotEmpty()) imports = imports - goneImports.toSet()
         // Imported files are simply removed; "hide" only means something for RedGifs clips.
@@ -54,12 +56,14 @@ fun Library.delete(originals: kotlin.collections.Collection<String>, copyIds: ko
             if (hadExtras) saveExtras()
             AppDb.sliced(goneImports.map { it.id }) { store.deleteClips(it) }
             AppDb.sliced(origSet) { store.deleteUnseen(it); store.deleteOnlineChecks(it); store.deleteOnlineOnly(it); store.deleteStays(it); store.deleteCloudTasks(CloudTask.MOVE, it); store.deleteCloudTasks(CloudTask.FETCH, it) }
+            AppDb.sliced(goneIds) { store.deleteStays(it) }
+            AppDb.sliced(heirs) { store.putStays(it) }
             AppDb.sliced(cloudNames) { store.deleteCloudOnly(it) }
         }
         val clips = compose()
         _state.update { s ->
             s.copy(clips = clips, qualities = s.qualities - origSet, partial = s.partial - origSet, hidden = hidden, unseen = s.unseen - origSet, online = s.online - origSet, onlineOnly = s.onlineOnly - origSet,
-                cloudFiles = s.cloudFiles - cloudNames.toSet(), stays = s.stays - origSet, moving = s.moving - origSet)
+                cloudFiles = s.cloudFiles - cloudNames.toSet(), stays = s.stays - origSet - goneIds.toSet() + heirs.associate { it.id to it.how }, moving = s.moving - origSet)
         }
     }
     // One whose download ended since its files were looked for.

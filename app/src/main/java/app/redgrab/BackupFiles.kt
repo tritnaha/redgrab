@@ -171,6 +171,9 @@ fun readSums(items: List<BackupItem>, notes: Md5Notes, check: () -> Unit, keep: 
     return lines to failed
 }
 
+/** What [CloudSender.match] found, by path: the files the cloud has as they are here, and those it has in another version. */
+data class Matched(val there: Set<String>, val other: Set<String>)
+
 /** The cloud side of a backup: what is sent, and whether it arrived. [pause] is how long to wait before another try. */
 class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> Unit = {}, private val seals: Seals? = null, private val pause: (Int) -> Long = { 2000L * it }) {
     /** What [send] is one part of, for what it says of its progress. */
@@ -178,6 +181,8 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
     /** Has its turn before each file that [send] sends; [passed] tells of a file that is no longer the one that was listed. */
     var between: () -> Boolean = { false }
     var passed: (String) -> Boolean = { false }
+    /** Every file is put in the cloud, also one that is there; those in it have been. */
+    var again: SentAgain? = null
 
     /** Waits [ms], unless the work is stopped meanwhile. */
     fun rest(ms: Long) { var left = ms; while (left > 0) { check(); Thread.sleep(left.coerceAtMost(200)); left -= 200 } }
@@ -204,6 +209,28 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
     /** The checksum the cloud should name for [f]. */
     private fun mine(f: BackupFileLine) = if (cloud.crypt == null) f.md5 else f.seal?.md5
 
+    /** Encrypted, a file's place carries a piece of its checksum: another file never has the same. null: unencrypted, where it goes by what is there ([places]). */
+    private fun sealed(all: List<BackupFileLine>) = if (cloud.crypt == null) null else all.map { it.copy(place = CloudLayout.clip(it.path, it.seal!!.sha256).removePrefix("${CloudLayout.CLIPS}/")) }
+    private fun places(all: List<BackupFileLine>, have: Map<String, CloudFile>) = all.map { f ->
+        val beside = f.md5?.let { f.copy(place = BackupFileLine.beside(f.path, it)) } ?: f
+        if (same(f, have[f.path]) || (have[f.path] == null && !same(beside, have[beside.place]))) f else beside
+    }
+
+    /** Which of [all] the cloud has, by size and checksum. Nothing is sent. */
+    fun match(all: List<BackupFileLine>): Matched {
+        if (all.isEmpty()) return Matched(emptySet(), emptySet())
+        val placed = sealed(all)
+        val have = held((placed ?: all).map { it.place })
+        val (there, rest) = (placed ?: places(all, have)).partition { same(it, have[it.place]) }
+        noteSeals(there, have)
+        val names = have.keys.mapTo(HashSet()) { p -> if (cloud.crypt == null) BackupFileLine.plain(p) else CloudLayout.clipAt("${CloudLayout.CLIPS}/$p")?.first ?: p }
+        return Matched(there.mapTo(HashSet()) { it.path }, rest.map { it.path }.filterTo(HashSet()) { it in names })
+    }
+
+    private fun noteSeals(lines: List<BackupFileLine>, have: Map<String, CloudFile>) {
+        if (cloud.crypt != null) seals?.note(lines.filter { confirmed(it, have[it.place]) }.associate { it.md5!! to Seals.At(it.bytes, it.place, it.seal!!.md5) })
+    }
+
     /**
      * Sends what the cloud lacks. A file it has differently is put beside the one there, which stays as it is. Then it reads the cloud's listing again and compares every file with
      * it. A file that fails is noted and the rest go on; several in a row mean that the cloud can't be reached
@@ -212,21 +239,20 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
     fun send(items: List<BackupItem>, all: List<BackupFileLine>, need: (Long) -> Unit, sent: (Long) -> Unit, progress: (String) -> Unit): FilesSent {
         if (all.isEmpty()) return FilesSent(emptyList(), 0, 0, 0, 0, emptyList())
         progress("Looking in ${ElgigantenCloud.NAME}")
-        // Encrypted, a file's place carries a piece of its checksum: another file never has the same.
-        val placed = if (cloud.crypt == null) null else all.map { it.copy(place = CloudLayout.clip(it.path, it.seal!!.sha256).removePrefix("${CloudLayout.CLIPS}/")) }
+        val placed = sealed(all)
         var have = held((placed ?: all).map { it.place })
-        val lines = placed ?: all.map { f ->
-            val beside = f.md5?.let { f.copy(place = BackupFileLine.beside(f.path, it)) } ?: f
-            if (same(f, have[f.path]) || (have[f.path] == null && !same(beside, have[beside.place]))) f else beside
-        }
+        val lines = placed ?: places(all, have)
         val byPath = items.associateBy { it.path }
-        val todo = lines.filter { !same(it, have[it.place]) }
+        val todo = lines.filter { l -> !same(l, have[l.place]) || again.let { it != null && l.path !in it } }
         val total = todo.sumOf { it.bytes }
         need(total)
         var before = 0L // the bytes of the files before this one, sent or not
         val failed = LinkedHashMap<String, String>()
         val dropped = HashSet<String>()
         var row = 0
+        // Those that were offered; the cloud can have what is in one already, and then nothing of it goes up.
+        var tried = false
+        val went = HashSet<String>()
         var count = 0
         var bytes = 0L
         for ((i, f) in todo.withIndex()) {
@@ -239,16 +265,18 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
             progress(shown)
             val item = byPath.getValue(f.path)
             try {
-                insist {
+                val up = insist {
                     cloud.put(f, item.modified, item.open) { up ->
                         check()
                         if (f.bytes >= 4L shl 20) told(up).let { if (it != shown) { shown = it; progress(it) } }
                     }
                 }
-                row = 0; count++; bytes += f.bytes
+                row = 0; tried = true
+                if (up) { went += f.path; count++; bytes += f.bytes }
                 // Where it went, for an edit that is made of it meanwhile; it counts only while the cloud's listing confirms it.
                 if (cloud.crypt != null) seals?.note(mapOf(f.md5!! to Seals.At(f.bytes, f.place, f.seal!!.md5)))
-                sent(f.bytes)
+                again?.add(f.path)
+                sent(if (up) f.bytes else 0)
             } catch (e: IOException) {
                 check()
                 if (item.gone()) { dropped += f.path; continue }
@@ -259,7 +287,7 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
             } finally { before += f.bytes }
         }
         // What arrived, as the cloud itself lists it. A listing can lag behind for a moment, so a difference is looked at again.
-        if (count > 0) {
+        if (tried) {
             val mine = todo.filter { it.path !in failed && it.path !in dropped }
             for (look in 1..3) {
                 progress("Checking what arrived")
@@ -267,12 +295,12 @@ class CloudSender(private val cloud: ElgigantenCloud, private val check: () -> U
                 if (mine.all { same(it, have[it.place]) }) break
                 if (look < 3) rest(pause(look))
             }
-            for (f in mine) if (!same(f, have[f.place])) { failed[f.path] = if (have[f.place] == null) "Not there after sending" else "Arrived different"; count--; bytes -= f.bytes }
+            for (f in mine) if (!same(f, have[f.place])) { failed[f.path] = if (have[f.place] == null) "Not there after sending" else "Arrived different"; if (went.remove(f.path)) { count--; bytes -= f.bytes } }
         }
         val ok = lines.filter { it.path !in failed && it.path !in dropped }
-        if (cloud.crypt != null) seals?.note(ok.filter { confirmed(it, have[it.place]) }.associate { it.md5!! to Seals.At(it.bytes, it.place, it.seal!!.md5) })
+        noteSeals(ok, have)
         val sure = ok.filter { confirmed(it, have[it.place]) }.mapTo(HashSet()) { it.path }
-        return FilesSent(ok, count, bytes, lines.size - todo.size, sure.size, failed.map { FileFailed(it.key, it.value) }, sure)
+        return FilesSent(ok, count, bytes, lines.size - todo.size + todo.count { it.path !in went && it.path !in failed && it.path !in dropped }, sure.size, failed.map { FileFailed(it.key, it.value) }, sure)
     }
 
     /** Puts a backup's list in place and makes sure that it is the one that was sent. */

@@ -23,9 +23,9 @@ fun canKeepOnline(c: Clip) = !c.isCopy && !c.imported && !c.isImage && OnlineSou
 
 /**
  * Whether a saved clip's file can be taken off the phone while the clip stays online: a RedGifs video that is in your
- * likes or one of your RedGifs collections, and that its site isn't known to have removed.
+ * likes or one of your RedGifs collections, that its site isn't known to have removed, and that isn't to stay on the phone.
  */
-fun LibraryState.canOffload(c: Clip) = canKeepOnline(c) && c.id in saved && (c.liked || c.colIds.isNotEmpty()) && c.id !in dead && online[c.id] != false
+fun LibraryState.canOffload(c: Clip) = canKeepOnline(c) && c.id in saved && !phoneOnly(c) && (c.liked || c.colIds.isNotEmpty()) && c.id !in dead && online[c.id] != false
 
 /** Marks clips as kept online only. One that has a file on the phone is left as it is. */
 fun Library.keepOnline(ids: kotlin.collections.Collection<String>) = synchronized(lock) {

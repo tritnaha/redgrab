@@ -14,14 +14,16 @@ import kotlinx.coroutines.launch
 fun backupName(withFiles: Boolean, at: Long = System.currentTimeMillis()): String =
     "RedGrab backup " + java.text.SimpleDateFormat("yyyy-MM-dd HHmmss", java.util.Locale.ROOT).format(java.util.Date(at)) + (if (withFiles) " with files" else " links") + ".zip"
 
-private fun MainViewModel.busy(): Boolean = when {
+internal fun MainViewModel.busy(): Boolean = when {
     backupStatus != null && !backupAuto -> true
     storageStatus != null -> { say("Wait for the move or export to finish."); true }
     importStatus != null -> { say("Wait for the import to finish."); true }
     else -> false
 }
 
-internal fun MainViewModel.readRunning() { BackupJob.current(prefs).let { backupRuns = it != null; backupAuto = it?.auto == true; backupPaused = it?.paused == true; backupPausable = it?.pausable == true }; uploadsPaused = prefs.uploadsPaused; backupUnfinished = backupRuns || uploadsPaused || AutoUpload.state(prefs).fails > 0 }
+internal fun MainViewModel.readRunning() { BackupJob.current(prefs).let { backupRuns = it != null; backupAuto = it?.auto == true; backupPaused = it?.paused == true; backupPausable = it?.pausable == true }; uploadsPaused = prefs.uploadsPaused
+    // (One that 13.127 or earlier left half way didn't note that.)
+    cloudLate = prefs.cloudLate || BackupJob.current(prefs)?.let { it.kind == BackupJob.Kind.Cloud && it.withFiles && it.sent > 0 } == true }
 
 /** What is stored about backups, read again for the screen. */
 internal fun MainViewModel.readBackups() {
@@ -43,7 +45,7 @@ internal fun MainViewModel.backupFinished(d: BackupJob.Done) {
     takeHiddenTags()
 }
 
-private fun MainViewModel.startJob(job: BackupJob.Job) {
+internal fun MainViewModel.startJob(job: BackupJob.Job) {
     if (!BackupJob.start(getApplication(), job)) return say("A backup or restore is running.")
     backupStatus = BackupJob.status.value
     readRunning()
@@ -161,10 +163,10 @@ private fun MainViewModel.cloudFailed(what: String, e: Throwable) {
     say("$what failed: ${e.message}")
 }
 
-/** Backs up to the cloud straight from the library: each file goes up as itself, ones already there are skipped. [wifi]: over Wi-Fi only. */
-fun MainViewModel.cloudBackup(withFiles: Boolean, wifi: Boolean = false) {
+/** Backs up to the cloud straight from the library: each file goes up as itself, ones already there are skipped, unless [again]. [wifi]: over Wi-Fi only. */
+fun MainViewModel.cloudBackup(withFiles: Boolean, wifi: Boolean = false, again: Boolean = false) {
     if (busy()) return
-    startJob(BackupJob.Job(System.currentTimeMillis(), BackupJob.Kind.Cloud, withFiles, name = backupName(withFiles), folder = prefs.cloudFolder, wifi = wifi))
+    startJob(BackupJob.Job(System.currentTimeMillis(), BackupJob.Kind.Cloud, withFiles, name = backupName(withFiles), folder = prefs.cloudFolder, wifi = wifi, again = again))
 }
 
 /** Works out what a backup with files would send, for the question before it. */
@@ -191,8 +193,8 @@ internal fun MainViewModel.autoChanged() {
     if (!AutoUpload.on(prefs) || !prefs.autoBackupFiles) viewModelScope.launch(Dispatchers.IO) { library.lookAtCloud() }
 }
 
-fun MainViewModel.changeAutoBackup(v: Boolean) { prefs.autoBackupDays = if (v) 1 else 0; autoBackup = v; autoChanged() }
-fun MainViewModel.changeAutoBackupFiles(v: Boolean) { prefs.autoBackupFiles = v; autoBackupFiles = v; autoChanged() }
+/** Lists only, in the mode [Keep.Phone]: with files it would be another mode, which is picked as such. */
+fun MainViewModel.changeAutoLists(v: Boolean) { prefs.autoLists = v; prefs.autoBackupFiles = !v; autoBackupFiles = !v; prefs.autoBackupDays = if (v) 1 else 0; autoBackup = v; autoChanged() }
 fun MainViewModel.changeUploadEdits(v: Boolean) { prefs.uploadEdits = v; uploadEdits = v; autoChanged() }
 fun MainViewModel.changeAutoBackupWifi(v: Boolean) { prefs.autoBackupWifi = v; autoBackupWifi = v; autoChanged() }
 
@@ -283,7 +285,8 @@ internal fun MainViewModel.useFolder(path: String, plain: Int) {
     prefs.cloudFolder = path
     prefs.cloudPlain = plain; prefs.cloudEncrypting = false
     // Another folder's last backup says nothing about this one.
-    prefs.cloudClips = 0
+    prefs.cloudClips = 0; prefs.cloudLate = false
+    dropCompared()
     readBackups()
     cloudFolder = path
     cloudBrowse = null

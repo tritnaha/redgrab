@@ -189,11 +189,13 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
     // The two numbers under the title are for what the title names: one collection, a kind of clip, a tag or a search,
     // and the whole library only when nothing narrows it. (Whichever state filter is on: they are about what is on the phone.)
     val narrowedTo = vm.collection != null || vm.origin != Origin.All || vm.facet != null || vm.query.isNotBlank()
-    val titled = remember(s.clips, s.qualities, s.cloudFiles, s.failures, vm.query, vm.facet, vm.origin, vm.collection, narrowedTo) {
-        if (!narrowedTo) null else visibleClips(s, Filter.All, vm.query, vm.facet, AdvFilters(), vm.origin, vm.collection).filter { !it.isCopy }
+    val wide = remember(s.clips, s.qualities, s.cloudFiles, s.failures, vm.query, vm.facet, vm.origin, vm.collection, narrowedTo) {
+        if (!narrowedTo) null else visibleClips(s, Filter.All, vm.query, vm.facet, AdvFilters(), vm.origin, vm.collection, fold = false)
     }
-    val onPhone = titled?.count { it.id in s.saved } ?: s.savedCount
-    val inCloud = titled?.count { it.id in s.cloudOnly } ?: s.inCloudOnly
+    val titled = remember(wide) { wide?.filter { !it.isCopy } }
+    // (An edited copy whose original isn't beside it is a clip of its own, here as in Settings.)
+    val onPhone = remember(wide, s.savedCount) { wide?.let { l -> foldCopies(l.filter { it.id in s.saved }).size } ?: s.savedCount }
+    val inCloud = remember(wide, s.inCloudOnly) { wide?.let { l -> foldCopies(l.filter { it.id in s.cloudOnly }).size } ?: s.inCloudOnly }
     val toSave = titled?.count { it.id !in s.saved && it.id !in s.dead && it.id !in s.away } ?: s.newCount
     // What those files take, edited copies included; nothing is said until the folder has been measured.
     val room = remember(titled, s.sizes) { (titled?.let { Sizes.of(s, it) } ?: s.bytes).takeIf { it > 0 }?.let(Format::roughly) }
@@ -405,11 +407,11 @@ fun LibraryScreen(vm: MainViewModel, snack: SnackbarHostState, onSignIn: () -> U
                                     text = { Text("Remove from phone, keep on RedGifs") }, leadingIcon = { Icon(Icons.Default.Cloud, null) },
                                     onClick = { selMenu = false; vm.offloadSelected() })
                                 // The files go to the cloud, where the clips play from.
-                                if (vm.canUseCloud && vm.selection.any { it in s.saved }) DropdownMenuItem(
+                                if (vm.canUseCloud && vm.keep != Keep.Phone && vm.selection.any { it in s.saved }) DropdownMenuItem(
                                     text = { Text("Remove from phone, keep in my cloud") }, leadingIcon = { Icon(Icons.Default.CloudUpload, null) },
                                     onClick = { selMenu = false; vm.askToCloud(vm.selection.toList()) })
                                 if (vm.selection.any { it in s.cloudOnly }) DropdownMenuItem(
-                                    text = { Text("Save to phone") }, leadingIcon = { Icon(Icons.Default.CloudDownload, null) },
+                                    text = { Text("Download from my cloud") }, leadingIcon = { Icon(Icons.Default.CloudDownload, null) },
                                     onClick = { selMenu = false; vm.fromCloud(vm.selection.filter { it in s.cloudOnly }) })
                                 if (s.clips.any { it.id in vm.selection && !it.isImage && it.id in s.saved }) DropdownMenuItem(
                                     text = { Text("Make smaller…") }, leadingIcon = { Icon(Icons.Default.Compress, null) },

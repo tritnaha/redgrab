@@ -367,25 +367,25 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
     /**
      * Puts [bytes] bytes read from [open] in the backup folder at [path], straight from where they are: nothing
      * is copied on the phone. [md5] is theirs. What the cloud already holds is not sent again, and an upload cut short
-     * goes on from where it stopped. [progress] gets the bytes sent so far.
+     * goes on from where it stopped. [progress] gets the bytes sent so far. Answers whether anything was sent.
      */
-    fun upload(path: String, bytes: Long, modified: Long, md5: String, open: () -> InputStream, progress: (Long) -> Unit) {
+    fun upload(path: String, bytes: Long, modified: Long, md5: String, open: () -> InputStream, progress: (Long) -> Unit): Boolean {
         require(mine(path))
-        send(stored(path), bytes, modified, md5, open, progress)
+        return send(stored(path), bytes, modified, md5, open, progress)
     }
 
-    /** Puts the saved file [f] at its place, encrypted where this is. */
-    fun put(f: BackupFileLine, modified: Long, open: () -> InputStream, progress: (Long) -> Unit) = put("$FILES/${f.place}", f, modified, open, progress)
+    /** Puts the saved file [f] at its place, encrypted where this is. Answers whether it had to be sent. */
+    fun put(f: BackupFileLine, modified: Long, open: () -> InputStream, progress: (Long) -> Unit): Boolean = put("$FILES/${f.place}", f, modified, open, progress)
 
     /** A list of the library as [putList] takes it. */
     fun lineOf(list: BackupItem): BackupFileLine = Md5Notes(File("")).of(list, crypt)
 
     fun putList(f: BackupFileLine, list: BackupItem, progress: (Long) -> Unit) = put(f.path, f, list.modified, list.open, progress)
 
-    private fun put(path: String, f: BackupFileLine, modified: Long, open: () -> InputStream, progress: (Long) -> Unit) {
+    private fun put(path: String, f: BackupFileLine, modified: Long, open: () -> InputStream, progress: (Long) -> Unit): Boolean {
         val c = crypt ?: return upload(path, f.bytes, modified, f.md5!!, open, progress)
         val nonce = c.nonceFor(f.seal!!.sha256.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
-        upload(path, CloudCrypt.sealedSize(f.bytes), modified, f.seal.md5, { c.sealing(open(), nonce) }, progress)
+        return upload(path, CloudCrypt.sealedSize(f.bytes), modified, f.seal.md5, { c.sealing(open(), nonce) }, progress)
     }
 
     /** Moves [path] to the account's trash; one that is gone already is fine. */
@@ -408,7 +408,7 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
         }
     }
 
-    private fun send(path: String, bytes: Long, modified: Long, md5: String, open: () -> InputStream, progress: (Long) -> Unit) {
+    private fun send(path: String, bytes: Long, modified: Long, md5: String, open: () -> InputStream, progress: (Long) -> Unit): Boolean {
         if (!folderMade) { makeFolder(); folderMade = true }
         val alloc = authed((API + "files/v1/allocate").toHttpUrl())
             .post(allocateRequest(path, bytes, md5, modified, folder).toString().toRequestBody("application/json".toMediaType())).build()
@@ -423,7 +423,7 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
             else if (to != null && !hostNoted) { hostNoted = true; AppLog.i("$NAME: uploads go to ${to.host}") }
             Triple(j.text("state"), to, j.optLong("resume_pos", 0).coerceIn(0, bytes))
         }
-        if (state == "COMPLETED") { progress(bytes); return }
+        if (state == "COMPLETED") { progress(bytes); return false }
         val to = address ?: throw java.io.IOException("$NAME gave no upload address")
         val rest = bytes - resume
         val body = object : RequestBody() {
@@ -441,6 +441,7 @@ class ElgigantenCloud(private val store: CloudStore, private val http: OkHttpCli
         // Uploads take as long as they take: no read time-out while the bytes go up.
         http.newBuilder().writeTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS).readTimeout(5, java.util.concurrent.TimeUnit.MINUTES).build()
             .newCall(req).execute().use { r -> if (!r.isSuccessful) fail("uploading", r.code, r.body?.string().orEmpty()) }
+        return true
     }
 
     /** The request that reads [path] in the backup folder, signed in; the player adds from where on. */

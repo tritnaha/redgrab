@@ -165,13 +165,14 @@ class CloudOnlyTest {
         lib.addCopy(EditCopy("aa-edit-1", "aa", "aa-edit-1.mp4", "Trim", 5, 1.0, true))
         val imp = lib.state.value.clips.first { it.imported }.id
         assertEquals(setOf("aa", "aa-edit-1", imp), lib.state.value.saved)
-        assertEquals(3, move("aa", "aa-edit-1", imp).clips)
+        // (Three files of two clips: a clip and its edited copy count as one.)
+        assertEquals(2, move("aa", "aa-edit-1", imp).clips)
         assertTrue(here().isEmpty())
         val s = restarted()
         assertEquals(setOf("aa", "aa-edit-1", imp), s.cloudOnly.keys); assertTrue(s.saved.isEmpty())
         // Listed all the same, and not listed twice when the folder is looked at.
         assertEquals(0, lib.adoptImported()); assertEquals(3, lib.state.value.clips.size)
-        assertEquals(3, fetch("aa", "aa-edit-1", imp, stay = true).clips)
+        assertEquals(2, fetch("aa", "aa-edit-1", imp, stay = true).clips)
         assertEquals("a picture", File(dir, "imported/Trip/x.gif").readText())
         assertEquals(setOf(Stay.PHONE), lib.state.value.stays.values.toSet()); assertEquals(3, restarted().saved.size)
     }

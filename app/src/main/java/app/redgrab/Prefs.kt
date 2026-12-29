@@ -403,6 +403,18 @@ class Prefs(context: Context) : RedditStore, CloudStore {
     var cloudOnlyMode: Boolean by bool("cloudOnlyMode", false)
     /** What goes up by itself was paused; it goes on when you say so ([BackupJob.pause]). */
     var uploadsPaused: Boolean by bool("uploadsPaused", false)
+    /** In the mode "In my cloud only", new likes and what is on RedGifs only are saved there by themselves ([CloudFill]). */
+    var cloudAdd: Boolean by bool("cloudAdd", true)
+    /** That mode is the one that was picked, also while signed out of the cloud, when it reads "Phone". */
+    val cloudMode: Boolean get() = cloudOnlyMode && autoBackupDays > 0 && autoBackupFiles
+    /** Likes that came meanwhile: they go there after signing in again. */
+    var likesWaiting: List<String> by lines("likesWaiting")
+    /** In the mode "Phone", collections and settings go to the cloud all the same: kept for when that mode is in use again. */
+    var autoLists: Boolean by bool("autoLists", false)
+    /** When the comparison was made that you have yet to answer ([Library.compared]); 0 = none. */
+    var comparedAt: Long by long("comparedAt")
+    /** Files went up that aren't noted as being there yet: the numbers are the least it can be. */
+    var cloudLate: Boolean by bool("cloudLate", false)
     /** Files left the phone, or came back, since the last list went to the cloud. */
     var cloudListDue: Boolean by bool("cloudListDue", false)
     /** When it was last looked whether the files that are only in the cloud are still there. */

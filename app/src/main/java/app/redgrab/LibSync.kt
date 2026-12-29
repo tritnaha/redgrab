@@ -76,7 +76,7 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
         if (token == null || ua == null) return@withContext Result.failure(IllegalStateException("Sign in first."))
         _state.update { it.copy(refreshing = true, refreshMessage = "Reading likes…") }
         try {
-            val api = RedGifsApi(token, ua)
+            val api = RedGifsApi(token, ua, redGifsClientForTests)
             val merged = LinkedHashMap<String, Clip>()
             fun add(c: Clip) {
                 val old = merged[c.id]
@@ -84,18 +84,20 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
             }
             var likedTotal = 0
             val extras = FeedExtras()
-            val before0 = synchronized(lock) { raw }
+            val (before0, knownLikes) = synchronized(lock) { raw to (raw + this@sync.extras).filter { it.liked }.mapTo(HashSet()) { it.id } }
             val started = System.currentTimeMillis()
             // Everything, or only what is new? (See SyncPlan.)
             val full = SyncPlan.needsFull(asked, prefs.lastFullSync, started, before0.size)
+            // As RedGifs lists them, newest first: what stands on top tells what is new.
+            var listed = emptyList<String>()
             suspend fun allLikes() = api.likedClips(extras) { p, pages, total ->
                 likedTotal = total
                 status("Reading likes… page $p${if (pages > 0) " of $pages" else ""}")
-            }
+            }.also { l -> listed = l.map { it.id } }
             var likesReadInFull = full
             val likes = if (full) allLikes() else {
                 val known = before0.filter { it.liked }.map { it.copy(sources = setOf("Liked"), colIds = emptySet()) }
-                val top = api.likedClips(extras, known.mapTo(HashSet()) { it.id }) { _, _, total -> likedTotal = total; status("Checking for new likes…") }
+                val top = api.likedClips(extras, known.mapTo(HashSet()) { it.id }) { _, _, total -> likedTotal = total; status("Checking for new likes…") }.also { l -> listed = l.map { it.id } }
                 // The site's count has to agree with what was found; if not (something was unliked), read them all.
                 SyncPlan.mergeLikes(known, top, likedTotal, prefs.likedSiteTotal) ?: run { likesReadInFull = true; allLikes() }
             }
@@ -196,6 +198,14 @@ internal suspend fun Library.sync(asked: Boolean): Result<Unit> =
                         lastSynced = now, likedTotal = likedTotal, history = history, performers = performers, partial = scan.second,
                         unseen = unseen)
                 }
+                // Kept in the cloud only: what you liked since goes there by itself ([CloudFill]). (Pictures can't be on RedGifs only; they are there to save.)
+                val came = if (prefs.cloudMode && prefs.cloudAdd) prefs.likesWaiting + SyncPlan.newLikes(listed, knownLikes) else emptyList()
+                // (Signed out of the cloud, they wait until it can be reached again.)
+                if (prefs.keep == Keep.Cloud) _state.value.let { s ->
+                    val new = came.distinct().filter { id -> merged[id]?.let { it.liked && canKeepOnline(it) } == true && id !in hidden && !s.has(id) && id !in s.dead }
+                    prefs.likesWaiting = emptyList()
+                    if (new.isNotEmpty()) { keepOnline(new); AppLog.i("${counted(new.size, "new like")} to save to the cloud") }
+                } else prefs.likesWaiting = came.distinct()
             }
             AppLog.i("Refresh done: ${raw.size} clips in likes and collections ($likedTotal liked), $savedCount of them saved, ${raw.size - savedCount} not")
             Result.success(Unit)

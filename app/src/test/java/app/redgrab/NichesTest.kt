@@ -310,6 +310,10 @@ class NichesTest {
         assertNull(SyncPlan.mergeLikes(known, listOf(liked("d"), liked("c")), 3, 3))
         // The total dropped: read everything.
         assertNull(SyncPlan.mergeLikes(known, listOf(liked("c"), liked("b")), 2, 3))
+        // New is what stands above the first known one, and nothing where none is known.
+        assertEquals(listOf("e", "d"), SyncPlan.newLikes(listOf("e", "d", "c", "x", "b"), setOf("b", "c")))
+        for (l in listOf(listOf("b", "c"), listOf("x", "y"), emptyList())) assertEquals(emptyList<String>(), SyncPlan.newLikes(l, setOf("b", "c")))
+        assertEquals(emptyList<String>(), SyncPlan.newLikes(listOf("a"), emptySet()))
         // No total remembered from before: can't be checked, read everything.
         assertNull(SyncPlan.mergeLikes(known, listOf(liked("c")), 3, 0))
     }
@@ -386,5 +390,12 @@ class NichesTest {
         assertEquals(OnlineSource.RedGifs, OnlineSource.of("allthings"))
         assertFalse(OnlineSource.All in OnlineSource.SITES)
         assertFalse("All sites" in OnlineSource.SAVED_LABELS)
+    }
+
+    /** Under a clip: what isn't followed comes first, each part in its own order. */
+    @Test fun whatYouDontFollowStandsFirstUnderAClip() {
+        val all = listOf(app.redgrab.ui.ClipLabel("Sun", true, "sun"), app.redgrab.ui.ClipLabel("Sea", true, "sea"), app.redgrab.ui.ClipLabel("Mine", true, null), app.redgrab.ui.ClipLabel("sun", false, null), app.redgrab.ui.ClipLabel("fog", false, null))
+        assertEquals(listOf("Sea", "Mine", "fog", "Sun", "sun"), app.redgrab.ui.clipLabels(all) { it.nicheId == "sun" || (!it.niche && it.name == "sun") }.map { it.name })
+        assertEquals(all, app.redgrab.ui.clipLabels(all) { false }); assertEquals(all, app.redgrab.ui.clipLabels(all) { true })
     }
 }

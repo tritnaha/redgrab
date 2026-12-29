@@ -60,7 +60,7 @@ class CloudModeLookTest {
         draw("to-cloud") { vm.keepShown = false; vm.keepAsk = KeepAsk(Keep.Cloud, 4742, 40_100_000_000, 0) }
         draw("to-phone") { vm.keepAsk = KeepAsk(Keep.Backup, 4742, 40_100_000_000, 21_000_000_000) }
         draw("move") { vm.keepAsk = null; vm.cloudMoveAsk = CloudMoveAsk(listOf("a"), 12, 310_000_000, false) }
-        draw("move-all") { vm.cloudEncrypting = true; vm.cloudMoveAsk = CloudMoveAsk(listOf("a"), 4742, 40_100_000_000, true) }
+        draw("move-all") { vm.cloudEncrypting = true; vm.cloudMoveAsk = CloudMoveAsk(listOf("a"), 4742, 40_100_000_000, true, null) }
         draw("save") { vm.cloudEncrypting = false; vm.cloudMoveAsk = null; vm.saveChoice = MainViewModel.SaveChoice(listOf(clip), true) }
         draw("paused") {
             vm.saveChoice = null; vm.settingsPage = SettingsGroup.Backup; vm.backupRuns = true; vm.backupPausable = true
@@ -140,7 +140,12 @@ class CloudModeLookTest {
             "some" to base.copy(cloudWaiting = here.takeLast(12).map { it.id }.toSet(), stays = here.takeLast(15).take(3).associate { it.id to Stay.NEVER }), "kept" to base.copy(cloudWaiting = emptySet(), stays = here.takeLast(3).associate { it.id to Stay.NEVER }))) {
             lib._state.value = at
             fun screen(what: String, content: @androidx.compose.runtime.Composable () -> Unit) { val phone = LookPhone(LookPhone.UPRIGHT, font); phone.show(vm, content); phone.draw("where-$what-$name-font${font.toInt()}"); phone.close() }
-            vm.settingsPage = null; vm.settingsQuery = "removed online"; screen("space", { SettingsScreen(vm, {}, {}, false) })
+            vm.settingsPage = null; vm.settingsQuery = "removed online"
+            for (mode in Keep.entries) { vm.keep = mode; vm.cloudLate = false; lib._state.value = if (mode == Keep.Phone) at.copy(cloudWaiting = null) else at; screen("space-$mode", { SettingsScreen(vm, {}, {}, false) }) }
+            vm.keep = Keep.Backup; vm.cloudLate = true; screen("space-unfinished", { SettingsScreen(vm, {}, {}, false) })
+            // A "Sync" runs.
+            vm.backupRuns = true; vm.backupStatus = stepText("Reading files", 1250, 4796); screen("space-sync", { SettingsScreen(vm, {}, {}, false) })
+            vm.backupStatus = null; vm.backupRuns = false; vm.cloudLate = false
             vm.settingsQuery = "automatic uploaded"; screen("backup", { SettingsScreen(vm, {}, {}, false) }); vm.settingsQuery = ""
             screen("list", { LibraryScreen(vm, androidx.compose.material3.SnackbarHostState(), {}, {}, {}) })
         }
@@ -152,5 +157,39 @@ class CloudModeLookTest {
             // (As many clips each time, or the app measures them and finds no files.)
             check(lib.state.value.sizes.isNotEmpty()) { "drawn without the size" }
         }
+    }
+
+    /** What is asked before clips leave the phone or come back, in all its forms: after "Sync", with another mode, and for the clips picked; and the page while they are on their way. */
+    @Test fun whatIsAskedOfTheSavedClips() {
+        val app = RuntimeEnvironment.getApplication() as RedGrabApp
+        val vm = MainViewModel(app); val lib = vm.library
+        LookPhone.library(vm, app)
+        vm.signedIn = true; vm.cloudSignedIn = true; vm.cloudEncrypted = true; vm.keep = Keep.Backup; vm.autoBackup = true; vm.autoBackupFiles = true
+        val one = lib.state.value.clips.first { it.id == "new" }
+        val here = (1..4796).map { n -> one.copy(id = "h$n", sources = setOf("Liked")) }; val far = (1..41).map { one.copy(id = "c$it") }
+        val base = lib.state.value.copy(clips = here + far, qualities = here.associate { it.id to setOf(Quality.HD) }, sizes = here.associate { it.id to 10_246_000L }, onlineOnly = emptySet(), online = emptyMap(), stays = emptyMap(),
+            cloudWaiting = emptySet(), cloudFiles = far.associate { "${it.id}-hd.mp4" to CloudOnlyRow("${it.id}-hd.mp4", it.id, 38_000_000, 1, "m", "f", "p", "s", 1) })
+        fun ids(n: IntRange) = n.map { "h$it" }.toSet()
+        fun clear() { vm.cloudMoveAsk = null; vm.keepAsk = null; vm.compared = null; vm.syncPick = SyncPick(); vm.cloudEncrypting = false; vm.cloudEncrypted = true; vm.keep = Keep.Backup; vm.settingsPage = null; vm.settingsQuery = "removed online"; lib._state.value = base }
+        for (font in listOf(1f, 2f)) {
+            fun draw(name: String, set: () -> Unit) {
+                clear(); set(); val phone = LookPhone(LookPhone.UPRIGHT, font); phone.show(vm) { Box { SettingsScreen(vm, {}, {}, false); CloudOnlyDialogs(vm) } }; phone.draw("ask-$name-font${font.toInt()}"); phone.close()
+            }
+            val at = System.currentTimeMillis()
+            draw("sync-same") { vm.compared = CloudCompared(at, emptySet(), emptySet(), emptySet(), emptySet()) }
+            draw("sync-new") { vm.compared = CloudCompared(at, ids(1..312), ids(313..324), ids(330..331), setOf("c1", "c2")); lib._state.value = base.copy(stays = ids(400..402).associateWith { Stay.NEVER }, cloudWaiting = ids(1..331)) }
+            draw("sync-ticked") { vm.compared = CloudCompared(at, ids(1..312), ids(313..313), emptySet(), emptySet()); vm.syncPick = SyncPick(missing = false, remove = true, new = true); lib._state.value = base.copy(cloudWaiting = ids(1..313), clips = base.clips + (1..12).map { one.copy(id = "r$it") }, onlineOnly = (1..12).map { "r$it" }.toSet()) }
+            draw("sync-plain") { vm.cloudEncrypted = false; lib._state.value = base.copy(cloudWaiting = ids(1..2)); vm.compared = CloudCompared(at, ids(1..2), emptySet(), emptySet(), emptySet()) }
+            draw("sync-cloud") { vm.keep = Keep.Cloud; vm.compared = CloudCompared(at, emptySet(), emptySet(), emptySet(), emptySet()); vm.syncPick = SyncPick(remove = true) }
+            for ((name, ask) in listOf("unknown" to KeepAsk(Keep.Cloud, 4796, 49_140_000_000, 0), "all" to KeepAsk(Keep.Cloud, 4796, 49_140_000_000, 0, there = 4796), "some" to KeepAsk(Keep.Cloud, 4796, 49_140_000_000, 0, there = 4400),
+                "none" to KeepAsk(Keep.Cloud, 4796, 49_140_000_000, 0, there = 0, none = true), "back" to KeepAsk(Keep.Phone, 4837, 50_700_000_000, 61_000_000_000))) draw("mode-$name") { vm.keepAsk = ask }
+            draw("remove-all") { lib._state.value = base.copy(clips = base.clips + (1..12).map { one.copy(id = "r$it") }, onlineOnly = (1..12).map { "r$it" }.toSet()); vm.askAllToCloud(); vm.cloudMoveAsk = vm.cloudMoveAsk!!.copy(new = true) }
+            draw("remove-some") { vm.cloudMoveAsk = CloudMoveAsk(listOf("h1"), 14, 143_000_000, false, up = 3, stay = 2) }
+            draw("moving") { vm.keep = Keep.Cloud; lib._state.value = base.copy(moving = here.take(2400).associate { it.id to true } + far.take(3).associate { it.id to false }) }
+            draw("gone") { vm.keep = Keep.Cloud; lib._state.value = base.copy(clips = far, qualities = emptyMap(), sizes = emptyMap()) }
+            for (on in listOf(true, false)) draw("likes-$on") { vm.keep = Keep.Cloud; vm.cloudAdd = on; vm.settingsQuery = "save new likes" }
+            vm.cloudAdd = true
+        }
+        clear()
     }
 }

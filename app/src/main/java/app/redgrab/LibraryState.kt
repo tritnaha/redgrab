@@ -170,8 +170,8 @@ data class LibraryState(
     val cloudOnly: Map<String, List<CloudOnlyRow>> by lazy { cloudFiles.values.groupBy { it.clip }.filterKeys { it !in saved && it in listed } }
     /** How many clips that are, one with its edited copies as one: as many as there are tiles. */
     val inCloudOnly: Int by lazy { foldCopies(clips.filter { it.id in cloudOnly }).size }
-    /** Clips on their way to the cloud ([up]) or back, counted in the same way. */
-    fun onTheWay(up: Boolean): Int = if (moving.isEmpty()) 0 else foldCopies(clips.filter { moving[it.id] == up }).size
+    /** Clips on their way off the phone ([up]) or back, counted in the same way. (One that has yet to be downloaded has no file to leave.) */
+    fun onTheWay(up: Boolean): Int = if (moving.isEmpty()) 0 else foldCopies(clips.filter { moving[it.id] == up && (if (up) it.id in saved else it.id in cloudOnly) }).size
     /** Clips that are kept without a file on the phone: online only, or in the cloud only. */
     val away: Set<String> by lazy { if (cloudOnly.isEmpty()) onlineOnly else onlineOnly + cloudOnly.keys }
     /** Whether a file of the clip is kept: on the phone, or in the cloud only. */
@@ -189,7 +189,8 @@ data class LibraryState(
     val keptOnline: Set<String> by lazy { originals.mapNotNullTo(HashSet()) { c -> c.id.takeIf { it in onlineOnly && it !in saved && it !in cloudOnly } } }
     /** What those are called. (After a restore without its file, a clip of another site can be one of them.) */
     val onlineLabel: String by lazy { if (keptOnline.all { OnlineSource.of(it) == OnlineSource.RedGifs }) "On RedGifs only" else "On their sites only" }
-    val savedCount get() = originals.count { it.id in saved }
+    /** Clips on the phone, one with its edited copies as one: as many as there are tiles. */
+    val savedCount: Int by lazy { foldCopies(clips.filter { it.id in saved }).size }
     /**
      * Whether the clip (for an edited copy: the clip it was made from) could be had again: true = its site still has it,
      * false = only the phone has it (an imported file, or deleted on its site), null = not known.
@@ -202,11 +203,12 @@ data class LibraryState(
             else -> null
         }
     }
-    private val kept get() = originals.filter { it.id in saved || it.id in away }
-    /** Files of your own, wherever they are kept. */
-    val imported: Int by lazy { kept.count { StillOnline.ownFile(it) } }
-    /** Clips that are kept and that their site no longer has. */
-    val removed: Int by lazy { kept.count { !StillOnline.ownFile(it) && reach(it) == false } }
+    /** Clips that are kept and can't be had again, as many as [Reach.Here] lists. */
+    private val onlyHere: List<Clip> by lazy { foldCopies(clips.filter { (it.id in saved || it.id in away) && reach(it) == false }) }
+    /** Of those, files of your own, wherever they are kept. */
+    val imported: Int by lazy { onlyHere.count { StillOnline.ownFile(it) } }
+    /** And clips that their site no longer has. */
+    val removed: Int by lazy { onlyHere.size - imported }
     /** Whether a clip is to stay on this phone only, by itself or with the clip it was made from. */
     fun phoneOnly(c: Clip) = stays[c.id] == Stay.NEVER || (c.copyOf != null && stays[c.copyOf] == Stay.NEVER)
     /** Whether the cloud has a saved clip too, as it is on the phone; null = not known. One that wasn't looked at yet ([cloudSeen]) isn't said to be there. */
@@ -214,18 +216,17 @@ data class LibraryState(
     /** Saved clips that aren't in the cloud yet (one with its edited copies is one), and those that are to stay on the phone only; null = not known. */
     val notInCloud: Pair<Int, Int>? by lazy {
         if (cloudWaiting == null) null
-        else clips.filter { it.id in saved && !phoneOnly(it) && inCloud(it) == false }.mapTo(HashSet()) { it.copyOf ?: it.id }.size to originals.count { it.id in saved && phoneOnly(it) }
+        else clips.filter { it.id in saved && !phoneOnly(it) && inCloud(it) == false }.mapTo(HashSet()) { it.copyOf ?: it.id }.size to foldCopies(clips.filter { it.id in saved && phoneOnly(it) }).size
     }
-    /** Where the saved clips are, in the words of Settings. [unfinished]: a backup runs, is paused or didn't end well; what it has sent is noted at its end, so it gives no number. */
-    fun savedWhere(unfinished: Boolean = false): String {
-        val (waiting, never) = notInCloud?.takeIf { savedCount > 0 } ?: return "Saved on this phone."
-        return when {
-            waiting > 0 && unfinished -> "On this phone. Cloud backup not finished."
-            waiting > 0 -> "On this phone. %,d not in the cloud yet".format(waiting) + (if (never > 0) ", %,d phone only".format(never) else "") + "."
-            never == 0 -> "On this phone. All in the cloud too."
-            never == savedCount -> "On this phone, not in the cloud."
-            else -> "On this phone. All but %,d in the cloud too.".format(never)
-        }
+    /** The clips with a file, by where it is ([Whereabouts]). */
+    val whereabouts: Whereabouts by lazy {
+        val here = clips.filter { it.id in saved }; val away = clips.filter { it.id in cloudOnly }
+        // A clip and its edited copies are one: it is in the cloud too when every file of it is.
+        val late = here.filter { inCloud(it) != true }.mapTo(HashSet()) { it.copyOf ?: it.id }
+        fun files(of: List<Clip>) = Whereabouts.Files(foldCopies(of).size, of.sumOf { sizes[it.id] ?: 0L }, of.mapTo(HashSet()) { it.id })
+        val too = if (cloudWaiting == null) null else files(here.filter { (it.copyOf ?: it.id) !in late })
+        Whereabouts(files(here), too, foldCopies(here.filter(::phoneOnly)).size, Whereabouts.Files(foldCopies(away).size, cloudOnlyBytes(this), cloudOnly.keys),
+            foldCopies(clips.filter { it.id in cloudOnly || too != null && it.id in too.ids }).size)
     }
     /** Where a clip's file is kept, in the words of the clip view; null = it has none, or nothing is known of the cloud. */
     fun place(c: Clip): String? = when {
@@ -236,6 +237,24 @@ data class LibraryState(
     }
     /** What every saved file takes together. */
     val bytes: Long by lazy { sizes.values.sum() }
+}
+
+/**
+ * The clips whose files are kept, by where they are, as Settings counts them and the Saved tab lists them; one with its edited copies is
+ * one clip. [here]: on this phone. [too]: of those, the ones the cloud has as well; null = not known. [never]: those that are to stay on
+ * the phone only. [away]: in the cloud and not on this phone. [cloud]: all the cloud is known to have. What a backup sends is noted at its
+ * end: until then [too] and [cloud] are the least it can be.
+ */
+data class Whereabouts(val here: Files, val too: Files?, val never: Int, val away: Files, val cloud: Int) {
+    data class Files(val clips: Int, val bytes: Long, /** With the edited copies. */ val ids: Set<String>) {
+        val text get() = counted(clips, "clip") + if (bytes > 0) " · ${Format.size(bytes)}" else ""
+    }
+    /** On this phone and not known to be in the cloud. */
+    val only: Files? get() = too?.let { Files(here.clips - it.clips, here.bytes - it.bytes, here.ids - it.ids) }
+    /** Why those aren't there. */
+    val onlyWhy: String get() = (here.clips - (too?.clips ?: 0)).let { n ->
+        if (never == 0) "Not in the cloud yet." else if (never >= n) "Phone only." else "%,d not in the cloud yet, %,d phone only.".format(n - never, never)
+    }
 }
 
 /**

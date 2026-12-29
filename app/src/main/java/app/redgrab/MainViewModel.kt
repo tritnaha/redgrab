@@ -112,8 +112,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var backupPausable by mutableStateOf(false)
         internal set
     var uploadsPaused by mutableStateOf(prefs.uploadsPaused)
-    /** A backup runs, is paused or didn't end well: how many clips aren't in the cloud yet is known only once it has ended. */
-    var backupUnfinished by mutableStateOf(false)
+    /** A backup has sent files that aren't noted yet: how many clips aren't in the cloud is known only once it has ended. */
+    var cloudLate by mutableStateOf(false)
+        internal set
+    /** What "Sync" found and what is ticked, while it is asked what to do with it. */
+    var compared by mutableStateOf<CloudCompared?>(null)
+        internal set
+    var syncPick by mutableStateOf(SyncPick())
+    var cloudAdd by mutableStateOf(prefs.cloudAdd)
         internal set
     /** Ticked on the delete screen: the copies in the cloud go too. */
     var deleteInCloud by mutableStateOf(false)

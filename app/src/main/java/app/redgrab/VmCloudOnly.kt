@@ -12,9 +12,9 @@ import kotlinx.coroutines.withContext
 
 /** Where new clips are kept, shown as "Mode" in Settings. It is read from the settings behind it, not stored. */
 enum class Keep(val label: String, val body: String, /** What Save does with a clip. */ val save: String) {
-    Phone("Phone", "Nothing is backed up by itself.", "Phone"),
+    Phone("Phone", "Clips stay on this phone.", "Phone"),
     Backup("Phone with cloud backup", "Each clip is copied to the cloud too.", "Phone and cloud"),
-    Cloud("In my cloud only", "Clips leave the phone and play from the cloud. Clips on RedGifs only are saved there too.", "My cloud");
+    Cloud("In my cloud only", "Clips leave the phone and play from the cloud.", "My cloud");
 }
 
 val Prefs.keep: Keep get() = when {
@@ -26,36 +26,50 @@ val Prefs.keep: Keep get() = when {
 /** One place a clip can be saved to. [Usual]: what the mode does. */
 enum class SaveTo(val label: String) { Usual(""), Both("Phone and cloud"), PhoneOnly("Phone only"), CloudOnly("In my cloud only"), Online("On RedGifs only") }
 
-/** What holding Save offers, first the one that Save does by itself. [online]: it could stay on RedGifs only, which no clip does where they are kept in the cloud ([CloudFill]). */
+/** What holding Save offers, first the one that Save does by itself. [online]: it could stay on RedGifs only, which no clip does where they are kept in the cloud ([CloudFill]). In the mode "Phone" the cloud isn't one of the places. */
 fun saveOptions(mode: Keep, online: Boolean): List<SaveTo> = when (mode) {
-    Keep.Phone -> listOf(SaveTo.Usual, SaveTo.CloudOnly)
+    Keep.Phone -> listOf(SaveTo.Usual)
     Keep.Backup -> listOf(SaveTo.Usual, SaveTo.PhoneOnly, SaveTo.CloudOnly)
     Keep.Cloud -> listOf(SaveTo.Usual, SaveTo.Both, SaveTo.PhoneOnly)
 } + if (online && mode != Keep.Cloud) listOf(SaveTo.Online) else emptyList()
 
-/** What a question about moving clips is about. [all]: every saved clip. [open]: how many are open and so stay for now. */
-data class CloudMoveAsk(val ids: List<String>, val clips: Int, val bytes: Long, val all: Boolean)
-/** Another mode was picked, and there are clips that it doesn't cover: [clips] of [bytes] saved on the phone ([to] = [Keep.Cloud]), or in the cloud only. */
-data class KeepAsk(val to: Keep, val clips: Int, val bytes: Long, val free: Long, /** Only the clips are brought back; the mode stays. */ val only: Boolean = false)
+/**
+ * What a question about taking clips off the phone is about. [all]: every one that is in the cloud too. [up]: how many the cloud doesn't have yet;
+ * null = not known. [stay]: of those picked, how many are to stay on the phone only. [new]: new clips are kept in the cloud only from then on.
+ */
+data class CloudMoveAsk(val ids: List<String>, val clips: Int, val bytes: Long, val all: Boolean, val up: Int? = 0, val stay: Int = 0, val new: Boolean = false)
+/**
+ * Another mode was picked, and there are clips that it doesn't cover: [clips] of [bytes] saved on the phone ([to] = [Keep.Cloud]), or in the cloud only.
+ * [there]: how many of those on the phone the cloud has already; null = not known. [none]: it holds no backup at all.
+ */
+data class KeepAsk(val to: Keep, val clips: Int, val bytes: Long, val free: Long, /** Only the clips are brought back; the mode stays. */ val only: Boolean = false, val there: Int? = null, val none: Boolean = false)
 
 /** The cloud can take clips off the phone: signed in, and a password is set. */
 val MainViewModel.canUseCloud: Boolean get() = cloudSignedIn && cloudEncrypted
 
-internal fun MainViewModel.readKeep() { keep = prefs.keep }
+internal fun MainViewModel.readKeep() {
+    keep = prefs.keep
+    // Where nothing is known of the cloud, a list can't go by it, and nothing is asked about it.
+    if (keep == Keep.Phone) { if (adv.cloud != null) adv = adv.copy(cloud = null); dropCompared() } else readCompared()
+}
 
 /** The mode as picked. Asks first where clips are already on the other side. */
 fun MainViewModel.pickKeep(to: Keep) {
     keepShown = false
-    if (to == keep) return
+    // (Signed out of the cloud, the mode reads "Phone" while another is stored, which signing in would bring back: picked, it is stored.)
+    if (to == keep && !(to == Keep.Phone && prefs.autoBackupDays > 0 && prefs.autoBackupFiles)) return
     val s = state.value
     when {
         to != Keep.Phone && !cloudSignedIn -> { settingsPage = app.redgrab.ui.SettingsGroup.Backup; return say("Sign in to ${ElgigantenCloud.NAME} first.") }
         to == Keep.Cloud && !cloudEncrypted -> { keepNext = to; return askCloudPassword() }
-        to == Keep.Cloud && s.saved.isNotEmpty() -> keepAsk = KeepAsk(to, s.originals.count { it.id in s.saved }, s.bytes, 0)
+        to == Keep.Cloud && s.mayLeave.isNotEmpty() -> KeepAsk(to, foldCopies(s.mayLeave).size, s.mayLeave.sumOf { s.sizes[it.id] ?: 0L }, 0).let { keepAsk = it; lookBefore(it) }
         keep == Keep.Cloud && s.cloudOnly.isNotEmpty() -> keepAsk = KeepAsk(to, s.inCloudOnly, cloudOnlyBytes(s), getApplication<Application>().filesDir.usableSpace)
-        else -> setKeep(to)
+        else -> { val was = keep; setKeep(to); if (was == Keep.Phone && to != Keep.Phone) sayWhenNone(foldCopies(s.mayLeave).size) }
     }
 }
+
+/** The saved files that may leave the phone: all but what is to stay on it, edited copies of such a clip included. */
+internal val LibraryState.mayLeave: List<Clip> get() = clips.filter { it.id in saved && !phoneOnly(it) }
 
 internal fun cloudOnlyBytes(s: LibraryState) = s.cloudOnly.values.sumOf { rows -> rows.sumOf { it.bytes } }
 
@@ -67,7 +81,7 @@ fun MainViewModel.answerKeep(move: Boolean) {
     if (ask.only) return if (move) fromCloud(s.cloudOnly.keys) else Unit
     viewModelScope.launch(Dispatchers.IO) {
         if (ask.to == Keep.Cloud) {
-            val stay = s.saved.filter { s.stays[it] != Stay.NEVER }
+            val stay = s.mayLeave.map { it.id }
             if (move) { library.setStay(stay, null); library.askCloud(CloudTask.MOVE, stay) } else library.setStay(stay, Stay.PHONE)
         } else if (move) library.askCloud(CloudTask.FETCH, s.cloudOnly.keys)
         withContext(Dispatchers.Main) { setKeep(ask.to) }
@@ -80,8 +94,14 @@ internal fun MainViewModel.setKeep(to: Keep) {
     if (to == Keep.Cloud) { KeepOnline.stop(); offloadAsk = null }
     DownloadWorker.letGo(library)
     AutoUpload.note(prefs) { it.copy(asked = emptySet(), askedAt = 0) }
-    prefs.autoBackupDays = if (to == Keep.Phone) 0 else 1
-    if (to != Keep.Phone) prefs.autoBackupFiles = true
+    if (to == Keep.Phone) {
+        // Nothing leaves the phone here, also not what was on its way.
+        if (BackupJob.current(prefs)?.let { !it.auto && (it.kind == BackupJob.Kind.Move || it.kind == BackupJob.Kind.Compare) } == true) BackupJob.stop(getApplication())
+        library.dropTasks(CloudTask.MOVE, library.tasks(CloudTask.MOVE))
+    } else if (keep == Keep.Phone && prefs.autoBackupDays > 0 && !prefs.autoBackupFiles) prefs.autoLists = true
+    val lists = to == Keep.Phone && prefs.autoLists
+    prefs.autoBackupDays = if (to == Keep.Phone && !lists) 0 else 1
+    prefs.autoBackupFiles = !lists
     autoBackup = prefs.autoBackupDays > 0; autoBackupFiles = prefs.autoBackupFiles
     readKeep()
     AppLog.i("Mode: ${to.label}")
@@ -92,31 +112,48 @@ internal fun MainViewModel.setKeep(to: Keep) {
 fun MainViewModel.askToCloud(ids: kotlin.collections.Collection<String>, all: Boolean = false) {
     if (!cloudEncrypted) return say("Set a password in Settings → Backup first.")
     val s = state.value
-    val with = ids.flatMap { id -> listOf(id) + s.copiesOf[id].orEmpty().map { it.id } }.distinct().filter { it in s.saved }
-    if (with.isEmpty()) return say("None of them is on this phone.")
-    cloudMoveAsk = CloudMoveAsk(with, s.clips.filter { it.id in with }.map { it.copyOf ?: it.id }.distinct().size, with.sumOf { s.sizes[it] ?: 0L }, all)
+    val these = ids.flatMapTo(HashSet()) { id -> listOf(id) + s.copiesOf[id].orEmpty().map { it.id } }
+    val (stay, clips) = s.clips.filter { it.id in these && it.id in s.saved }.partition(s::phoneOnly)
+    if (clips.isEmpty()) return say(if (stay.isEmpty()) "None of them is on this phone." else "Phone only: it stays here.")
+    // (An edited clip that the cloud has as its original and settings goes up as itself before it leaves.)
+    val late = clips.filter { s.inCloud(it) != true || it.id in s.cloudNotes }
+    val up = if ((cloudPlain > 0 && !cloudEncrypting) || (late.isNotEmpty() && (s.whereabouts.too == null || cloudCountsLate(s)))) null else tiles(late, clips)
+    cloudMoveAsk = CloudMoveAsk(clips.map { it.id }, foldCopies(clips).size, clips.sumOf { s.sizes[it.id] ?: 0L }, all, up, foldCopies(stay).size)
 }
 
-/** Every saved clip, but those that are kept on this phone only. */
-fun MainViewModel.askAllToCloud() { val s = state.value; askToCloud(s.saved.filter { s.stays[it] != Stay.NEVER }, all = true) }
+/** Every saved clip that the cloud has too; where that isn't known, or not yet by number, every one that may leave. Without a password that is set first. */
+fun MainViewModel.askAllToCloud() {
+    if (!cloudEncrypted) return askCloudPassword()
+    val s = state.value
+    askToCloud(s.whereabouts.too?.ids?.takeIf { !cloudCountsLate(s) } ?: s.mayLeave.map { it.id }, all = true)
+}
 
-/** Moves what was asked about. [mode]: where new clips are kept from now on. */
-fun MainViewModel.confirmToCloud(mode: Keep = keep) {
+/** Some of the saved clips aren't known to be in the cloud while a backup is under way, or was cut short: what it has sent is only noted at its end. */
+fun MainViewModel.cloudCountsLate(s: LibraryState): Boolean = cloudLate && s.whereabouts.let { it.too != null && it.here.clips - it.too.clips > it.never }
+
+/** Has the Saved tab list exactly the clips that a number in Settings counts: its other filters and the search are cleared. */
+fun MainViewModel.listOnly(what: Filter, cloud: Boolean? = null, reach: Reach = Reach.Any) {
+    filter = what; adv = AdvFilters(sort = adv.sort, cloud = cloud, reach = reach)
+    query = ""; facet = null; origin = Origin.All; collection = null; selection = emptySet()
+    // (Back leads to Settings, not to a clip that was open before.)
+    returnStack = emptyList()
+}
+
+/** Moves what was asked about. */
+fun MainViewModel.confirmToCloud() {
     val ask = cloudMoveAsk ?: return
     cloudMoveAsk = null
     selection = emptySet()
     viewModelScope.launch(Dispatchers.IO) {
-        library.setStay(ask.ids, null)
-        library.askCloud(CloudTask.MOVE, ask.ids)
-        withContext(Dispatchers.Main) { if (mode != keep) setKeep(mode) else AutoUpload.changed(getApplication(), 0) }
-        say(if (cloudEncrypting) "Moved once encrypting is done." else "Moving ${counted(ask.clips, "clip")} to the cloud")
+        leavePhone(ask.ids, if (ask.new) Keep.Cloud else keep)
+        say(if (cloudEncrypting) "Removed once encrypting is done." else "Removing ${counted(ask.clips, "clip")} from the phone")
     }
 }
 
-/** "Save to phone": the clips' files come back from the cloud. They stay there too. */
-fun MainViewModel.fromCloud(ids: kotlin.collections.Collection<String>) {
+/** "Download to phone": the clips' files come back from the cloud. They stay there too. */
+fun MainViewModel.fromCloud(ids: kotlin.collections.Collection<String>, but: Set<String> = emptySet()) {
     val s = state.value
-    val go = ids.flatMap { id -> listOf(id) + s.copiesOf[id].orEmpty().map { it.id } }.distinct().filter { it in s.cloudOnly }
+    val go = ids.flatMap { id -> listOf(id) + s.copiesOf[id].orEmpty().map { it.id } }.distinct().filter { it in s.cloudOnly && it !in but }
     selection = emptySet()
     if (go.isEmpty()) return
     CloudPlay.missing(prefs)?.let { return say(it.replace("play this clip", "get it")) }
@@ -126,12 +163,15 @@ fun MainViewModel.fromCloud(ids: kotlin.collections.Collection<String>) {
     viewModelScope.launch(Dispatchers.IO) {
         library.askCloud(CloudTask.FETCH, go)
         AutoUpload.changed(getApplication(), 0)
-        say("Saving ${counted(go.map { id -> s.clips.firstOrNull { it.id == id }?.copyOf ?: id }.distinct().size, "clip")} to the phone")
+        say("Downloading ${counted(go.toHashSet().let { ids -> tiles(s.clips.filter { it.id in ids }) }, "clip")} to the phone")
     }
 }
 
-/** "Save" for everything that is in the cloud only: asked first, with the room it takes. The mode stays. */
+/** "Download" for everything that is in the cloud only: asked first, with the room it takes. The mode stays. */
 fun MainViewModel.keepAllHere() { val s = state.value; keepAsk = KeepAsk(keep, s.inCloudOnly, cloudOnlyBytes(s), getApplication<Application>().filesDir.usableSpace, only = true) }
+
+/** What is free on the phone. */
+fun MainViewModel.freeRoom(): Long = getApplication<Application>().filesDir.usableSpace
 
 private const val FREE_LEFT = 200L shl 20
 

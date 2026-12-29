@@ -111,6 +111,8 @@ class ScreenshotsTest {
         listOf("coast", "loop"), listOf("clouds", "wide"), listOf("valley", "mist"))
     private val shapes = listOf(1080 to 1920, 1080 to 1920, 1920 to 1080, 1080 to 1350, 1080 to 1080, 1080 to 1920, 1920 to 1080)
 
+    /** What the third one says of itself. */
+    private val WORDS = "Said by the one who put it there"
     private fun sample(i: Int, prefix: String, sources: Set<String>): Clip {
         val (w, h) = shapes[i % shapes.size]
         val file = File(app.cacheDir, "samples/$prefix$i.jpg")
@@ -118,7 +120,7 @@ class ScreenshotsTest {
         return Clip(id = "$prefix$i", hd = "https://example.invalid/$prefix$i.mp4", sd = "https://example.invalid/$prefix$i-sd.mp4",
             thumb = Uri.fromFile(file).toString(), duration = 8.0 + i * 3, width = w, height = h, hasAudio = i % 3 != 0,
             user = users[i % users.size], created = 1_760_000_000L - i * 86_400L, sources = sources,
-            tags = tagSets[i % tagSets.size], views = 1200L * (i + 3), likes = 40L * (i + 1), verified = i % 4 == 0)
+            tags = tagSets[i % tagSets.size], views = 1200L * (i + 3), likes = 40L * (i + 1), verified = i % 4 == 0, description = if (i == 2) WORDS else "")
     }
 
     // ---- the app, as someone with a small library would see it ------------------------------
@@ -1720,6 +1722,21 @@ class ScreenshotsTest {
             within("the shortest setting doesn't hide them", 30_000) { gone() }
             scenario.onActivity { vm.changeHideButtons(0) }
 
+            // The description opens when it is pressed, and nothing leaves while it is read.
+            val words = clips[0].description
+            scenario.onActivity { vm.changePlayerInfo(true) }
+            tapAt(w / 2)
+            within("no buttons for the description", 8_000) { buttons() }
+            check(words.isNotBlank() && !above(words)) { "the description is open by itself; on screen: ${onScreen()}" }
+            (look(By.text("Description"), 5_000) ?: error("no Description; on screen: ${onScreen()}")).click()
+            within("it doesn't open", 8_000) { above(words) }
+            scenario.onActivity { vm.changeHideButtons(1_500) }
+            Thread.sleep(6_000)
+            check(buttons() && above(words)) { "it left while it was open; on screen: ${onScreen()}" }
+            (look(By.text("Description"), 5_000) ?: error("no Description to close; on screen: ${onScreen()}")).click()
+            within("they don't leave once it is closed", 30_000) { gone() }
+            scenario.onActivity { vm.changeHideButtons(0); vm.changePlayerInfo(false) }
+
             // Without Android's bar the way back is among the app's own buttons; the name and the tags can stay with the buttons.
             // (Only the app's own is looked for: Android's three buttons have one of the same name.)
             val back = By.desc("Back").pkg(app.packageName)
@@ -2961,7 +2978,7 @@ class ScreenshotsTest {
 
     /**
      * A niche's list says which niche it is and whether you follow it in its top bar, and is followed from there.
-     * In the clip view the niche of the list and the clip's own niches each have "Follow" or "Following" on them.
+     * In the clip view the niche of the list and the clip's own niches each have a plus or a tick on them, those not followed first.
      * RedGifs is told each time, and what "Following" is made from (the list of followed niches) changes with it.
      */
     @Test fun aNicheIsFollowedFromItsListAndFromAClip() = withApp { scenario, vm, mine ->
@@ -2986,28 +3003,28 @@ class ScreenshotsTest {
             check(device.wait(Until.hasObject(By.textContains("· Following")), 20_000)) { "the top bar doesn't say the niche is followed; ${onScreen()}" }
             shot("v13-niche-list")
 
-            // The clip view: the list's niche first (followed), then the clip's own (not followed).
+            // The clip view: the clip's own niche first (not followed), then the list's (followed).
             scenario.onActivity { vm.openOnlinePlayer(clips, 0) }
-            check(device.wait(Until.hasObject(By.text("◆ Sun Seekers")), 60_000)) { "the clip view doesn't name the niche of the list it was opened from; ${onScreen()}" }
-            await("◆ Night Owls")
-            /** A niche's name in the clip view: the lowest on screen. (The list behind the clip names its niche too, and has a "Following" of its own.) */
-            fun chip(niche: String) = device.findObjects(By.text("◆ $niche")).maxByOrNull { it.visibleBounds.top }?.visibleBounds
-            check(chip("Sun Seekers")!!.left < chip("Night Owls")!!.left && kotlin.math.abs(chip("Sun Seekers")!!.centerY() - chip("Night Owls")!!.centerY()) < 12) { "the niche of the list isn't first among the clip's niches" }
-            /** What stands on a niche in the clip view, to the right of its name. */
+            check(device.wait(Until.hasObject(By.desc("Unfollow Sun Seekers")), 60_000)) { "the clip view doesn't name the niche of the list it was opened from; ${onScreen()}" }
+            await("Night Owls")
+            /** A niche's name in the clip view: the lowest on screen. (The list behind the clip names its niche too, with a button of its own.) */
+            fun chip(niche: String) = device.findObjects(By.text(niche)).maxByOrNull { it.visibleBounds.top }?.visibleBounds
+            check(chip("Night Owls")!!.left < chip("Sun Seekers")!!.left && kotlin.math.abs(chip("Sun Seekers")!!.centerY() - chip("Night Owls")!!.centerY()) < 12) { "the niche that isn't followed isn't first; ${onScreen()}" }
+            /** The mark on a niche in the clip view, to the right of its name: [word] says what a tap on it does. */
             fun on(niche: String, word: String): androidx.test.uiautomator.UiObject2? {
                 val name = chip(niche) ?: return null
-                return device.findObjects(By.text(word)).filter { kotlin.math.abs(it.visibleBounds.centerY() - name.centerY()) < 12 && it.visibleBounds.left >= name.right - 4 }
-                    .minByOrNull { it.visibleBounds.left }?.takeIf { it.visibleBounds.left - name.right < 60 }
+                return device.findObjects(By.desc("$word $niche")).firstOrNull { kotlin.math.abs(it.visibleBounds.centerY() - name.centerY()) < 12 && it.visibleBounds.left >= name.right - 4 }
             }
-            check(on("Sun Seekers", "Following") != null && on("Night Owls", "Follow") != null) { "the niches don't say whether they are followed; ${onScreen()}" }
+            check(on("Sun Seekers", "Unfollow") != null && on("Night Owls", "Follow") != null) { "the niches don't say whether they are followed; ${onScreen()}" }
             shot("v13-clip-niches")
             on("Night Owls", "Follow")!!.click()
             check((1..80).any { Thread.sleep(250); vm.follows("night-owls") } && told("POST", "night-owls")) { "following from the clip view did nothing: $asked" }
-            check((1..40).any { Thread.sleep(250); on("Night Owls", "Following") != null }) { "the niche doesn't read \"Following\" after following it; ${onScreen()}" }
+            check((1..40).any { Thread.sleep(250); on("Night Owls", "Unfollow") != null }) { "the niche doesn't show that it is followed; ${onScreen()}" }
             // And off again from the clip, for the list's niche.
-            (on("Sun Seekers", "Following") ?: error("no \"Following\" on the list's niche; ${onScreen()}")).click()
+            check(chip("Night Owls")!!.left < chip("Sun Seekers")!!.left) { "it moved away once it was followed; ${onScreen()}" }
+            (on("Sun Seekers", "Unfollow") ?: error("no way to unfollow on the list's niche; ${onScreen()}")).click()
             check((1..80).any { Thread.sleep(250); !vm.follows(here.id) } && told("DELETE", "sun-seekers")) { "unfollowing from the clip view did nothing: $asked" }
-            check((1..40).any { Thread.sleep(250); on("Sun Seekers", "Follow") != null }) { "the niche doesn't read \"Follow\" after unfollowing it; ${onScreen()}" }
+            check((1..40).any { Thread.sleep(250); on("Sun Seekers", "Follow") != null }) { "the niche doesn't show that it isn't followed any more; ${onScreen()}" }
             check(vm.discover.niches.map { it.id } == listOf("night-owls")) { "the followed niches are ${vm.discover.niches.size}, not the one that is left" }
             android.util.Log.i("RedGrabTest", "niche follow: ${asked.size} requests to the stand-in, ${asked.count { it.startsWith("POST") }} to follow and ${asked.count { it.startsWith("DELETE") }} to unfollow")
         } finally {
@@ -3243,7 +3260,7 @@ class ScreenshotsTest {
      * a saved file, a collection, a setting and a follow come back after they were lost, and nothing that is there is
      * replaced; links only, the clip comes back without a file and is kept online, to download when you choose.
      */
-    /** With "Back up as you save" on, a clip that lands on the phone goes up by itself and the list follows, ahead of the files of a backup that runs; nothing in the cloud is replaced. */
+    /** In the mode "Phone with cloud backup" a clip that lands on the phone goes up by itself and the list follows, ahead of the files of a backup that runs; nothing in the cloud is replaced. */
     @Test fun clipsGoUpAsTheyAreSaved() = withApp { scenario, vm, mine ->
         val lib = app.library
         val prefs = lib.prefs
@@ -3266,7 +3283,7 @@ class ScreenshotsTest {
             forgetPassword()
             save(clips[0], 1)
             tab("Settings")
-            scenario.onActivity { vm.readBackups(); vm.autoBackupWifi = false; vm.autoBackupFiles = true; vm.settingsPage = SettingsGroup.Backup; vm.changeAutoBackup(true) }
+            scenario.onActivity { vm.readBackups(); vm.autoBackupWifi = false; vm.settingsPage = SettingsGroup.Backup; vm.setKeep(Keep.Backup) }
 
             // Turned on: what is there goes up, then the list.
             within({ "the saved clip didn't go up: ${how()}" }) { stand.held.containsKey(place(clips[0])) }
@@ -3289,7 +3306,7 @@ class ScreenshotsTest {
             stand.offline = { true }
             save(clips[2], 3)
             within({ "the waiting clip isn't counted: ${how()}" }) { lib.state.value.cloudWaiting == setOf(clips[2].id) && vm.backupAuto && vm.backupStatus != null }
-            scrollTo("Back up as you save")
+            scrollTo("Back up over Wi-Fi only")
             shot("v13-upload-waiting")
             stand.offline = { false }
             scenario.onActivity { vm.cloudBackup(false) }
@@ -3312,14 +3329,14 @@ class ScreenshotsTest {
             check(stand.uploads.count { "/files/" in it } == 4) { "something went up again: ${how()}" }
 
             // Off: nothing more goes up.
-            scenario.onActivity { vm.changeAutoBackup(false) }
+            scenario.onActivity { vm.setKeep(Keep.Phone) }
             within({ "it still looks: ${how()}" }) { lib.state.value.cloudWaiting == null }
             val n = stand.uploads.size
             save(clips[2], 9); Thread.sleep(12_000)
             check(stand.uploads.size == n) { "it went up though it is off: ${how()}" }
             Log.i("RedGrabTest", "as you save: ${stand.uploads.size} uploads, ${lists()} lists")
         } finally {
-            scenario.onActivity { vm.changeAutoBackup(false) }
+            scenario.onActivity { vm.setKeep(Keep.Phone) }
             BackupJob.stop(app)
             BackupJob.connect = connect
             AutoState.quiet = AutoState.QUIET
@@ -3596,7 +3613,8 @@ class ScreenshotsTest {
             // The largest is listed but refused: it is named as failed, and the others still play.
             stand.refuse = { it.endsWith("c.mp4") }
             val before = HashMap(stand.held)
-            prefs.cloudRefresh = "R"
+            // (In a mode with the cloud; what the app has saved doesn't go up meanwhile.)
+            prefs.cloudRefresh = "R"; prefs.uploadsPaused = true; prefs.autoBackupDays = 1
             scenario.onActivity { vm.onResume(); vm.settingsQuery = ""; vm.settingsPage = SettingsGroup.Backup }
             tab("Settings")
             scrollTo("Play from the cloud")
@@ -3623,7 +3641,7 @@ class ScreenshotsTest {
         } finally {
             BackupJob.connect = connect
             CloudTrial.stop()
-            prefs.cloudRefresh = null; prefs.cloudUser = null
+            prefs.cloudRefresh = null; prefs.cloudUser = null; prefs.uploadsPaused = false; prefs.autoBackupDays = 0
             scenario.onActivity { vm.onResume(); vm.settingsPage = null }
         }
     }
@@ -3737,7 +3755,7 @@ class ScreenshotsTest {
             check(vm.lastBackup?.at == part.at) { "a stopped backup counts as the last one" }
 
             // Automatic: what is due is what the settings say; turned off, nothing is.
-            scenario.onActivity { vm.changeAutoBackupFiles(false) }
+            prefs.autoBackupFiles = false
             check(AutoUpload.due(prefs) == null) { "a backup is due though automatic is off" }
             prefs.autoBackupDays = 7
             val due = AutoUpload.due(prefs) ?: error("nothing is due")
@@ -3830,7 +3848,7 @@ class ScreenshotsTest {
             shot("v13-encrypt-on")
 
             // Saved from now on: encrypted, and so is the list.
-            scenario.onActivity { vm.changeAutoBackup(true) }
+            scenario.onActivity { vm.setKeep(Keep.Backup) }
             save(clips[3])
             within({ "a clip saved later didn't go up encrypted: ${how()}" }) { there(clips[3]) && lists() >= 3 && ended() && lib.state.value.cloudWaiting?.isEmpty() == true }
             check(plain().isEmpty()) { "something went up unencrypted: ${how()}" }
@@ -3844,8 +3862,6 @@ class ScreenshotsTest {
             check(stand.uploads.size == n) { "it went up though the library looks emptied: ${how()}" }
             scenario.onActivity { vm.backUpAnyway() }
             within({ "it doesn't carry on: ${how()}" }) { stand.uploads.size > n && ended() && !lib.state.value.cloudHeld }
-            scenario.onActivity { vm.changeAutoBackup(false) }
-
             // Played from the encrypted copies.
             scrollTo("Play from the cloud")
             press("Try")
@@ -3855,6 +3871,9 @@ class ScreenshotsTest {
             within({ "the trial doesn't end: ${CloudTrial.state.value}" }, 240_000) { !CloudTrial.state.value.running && CloudTrial.state.value.lines.isNotEmpty() }
             check(CloudTrial.state.value.lines.all { (it.seconds > 0) && it.note == null }) { "encrypted clips don't play: ${CloudTrial.state.value.lines}" }
             press("Close")
+            // (Where clips stay on the phone only, it isn't offered.)
+            scenario.onActivity { vm.setKeep(Keep.Phone) }
+            check(device.wait(Until.gone(By.text("Play from the cloud")), 15_000)) { "the mode Phone still offers to play from the cloud: ${onScreen()}" }
 
             // A phone without the password: nothing goes up unencrypted beside it.
             val keep = stand.held.keys.toSet()
@@ -3883,7 +3902,7 @@ class ScreenshotsTest {
             Log.i("RedGrabTest", "encrypted: ${opened().size} files, ${lists()} lists; played ${CloudTrial.state.value.lines.size}; ${back.result()}")
         } finally {
             CloudTrial.stop()
-            scenario.onActivity { vm.changeAutoBackup(false); vm.closeCloudPassword(); vm.cloudClose(); vm.cancelRestore() }
+            scenario.onActivity { vm.setKeep(Keep.Phone); vm.closeCloudPassword(); vm.cloudClose(); vm.cancelRestore() }
             BackupJob.stop(app)
             BackupJob.connect = connect
             AutoState.quiet = AutoState.QUIET; AutoUpload.encryptWifi = true
@@ -3937,13 +3956,14 @@ class ScreenshotsTest {
             clips.take(3).forEach(::save)
             scenario.onActivity { vm.settingsQuery = ""; vm.settingsPage = null; vm.onResume(); vm.readBackups(); vm.autoBackupWifi = false }
 
-            // Picked in the library.
+            // Picked in the library. (In a mode with the cloud: where clips stay on the phone, that isn't offered.)
             tab("Saved")
+            scenario.onActivity { vm.setKeep(Keep.Backup) }
             scenario.onActivity { vm.selection = setOf(clips[0].id, clips[1].id) }
             (look(By.desc("More")) ?: error("no menu for the selection; on screen: ${onScreen()}")).click()
-            press("Remove from phone, keep in my cloud"); await("Keep 2 in my cloud only?")
+            press("Remove from phone, keep in my cloud"); await("Remove 2 clips from this phone?")
             shot("v13-cloud-only-ask")
-            press("Move")
+            press("Remove from phone")
             within({ "they didn't leave the phone: ${how()}" }) { away(clips[0]) && away(clips[1]) && ended() }
             check(here(clips[2])) { "one that wasn't picked is gone: ${how()}" }
             within({ "no list says so: ${how()}" }) { !prefs.cloudListDue && ended() }
@@ -3971,9 +3991,30 @@ class ScreenshotsTest {
 
             // The mode: from here on new clips leave by themselves, those from before stay.
             tab("Settings")
+            // Settings says where the clips are, and has the way back beside those that left.
+            scenario.onActivity { vm.settingsQuery = "removed online" }
+            await("On this phone too"); await("Not on this phone"); await("Download")
+            check(!device.hasObject(By.text("Free up"))) { "the old button is still there: ${onScreen()}" }
+            shot("v13-space-places")
+            // "Sync": compared with the cloud, and then asked what to do with what differs. Not answered, nothing leaves and nothing goes up.
+            val before = sent().size
+            press("Sync")
+            within({ "nothing is asked after Sync: ${how()}, compared ${prefs.comparedAt}, last ${vm.lastBackup}, failed ${vm.lastBackupFailed}" }, 180_000) { device.hasObject(By.textContains("Remove 2 clips from this phone")) }
+            check(device.hasObject(By.text("Phone and cloud match")) && device.hasObject(By.text("Upload everything again"))) { "it doesn't say what it found: ${onScreen()}" }
+            shot("v13-sync-ask")
+            press("Close")
+            within({ "it is still asked" }) { vm.compared == null && prefs.comparedAt == 0L }
+            check(here(clips[0]) && here(clips[2]) && away(clips[1]) && sent().size == before) { "Sync moved something by itself: ${how()}" }
+            // A tap on a number lists those clips.
+            press("Not on this phone")
+            within({ "the list isn't shown: filter ${vm.filter}, tab ${vm.tabShown}" }) { vm.filter == Filter.Cloud && vm.tabShown == 0 }
+            scenario.onActivity { vm.filter = Filter.Saved }
+            tab("Settings")
+            scenario.onActivity { vm.settingsQuery = "" }
+            await("Mode"); device.waitForIdle()
             press("Change"); await("Phone with cloud backup")
             shot("v13-mode")
-            press("In my cloud only"); await("Move saved clips too?"); press("Only new ones")
+            press("In my cloud only"); await("Remove saved clips from this phone?"); shot("v13-mode-ask"); press("Keep on phone too")
             within({ "the mode isn't set: ${how()}" }) { vm.keep == Keep.Cloud }
             save(clips[3])
             within({ "a new clip didn't leave by itself: ${how()}" }) { away(clips[3]) && prefs.backupJob == null }
@@ -3996,7 +4037,8 @@ class ScreenshotsTest {
             check(here(clips[0]) && here(clips[2])) { "one from before left with it: ${how()}" }
             // Settings says how many are left in its row, and has no question about RedGifs any more.
             scenario.onActivity { vm.settingsQuery = "redgifs" }
-            await("On RedGifs only"); await("0 clips")
+            scrollTo("On RedGifs only"); scrollTo("Online cache")
+            check(device.hasObject(By.text("0 clips"))) { "Settings doesn't say that none is left: ${onScreen()}" }
             check(!device.hasObject(By.text("Save RedGifs videos to"))) { "Settings still asks where RedGifs videos are saved: ${onScreen()}" }
             shot("v13-mode-cloud-space")
             // (The first page has a "Change" of its own. Pressed before that page is there, the tap lands where one of the search results had it: on SFW mode.)
@@ -4004,7 +4046,7 @@ class ScreenshotsTest {
             await("Mode"); check(device.wait(Until.gone(By.text("Hidden tags")), 15_000)) { "the search is still there: ${onScreen()}" }; device.waitForIdle()
 
             // Everything back: out of the mode.
-            press("Change"); await("Phone with cloud backup"); press("Phone"); await("Save clips to the phone?"); press("Save all")
+            press("Change"); await("Phone with cloud backup"); press("Phone"); await("Download 3 clips to this phone?"); press("Download all")
             within({ "not everything came back: ${how()}" }) { clips.all(::here) && ended() && lib.state.value.cloudFiles.isEmpty() }
             check(far.id in lib.state.value.saved && file(far).readBytes().contentEquals(sample)) { "the one from RedGifs didn't come back: ${how()}" }
             lib.delete(listOf(far.id), emptyList(), hide = false)

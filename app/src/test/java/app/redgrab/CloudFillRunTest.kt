@@ -40,6 +40,10 @@ class CloudFillRunTest {
     private val looked = CopyOnWriteArrayList<String>()
     private var gone = emptySet<String>()
     private var whenAsked = {}
+    /** What the account has liked, the last one first. */
+    private var likes = emptyList<String>()
+    /** Called once the likes were read. */
+    private var whileListed: () -> Unit = {}
     private var whenFetched: (String) -> Unit = {}
 
     @Before fun setUp() {
@@ -62,6 +66,9 @@ class CloudFillRunTest {
         }.build()
         redGifsClientForTests = OkHttpClient.Builder().addInterceptor { c ->
             val id = c.request().url.encodedPath.substringAfter("/v2/gifs/", "")
+            if (c.request().url.encodedPath == "/v2/feeds/liked") whileListed()
+            fun gif(id: String) = """{"id":"$id","duration":3,"width":10,"height":10,"hasAudio":true,"userName":"u","createDate":1,"tags":[],"urls":{"hd":"https://x.example/$id${if (id.startsWith("pic")) ".jpg" else "-new.mp4"}"}${if (id.startsWith("pic")) ""","type":2""" else ""}}"""
+            if (c.request().url.encodedPath == "/v2/feeds/liked") return@addInterceptor answer(c, 200, """{"pages":1,"total":${likes.size},"gifs":[${likes.joinToString(",", transform = ::gif)}]}""".toByteArray())
             looked += id; whenAsked()
             if (id.isEmpty() || id in gone) answer(c, 404, "{}".toByteArray())
             else answer(c, 200, """{"gif":{"id":"$id","duration":3,"width":10,"height":10,"hasAudio":true,"userName":"u","createDate":1,"tags":[],"urls":{"hd":"https://x.example/$id-new.mp4"}}}""".toByteArray())
@@ -74,7 +81,7 @@ class CloudFillRunTest {
         DownloadWorker.stop(app); DownloadWorker.clear(app); DownloadWorker.clientForTests = null
         redGifsClientForTests = OkHttpClient.Builder().addInterceptor { throw java.io.IOException("shut") }.build()
         prefs.cloudOnlyMode = false; prefs.autoBackupDays = 0; prefs.cloudRefresh = null; prefs.backupJob = null; prefs.uploadsPaused = false; prefs.setCloudKeys(null)
-        prefs.token = null; prefs.tokenExp = 0; prefs.autoState = null; prefs.pendingVerification = null; prefs.resumeAfterVerify = false; prefs.syncWifiOnly = true; visitForTests = null
+        prefs.token = null; prefs.tokenExp = 0; prefs.autoState = null; prefs.pendingVerification = null; prefs.resumeAfterVerify = false; prefs.syncWifiOnly = true; prefs.cloudAdd = true; prefs.includeCollections = true; visitForTests = null
         BackupJob.status.value = null; BackupJob.finished.value = null
     }
 
@@ -297,6 +304,40 @@ class CloudFillRunTest {
         prefs.cloudOnlyMode = false; whenAsked = {}
         KeepOnline.start(app, listOf("aa")); ended()
         assertFalse(file("aa").exists()); assertEquals(setOf("aa"), state.keptOnline); KeepOnline.clear()
+    }
+
+    /** What you like on RedGifs goes there by itself, with the switch: what comes with a sync, once each, and nothing that was liked and not saved before. */
+    @Test fun newLikesGoToTheCloudByThemselves() {
+        // (Beside the main thread, which it needs now and then.)
+        fun sync() {
+            var end: Result<Unit>? = null; val by = System.nanoTime() + 20_000_000_000
+            Thread { end = runBlocking { runCatching { lib.refresh(asked = true).getOrThrow() } } }.start()
+            while (end == null) { assertTrue("the sync doesn't end: ${AppLog.read().takeLast(600)}", System.nanoTime() < by); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(5) }
+            end!!.getOrThrow()
+        }
+        fun plain(id: String) = plays(id)
+        prefs.includeCollections = false; likes = listOf("aa", "bb"); sync(); assertEquals(setOf("aa", "bb"), state.clips.map { it.id }.toSet())
+        assertEquals("not those from before", emptySet<String>(), state.keptOnline); all(); assertEquals(emptyList<String>(), up())
+        likes = listOf("cc", "pic", "aa", "bb"); listOf("cc", "dd", "ee").forEach(::plain); sync()
+        assertEquals("a picture is there to be saved", setOf("cc"), state.keptOnline); assertTrue("pic" in state.clips.map { it.id })
+        all(); assertEquals(listOf("cc-hd.mp4"), up()); assertEquals(setOf("cc"), state.cloudOnly.keys)
+        // It is still a like: known by its link, so that it can be asked about.
+        assertTrue(state.clips.first { it.id == "cc" }.liked); sync(); all(); assertEquals(1, up().size)
+        // Off: they are there to be saved, as in the other modes, and what is on RedGifs only stays there.
+        prefs.cloudAdd = false; likes = listOf("dd") + likes; sync(); assertEquals(emptySet<String>(), state.keptOnline)
+        lib.keepOnline(listOf("dd")); all(); assertEquals(setOf("dd"), state.keptOnline); assertEquals(1, up().size)
+        // On again: they go. In another mode a like is only a like.
+        prefs.cloudAdd = true; all(); assertEquals(listOf("cc-hd.mp4", "dd-hd.mp4"), up())
+        // One that comes while the cloud is signed out goes there afterwards.
+        listOf("ff", "gg").forEach(::plain); prefs.cloudRefresh = null; likes = listOf("ff") + likes; sync(); assertEquals(emptySet<String>(), state.keptOnline)
+        prefs.cloudRefresh = "R"; sync(); assertEquals(setOf("ff"), state.keptOnline); all(); assertEquals("ff-hd.mp4", up().last()); assertEquals(3, up().size)
+        // RedGifs once named a part of them only: the others aren't new when they are back.
+        val every = likes; likes = likes.take(1); sync(); likes = listOf("gg") + every; sync(); assertEquals(setOf("gg"), state.keptOnline); all(); assertEquals(4, up().size)
+        // Deleted here, and taken from your likes, while a sync runs that had read them before.
+        whileListed = { lib.noteUnliked(setOf("bb")); lib.forgetUnlisted(setOf("bb")) }; sync(); whileListed = {}; assertEquals(emptySet<String>(), state.keptOnline)
+        // Another account's likes: none is known, so none is new.
+        likes = listOf("hh", "ii"); listOf("hh", "ii").forEach(::plain); sync(); assertEquals(emptySet<String>(), state.keptOnline); all(); assertEquals(4, up().size)
+        prefs.cloudOnlyMode = false; likes = listOf("ee") + likes; sync(); assertEquals(emptySet<String>(), state.keptOnline); assertFalse("ee" in state.saved)
     }
 
     /** Save has nothing to ask about RedGifs there. What was remembered for the other modes is still there with them. */

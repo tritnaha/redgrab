@@ -94,29 +94,42 @@ class SizesTest {
     /** "On this phone" and "in the cloud" are two counts: what is backed up is on both, and only what has left the phone is in the cloud only. */
     @Test fun settingsSayWhereTheSavedClipsAre() {
         val n = state.savedCount; assertTrue(n > 2)
-        // Backing up is off, or nobody has looked yet.
-        assertEquals("Saved on this phone.", state.savedWhere()); assertNull(state.notInCloud); assertNull(state.inCloud(clips[0]))
+        fun LibraryState.at() = whereabouts.let { w -> listOf(w.cloud, w.too?.clips, w.only?.clips, w.away.clips) }
+        // Backing up is off, or nobody has looked yet: nothing is said of the cloud.
+        assertEquals(listOf(0, null, null, 0), state.at()); assertNull(state.notInCloud); assertNull(state.inCloud(clips[0]))
+        assertEquals(n, state.whereabouts.here.clips); assertEquals(state.bytes, state.whereabouts.here.bytes); assertEquals(state.saved, state.whereabouts.here.ids)
         val all = state.copy(cloudWaiting = emptySet())
-        assertEquals("On this phone. All in the cloud too.", all.savedWhere()); assertEquals(true, all.inCloud(clips[0]))
+        assertEquals(listOf(n, n, 0, 0), all.at()); assertEquals(true, all.inCloud(clips[0])); assertEquals(all.whereabouts.here, all.whereabouts.too)
         val ids = all.originals.filter { it.id in all.saved }.map { it.id }
         val some = all.copy(cloudWaiting = setOf(ids[0], "gone from the library"))
-        assertEquals("On this phone. 1 not in the cloud yet.", some.savedWhere())
+        assertEquals(listOf(n - 1, n - 1, 1, 0), some.at()); assertEquals("Not in the cloud yet.", some.whereabouts.onlyWhy); assertTrue(ids[0] !in some.whereabouts.too!!.ids)
         // What is kept on the phone only waits for nothing, and isn't in the cloud either.
         val never = all.copy(stays = mapOf(ids[1] to Stay.NEVER, ids[2] to Stay.PHONE))
-        assertEquals("On this phone. All but 1 in the cloud too.", never.savedWhere())
-        assertEquals("On this phone. 1 not in the cloud yet, 1 phone only.", some.copy(stays = never.stays).savedWhere())
+        assertEquals(listOf(n - 1, n - 1, 1, 0), never.at()); assertEquals("Phone only.", never.whereabouts.onlyWhy)
+        assertEquals(listOf(n - 2, n - 2, 2, 0), some.copy(stays = never.stays).at()); assertEquals("1 not in the cloud yet, 1 phone only.", some.copy(stays = never.stays).whereabouts.onlyWhy)
         fun shown(s: LibraryState, cloud: Boolean) = visibleClips(s, Filter.Saved, "", null, AdvFilters(cloud = cloud)).filter { !it.isCopy }.map { it.id }.toSet()
         assertEquals(setOf(ids[1]), shown(never, false)); assertEquals(ids.toSet() - ids[1], shown(never, true))
         assertEquals(setOf(ids[0], ids[1]), shown(some.copy(stays = never.stays), false))
         // A copy made from it stays with it.
         val copy = clips.first { it.isCopy }; assertEquals(false, all.copy(stays = mapOf(copy.copyOf!! to Stay.NEVER)).inCloud(copy))
-        assertEquals("Saved on this phone.", LibraryState(cloudWaiting = emptySet()).savedWhere())
-        // While a backup runs or is paused, what it has sent isn't known by number.
-        assertEquals("On this phone. Cloud backup not finished.", some.savedWhere(true)); assertEquals("On this phone. All in the cloud too.", all.savedWhere(true))
-        assertEquals("On this phone, not in the cloud.", all.copy(stays = ids.associateWith { Stay.NEVER }).savedWhere())
-        // A clip and its copy are one clip that waits; one saved since the last look isn't said to be there.
+        assertEquals(listOf(0, 0, 0, 0), LibraryState(cloudWaiting = emptySet()).at())
+        assertEquals(listOf(0, 0, n, 0), all.copy(stays = ids.associateWith { Stay.NEVER }).at())
+        // A clip and its copy are one clip: it waits when either does, and its files count together.
         assertEquals(1 to 0, all.copy(cloudWaiting = setOf(copy.id, copy.copyOf!!)).notInCloud)
-        val late = all.copy(cloudSeen = all.saved - ids[0]); assertEquals(false, late.inCloud(all.originals.first { it.id == ids[0] })); assertEquals("On this phone. 1 not in the cloud yet.", late.savedWhere())
+        for (w in listOf(setOf(copy.id), setOf(copy.copyOf!!))) all.copy(cloudWaiting = w).whereabouts.let { assertEquals(1, it.only!!.clips); assertEquals(setOf(copy.id, copy.copyOf!!).filter { id -> id in all.saved }.toSet(), it.only!!.ids) }
+        // One saved since the last look isn't said to be there.
+        val late = all.copy(cloudSeen = all.saved - ids[0]); assertEquals(false, late.inCloud(all.originals.first { it.id == ids[0] })); assertEquals(listOf(n - 1, n - 1, 1, 0), late.at())
+        // Off the phone: in the cloud, and not counted as being here. The total has every clip once.
+        val row = CloudOnlyRow("f.mp4", ids[0], 5_000, 1, "m", "f", "p", "s", 1)
+        val gone = all.copy(qualities = all.qualities - ids[0], cloudFiles = mapOf("f.mp4" to row))
+        // Each number is as long as the list that a tap on it opens.
+        fun listed(s: LibraryState, f: Filter, cloud: Boolean?) = visibleClips(s, f, "", null, AdvFilters(cloud = cloud)).size
+        val away = all.copy(cloudFiles = mapOf("f.mp4" to row.copy(clip = copy.id)), clips = all.clips.map { if (it.id == copy.id) it.copy(copyFile = "else.mp4") else it })
+        for (s in listOf(all, some, never, some.copy(stays = never.stays), gone, away, all.copy(cloudWaiting = setOf(copy.id)))) s.whereabouts.let { w ->
+            assertEquals(listOf(w.cloud, w.too!!.clips, w.only!!.clips, w.away.clips, w.here.clips),
+                listOf(listed(s, Filter.Saved, true), listed(s, Filter.Phone, true), listed(s, Filter.Phone, false), listed(s, Filter.Cloud, null), listed(s, Filter.Phone, null)))
+        }
+        assertEquals(n, gone.at()[0]); assertEquals(1, gone.at()[3]); assertEquals("1 clip · ${Format.size(5_000)}", gone.whereabouts.away.text)
         // The clip view, in the same words.
         val one = all.originals.first { it.id == ids[1] }
         assertEquals(listOf(null, "In the cloud", "Original in the cloud", "Not in the cloud yet", "Phone only"),

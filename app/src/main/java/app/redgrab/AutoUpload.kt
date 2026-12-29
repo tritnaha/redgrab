@@ -200,7 +200,7 @@ object AutoUpload {
     }
 
     /** Clips on RedGifs only may have their turn now, where they go to the cloud by themselves ([CloudFill]). */
-    internal fun more(ctx: Context) { ctx.library.let { if (it.prefs.keep == Keep.Cloud && it.state.value.keptOnline.isNotEmpty()) look(ctx) } }
+    internal fun more(ctx: Context) { ctx.library.let { if (it.prefs.keep == Keep.Cloud && it.prefs.cloudAdd && it.state.value.keptOnline.isNotEmpty()) look(ctx) } }
 
     /** You had RedGifs accept a session: whatever it said of that one before no longer counts. (Not for a renewal nobody asked for, or one that is refused each time would go round.) */
     internal fun signedIn(ctx: Context) { note(ctx.library.prefs) { it.copy(refused = 0) }; more(ctx) }
@@ -287,7 +287,7 @@ class AutoBackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
      */
     private fun fill(ctx: Context, prefs: Prefs, now: Long): Long {
         // (What is there unencrypted has to be replaced first: until then nothing leaves.)
-        if (prefs.keep != Keep.Cloud || prefs.cloudPlain > 0) return Long.MAX_VALUE
+        if (prefs.keep != Keep.Cloud || !prefs.cloudAdd || prefs.cloudPlain > 0) return Long.MAX_VALUE
         val lib = ctx.library
         val wifi = CloudFill.wifiOnly(prefs)
         // (The end of what is being saved calls for the next look.)
@@ -315,6 +315,8 @@ class AutoBackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
         lib.settleCloud()
         // What you asked for comes first, whatever the settings.
         if (moves(ctx, prefs)) return
+        // Whether what differs is to go up is being asked.
+        (prefs.comparedAt + CloudCompared.WAITS - now).let { if (it in 1..CloudCompared.WAITS) return AutoUpload.later(ctx, it) }
         if (!AutoUpload.on(prefs)) { encrypt(ctx, prefs); return note(ctx, prefs) }
         // Nothing goes up from a library that looks emptied until you have said so (or it is filled again).
         val held = CloudLayout.looksEmptied(prefs.cloudClips, lib.listed())
@@ -360,7 +362,7 @@ internal fun Library.cloudHas(crypt: CloudCrypt? = prefs.crypt, place: String = 
     CloudHas(File(ctx.filesDir, if (crypt == null) "cloud-has.tsv" else "cloud-has-sealed.tsv"), place)
 
 /** What is there unencrypted and not replaced yet: in the cloud all the same. */
-private fun Library.cloudHasPlain(): CloudHas? = if (prefs.crypt != null && prefs.cloudPlain > 0) cloudHas(null) else null
+internal fun Library.cloudHasPlain(): CloudHas? = if (prefs.crypt != null && prefs.cloudPlain > 0) cloudHas(null) else null
 
 /** Works out which saved files aren't in the cloud yet and shows it by clip ([LibraryState.cloudWaiting]). Returns their paths. */
 internal fun Library.lookAtCloud(): Set<String> {
@@ -393,7 +395,7 @@ internal fun Library.uploadNew(cloud: ElgigantenCloud, check: () -> Unit, sent: 
     val has = cloudHas(cloud.crypt, cloud.place()); val old = cloudHasPlain(); val notes = !prefs.uploadEdits
     val items = pick(forCloud(backupFiles()).filterNot { has.has(it, notes) || old?.has(it, notes) == true })
     if (items.isEmpty()) return emptyList()
-    val (r, unread, edits) = sendFiles(cloud, items, null, check, {}, sent, first, sums, progress)
+    val (r, unread, edits) = sendFiles(cloud, items, null, check, {}, sent, first, sums, progress = progress)
     noteInCloud(cloud, items, r.ok.map { it.path }, all = false, edits = edits.map { it.path }, but = first?.there.orEmpty())
     AppLog.i("Backing up as you save: %,d new, %,d sent (%s), %,d there already, %,d confirmed by checksum, %,d as settings, %,d failed".format(
         items.size, r.sent, Format.size(r.bytes), r.there, r.checked, edits.size, unread.size + r.failed.size))

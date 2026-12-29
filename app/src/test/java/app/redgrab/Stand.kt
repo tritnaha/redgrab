@@ -28,6 +28,9 @@ internal class Stand(val folder: String = "RedGrab", val md5s: Boolean = true) {
     var offline: (String) -> Boolean = { false }
     /** Called before a request is taken and once it is done: what throws here cuts it short at either point. */
     var gate: () -> Unit = {}
+    /** As the service does it: what it is offered and holds at that place already isn't taken once more. [offered]: every file it was asked to take. */
+    var knows = false
+    val offered = ArrayList<String>()
     private var pending = ""
 
     private fun listing(dir: String): String {
@@ -48,7 +51,8 @@ internal class Stand(val folder: String = "RedGrab", val md5s: Boolean = true) {
             req.url.encodedPath == "/files/v1/allocate" -> {
                 pending = JSONObject(String(sent)).getString("path").removePrefix("/jfs/Jotta/Archive/")
                 if (offline(pending)) throw java.net.SocketException("cut")
-                if (refuse(pending)) 400 to "{}" else 200 to """{"state":"INCOMPLETE","upload_url":"https://up.example.net/u","resume_pos":0}"""
+                offered += pending
+                if (refuse(pending)) 400 to "{}" else if (knows && held[pending]?.let { ElgigantenCloud.md5(it.inputStream()) } == JSONObject(String(sent)).getString("md5")) 200 to """{"state":"COMPLETED"}""" else 200 to """{"state":"INCOMPLETE","upload_url":"https://up.example.net/u","resume_pos":0}"""
             }
             req.url.host == "up.example.net" -> { uploads += pending; held[pending] = if (spoil(pending)) ByteArray(sent.size) else sent; 201 to "{}" }
             req.url.queryParameter("mkDir") == "true" -> { folders += path; 200 to "<folder/>" }

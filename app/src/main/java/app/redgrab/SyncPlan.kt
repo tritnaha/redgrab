@@ -37,6 +37,9 @@ object SyncPlan {
         return new + known
     }
 
+    /** Of the [likes], newest first, those that came since: what stands above the first one that was [known]. None when no known one is among them (another account, say): then nothing tells what is new. */
+    fun newLikes(likes: List<String>, known: Set<String>): List<String> = likes.subList(0, likes.indexOfFirst { it in known }.coerceAtLeast(0))
+
     /** Whether a collection can be taken from what is known: the site reports the same size as when it was last read, and it was read before. */
     fun collectionUnchanged(siteCount: Int, countAtLastRead: Int?, knownMembers: Int): Boolean =
         countAtLastRead != null && countAtLastRead == siteCount && (knownMembers > 0 || siteCount == 0)

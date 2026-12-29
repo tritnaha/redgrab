@@ -200,7 +200,7 @@ class MainActivity : ComponentActivity() {
                                 2 -> LogScreen(snack, onBack = { tab = 3 })
                                 5 -> app.redgrab.ui.StatsScreen(vm, onBack = { tab = 0 }, onSaved = { goTo(0) })
                                 4 -> DiscoverScreen(vm, onSignIn = openSignIn, onOpenSettings = { vm.settingsQuery = ""; vm.settingsPage = app.redgrab.ui.SettingsGroup.Accounts; goTo(3) })
-                                else -> SettingsScreen(vm, onSignIn = openSignIn, onOpenLog = { vm.whenItsYou("Activity log") { tab = 2 } }, logHasErrors = hasNewErrors)
+                                else -> SettingsScreen(vm, onSignIn = openSignIn, onOpenLog = { vm.whenItsYou("Activity log") { tab = 2 } }, logHasErrors = hasNewErrors, onSaved = { goTo(0) })
                             }
                         }
                         // With the search in this bar (a theme has it there), the bar rises above the keyboard while something is typed.

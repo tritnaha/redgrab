@@ -155,12 +155,12 @@ internal data class SentAll(val sent: FilesSent, val unread: List<FileFailed>, v
 /**
  * Sends [items] to the cloud. An edited file goes up only when it can't be made again: its settings aren't known, the
  * file it was made from isn't confirmed to be there, or you want edits uploaded too. [keep]: as for [readSums].
- * [first]: sends what is saved meanwhile, between two files.
+ * [first]: sends what is saved meanwhile, between two files. [again]: every file is sent, also one that is there.
  */
 internal fun Library.sendFiles(cloud: ElgigantenCloud, items: List<BackupItem>, keep: Set<String>?, check: () -> Unit, need: (Long) -> Unit, sent: (Long) -> Unit,
-                               first: NewFirst? = null, sums: Md5Notes = md5Notes(), progress: (String) -> Unit): SentAll {
+                               first: NewFirst? = null, sums: Md5Notes = md5Notes(), again: SentAgain? = null, progress: (String) -> Unit): SentAll {
     first?.begin(items, sums)
-    val sender = CloudSender(cloud, check, seals(cloud)).with(first)
+    val sender = CloudSender(cloud, check, seals(cloud)).with(first).also { it.again = again }
     val notes = editNotes(items)
     fun send(part: List<BackupItem>): Pair<FilesSent, List<FileFailed>> {
         val (lines, unread) = readSums(part, sums, check, keep, cloud.crypt, sender.between, progress)
@@ -181,10 +181,10 @@ internal fun Library.sendFiles(cloud: ElgigantenCloud, items: List<BackupItem>, 
  * checksums are compared with the phone's; then the list goes up as [name], last, so a backup shows in the cloud only
  * once what it names is there. A backup cut short goes on from where it stopped. [need] is told the bytes to send
  * before any go up, [known] leaves out what isn't there already, [look] makes sure of the files that are only there, [sent] each file's bytes once it is there; [check] throws when the work is to stop.
- * [first] sends what is saved meanwhile: not part of this backup and not in its list, which is the library as it was when it began.
+ * [first] sends what is saved meanwhile: not part of this backup and not in its list, which is the library as it was when it began. [again]: as for [sendFiles].
  */
 internal fun Library.backupToCloud(cloud: ElgigantenCloud, name: String, withFiles: Boolean, check: () -> Unit = {}, need: (Long) -> Unit = {},
-                          sent: (Long) -> Unit = {}, known: Boolean = false, look: Boolean = false, first: NewFirst? = null, progress: (String) -> Unit): CloudBackupMade {
+                          sent: (Long) -> Unit = {}, known: Boolean = false, look: Boolean = false, first: NewFirst? = null, again: SentAgain? = null, progress: (String) -> Unit): CloudBackupMade {
     progress("Reading the library")
     val data = backupData(withFiles)
     val has = if (known) cloudHas(cloud.crypt, cloud.place()) else null
@@ -192,7 +192,7 @@ internal fun Library.backupToCloud(cloud: ElgigantenCloud, name: String, withFil
     // What the phone no longer has: looked for now and then, so that a loss is noticed.
     val away = _state.value.cloudFiles.size
     val missing = if (look && away > 0) missingInCloud(cloud, check = check).also { prefs.cloudOnlyChecked = System.currentTimeMillis() } else emptyList()
-    val (r, unread, edits) = sendFiles(cloud, items, items.mapTo(HashSet()) { it.path }, check, need, sent, first, progress = progress)
+    val (r, unread, edits) = sendFiles(cloud, items, items.mapTo(HashSet()) { it.path }, check, need, sent, first, again = again, progress = progress)
     val new = first?.there.orEmpty()
     if (withFiles) noteInCloud(cloud, items, r.ok.map { it.path }, all = true, edits = edits.map { it.path }, but = new)
     val failed = missing + unread + r.failed

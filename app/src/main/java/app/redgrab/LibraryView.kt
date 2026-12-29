@@ -62,7 +62,7 @@ data class AdvFilters(
     val minBytes: Long = 0,
     /** Only clips that are kept and could, couldn't or might be had again. */
     val reach: Reach = Reach.Any,
-    /** Only saved clips that are in the cloud (true) or not yet (false); null = both. */
+    /** Only saved clips that are in the cloud, with their edited copies (true), or not (false), as [Whereabouts] counts them; null = both. */
     val cloud: Boolean? = null,
 ) {
     val activeCount get() = listOf(length != Length.Any, vertical != null, sound != null, sexuality != null, video != null, minBytes > 0, reach != Reach.Any, cloud != null).count { it }
@@ -78,6 +78,12 @@ fun foldCopies(list: List<Clip>): List<Clip> {
     if (list.none { it.isCopy }) return list
     val here = list.mapTo(HashSet()) { it.id }
     return list.filter { it.copyOf == null || it.copyOf !in here }
+}
+
+/** How many clips [some] of [all] stand for, counted as [foldCopies] lists them: an edited copy goes with its original where that is among [all]. */
+fun tiles(some: kotlin.collections.Collection<Clip>, all: kotlin.collections.Collection<Clip> = some): Int {
+    val here = all.mapTo(HashSet()) { it.id }
+    return some.mapTo(HashSet()) { it.copyOf?.takeIf(here::contains) ?: it.id }.size
 }
 
 /**
@@ -115,7 +121,7 @@ fun visibleClips(s: LibraryState, filter: Filter, query: String, facet: Facet?, 
             (adv.minBytes <= 0 || s.size(c.id) >= adv.minBytes) &&
             (adv.reach == Reach.Any || ((c.id in s.saved || c.id in s.away) && s.reach(c) == when (adv.reach) { Reach.Online -> true; Reach.Here -> false; else -> null })) &&
             (adv.cloud == null || (s.cloudWaiting == null && s.cloudFiles.isEmpty()) ||
-                (if (c.id in s.saved) s.inCloud(c) == adv.cloud else adv.cloud && c.id in s.cloudOnly)) &&
+                (if (c.id in s.saved) s.whereabouts.too.let { it != null && (c.id in it.ids) == adv.cloud } else adv.cloud && c.id in s.cloudOnly)) &&
             (!adv.verifiedOnly || c.verified) &&
             (adv.sexuality == null || (if (adv.sexuality == AdvFilters.NO_LABEL) c.sexuality.isEmpty() else c.sexuality.any { it.equals(adv.sexuality, true) })) &&
             words.all { c.searchText.contains(it) }

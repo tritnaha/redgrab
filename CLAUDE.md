@@ -121,8 +121,16 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
 - In the mode "In my cloud only" (`Keep.Cloud`) the clips on RedGifs only go to the cloud 60 at a time (`CloudFill.kt` decides, `DownloadWorker.kt` runs them). They are a list
   of the app's own (`Prefs.downloadOwn`), never part of the owner's queue, which always goes first. What Settings says of them comes from the same decision (`CloudFill.holds`).
 - A backup says which likes were never saved ("unsaved"); one made with 13.125 or earlier doesn't, so restored in that mode all its likes go to the cloud.
-- Where a clip is, is said in one place (`LibraryState`: `inCloud`, `place`, `savedWhere`, `savedLines`). "In the cloud" is said only of what `lookAtCloud()` has compared; not known is null,
+- Where a clip is, is said in one place (`LibraryState`: `inCloud`, `place`, `whereabouts`, `savedLines`). "In the cloud" is said only of what `lookAtCloud()` has compared; not known is null,
   and then nothing is claimed. "In cloud only" means no file on the phone. A clip and its edited copies count as one. `*CloudModeLookTest.whereTheSavedClipsAre` draws it (with `LOOKS=1`).
+- Settings → Library → Space counts with `whereabouts`, and the list a number opens (`listOnly`, `visibleClips`) has as many clips: `SizesTest` compares them. A backup notes what it sent at its end; until then
+  the numbers are the least it can be (`cloudCountsLate`: something was sent, `Prefs.cloudLate`, that isn't noted). `tiles` and `foldCopies` count: a copy whose original isn't among them is a clip of its own.
+- "Sync" (`LibCloudSync.kt`, `VmCloudSync.kt`) compares by checksum and sends nothing; what differs is asked about (`SyncDialog`), nothing goes up by itself for ten minutes meanwhile. "Upload everything again" reads
+  and offers every file once more (`SentAgain` remembers which, over a cut); a file the service holds already it takes without its bytes (state COMPLETED), and that isn't counted as sent. Tests: `CloudSyncTest`, against the stand-in cloud (`Stand`).
+- A clip that is to stay on the phone only (`Stay`, `phoneOnly`) is never sent and never taken off the phone, nor are its edited copies; a copy keeps that when its clip is deleted.
+- New likes go to the cloud by themselves in "In my cloud only", with `Prefs.cloudAdd` (on): `LibSync.kt` marks them, `CloudFill` takes them. Only videos; and only those that RedGifs lists
+  above the first like already known (`SyncPlan.newLikes`): RedGifs has no "liked since", and after a list that was cut short or another account's, old likes would count as new.
+- Each mode (`Keep`) shows only its own settings, and what is hidden keeps its value. In "Phone" no clip goes to the cloud by itself; a backup with files by hand still sends them. Clips that are in the cloud only can be downloaded in every mode.
 
 ## A setting
 

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
@@ -83,11 +84,11 @@ import app.redgrab.backUpAnyway
 import app.redgrab.backupName
 import app.redgrab.cancelDeleteBackup
 import app.redgrab.cancelRestore
-import app.redgrab.changeAutoBackup
-import app.redgrab.changeAutoBackupFiles
+import app.redgrab.changeAutoLists
 import app.redgrab.changeAutoBackupWifi
 import app.redgrab.changeUploadEdits
 import app.redgrab.clearBackupLeftovers
+import app.redgrab.changeCloudAdd
 import app.redgrab.cloudBackup
 import app.redgrab.cloudClose
 import app.redgrab.cloudNewFolder
@@ -106,13 +107,13 @@ import app.redgrab.shownBackup
 import app.redgrab.stopBackup
 import app.redgrab.whenItsYou
 
-/** A row with one thing to do at its end. [words]: what else the search finds it by. */
+/** A row with one thing to do at its end. [words]: what else the search finds it by. [onOpen]: what a tap on the row does, [opens] as TalkBack says it. */
 @Composable
-private fun ActionRow(icon: ImageVector, title: String, body: String, action: String?, words: String = "", enabled: Boolean = true, error: Boolean = false, onOpen: (() -> Unit)? = null, other: String? = null, onOther: () -> Unit = {}, onClick: () -> Unit = {}) {
+internal fun ActionRow(icon: ImageVector, title: String, body: String, action: String?, words: String = "", enabled: Boolean = true, error: Boolean = false, onOpen: (() -> Unit)? = null, opens: String = "Details", other: String? = null, onOther: () -> Unit = {}, onClick: () -> Unit = {}) {
     if (!rowShown("$title $body $words")) return
     ListItem(
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = if (onOpen != null) Modifier.clickable(onClickLabel = "Details", onClick = onOpen) else Modifier,
+        modifier = if (onOpen != null) Modifier.clickable(onClickLabel = opens, onClick = onOpen) else Modifier,
         leadingContent = { Icon(icon, null, tint = if (error) MaterialTheme.colorScheme.error else androidx.compose.material3.LocalContentColor.current) },
         headlineContent = { Text(title) },
         supportingContent = { Text(body) },
@@ -165,35 +166,31 @@ fun BackupSettings(vm: MainViewModel) {
         if (vm.cloudSignedIn) {
             ActionRow(Icons.Default.Cloud, "Account", "Signed in", "Sign out", "elgiganten jottacloud", enabled = idle) { if (lib.cloudOnly.isEmpty()) vm.cloudSignOut() else leaving = true }
             ActionRow(Icons.Default.Folder, "Save to", ElgigantenCloud.shown(vm.cloudFolder), "Change", "elgiganten cloud folder where", enabled = idle) {
-                if (lib.cloudOnly.isEmpty() && lib.moving.keys.none(lib::has)) vm.cloudOpen(restore = false) else vm.say("Some clips are in your cloud only. Save them to the phone first.")
+                if (lib.cloudOnly.isEmpty() && lib.moving.keys.none(lib::has)) vm.cloudOpen(restore = false) else vm.say("Some clips are in your cloud only. Download them to the phone first.")
             }
             ActionRow(if (vm.cloudEncrypted) Icons.Default.Lock else Icons.Default.LockOpen, "Encryption", if (vm.cloudEncrypted) "On: files and their names." else "Off",
                 if (vm.cloudEncrypted) "Check" else "Set password", "elgiganten cloud password encrypt private", enabled = idle) { vm.askCloudPassword() }
             if (vm.cloudEncrypted && vm.cloudPlain > 0) ActionRow(Icons.Default.LockOpen, "Not encrypted yet", "%,d files and lists".format(vm.cloudPlain) + if (vm.cloudEncrypting) " · being replaced, over Wi-Fi" else "",
                 if (vm.cloudEncrypting) null else "Encrypt", "elgiganten cloud password", enabled = idle) { vm.encryptPlain() }
             SwitchRow(Icons.Default.ContentCut, "Upload edited files too", if (vm.uploadEdits) "As files, beside the original." else "Off: only their settings.", vm.uploadEdits, enabled = idle, onChange = vm::changeUploadEdits)
-            ActionRow(Icons.Default.PlayCircle, "Play from the cloud", "Measures starts and jumps.", "Try", "elgiganten cloud stream speed", enabled = idle) { vm.whenItsYou("Play from the cloud") { trying = true } }
+            if (vm.keep != Keep.Phone) ActionRow(Icons.Default.PlayCircle, "Play from the cloud", "Measures starts and jumps.", "Try", "elgiganten cloud stream speed", enabled = idle) { vm.whenItsYou("Play from the cloud") { trying = true } }
         } else ActionRow(Icons.Default.Cloud, "Account", "Not signed in", "Sign in", "elgiganten jottacloud") { signIn.launch(Intent(ctx, CloudLoginActivity::class.java)) }
     }
 
     Section("Automatic", SettingsGroup.Backup) {
-        val locked = vm.keep == Keep.Cloud
         ModeRow(vm)
-        SwitchRow(Icons.Default.CloudUpload, "Back up as you save", when {
-            !vm.cloudSignedIn -> "Sign in to ${ElgigantenCloud.NAME} first."
-            vm.autoBackup -> "Clips at once, collections and settings minutes after a change."
-            else -> "Off"
-        }, vm.autoBackup && vm.cloudSignedIn, enabled = vm.cloudSignedIn && !locked, onChange = vm::changeAutoBackup)
+        // Whether clips are backed up is the mode's to say. Where they stay on the phone, the lists of them still can be.
+        if (vm.keep == Keep.Cloud) SwitchRow(Icons.Default.Favorite, "Save new likes to my cloud", if (vm.cloudAdd) "And clips on RedGifs only." else "Off: only clips you save.", vm.cloudAdd, onChange = vm::changeCloudAdd)
+        if (vm.keep == Keep.Phone && vm.cloudSignedIn) SwitchRow(Icons.Default.CloudUpload, "Back up collections and settings", if (vm.autoBackup) "Minutes after a change, without files." else "Off", vm.autoBackup, onChange = vm::changeAutoLists)
         if (vm.autoBackup && vm.cloudSignedIn) {
             if (lib.cloudHeld) ActionRow(Icons.Default.PauseCircle, "Paused", "Far fewer clips here than in the last backup.", "Carry on", "automatic backup held emptied", error = true) { vm.backUpAnyway() }
             if (vm.autoBackupFiles) lib.notInCloud?.first.let { n ->
                 ActionRow(if (n == 0) Icons.Default.CloudDone else Icons.Default.CloudQueue, "Saved clips", when (n) {
                     null -> "Not looked at yet."
                     0 -> "All in the cloud" + (lib.notInCloud?.second?.takeIf { it > 0 }?.let { ", except %,d phone only".format(it) } ?: "") + "." + if (lib.keptOnline.isEmpty()) "" else " %,d more ${lib.onlineLabel.replaceFirstChar(Char::lowercase)}.".format(lib.keptOnline.size)
-                    else -> (if (vm.backupUnfinished) "Not finished." else counted(n, "clip") + " not in the cloud yet.") + if (vm.backupAuto) "\n" + vm.backupStatus.orEmpty().lineSequence().first() else ""
+                    else -> (if (vm.cloudLate) "Not finished." else counted(n, "clip") + " not in the cloud yet.") + if (vm.backupAuto) "\n" + vm.backupStatus.orEmpty().lineSequence().first() else ""
                 }, null, "automatic backup uploaded waiting elgiganten cloud")
             }
-            SwitchRow(Icons.Default.SdStorage, "Include files", if (vm.autoBackupFiles) "Every saved file." else "Off: links only.", vm.autoBackupFiles, enabled = !locked, onChange = vm::changeAutoBackupFiles)
             SwitchRow(Icons.Default.Wifi, "Back up over Wi-Fi only", if (vm.autoBackupWifi) "Waits for Wi-Fi." else "Off: uses mobile data too.", vm.autoBackupWifi, onChange = vm::changeAutoBackupWifi)
         }
     }

@@ -49,6 +49,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.android.asCoroutineDispatcher
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -85,6 +86,23 @@ class ClipButtonsLookTest {
             vm.settingsPage = SettingsGroup.Browsing; vm.settingsQuery = "hide the buttons"
             for (theme in THEMES) { vm.changeTheme(theme); phone.draw("clip-settings-$theme-font${font.toInt()}") }
             phone.close()
+        }
+    }
+
+    /** The details: the description closed and opened, and niches and tags that are followed after those that aren't. */
+    @Test fun theDetails() {
+        val app = RuntimeEnvironment.getApplication() as RedGrabApp
+        val vm = MainViewModel(app); LookPhone.library(vm, app); val lib = vm.library
+        lib.prefs.token = "t"; lib.prefs.userAgent = "ua"; vm.signedIn = true; vm.offline = false
+        lib.learnNiches(mapOf("a" to "Slow landscapes", "b" to "Night Owls", "c" to "Sea views")); lib._state.update { s -> s.copy(clips = s.clips.map { it.copy(niches = listOf("Slow landscapes", "Night Owls", "Sea views")) }) }
+        vm.discover = vm.discover.copy(niches = listOf(NicheInfo("a", "Slow landscapes", null, 20, 6), NicheInfo("c", "Sea views", null, 20, 6)), nichesLoaded = true); vm.followedTags = listOf("hills", "morning")
+        for (font in listOf(1f, 2f)) for (turned in listOf(false, true)) {
+            val phone = LookPhone(if (turned) LookPhone.SIDEWAYS else LookPhone.UPRIGHT, font); val name = "details-${if (turned) "turned" else "upright"}-font${font.toInt()}"
+            phone.clip(vm, if (turned) "wide" else "tall", turned); vm.changePlayerInfo(true); phone.bars(true)
+            check(phone.nodes(merged = false).none { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { "every four seconds" in it.text } == true }) { "the description is there before it is asked for" }
+            phone.draw("$name-closed"); phone.press("Description"); phone.draw("$name-open")
+            check(phone.nodes(merged = false).any { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { "every four seconds" in it.text } == true }) { "it doesn't open" }
+            vm.player = null; phone.pass(50); phone.close()
         }
     }
 

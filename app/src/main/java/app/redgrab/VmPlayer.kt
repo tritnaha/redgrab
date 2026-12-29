@@ -56,7 +56,7 @@ fun MainViewModel.resetInfo(ids: List<String>) {
 }
 
 fun MainViewModel.openEditor(c: Clip) {
-    if (c.id in state.value.cloudOnly) return say("Save it to the phone first, then edit it.", "Save") { fromCloud(listOf(c.id)) }
+    if (c.id in state.value.cloudOnly) return say("Download it to the phone first, then edit it.", "Download") { fromCloud(listOf(c.id)) }
     if (c.id !in state.value.saved) return say("Save the clip first, then edit it.")
     player = null
     editing = c
@@ -167,7 +167,7 @@ fun MainViewModel.saveOnline(clip: Clip, q: Quality? = null, to: Set<String>? = 
     if (to != null) return startSave(clip, q, to, place = place)
     // A RedGifs video can stay online only: asked, unless an answer was remembered. (A quality picked by hand is a save to the phone.)
     // With the cloud there are more places: holding Save offers them for every clip.
-    if (!asked && q == null && (staysOnline(clip) || ask && canUseCloud)) {
+    if (!asked && q == null && (staysOnline(clip) || ask && canUseCloud && keep != Keep.Phone)) {
         val choice = MainViewModel.SaveChoice(listOf(clip), ask)
         if (SaveWhere.asks(saveWhere, ask)) { saveChoice = choice; return }
         if (staysOnline(clip) && saveWhere == SaveWhere.ONLINE) return sendSave(choice, online = true)
