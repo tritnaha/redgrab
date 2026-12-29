@@ -6,6 +6,21 @@ time it opens after an update, and the whole list under Settings → About → W
 Each version has the sections it needs out of Added, Changed and Fixed, one line per change,
 and a link to the code that made it.
 
+## 13.129 (build 142) · 2026-12-29
+
+### Added
+- Settings → Library → Downloads → "Also add to RedGifs": pick one of your RedGifs collections, and every RedGifs clip you save goes into it too.
+- "Add the ones I have" puts the clips you saved before into that collection as well, one at a time in the background. "Stop" ends it.
+
+### Changed
+- The collection your saved clips go into comes last among a clip's collections. A clip that is only in there still counts as "Unsorted".
+
+### Fixed
+- A clip you put into or took out of a RedGifs collection while a sync ran could be missed or lost by that sync.
+- A clip you deleted while a sync ran could come back as unsaved and new.
+- Clips saved from Online are no longer marked "No longer liked" when they leave a RedGifs collection.
+- A deleted clip no longer comes back as unsaved when an edited copy of it was kept.
+
 ## 13.128 (build 141) · 2026-12-29
 
 ### Added
@@ -29,6 +44,8 @@ and a link to the code that made it.
 - After a backup that was cut short, Settings no longer gives numbers as if all of it had been counted.
 - The "In the cloud" filter lists a clip only when its edited copies are there too, so lists and numbers agree.
 - A file that your cloud had already is no longer counted as sent in "Last backup".
+
+[Details](https://github.com/tritnaha/redgrab/commit/dc2961b94e75eac474168147f8ba125f81444334)
 
 ## 13.127 (build 140) · 2026-12-29
 
