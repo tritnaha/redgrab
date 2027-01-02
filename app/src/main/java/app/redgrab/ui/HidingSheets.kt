@@ -178,7 +178,7 @@ private fun DislikesSheet(vm: MainViewModel) {
                 if (had == null && !can) return@forEach
                 val d = had ?: new
                 DislikeRow(d, waits = d.key in vm.dislikesWaiting, onSwitch = { vm.switchKind(w, it) }, forget = "Forget the clips of ${d.label}", onForget = if (d.disliked.isEmpty() && d.wrong.isEmpty()) null else ({
-                    if (d.clips > 1) asked = Question("Forget the clips of \"${d.label}\"?", d.sorts(), "Forget") { vm.unlearnDislike(d.key) }
+                    if (d.every > 1) asked = Question("Forget the clips of \"${d.label}\"?", listOf(d.sorts(), if (d.every > d.clips) "%,d opened before".format(d.every - d.clips) else "").filter { it.isNotEmpty() }.joinToString(", "), "Forget") { vm.unlearnDislike(d.key) }
                     else once { vm.unlearnDislike(d.key) }
                 }))
                 if (d.on) Besides(vm, w)
@@ -188,7 +188,7 @@ private fun DislikesSheet(vm: MainViewModel) {
             others.forEach { d ->
                 DislikeRow(d, waits = d.key in vm.dislikesWaiting, onSwitch = { vm.switchDislike(d.key, it) }, forget = "Delete ${d.label}") {
                     // Its clips are gone with it: that is asked about. A creator is hidden again with a tap.
-                    if (d.clips > 1) asked = Question("Delete \"${d.label}\"?", "What you said of ${counted(d.clips, "clip")} goes too.", "Delete") { vm.deleteDislike(d.key) }
+                    if (d.every > 1) asked = Question("Delete \"${d.label}\"?", "What you said of ${counted(d.every, "clip")} goes too.", "Delete") { vm.deleteDislike(d.key) }
                     else once { vm.deleteDislike(d.key) }
                 }
                 if (d.on) (d.what as? Disliked.Kind)?.let { Besides(vm, it.want) }
@@ -232,6 +232,9 @@ private fun Besides(vm: MainViewModel, w: Want) {
         label?.let { l -> val on = l !in vm.contentPrefs; if (on || vm.stillShown(listOf(l)).isNotEmpty()) Pick("Filter: ${ContentPrefs.label(l)} off", on) { vm.filterHere(if (on) vm.contentPrefs + l else vm.contentPrefs - l) } }
     } }
 }
+
+/** So many clips it has something of: also those that are shown only because you opened them, up to 13.129. */
+private val Dislike.every get() = disliked.size + wrong.size
 
 /** What was said of its clips: "3 clips disliked, 2 wrong". */
 private fun Dislike.sorts(): String = listOfNotNull("${counted(disliked.size, "clip")} disliked".takeIf { disliked.isNotEmpty() }, "%,d wrong".format(toldWrong).takeIf { toldWrong > 0 }).joinToString(", ")

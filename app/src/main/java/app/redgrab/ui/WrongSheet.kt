@@ -54,7 +54,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.redgrab.Clip
 import app.redgrab.JudgeKind
 import app.redgrab.MainViewModel
-import app.redgrab.Saw
 import app.redgrab.Told
 import app.redgrab.callWrong
 import app.redgrab.calledFor
@@ -99,7 +98,7 @@ internal fun WrongRow(vm: MainViewModel, d: DislikeDraft) {
     Surface(Modifier.fillMaxWidth().padding(bottom = 10.dp), shape = RoundedCornerShape(look.corner ?: 12.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
         Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.VisibilityOff, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-            Text((if (a.how == Saw.How.Hidden) "Hidden: " else "Blurred: ") + a.why.text.replaceFirstChar(Char::lowercase), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+            Text((if (a.out) "Hidden: " else "Blurred: ") + a.why.text.replaceFirstChar(Char::lowercase), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
             TextButton(onClick = { d.wrong = vm.wrongDraft(d.clip) }, Modifier.semantics { selected = said }) {
                 if (said) Icon(Icons.Default.Check, null, Modifier.padding(end = 4.dp).size(16.dp))
                 Text("Wrong")

@@ -247,7 +247,7 @@ class ScreenshotsTest {
 
     /** Taps a tab of the bar at the bottom, as a finger would. */
     private fun tab(label: String) {
-        device.wait(Until.hasObject(By.text(label)), 20_000)
+        if (device.wait(Until.hasObject(By.text(label)), 20_000) != true) { fresh(); Thread.sleep(500); device.wait(Until.hasObject(By.text(label)), 20_000) }
         (device.findObjects(By.text(label)).maxByOrNull { it.visibleBounds.top } ?: error("no \"$label\" on screen: ${onScreen()}")).click()
         device.waitForIdle()
         Thread.sleep(1500)

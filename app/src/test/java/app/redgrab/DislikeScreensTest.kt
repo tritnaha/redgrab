@@ -210,6 +210,13 @@ class DislikeScreensTest {
         assertNotNull(saying("Close")); vm.discover.items.first().let { assertNull(all().firstOrNull { n -> "Dislike" in n.words() }) }
     }
 
+    /** One that is surely of a kind and was on screen already stands there blurred: that is what its sheet says too, not that it was hidden. */
+    @Test fun whatStandsBlurredIsNotCalledHidden() {
+        PictureCheck.forTests = eye; vm.dislike(clips[0], listOf(men)); until("not judged") { vm.checkOf(clips[5]) is ClipCheck.Hidden }; pass(400)
+        assertTrue("${ids()}", 5 in ids()); assertNotNull(saying("Blurred: Black men")); vm.showAnyway(clips[5]); vm.openOnlinePlayer(vm.discover.items, vm.discover.items.indexOfFirst { it.id == "er-5" }); pass(600)
+        press("Dislike"); assertNotNull(saying("Blurred: black men")); assertNull(saying("Hidden: black men")); press("Cancel")
+    }
+
     /** What you said is collected under "Dislikes", to be copied or deleted; before there is anything, nothing of it is there. */
     @Test fun whatWasSaidIsCollectedWithTheDislikes() {
         PictureCheck.forTests = eye; picture.value = LookModel.State.Ready
@@ -422,6 +429,11 @@ class DislikeScreensTest {
         press("Forget the clips of Black men"); assertEquals(listOf(true to 0), vm.dislikes.list.map { it.on to it.disliked.size }); assertNull(saying("Forget the clips of Black men"))
         assertNotNull(saying("Own words and creators: dislike an online clip."))
         press("Hide Black men"); assertTrue(vm.dislikes.kinds.isEmpty())
+        // Clips that are shown only because they were opened, up to 13.129, would go with it: that is asked about too.
+        fun ex(i: Int, at: Long) = Example("er-$i", at)
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(men), 1, wrong = listOf(ex(3, -1), ex(5, -2)))) }; vm.hidingShown = null; vm.switchKind(men, true); pass(300); vm.hidingShown = Hides.Dislikes; pass(600)
+        press("Forget the clips of Black men"); assertNotNull(saying("2 opened before")); press("Cancel"); vm.library.dislikes.change { it.with(it[Disliked.Kind(men).key]!!.copy(wrong = listOf(ex(3, -1), ex(5, 2), ex(6, 3)))) }; vm.switchKind(men, false); pass(300)
+        press("Forget the clips of Black men"); assertNotNull(saying("2 wrong, 1 opened before")); press("Forget"); assertTrue(vm.dislikes[Disliked.Kind(men).key]!!.wrong.isEmpty())
         vm.hidingShown = null; pass(600)
         press("Hidden tags"); assertNotNull(saying("Same as RedGifs' blocked tags")); assertNotNull(saying("Needs the RedGifs sign-in"))
         press("Remove #hills2"); assertTrue(vm.hiddenTags.isEmpty()); until("not back") { ids() == (0..8).toList() }

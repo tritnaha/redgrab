@@ -84,6 +84,8 @@ data class Judged(val clip: String, val near: JudgeKind?, val kinds: Set<JudgeKi
 data class Told(val clip: String, val at: Long, val how: Saw.How?, val by: String?, val right: Boolean?, val kinds: Set<JudgeKind>, val words: String = "") {
     /** The check had looked for it and let it through. */
     val missed get() = right == null && how == Saw.How.Shown
+    /** What the check had made of it, when that was called right or wrong and is of a kind with a name. */
+    internal val saw: Saw? get() = if (right == null || how == null) null else JudgeKind.entries.firstOrNull { it.letter.toString() == by }?.let { Saw(how, it) }
 
     companion object {
         /** So many are kept, the newest. */
@@ -135,7 +137,7 @@ data class Judgements(val list: List<Judged> = emptyList(), val pages: Int = 0, 
     /** How many of those have an answer. */
     val checked: Int by lazy { more + list.count { it.caught && it.kinds != null } }
     /** [new] ones, the last first, before the others. */
-    fun with(new: List<Caught>) = copy(caught = (new + open).distinctBy { it.clip }.take(Caught.MOST))
+    fun with(new: List<Caught>) = copy(caught = copy(caught = (new + open).distinctBy { it.clip }).open.take(Caught.MOST))
     /** [clip] can't be shown any more. */
     fun gone(clip: String) = copy(caught = caught.filter { it.clip != clip })
     /** What you said of a clip in the lists' place: [t], or nothing ([t] null, skipped). Of those shown before so many can be gone back to as are asked about at once. */
@@ -145,11 +147,12 @@ data class Judgements(val list: List<Judged> = emptyList(), val pages: Int = 0, 
         return copy(list = l - first.toSet(), caught = caught.filter { it.clip != c.clip }, more = more + first.count { it.kinds != null }).let { if (t == null) it else it.with(t) }
     }
     /**
-     * [clips] that were asked about as hidden or blurred and have come by chance as well: they count among those from now on, or the
-     * figures would be of clips the check has nothing against. It looks at them again, for all its kinds. [words]: see [Judged].
+     * [clip] was asked about as hidden or blurred and has come by chance as well: it counts among those from now on, as what you said it is
+     * last, or the figures would be of clips the check has nothing against. [saw]: what that makes of it by all its kinds, null as long as
+     * it hasn't looked. [words]: see [Judged].
      */
-    fun byChance(clips: Set<String>, words: (String) -> Boolean): Judgements {
-        val l = list.map { if (it.caught && it.kinds != null && it.clip in clips) it.copy(words = words(it.clip), saw = null, caught = false) else it }
+    fun byChance(clip: String, words: Boolean, saw: Saw?): Judgements {
+        val l = list.map { if (it.clip == clip && it.caught && it.kinds != null) it.copy(kinds = told(clip)?.kinds ?: it.kinds, words = words, saw = saw, caught = false) else it }
         return copy(list = l, more = more + list.count { it.caught } - l.count { it.caught })
     }
 

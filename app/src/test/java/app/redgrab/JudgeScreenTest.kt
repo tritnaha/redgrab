@@ -153,7 +153,10 @@ class JudgeScreenTest {
         signIn(); settle(); asked.clear(); vm.library.judged.change { it.with(listOf(Caught("hida", Saw(Saw.How.Hidden, JudgeKind.Interracial)), Caught("hidb", Saw(Saw.How.Blurred, JudgeKind.BlackMan)))) }
         vm.switchKind(DislikeWords.of(DislikeWords.INTERRACIAL), true); vm.hidingShown = Hides.Dislikes; show(); until("the row isn't there") { saying("2 hidden or blurred") != null }; press("Start"); until("no clip came") { saying("The clip") != null }
         for (t in listOf("0 of 2", "What your lists hid or blurred.", "Hidden as: Interracial", "Next", "Skip")) assertNotNull(t, saying(t)); assertTrue(ticked("Interracial")); assertNull(saying("None of these")); assertNull(saying("More"))
-        assertEquals(listOf("/v2/gifs/hida", "/v2/gifs/hidb"), asked.map { it.substringBefore('?') })
+        // Skipped and gone back to, it is one of them still.
+        // (Not in the first moment: a tap meant for the one before says nothing of it.)
+        phone!!.pass(1_000); press("Skip"); assertNotNull("${words()}", saying("0 of 1")); phone!!.pass(1_000); press("Back"); for (t in listOf("0 of 2", "Hidden as: Interracial", "Skipped")) assertNotNull("$t: ${words()}", saying(t))
+        assertEquals(listOf("/v2/gifs/hida", "/v2/gifs/hidb"), asked.map { it.substringBefore('?') }.filter { "hid" in it })
         press("Interracial"); assertFalse(ticked("Interracial")); press("Toy"); press("Next"); assertEquals(listOf("hida"), vm.dislikes["kind:interracial"]!!.wrong.map { it.clip }); assertTrue("hida" in vm.dislikes.shown)
         for (t in listOf("1 of 2", "Blurred as: Black man")) assertNotNull(t, saying(t)); press("Next"); until("no clip came") { saying("The clip") != null && saying("0 of 600") != null }
         assertNotNull(saying("Shows everything, also what is hidden.")); assertNull(saying("Blurred as: Black man")); assertFalse(JudgeKind.entries.any { ticked(it.label) })

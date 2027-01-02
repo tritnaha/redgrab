@@ -117,7 +117,8 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
 - Opening a blurred or hidden clip says nothing of the check. "Wrong" in the sheet of the thumbs-down does (`VmDislike.kt`: `callWrong`; `ui/WrongSheet.kt`), "Hide" there with what it was taken for ticked says it was right, and so does
   "Judge clips", which begins with what the lists had hidden or blurred (`Caught`, `Judgements.open`, `judgedCaught`): RedGifs' videos only, the newest 300, ticked with what for. All of it is collected (`Told`, in `judged.json`, in no backup)
   under Settings → Browsing → Dislikes → Corrections; "Copy" there and in "Judge clips" gives the same text: what each column means stands at `Judgements.text`. Those clips count in the figures only once they come by chance as well
-  (`Judgements.byChance`): left out of a page before it is split, the ones by chance would all be clips the check has nothing against.
+  (`Judgements.byChance`): left out of a page before it is split, the ones by chance would all be clips the check has nothing against. They wait in `chance` like the others
+  and are drawn once: counted at once, they would be too many, since what waits is dropped when the app is closed.
 - Right, or skipped, in "Judge clips" takes only an earlier "wrong" back; a clip hidden for its creator, a tag or a filter stays hidden when its picture was called wrong. What was said under the thumbs-down since stays, unless something else is said.
 - The kinds with a trained line don't learn on the phone (`Dislike.learns`): with 20 clips called wrong what is found fell from 84 % to 43 %, and 20 disliked ones only took more ordinary clips along (counted for the four main kinds only). Own words learn from what is disliked for
   them (74 % to 81 % with 20), never from what was wrong. Better lines come from the collected answers, trained outside the app.
@@ -127,9 +128,10 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
   with Men only on as well all of them are found). A stricter limit for Black men (-.2, as for Interracial) took 9 % of the toys and found 76 % (a man on his own 74 %).
 - The kinds offered by name are `DislikeWords.MAIN`. Pegging, Women in charge and Cuckold came with 13.130: a picture shows them only now and then, so RedGifs' tags for them are offered beside them (`TAGS`), as hidden
   tags like any other. Other lines or limits (`assets/look/heads.*`) mean a higher `Judgements.LINES`, and a new kind a new round (`JudgeKind.since`): an older answer says nothing of it.
-- The limits of 13.130, counted by RedGifs' tags with the four main kinds on, before and now: of 840 ordinary clips with a woman named and no tag of a kind, 21 % and 9 % are blurred or hidden; of all 1,605 without
-  such a tag, 27 % and 14 %. Found of black men, black women, interracial and men only: 86, 74, 78, 87 % and 80, 70, 69, 79 %, most of them clips searched for by that kind. Of the 123 that came with the ordinary lists: 69 % and 55 %.
+- The limits of 13.130, counted by RedGifs' tags with the four main kinds on, before and now: of 840 ordinary clips with a woman named and no tag of a kind, 20 % and 9 % are blurred or hidden; of all 1,605 without
+  such a tag, 26 % and 14 %. Found of black men, black women, interracial and men only: 85, 74, 77, 87 % and 80, 70, 69, 79 %, most of them clips searched for by that kind. Of the 123 that came with the ordinary lists: 68 % and 55 %.
 - "Wrong" is about the one description the check went by. It answers for the kinds its sheet offers; what else the clip was disliked for stays, and goes on hiding it.
+  A kind ticked there that was never switched on becomes a rule that is off (made and switched at 0, so a backup that has it on wins), and has the clip once it is on, by whatever way (`takeDislikes`).
 - An app update waits for a RedGifs session renewal and lets none begin until the app is replaced (`SessionRenewer.hold`, `letGo`): in the log of 2026-12 the site was signed out after 3 of 4 updates that came
   into a renewal, and after none of 7 others. By itself it isn't installed while the app or any other page of it, such as a sign-in, is open (`Updater.busy`, `AppLock.pages`).
 - Battery figures (`BatteryUse.kt`) are the whole phone's, by activity. Work of a new kind is wrapped in `BatteryUse.during`.

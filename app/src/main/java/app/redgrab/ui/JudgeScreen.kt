@@ -117,7 +117,7 @@ fun JudgeScreen(vm: MainViewModel, j: Judging, onSignIn: () -> Unit) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = vm::closeJudging) { Icon(Icons.Default.Close, "Close") }
-                Text(if (j.hidden) "%,d of %,d".format(all.checked, all.checked + all.open.size) else "${minOf(all.done, Judgements.ALL)} of ${Judgements.ALL}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(if (j.hidden) "%,d of %,d".format(all.checked, all.checked + j.ahead + if (j.skipped(all)) 1 else 0) else "${minOf(all.done, Judgements.ALL)} of ${Judgements.ALL}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 if ((all.done > 0 || all.told.isNotEmpty()) && !j.finished) Box {
                     var menu by remember { mutableStateOf(false) }
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
