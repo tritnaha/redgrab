@@ -112,7 +112,7 @@ fun JudgeScreen(vm: MainViewModel, j: Judging, onSignIn: () -> Unit) {
     val copy = { copyText(ctx, "Judged clips", all.text()) }
     BackHandler { vm.closeJudging() }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { j.fresh() }
-    LaunchedEffect(vm.needsSignIn) { if (!vm.needsSignIn && j.error != null) j.again() }
+    LaunchedEffect(vm.needsSignIn) { if (!vm.needsSignIn && j.error != null) { if (j.error == NO_SIGN_IN) j.signedIn() else j.again() } }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -159,7 +159,7 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
 
     fun open() {
         if (open) return
-        open = true; refused = emptySet()
+        open = true; refused = emptySet(); renewed = false
         if (old()) forgetClips()
         run {
             withContext(Dispatchers.IO) { store.now() }
@@ -202,6 +202,10 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
     /** Tries again what didn't come. */
     fun again() { loads = 0; mute = 0; missed = 0; lost = 0; vain.clear(); rest.clear(); error = null; show() }
 
+    /** The sign-in is there again: those that were refused may have been for that. Once, or some that are refused anyway would ask for it for ever. */
+    fun signedIn() { if (!renewed) { renewed = true; refused = emptySet() }; again() }
+    private var renewed = false
+
     /** Forgets every answer and begins anew, with the first pages: what was shown may come again. */
     fun forget() { past = null; halt(); forgetClips(); store.clear(); again() }
 
@@ -223,12 +227,13 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
     }
     /**
      * Another answer about a clip the lists had hidden or blurred; also about one that counts among those by chance by now, where what was
-     * said of it still stands. What was said of it under the thumbs-down since stays, unless this says something else.
+     * said of it still stands ("Skip" is about its place among those alone). What was said of it under the thumbs-down since stays, unless
+     * this says something else.
      */
     private fun corrected(was: Judged, answer: Set<JudgeKind>?) {
         val t = store.now().told(was.clip); val same = was.kinds != null && was.kinds == t?.kinds
-        if (if (answer != null) answer == t?.kinds else !same) return
-        val c = Caught(was.clip, if (was.caught) was.saw!! else t?.saw?.takeIf { same } ?: return)
+        if (if (answer != null) answer == t?.kinds else !same || !was.caught) return
+        val c = Caught(was.clip, if (was.caught) was.saw!! else t?.saw?.takeIf { same || was.kinds == null } ?: return)
         store.change { j -> told(c, answer)?.let { j.with(it.copy(words = t?.words.orEmpty())) } ?: j.without(c.clip, null) }
         from.said(c, clips[c.clip]?.thumb, answer)
     }
@@ -239,14 +244,15 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
     /** Puts on screen what belongs there, and gets on with what comes after it. */
     private fun show() {
         val p = past
-        if (p == null) lineUp()
+        // (Once more when nothing came of it: with the number by chance reached by clips answered before, another one may be waiting now.)
+        if (p == null) { lineUp(); if (next.isEmpty()) lineUp() }
         val id = if (p == null) next.firstOrNull()?.clip?.id else store.now().list[p].clip
         clip = id?.let(clips::get)
         if (on != (p ?: id)) {
             on = p ?: id; val j = p?.let { store.now().list[it] }
             saw = if (j != null) j.saw.takeIf { j.caught } else next.firstOrNull()?.caught?.saw
-            // (What it was taken for is ticked: left so, that was right. Or what was said of it last, here or under the thumbs-down.)
-            kinds = j?.takeIf { it.caught }?.let { store.now().told(it.clip) }?.kinds ?: j?.kinds ?: setOfNotNull(saw?.by)
+            // (What it was taken for is ticked: left so, that was right. Or what was said of it last, here or under the thumbs-down; also of one that was skipped here.)
+            kinds = j?.takeIf { it.caught || it.kinds == null }?.let { store.now().told(it.clip) }?.kinds ?: j?.kinds ?: setOfNotNull(saw?.by)
         }
         ahead = waiting().size + next.count { it.caught != null }; hidden = saw != null || p == null && id == null && ahead > 0
         if (clip != null) error = null else if (p != null && id != null) bring(id)

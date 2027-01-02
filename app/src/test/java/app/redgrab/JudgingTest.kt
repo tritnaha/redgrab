@@ -122,7 +122,21 @@ class JudgingTest {
     /** RedGifs answers for one clip as if the sign-in were missing, and for the others as ever: on with those. */
     @Test fun oneThatIsDeniedDoesNotAskForTheSignIn() {
         site.denied = setOf("a"); val j = begin(); store.change { it.with(listOf(hid("a"))) }; j.open(); j.ready(); assertNull(j.error); assertNull(j.saw); assertEquals("New 1", site.asked.single()); assertEquals(1, site.again.count { it == "a" }); j.stop()
-        store.change { Judgements(caught = listOf(hid("a"), hid("b"))) }; val k = begin(); k.open(); k.ready(); assertEquals("b", k.clip!!.id); assertNull(k.error)
+        store.change { Judgements(caught = listOf(hid("a"), hid("b"))) }; val k = begin(); k.open(); k.ready(); assertEquals("b", k.clip!!.id); assertNull(k.error); k.stop()
+        // All are, as with an old sign-in: once that is there again they are asked about after all. Refused even so, they don't ask for it for ever.
+        site.denied = setOf("a", "b", "c"); val s = begin(); store.change { Judgements(caught = listOf(hid("a"), hid("b"), hid("c"))) }; s.open(); until("it says nothing") { s.error != null }; site.denied = emptySet(); s.signedIn(); s.ready(); assertEquals("a", s.clip!!.id); s.stop()
+        site.denied = setOf("a", "b", "c"); val o = begin(); o.open(); until("it says nothing") { o.error != null }; o.signedIn(); until("it says nothing") { o.error != null }; o.signedIn(); o.ready(); assertNull(o.saw)
+    }
+
+    /** The last place by chance is filled by clips answered before, and one that was hidden meanwhile waits behind them: it comes, and nothing waits for ever. */
+    @Test fun oneBehindTheLastPlaceStillComes() {
+        var met = 0
+        for (seed in 1..40) {
+            val j = begin(seed); store.change { Judgements(List(599) { Judged("j$it", if (it < 349) null else man, emptySet(), saw = shown) } + (1 until 40 step 2).map { Judged("new1-$it", null, emptySet(), saw = hidden, caught = true) }, caught = listOf(hid("last")), told = (1 until 40 step 2).map { Told("new1-$it", 1, Saw.How.Hidden, "m", false, emptySet()) }) }
+            j.open(); j.ready(); assertEquals("last", j.clip!!.id); pass(2_000); j.close(); store.change { it.with(Told("last", 5, Saw.How.Hidden, "m", false, emptySet())).with(listOf(hid("new1-${seed * 2 % 40}"))) }
+            j.open(); until("seed $seed waits for ever") { j.clip != null || j.error != null || j.finished }; if (store.now().done == 600 && j.clip?.id == "new1-${seed * 2 % 40}") met++; j.stop(); site.asked.clear()
+        }
+        assertTrue("never met", met > 0)
     }
 
     /** Opened again within the hour: two others were in line already, and those that were hidden meanwhile come before them. So many as are shown are in the title. */
@@ -142,6 +156,10 @@ class JudgingTest {
         repeat(store.now().list.size - i) { j.back() }; assertEquals(id, j.clip!!.id); assertNull(j.saw); j.toggle(man); j.toggle(JudgeKind.Toy); j.answer()
         assertEquals(listOf(id to setOf(JudgeKind.Toy)), site.told.map { (c, k) -> c to k?.toSet() }); store.now().told(id)!!.let { assertEquals(false, it.right); assertEquals(setOf(JudgeKind.Toy), it.kinds); assertEquals("m", it.by) }
         assertEquals(setOf("$id c y", "$id w h m y"), store.now().text().lines().filter { it.startsWith("$id ") }.toSet())
+        // Skipped there, what was said for the lists stays; and another answer after that is the last word again.
+        j.back(); assertEquals(id, j.clip!!.id); site.told.clear(); val said = store.now().told(id); j.skip(); assertEquals(said, store.now().told(id)); assertTrue(site.told.isEmpty())
+        j.back(); assertTrue(j.skipped(store.now())); assertEquals("as it was said last", said!!.kinds, j.kinds); j.answer(); assertEquals(said, store.now().told(id)); assertTrue(site.told.isEmpty())
+        j.back(); j.skip(); j.back(); j.toggle(JudgeKind.Toy); j.toggle(woman); j.answer(); assertEquals(listOf(id to setOf(woman)), site.told.map { (c, k) -> c to k?.toSet() }); assertEquals(setOf(woman), store.now().told(id)!!.kinds)
         // One that was judged by chance alone says nothing to the lists.
         repeat(store.now().list.size - i - 1) { j.answer() }; store.change { it.copy(list = it.list + Judged("quiethills", null, setOf(man), saw = shown)) }; j.back(); j.ready(); assertEquals("quiethills", j.clip!!.id)
         site.told.clear(); j.toggle(woman); j.answer(); assertTrue(site.told.isEmpty()); assertNull(store.now().told("quiethills"))
