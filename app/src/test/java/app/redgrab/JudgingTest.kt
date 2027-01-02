@@ -68,7 +68,7 @@ class JudgingTest {
         assertEquals(3, store.now().checked); assertEquals(0, store.now().done); assertNull(store.now().figures()); assertEquals(listOf("e"), store.now().open.map { it.clip })
         // Back, through them: what was said, and what of.
         j.back(); assertEquals("d", j.clip!!.id); assertEquals(setOf(woman, trans), j.kinds); assertEquals(Saw(Saw.How.Hidden, woman), j.saw); j.back(); assertTrue(j.skipped(store.now())); assertEquals("as at first", setOf(men), j.kinds); j.back(); assertEquals("b", j.clip!!.id)
-        j.toggle(mixed); j.answer(); assertEquals("b" to setOf(JudgeKind.Toy, mixed), site.told.last()); assertEquals("b r b i iy", store.now().text().lines()[1]); j.answer(); assertEquals("c r h o o", store.now().text().lines()[1]); j.skip(); assertEquals("d" to null, site.told.last()); assertNull(store.now().told("d"))
+        j.toggle(mixed); j.answer(); assertEquals("b" to setOf(JudgeKind.Toy, mixed), site.told.last()); assertEquals(setOf(JudgeKind.Toy), site.earlier); assertEquals("b r b i iy", store.now().text().lines()[1]); j.answer(); assertEquals("c r h o o", store.now().text().lines()[1]); j.skip(); assertEquals("d" to null, site.told.last()); assertNull(store.now().told("d"))
         // The last of them, and then the others, by chance and near the line, with nothing ticked.
         assertEquals("e", j.clip!!.id); j.answer(); j.ready(); assertNull(j.saw); assertTrue(j.kinds.isEmpty()); assertEquals("New 1", site.asked.first()); assertEquals(0, store.now().done); j.answer(); assertEquals(1, store.now().done); assertEquals("1 of 600", store.now().line())
         j.back(); j.back(); assertEquals("e", j.clip!!.id); assertEquals(setOf(trans), j.kinds)
@@ -424,7 +424,9 @@ class JudgingTest {
         override fun failed(e: Exception) = "No internet connection."
         /** What the lists are told of those they had hidden or blurred. */
         val told = ArrayList<Pair<String, Set<JudgeKind>?>>()
-        override fun said(c: Caught, thumb: String?, kinds: Set<JudgeKind>?) { assertEquals("https://x.invalid/${c.clip}.jpg", thumb); told += c.clip to kinds }
+        override fun said(c: Caught, thumb: String?, kinds: Set<JudgeKind>?, before: Set<JudgeKind>) { assertEquals("https://x.invalid/${c.clip}.jpg", thumb); told += c.clip to kinds; earlier = before }
+        /** What was said before the last of them. */
+        var earlier = emptySet<JudgeKind>()
     }
     /** One number a kind: its score. Most clips are clearly nothing. */
     private fun score(id: String): FloatArray = if (rare) FloatArray(8) { if (id.hashCode() % 11 == 0) 4f else -1f } else Random(id.hashCode()).let { r -> FloatArray(8) { r.nextFloat() * 6 - 2.6f } }

@@ -961,6 +961,10 @@ class VmDislikeTest {
         vm.judgedCaught(c, null, setOf(JudgeKind.Cuckold)); until("not back") { ids() == "a b" }; assertEquals(listOf("b") to false, vm.dislikes["kind:cuckold"]!!.run { disliked.map { it.clip } to on }); assertTrue("it is shown as it was called wrong, not as opened", vm.shownAnyway.isEmpty())
         vm.dislike(vm.discover.items.last(), listOf(cuckold)); assertEquals("a", ids())
         vm.judgedCaught(c, null, setOf(JudgeKind.BlackMan, JudgeKind.Cuckold)); idle(500); assertEquals("a", ids()); assertEquals(listOf("b"), vm.dislikes["kind:cuckold"]!!.disliked.map { it.clip }); assertTrue(men().wrong.isEmpty())
+        // Gone back to once more, and only that one ticked no longer: taken back, and the "right" stays.
+        vm.judgedCaught(c, null, setOf(JudgeKind.BlackMan), before = setOf(JudgeKind.BlackMan, JudgeKind.Cuckold)); assertTrue(vm.dislikes["kind:cuckold"]!!.disliked.isEmpty()); assertTrue(men().wrong.isEmpty()); until("still there") { ids() == "a" }; assertEquals(Why.Kind.Picture, vm.discover.out["b"]!!.kind)
+        // What was disliked for the kind it was taken for stays, whatever else is unticked. Nothing to take back: nothing changes.
+        vm.library.dislikes.change { it.with(men().with(Example("b", 7), wrong = false)) }; vm.judgedCaught(c, null, setOf(JudgeKind.BlackMan), before = setOf(JudgeKind.BlackMan, JudgeKind.Cuckold)); assertEquals(listOf("b"), men().disliked.map { it.clip }); vm.library.dislikes.change { it.with(men().forget("b")) }; idle(500)
         // Not ticked there any more: taken back.
         vm.judgedCaught(c, null, emptySet()); assertTrue(vm.dislikes["kind:cuckold"]!!.disliked.isEmpty()); vm.judgedCaught(c, null, setOf(JudgeKind.BlackMan)); until("still there") { ids() == "a" }
     }
@@ -1015,6 +1019,40 @@ class VmDislikeTest {
     @Test fun judgedByTheLinesAlone() {
         PictureCheck.forTests = eye; eye.sees["er-b"] = sure; vm.switchKind(blackMen, true); until("not ready") { vm.gate.on }; list(e("a"), e("b")); until("not looked at") { ids() == "a" }; vm.callWrong(on("b"), emptySet(), ""); assertEquals(listOf("er-b"), men().wrong.map { it.clip })
         val lines = runBlocking { JudgeClips(vm).lines() }; assertEquals(JudgeKind.CHECKED.map { it.key }, lines.map { it.rule.key }); assertEquals(Saw(Saw.How.Hidden, JudgeKind.BlackMan), Saw.of(KindLine.judge(lines.take(1), on("b"), sure, null)!!))
+    }
+
+    /** Called wrong there when the kind has no switch of its own any more: kept, so that it isn't hidden for that once the kind is on. */
+    @Test fun calledWrongIsKeptWithoutTheKind() {
+        PictureCheck.forTests = eye; eye.sees["b"] = sure; vm.judgedCaught(Caught("b", Saw(Saw.How.Hidden, JudgeKind.BlackMan)), null, emptySet()); assertFalse(men().on); assertEquals(listOf("b"), men().wrong.map { it.clip })
+        vm.switchKind(blackMen, true); until("not ready") { vm.gate.on }; list(e("a").copy(id = "a"), e("b").copy(id = "b")); until("not there") { ids() == "a b" }; idle(1_000); assertEquals("a b", ids()); assertEquals(ClipCheck.Fine, vm.gate.check("b"))
+    }
+
+    /** A dislike switches its kind on, and with it goes another clip said to be of it, which was shown: "Undo" shows that one again. */
+    @Test fun undoShowsAgainWhatWentWithIt() {
+        val drawn = DislikeWords.of(DislikeWords.DRAWN); PictureCheck.forTests = eye; eye.sees["er-b"] = unsure; list(e("a"), e("b"), e("c"), e("d")); shown("a b c d")
+        vm.dislike(on("b"), listOf(drawn)); vm.switchKind(drawn, false); vm.switchKind(blackMen, true); until("not blurred") { ids() == "a b c d" && vm.checkOf(on("b")) is ClipCheck.Doubtful }
+        vm.showAnyway(on("b")); assertEquals(ClipCheck.Fine, vm.checkOf(on("b"))); assertEquals("said to be of it still", listOf("er-b"), vm.dislikes["kind:cartoon"]!!.disliked.map { it.clip })
+        vm.dislike(on("c"), listOf(drawn)); assertEquals("a d", ids()); vm.undoDislike(); assertEquals("a b c d", ids()); idle(1_000); assertEquals(ClipCheck.Fine, vm.checkOf(on("b"))); assertEquals("a b c d", ids())
+    }
+
+    /** "Wrong" said twice, and the second taken back: the first holds, whatever other kind is on. */
+    @Test fun theFirstWrongHoldsWhenTheSecondIsUndone() {
+        fun way(k: String) = heads.trained(k)!!.w.let { w -> val long = sqrt(w.sumOf { it.toDouble() * it }); DoubleArray(512) { w[it] / long } }
+        val x = way(DislikeWords.BLACK_MAN); val y = way(DislikeWords.INTERRACIAL); val long = sqrt(x.indices.sumOf { (x[it] + y[it]) * (x[it] + y[it]) })
+        PictureCheck.forTests = eye; eye.sees["er-b"] = FloatArray(512) { ((x[it] + y[it]) / long).toFloat() }; vm.switchKind(blackMen, true); until("not ready") { vm.gate.on }
+        list(e("a"), e("b", "ann")); until("not looked at") { ids() == "a" }; vm.callWrong(on("b"), emptySet(), ""); assertEquals("a b", ids())
+        vm.dislike(on("b"), creator = true); vm.switchDislike(vm.dislikes.creators.values.single().key, false); assertEquals("a b", ids())
+        vm.switchKind(DislikeWords.of(DislikeWords.INTERRACIAL), true); vm.switchKind(blackMen, false); until("not ready") { vm.gate.on && vm.dislikesWaiting.isEmpty() }; idle(1_000); assertEquals("a b", ids())
+        vm.callWrong(on("b"), setOf(JudgeKind.Femdom), ""); vm.undoDislike(); idle(1_000); assertEquals("a b", ids()); assertEquals(ClipCheck.Fine, vm.checkOf(on("b"))); assertEquals(listOf("er-b"), men().wrong.map { it.clip })
+    }
+
+    /** Hidden for its creator, and "Undo": another clip by them that was out of the list by its picture stays out. */
+    @Test fun undoOfACreatorBringsNoOtherClipIn() {
+        PictureCheck.forTests = eye; eye.sees["er-b"] = sure; vm.switchKind(blackMen, true); until("not ready") { vm.gate.on }
+        list(e("a"), e("b", "ann"), e("c", "ann", "Rain")); until("not looked at") { ids() == "a c" }
+        vm.dislike(on("c"), creator = true); assertEquals("a", ids()); assertEquals(Why.Kind.Creator, vm.discover.out["er-b"]!!.kind); vm.undoDislike(); assertEquals("a c", ids()); assertEquals(Why.Kind.Picture, vm.discover.out["er-b"]!!.kind)
+        // A kind that was switched off meanwhile holds nothing back.
+        vm.dislike(on("c"), creator = true); vm.switchKind(blackMen, false); vm.undoDislike(); assertEquals("a b c", ids())
     }
 
     /** Kept a moment later, and at once when the app is left; not while "Judge clips" is open, which has its clips from it. */

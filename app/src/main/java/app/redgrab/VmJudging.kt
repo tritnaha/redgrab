@@ -51,8 +51,8 @@ interface JudgeFrom {
     fun hidden(c: Clip): Boolean
     /** What to say of [e]. */
     fun failed(e: Exception): String
-    /** What was said of a clip the lists had hidden or blurred: see [judgedCaught]. */
-    fun said(c: Caught, thumb: String?, kinds: Set<JudgeKind>?)
+    /** What was said of a clip the lists had hidden or blurred, and what was said [before]: see [judgedCaught]. */
+    fun said(c: Caught, thumb: String?, kinds: Set<JudgeKind>?, before: Set<JudgeKind>)
 }
 
 internal class JudgeClips(private val vm: MainViewModel) : JudgeFrom {
@@ -83,7 +83,7 @@ internal class JudgeClips(private val vm: MainViewModel) : JudgeFrom {
         vm.needsSignIn = true
         return NO_SIGN_IN
     }
-    override fun said(c: Caught, thumb: String?, kinds: Set<JudgeKind>?) = vm.judgedCaught(c, thumb, kinds)
+    override fun said(c: Caught, thumb: String?, kinds: Set<JudgeKind>?, before: Set<JudgeKind>) = vm.judgedCaught(c, thumb, kinds, before)
 }
 /** What is said when it is the sign-in that is missing, and nothing else. */
 internal const val NO_SIGN_IN = "Needs the RedGifs sign-in"
@@ -218,7 +218,7 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
             past = (p + 1).takeIf { it < store.now().list.size }
         } else {
             val n = next.removeFirstOrNull() ?: return
-            if (n.caught != null) { store.change { it.answered(n.caught, told(n.caught, answer)) }; from.said(n.caught, n.clip.thumb, answer) }
+            if (n.caught != null) { store.change { it.answered(n.caught, told(n.caught, answer)) }; from.said(n.caught, n.clip.thumb, answer, emptySet()) }
             else store.change { it.copy(list = it.list + Judged(n.clip.id, n.near, answer, from.hidden(n.clip), seen[n.clip.id]?.saw)) }
             count(n.before)
         }
@@ -235,7 +235,7 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
         if (if (answer != null) answer == t?.kinds else !same || !was.caught) return
         val c = Caught(was.clip, if (was.caught) was.saw!! else t?.saw?.takeIf { same || was.kinds == null } ?: return)
         store.change { j -> told(c, answer)?.let { j.with(it.copy(words = t?.words.orEmpty())) } ?: j.without(c.clip, null) }
-        from.said(c, clips[c.clip]?.thumb, answer)
+        from.said(c, clips[c.clip]?.thumb, answer, t?.kinds.orEmpty())
     }
     private fun told(c: Caught, answer: Set<JudgeKind>?): Told? = answer?.let { Told(c.clip, System.currentTimeMillis(), c.saw.how, c.saw.by!!.letter.toString(), c.saw.by in it, it) }
     /** What [kinds] and [saw] stand for: a place in the list, or the name of a new clip; null as long as that is on its way. */
