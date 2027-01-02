@@ -2,8 +2,10 @@ package app.redgrab
 
 import app.redgrab.DislikeWords.BLACK_MAN
 import app.redgrab.DislikeWords.BLACK_WOMAN
+import app.redgrab.DislikeWords.FEMDOM
 import app.redgrab.DislikeWords.INTERRACIAL
 import app.redgrab.DislikeWords.MEN_ONLY
+import app.redgrab.DislikeWords.PEGGING
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -483,14 +485,20 @@ class DislikeWordsTest {
 
     @Test fun theOtherKindsThePictureCheckKnows() {
         val expected = mapOf("trans women" to "trans", "Femboys" to "trans", "lesbians" to "women only", "girl on girl" to "women only", "asians" to "asian", "Latinas" to "latin", "indian girls" to "indian", "fat women" to "fat", "BBW" to "fat",
-            "old women" to "old", "grannies" to "old", "hairy pussy" to "hairy", "tattooed girls" to "tattoos", "women with tattoos" to "tattoos", "Feet" to "feet", "i don't like feet stuff" to "feet", "hentai" to "cartoon", "3D animation" to "\"3d animation\"",
-            "dildos" to "toys", "BDSM" to "bondage", "gangbangs" to "group", "golden showers" to "pee", "public sex" to "outdoors", "pregnant women" to "pregnant", "fake tits" to "huge breasts", "small tits" to "small breasts", "facials" to "cum", "anal" to "anal")
+            "old women" to "old", "grannies" to "old", "hairy pussy" to "hairy", "tattooed girls" to "tattoos", "women with tattoos" to "tattoos", "Feet" to "feet", "i don't like feet stuff" to "feet", "hentai" to "cartoon", "3D animation" to "cartoon", "drawn or animated" to "cartoon", "cartoons" to "cartoon",
+            "dildos" to "toys", "BDSM" to "bondage", "gangbangs" to "group", "golden showers" to "pee", "public sex" to "outdoors", "pregnant women" to "pregnant", "fake tits" to "huge breasts", "small tits" to "small breasts", "facials" to "cum", "anal" to "anal",
+            "pegging" to "pegging", "I dont want pegging" to "pegging", "men getting pegged" to "pegging", "women with strap-ons" to "pegging", "femdom" to "femdom", "femsub stuff" to "femdom", "women in charge" to "femdom", "dominant women" to "femdom", "a dominatrix" to "femdom", "Mistresses" to "femdom",
+            "strap-ons" to "pegging", "women with a strap on" to "pegging", "girls with strapons" to "pegging", "cock and ball torture" to "femdom", "cock & ball torture, feet" to "femdom + feet", "Cock-and-ball torture" to "femdom", "cock&ball torture" to "femdom", "CBT (cock and ball torture)" to "femdom", "cock and ball torture (CBT)" to "femdom",
+            "cuckold" to "cuckold", "cuckolds" to "cuckold", "cucks" to "cuckold",
+            // What only sounds like it stays what was typed.
+            "submissive women" to "\"submissive women\"", "husbands" to "\"husbands\"", "lesbians with strap ons" to "\"lesbians with strap ons\"")
         assertEquals(expected, expected.mapValues { read(it.key) })
         assertEquals("$MEN_ONLY + women only + trans", read("LGBT stuff"))
     }
 
     @Test fun chipsSayWhatWasUnderstood() {
-        assertEquals(listOf("Black men", "Black women", "Interracial", "Men only"), DislikeWords.MAIN.map(DislikeWords::label))
+        assertEquals(listOf("Black men", "Black women", "Interracial", "Men only", "Pegging", "Women in charge", "Cuckold", "Drawn or animated"), DislikeWords.MAIN.map(DislikeWords::label))
+        assertEquals("$PEGGING + $FEMDOM", read("I dont want pegging or femsub stuff neither"))
         assertEquals("Men only", DislikeWords.label(DislikeWords.read("dudes").single()))
         assertEquals("Women with glasses", DislikeWords.label(DislikeWords.read("I don't like women with glasses, please").single()))
         // However it was typed, it is the same want, so it is kept once.

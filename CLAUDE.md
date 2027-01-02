@@ -113,7 +113,16 @@ screen hands its parts to the theme as `HeadParts`) came from the dev build and 
   a record of what "was seen" for that, or go by where a clip stands: both were tried and uncovered clips. Behind another tab or the clip view nothing is on screen.
 - A clip that went by blurred isn't new any more (`SeenLog.passed`), but is kept as shown no times: it says nothing about taste.
 - Measured on clips of creators the check never saw, by RedGifs' tags, which are often wrong. "Judge clips" is there for figures by the owner's eyes;
-  what it copies starts with "RedGrab judged 1". A trial training on tags (2026-12) brought nothing: judged clips come first.
+  what it copies starts with "RedGrab judged 2" ("1" up to 13.129). A trial training on tags (2026-12) brought nothing: judged clips come first.
+- Opening a blurred or hidden clip says nothing of the check: only "Wrong" and "Right" under it do (`VmDislike.kt`: `callWrong`, `callRight`; `ui/WrongSheet.kt`), and a dislike. They teach the kind on the
+  phone and are collected (`Told`, in `judged.json`, in no backup) under Settings → Dislikes → Corrections; "Copy" there and in "Judge clips" gives the same text: what each column means stands at `Judgements.text`.
+- The kinds offered by name are `DislikeWords.MAIN`. Pegging, Women in charge and Cuckold came with 13.130: a picture shows them only now and then, so RedGifs' tags for them are offered beside them (`TAGS`), as hidden
+  tags like any other. Other lines or limits (`assets/look/heads.*`) mean a higher `Judgements.LINES`, and a new kind a new round (`JudgeKind.since`): an older answer says nothing of it.
+- The limits of 13.130, counted by RedGifs' tags with the four main kinds on, before and now: of 840 ordinary clips with a woman named and no tag of a kind, 21 % and 10 % are blurred or hidden; of all 1,605 without
+  such a tag, 27 % and 16 %. Found of black men, black women, interracial and men only: 86, 74, 78, 87 % and 81, 71, 70, 81 %, most of them clips searched for by that kind. Of the 123 that came with the ordinary lists: 69 % and 57 %.
+- "Wrong" is about the one description the check went by. It answers for the kinds its sheet offers; what else the clip was disliked for stays, and goes on hiding it.
+- An app update waits for a RedGifs session renewal and lets none begin until the app is replaced (`SessionRenewer.hold`, `letGo`): in the log of 2026-12 the site was signed out after 3 of 4 updates that came
+  into a renewal, and after none of 7 others. By itself it isn't installed while the app or any other page of it, such as a sign-in, is open (`Updater.busy`, `AppLock.pages`).
 - Battery figures (`BatteryUse.kt`) are the whole phone's, by activity. Work of a new kind is wrapped in `BatteryUse.during`.
 
 ## Clips that go to the cloud by themselves (regular build)

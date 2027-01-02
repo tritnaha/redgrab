@@ -197,13 +197,17 @@ object Updater {
 
     /**
      * Hands the downloaded APK to Android's installer. On Android 12 and later an app may update
-     * itself without a confirmation each time; otherwise (and the first time) Android asks.
+     * itself without a confirmation each time; otherwise (and the first time) Android asks. [ifIdle]: not when the app is [busy] by the
+     * time it could begin; the update is then ready as before.
      */
-    suspend fun install(ctx: Context, r: Release): Boolean = withContext(Dispatchers.IO) {
+    suspend fun install(ctx: Context, r: Release, ifIdle: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         val apk = file(ctx, r)
         if (!apk.exists()) { _state.value = State.Failed("The update file is gone; check again."); return@withContext false }
-        // Replacing the app ends it: a RedGifs session renewed a moment ago is on disk first.
-        SessionRenewer.settled()
+        // (Said from here on: waiting for the sign-in may take a while, and then the app closes.)
+        _state.value = State.Installing(r)
+        // Replacing the app ends it: a RedGifs session that is being renewed comes first, and is on disk.
+        try { SessionRenewer.hold() } catch (e: kotlinx.coroutines.CancellationException) { _state.value = State.Ready(r); throw e }
+        if (ifIdle && busy) { SessionRenewer.letGo(); _state.value = State.Ready(r); return@withContext false }
         try {
             val installer = ctx.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -224,16 +228,22 @@ object Updater {
                 session.commit(PendingIntent.getBroadcast(ctx, id, result, flags).intentSender)
             }
             AppLog.i("Installing update ${r.version} (build ${r.build})")
-            _state.value = State.Installing(r)
             true
         } catch (e: Exception) {
+            SessionRenewer.letGo()
             AppLog.e("Could not start the update", e)
             _state.value = State.Failed("Couldn't start the update: ${e.message}")
             false
         }
     }
 
-    internal fun failed(message: String) { _state.value = State.Failed(message) }
+    /** You are using the app, or are at a sign-in (also while you look up a code in another app), or something is being downloaded: it isn't replaced by itself then. */
+    internal val busy get() = RedGrabApp.inFront || AppLock.pages > 0 || DownloadWorker.active
+
+    /** Android wants a yes first, whenever you give it: nothing is held for that, and the app offers the update as before. */
+    internal fun waiting() { SessionRenewer.letGo(); (_state.value as? State.Installing)?.let { _state.value = State.Ready(it.release) } }
+
+    internal fun failed(message: String) { SessionRenewer.letGo(); _state.value = State.Failed(message) }
 }
 
 /** Looks for a newer release twice a day and, with "Update automatically" on, installs it when the app isn't in use. */
@@ -255,9 +265,9 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         suspend fun updateNow(ctx: Context, installIfIdle: Boolean): Updater.Release? {
             val release = Updater.check(ctx) ?: return null
             if (!Updater.download(ctx, release)) return release
-            if (installIfIdle && !RedGrabApp.inFront && !DownloadWorker.active) Updater.install(ctx, release)
+            if (installIfIdle && !Updater.busy && Updater.install(ctx, release, ifIdle = true)) return release
             // Found in the background but not installed now (a download is running): say so; opening the app offers it.
-            else if (installIfIdle && !RedGrabApp.inFront) runCatching {
+            if (installIfIdle && !RedGrabApp.inFront && Updater.state.value is Updater.State.Ready) runCatching {
                 val open = PendingIntent.getActivity(ctx, 8, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
                 val n = Notices.builder(ctx, RedGrabApp.CH_DONE).setContentTitle("Update ${release.version} is ready").setContentText("Open the app to install it.")
                     .setContentIntent(open).setAutoCancel(true).build()
@@ -293,6 +303,7 @@ class UpdateReceiver : BroadcastReceiver() {
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 if (RedGrabApp.inFront && runCatching { ctx.startActivity(confirm) }.isSuccess) return
                 val tap = PendingIntent.getActivity(ctx, NOTIFICATION, confirm, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                Updater.waiting()
                 notify(ctx, "Update $version is ready", "Tap to install.", tap)
             }
             PackageInstaller.STATUS_SUCCESS -> AppLog.i("Update $version installed")

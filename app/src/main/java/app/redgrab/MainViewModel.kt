@@ -13,9 +13,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
-/** A short message at the foot of the screen, with at most one thing to tap. */
-/** A message at the foot of the screen. [millis]: how long it stays, when that isn't the usual time (an "Undo" is given longer). */
-class Message(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null, val millis: Long? = null)
+/**
+ * A message at the foot of the screen, with at most one thing to tap. [millis]: how long it stays, when that isn't the usual time (an
+ * "Undo" is given longer). [clip]: what it offers is about this clip, so it goes when another one is opened.
+ */
+class Message(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null, val millis: Long? = null, val clip: String? = null)
 
 /** Where a RedGifs video that could stay online is saved: asked every time, or the answer that was remembered. */
 object SaveWhere {
@@ -507,9 +509,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         internal set
     /** Clips you had shown although something is against them, in this run of the app. */
     internal var shownAnyway by mutableStateOf<Set<String>>(emptySet())
+    /** What the picture check had against those of them that it had blurred or hidden. */
+    internal var against by mutableStateOf<Map<String, Against>>(emptyMap())
     internal var dislikeUndo: DislikeUndo? = null
     /** "What don't you want to see?" is open for a clip; null = it isn't. */
     var disliking by mutableStateOf<app.redgrab.ui.DislikeDraft?>(null)
+    /** "What is it really?" is open for a clip the picture check was wrong about; null = it isn't. */
+    var correcting by mutableStateOf<app.redgrab.ui.WrongDraft?>(null)
     /** Which list of what is hidden is open: the dislikes, or the hidden tags. */
     var hidingShown by mutableStateOf<app.redgrab.ui.Hides?>(null)
     /** "Judge clips" is open (VmJudging.kt); null = it isn't. */

@@ -119,7 +119,7 @@ class JudgeScreenTest {
         until("the row isn't there") { saying("Judge clips") != null }; assertNotNull(saying("Not started"))
         press("Start"); assertNull("the list lies over it", vm.hidingShown)
         until("no clip came") { saying("The clip") != null }
-        for (t in listOf("0 of 400", "Shows everything, also what is hidden.", "Black man", "Black woman", "Interracial", "Men only", "Trans", "None of these", "Skip", "Close")) assertNotNull(t, saying(t))
+        for (t in listOf("0 of 600", "Shows everything, also what is hidden.", "Black man", "Black woman", "Interracial", "Men only", "Trans", "Pegging", "Women in charge", "Cuckold", "Drawn", "None of these", "Skip", "Close")) assertNotNull(t, saying(t))
         assertEquals(Unit, saying("Back")!!.config.getOrNull(SemanticsProperties.Disabled)); assertNull("nothing to copy yet", saying("More"))
         // All that is new on RedGifs, in no way narrowed.
         assertEquals(listOf("/v2/gifs/search?type=g&count=40&page=1&order=latest"), asked.toList())
@@ -127,8 +127,8 @@ class JudgeScreenTest {
         val first = vm.judging!!.clip!!.id; val before = words(); until("not looked at") { eye.looked.size > 5 }; assertEquals(before, words())
 
         press("Black man"); press("Trans"); assertTrue(ticked("Black man") && ticked("Trans") && !ticked("Men only")); assertNull(saying("None of these"))
-        press("Next"); assertNotNull(saying("1 of 400")); assertFalse(ticked("Black man")); assertNotNull(saying("None of these"))
-        press("Skip"); assertNotNull(saying("1 of 400")); press("None of these"); assertNotNull(saying("2 of 400"))
+        press("Next"); assertNotNull(saying("1 of 600")); assertFalse(ticked("Black man")); assertNotNull(saying("None of these"))
+        press("Skip"); assertNotNull(saying("1 of 600")); press("None of these"); assertNotNull(saying("2 of 600"))
         repeat(3) { press("Back") }; assertTrue(ticked("Black man") && ticked("Trans")); assertEquals(first, vm.judging!!.clip!!.id)
         press("Next"); press("Skipped"); press("None of these"); repeat(30) { press("None of these") }
         until("not all looked at") { judged().list.none { it.kinds != null && it.saw == null } }
@@ -139,9 +139,9 @@ class JudgeScreenTest {
         assertTrue(asked.toString(), asked.size in 2..5 && asked.distinct() == asked && asked.all { it.startsWith("/v2/gifs/search?type=g&count=40&page=") })
 
         press("More"); assertNull("too few for that", saying("Results")); press("Copy for training")
-        assertEquals(judged().text(), app.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString()); assertTrue(judged().text().startsWith("RedGrab judged 1\n$first c mt\n"))
+        assertEquals(judged().text(), app.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString()); assertTrue(judged().text().startsWith("RedGrab judged 2\n$first c mt\n"))
         // And back to the list it was opened from, which says how far it is.
-        press("Close"); assertNull(vm.judging); until("the row isn't there") { saying("32 of 400") != null }; press("Go on"); until("no clip came") { saying("The clip") != null }; assertNotNull(saying("32 of 400"))
+        press("Close"); assertNull(vm.judging); until("the row isn't there") { saying("32 of 600") != null }; press("Go on"); until("no clip came") { saying("The clip") != null }; assertNotNull(saying("32 of 600"))
         // Nothing else has changed by it: no dislike, no list, nothing that counts as seen; and it is kept where no backup looks.
         assertEquals(rules, vm.dislikes); assertEquals(online.items, vm.discover.items); assertEquals(0, vm.library.seen.size); assertTrue(vm.shownAnyway.isEmpty())
         until("not stored") { File(app.noBackupFilesDir, "judged.json").exists() }; assertTrue(app.filesDir.walk().none { "judged" in it.name })
@@ -197,19 +197,20 @@ class JudgeScreenTest {
         assertNull("the sign-in is not what is wrong", saying("Sign in")); assertEquals("a chip that does nothing isn't there", null, saying("Men only")); code = 200; press("Try again"); until("no clip came") { saying("The clip") != null }
     }
 
-    /** 400 answers with known figures: 20 of 50 of the four kinds hidden, 5 of 200 of none. */
-    private fun all400() = Judgements(List(400) { i -> Judged("j$i", if (i < 250) null else JudgeKind.CHECKED[i % 4], when { i >= 250 -> emptySet(); i < 50 -> setOf(JudgeKind.CHECKED[i % 4]); else -> emptySet() }, saw = when { i < 20 -> Saw(Saw.How.Hidden, JudgeKind.BlackMan); i in 50 until 55 -> Saw(Saw.How.Hidden, JudgeKind.BlackMan); i in 55 until 65 -> Saw(Saw.How.Blurred, JudgeKind.MenOnly); else -> Saw(Saw.How.Shown) }) }, pages = 26)
+    /** 600 answers with known figures: 20 of 50 of the kinds hidden, 9 of 300 of none. */
+    private fun all600() = Judgements(List(600) { i -> val k = JudgeKind.CHECKED[i % JudgeKind.CHECKED.size]
+        Judged("j$i", if (i < 350) null else k, if (i < 50) setOf(k) else emptySet(), saw = when { i < 20 || i in 50 until 59 -> Saw(Saw.How.Hidden, JudgeKind.BlackMan); i in 59 until 74 -> Saw(Saw.How.Blurred, JudgeKind.MenOnly); else -> Saw(Saw.How.Shown) }) })
 
     @Test fun whenAllAreJudgedItSaysHowTheCheckDid() {
-        signIn(); vm.library.judged.change { all400() }; asked.clear()
-        vm.hidingShown = Hides.Dislikes; show(); until("the row isn't there") { saying("400 of 400 · 40% hidden, 3% wrongly") != null }; press("Open")
-        for (t in listOf("400 of 400", "Of 250 picked by chance", "Any of the four ·\u00A050", "40%", "Trans ·\u00A00", "too few", "None of these ·\u00A0200", "3%", "8%", "Copy for training")) assertNotNull(t, saying(t))
+        signIn(); vm.library.judged.change { all600() }; asked.clear()
+        vm.hidingShown = Hides.Dislikes; show(); until("the row isn't there") { saying("600 of 600 · 40% hidden, 3% wrongly") != null }; press("Open")
+        for (t in listOf("600 of 600", "Of 350 picked by chance", "Any but Trans ·\u00A050", "40%", "Trans ·\u00A00", "too few", "None of these ·\u00A0300", "3%", "8%", "Copy for training")) assertNotNull(t, saying(t))
         assertNull(saying("Skip")); assertTrue("nothing more is fetched", asked.isEmpty())
         // Read out line by line, each with its name.
-        assertEquals(listOf("Any of the four ·\u00A050", "40%", "40%"), saying("Any of the four ·\u00A050")!!.words())
+        assertEquals(listOf("Any but Trans ·\u00A050", "40%", "40%"), saying("Any but Trans ·\u00A050")!!.words())
         press("Back"); assertNotNull("the last one, by its name", saying("Skip")); assertTrue(vm.judging!!.asks); phone!!.pass(500); press("None of these"); assertNotNull(saying("Copy for training"))
-        press("Delete answers"); assertNotNull(saying("Delete 400 answers?")); press("Cancel"); assertEquals(400, judged().done)
-        press("Delete answers"); press("Delete"); until("not begun anew") { saying("0 of 400") != null && saying("The clip") != null }; assertTrue(judged().list.isEmpty())
+        press("Delete answers"); assertNotNull(saying("Delete 600 answers?")); press("Cancel"); assertEquals(600, judged().done)
+        press("Delete answers"); press("Delete"); until("not begun anew") { saying("0 of 600") != null && saying("The clip") != null }; assertTrue(judged().list.isEmpty())
     }
 
     // ---- drawn, to judge the look ---------------------------------------------------------------------------------------
@@ -240,8 +241,8 @@ class JudgeScreenTest {
             for (t in listOf("redgrab", light, "spines", "contact", "house", "atlas")) { vm.changeTheme(t); draw("judge-$t$at") }
             vm.changeTheme("redgrab"); vm.judging!!.toggle(JudgeKind.BlackMan); vm.judging!!.skip(); vm.judging!!.back(); draw("judge-skipped$at"); anew(1280, 720); draw("judge-wide$at")
             show(LookPhone.SIDEWAYS, font); draw("judge-sideways$at"); anew(720, 1280); draw("judge-sideways-tall$at")
-            show(font = font); vm.library.judged.change { all400() }; vm.judge.again(); draw("judge-done$at"); vm.changeTheme(light); draw("judge-done-$light$at"); vm.changeTheme("redgrab")
-            vm.library.judged.change { j -> j.copy(list = j.list.take(255)) }; vm.closeJudging(); draw("judge-row$at"); vm.hidingShown = null
+            show(font = font); vm.library.judged.change { all600() }; vm.judge.again(); draw("judge-done$at"); vm.changeTheme(light); draw("judge-done-$light$at"); vm.changeTheme("redgrab")
+            vm.library.judged.change { j -> j.copy(list = j.list.take(355)) }; vm.closeJudging(); draw("judge-row$at"); vm.hidingShown = null
         }
     }
 }

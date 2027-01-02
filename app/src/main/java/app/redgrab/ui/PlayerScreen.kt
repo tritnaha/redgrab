@@ -651,7 +651,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
         error?.takeIf { !shut }?.let {
             Column(Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(it, color = Color.White)
-                if (!clip.isImage) androidx.compose.material3.TextButton(onClick = { error = null; exo.prepare(); exo.playWhenReady = true }) { Text("Try again") }
+                if (!clip.isImage) androidx.compose.material3.TextButton(onClick = { error = null; exo.prepare(); exo.playWhenReady = true }, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("Try again") }
             }
         }
         // Brief feedback icon for taps.
@@ -846,7 +846,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                             else "Download failed: ${f.reason}" + (if (f.attempts > 1) " (${f.attempts} tries)" else "") +
                                 (if (f.gaveUp) ". No more automatic retries." else ""),
                             color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        androidx.compose.material3.TextButton(onClick = { vm.retryFailed(listOf(clip.id)) }) { Text(if (f.dead) "Check again" else "Retry") }
+                        androidx.compose.material3.TextButton(onClick = { vm.retryFailed(listOf(clip.id)) }, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text(if (f.dead) "Check again" else "Retry") }
                     }
                 }
                 // Where it's playing from and which qualities are saved (tap a missing one to save it). Part of the details.
@@ -910,6 +910,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                                 .clickable(enabled = !on) { vm.showVersion(v.id) }.padding(horizontal = 12.dp, vertical = 5.dp))
                     }
                 }
+                // The picture check had something against it: whether that was right. Once it is there to be seen, and where an online list goes by that.
+                if (!shut && error == null && (session.leftOut || session.browsed && vm.canDislike(clip))) RightOrWrong(vm, clip, Modifier.padding(bottom = 6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     // Save → ring with the progress → "Saved". A saved video then offers Edit; pictures can't be trimmed.
                     // "Saved" stays and opens where the clip belongs; holding Save asks first, whatever the setting.

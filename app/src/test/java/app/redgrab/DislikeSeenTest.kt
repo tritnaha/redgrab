@@ -354,7 +354,7 @@ class DislikeSeenTest {
     @Test fun nothingIsSettledWhileTheLinesAreWorkedOut() {
         val like = scoring { it.sure + .1f }; val alike = (0..9).map { "er-look${it + 2}" }.toSet()
         PictureCheck.forTests = quick(emptySet(), alike.associateWith { like }); started(true); until("not out") { vm.discover.out.keys.containsAll(alike) }
-        for (id in alike.drop(2)) vm.showAnyway(vm.discover.leftOut.first { it.clip.id == id }.clip)
+        for (id in alike.drop(2)) vm.callWrong(vm.discover.leftOut.first { it.clip.id == id }.clip, emptySet(), "")
         repeat(60) { phone!!.pass(25); all(); Thread.sleep(5) }
         val left = alike.take(2).filter { it in vm.discover.out }; assertTrue("$left", left.isNotEmpty())
         vm.unlearnDislike("kind:black man"); val at = left.associateWith { vm.gate.check(it) }
@@ -420,7 +420,7 @@ class DislikeSeenTest {
         phone = LookPhone(LookPhone.UPRIGHT).also { it.show(vm) { DiscoverScreen(vm, {}, {}) } }
         repeat(80) { phone!!.pass(25); Thread.sleep(5) }
         vm.openFeed(feed, OnlineOrder.Trending); until { "er-look2" in vm.discover.out }
-        vm.showAnyway(vm.discover.leftOut.first { it.clip.id == "er-look2" }.clip); phone!!.pass(1_500); until { vm.discover.items.any { it.id == "er-look2" } }
+        vm.callWrong(vm.discover.leftOut.first { it.clip.id == "er-look2" }.clip, emptySet(), ""); phone!!.pass(1_500); until { vm.discover.items.any { it.id == "er-look2" } }
         assertTrue("it is back", vm.discover.items.any { it.id == "er-look2" })
         // The app is started anew.
         val old = vm; phone!!.close(); old.gate.stop(); old.learnJob?.cancel(); old.viewJob?.cancel(); old.modelJob?.cancel()

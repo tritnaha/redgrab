@@ -205,9 +205,9 @@ internal const val GLANCE_MS = 300L
 /** How the check did, kind by kind: how many of the clips it hides, and how many with those it blurs. */
 @Composable
 private fun Results(f: Figures) {
-    Quiet("Of ${f.clips} picked by chance")
+    Quiet("Of ${f.clips} picked by chance" + if (f.open > 0) ", ${f.open} still to be looked at" else "")
     ResultLine("", "Hidden", "With blurred", head = true)
-    ResultLine("Any of the four", f.four)
+    ResultLine("Any but Trans", f.any)
     JudgeKind.entries.forEach { ResultLine(it.label, f.each.getValue(it)) }
     ResultLine("None of these", f.none)
 }

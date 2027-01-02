@@ -60,6 +60,7 @@ import app.redgrab.Creators
 import app.redgrab.DislikeWords
 import app.redgrab.Disliked
 import app.redgrab.Dislikes
+import app.redgrab.HiddenTags
 import app.redgrab.LookHalf
 import app.redgrab.LookModel
 import app.redgrab.MainViewModel
@@ -78,7 +79,7 @@ import kotlin.math.roundToInt
  * the app lock coming on in between loses nothing. [because]: what the clip was blurred for, which is ticked from the start.
  */
 class DislikeDraft(val clip: Clip, because: Want? = null) {
-    /** Of the four that are offered. */
+    /** Of the ones that are offered. */
     var kinds by mutableStateOf(setOfNotNull(because?.takeIf { it in DislikeWords.MAIN }))
         private set
     var text by mutableStateOf(because?.takeIf { it !in DislikeWords.MAIN }?.text.orEmpty())
@@ -102,13 +103,17 @@ class DislikeDraft(val clip: Clip, because: Want? = null) {
     /** Something was typed that nothing can be hidden by, or that would match nearly everything. */
     val vague: Boolean get() = text.isNotBlank() && (said.isEmpty() || said.any(Dislikes::tooWide))
     val wants: List<Want> get() = (DislikeWords.MAIN.filter { it in kinds } + read).distinct()
-    /** The labels of the content filter that stand for just what was said: "trans", and "gay" for men only. */
-    val labels: List<String> get() = wants.mapNotNull { LABELS[it.concept] }
+    /** The labels of the content filter that stand for just what was said: "trans", "gay" for men only, and "animated". */
+    val labels: List<String> get() = wants.mapNotNull { DislikeWords.LABELS[it.concept] }
     /** Those of them that "Hide" switches off. */
     val labelsOff: List<String> get() = labels.filter { it !in kept }
     /** The words half of the model is needed for these. */
     val ownWords: Boolean get() = wants.any { it.concept == null }
-    val any: Boolean get() = onlyThis || creator || tags.isNotEmpty() || wants.isNotEmpty()
+    /** The tags that can be hidden with it: the clip's own, and RedGifs' tags for what was picked, which its picture often doesn't show. */
+    val offered: List<String> by derivedStateOf { HiddenTags.tidy(clip.tags + wants.flatMap { DislikeWords.TAGS[it.concept].orEmpty() }) }
+    /** Those picked. (What was picked with a kind goes with it.) */
+    val tagsOn: List<String> get() = offered.filter { it in tags }
+    val any: Boolean get() = onlyThis || creator || tagsOn.isNotEmpty() || wants.isNotEmpty()
 
     fun toggle(w: Want) { kinds = if (w in kinds) kinds - w else kinds + w; if (w in kinds) onlyThis = false }
     /** What was taken off stays off as long as it stands there: typed anew it is meant after all. */
@@ -120,7 +125,7 @@ class DislikeDraft(val clip: Clip, because: Want? = null) {
     /** This clip and nothing else: whatever else was picked goes. */
     fun only(on: Boolean) { onlyThis = on; if (on) { kinds = emptySet(); type(""); tags = emptySet(); creator = false } }
 
-    private companion object { const val MOST = 300; val LABELS = mapOf(DislikeWords.MEN_ONLY to "gay", "trans" to "trans") }
+    private companion object { const val MOST = 300 }
 }
 
 /** Opens the question about [clip]. For a blurred one, with what it is blurred for ticked: to say that it is right. */
@@ -171,7 +176,7 @@ fun DislikeSheet(vm: MainViewModel, d: DislikeDraft) {
                     val fetch = (if (picture.there()) 0 else LookHalf.Picture.bytes) + (if (words.there() || !d.ownWords) 0 else LookHalf.Words.bytes)
                     if (fetch > 0) Quiet("The picture check downloads ${megabytes(fetch)} once.")
                 } else Quiet("The picture check doesn't run on this phone.")
-                val tags = remember(d.clip) { d.clip.tags.filter { !vm.isHiddenTag(it) }.distinct() }
+                val tags = d.offered.filter { !vm.isHiddenTag(it) }
                 if (tags.isNotEmpty()) {
                     Label("Hide tags")
                     CompactTouch { FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -189,7 +194,7 @@ fun DislikeSheet(vm: MainViewModel, d: DislikeDraft) {
                     // (Pressed twice before the sheet is gone: "Undo" would lead back to the first time.)
                     if (vm.disliking !== d || d.sent) return@Button
                     val wants = if (can) d.wants else emptyList()
-                    vm.dislike(d.clip, wants, d.creator, d.onlyThis, d.tags.toList(), if (can) d.labelsOff else emptyList())
+                    vm.dislike(d.clip, wants, d.creator, d.onlyThis, d.tagsOn, if (can) d.labelsOff else emptyList())
                     val own = wants.any { it.concept == null }
                     if (wants.isEmpty() || picture.there() && (words.there() || !own)) close()
                     else {

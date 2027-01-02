@@ -4463,14 +4463,14 @@ class ScreenshotsTest {
 
     /**
      * Dislike from end to end, with a stand-in for the picture check: what is described goes from the list, what may be it is
-     * blurred and says why, showing that one teaches the description, "Undo", what was hidden and why, the clip view's button, the
-     * lists in Settings, and hidden tags while RedGifs can't be reached. Nothing is downloaded.
+     * blurred and says why, showing that one and calling it wrong, which teaches the description, "Undo", what was hidden and why, the clip
+     * view's button, the lists in Settings, and hidden tags while RedGifs can't be reached. Nothing is downloaded.
      */
     @Test fun whatIsDislikedGoesFromTheOnlineLists() = withApp { scenario, vm, mine ->
-        val lib = app.library; val rulesBefore = lib.dislikes.now(); val tagsBefore = lib.prefs.hiddenTags
+        val lib = app.library; val rulesBefore = lib.dislikes.now(); val tagsBefore = lib.prefs.hiddenTags; val toldBefore = lib.judged.now().told
         fun within(what: String, ms: Long = 30_000, ok: () -> Boolean) { val end = System.currentTimeMillis() + ms; while (!ok()) { check(System.currentTimeMillis() < end) { "$what; list ${vm.discover.items.map { it.id }}, hidden ${vm.discover.out}, rules ${vm.dislikes.list.map { it.key }}, on screen: ${onScreen()}" }; Thread.sleep(150) } }
         fun ids() = vm.discover.items.map { it.id.removePrefix("online").toInt() }
-        val clips = (0 until 9).map { sample(it, "online", emptySet()) }.let { l -> listOf(playable(l[0])) + l.drop(1) }
+        val clips = (0 until 9).map { sample(it, "online", emptySet()) }.map { if (it.id == "online0" || it.id == "online4") playable(it) else it }
         val feed = Feed.Tags(listOf("Sunrise")); val other = Feed.Tags(listOf("Dancing"))
         fun open() = scenario.onActivity {
             for ((f, l) in listOf(other to clips.takeLast(1), feed to clips)) {
@@ -4484,7 +4484,7 @@ class ScreenshotsTest {
                 override suspend fun moments(c: Clip): List<FloatArray> = emptyList()
                 override suspend fun sentence(s: String): FloatArray? = null
             }
-            scenario.onActivity { lib.dislikes.change { Dislikes() }; vm.takeDislikes(); vm.hiddenTags.forEach(vm::unhideTag) }
+            scenario.onActivity { lib.dislikes.change { Dislikes() }; lib.judged.change { it.copy(told = emptyList()) }; vm.takeDislikes(); vm.hiddenTags.forEach(vm::unhideTag) }
             open(); tab("Online")
             within("the list isn't there") { ids() == (0..8).toList() }
             check(!vm.gate.on) { "pictures are looked at although nothing is disliked" }
@@ -4512,11 +4512,24 @@ class ScreenshotsTest {
             fresh()
             val blurred = look(By.descContains("Blurred: Black men")) ?: error("no tile says what it is blurred for; on screen: ${onScreen()}")
             shot("v14-dislike-tiles")
-            // A tap shows it and does no more; the description was wrong about it and has learned that.
+            // A tap shows it and does no more: nothing is learned from that. Whether it was wrong can be said from the message, which goes when another clip is opened.
             blurred.click()
             within("the tap didn't show it") { vm.checkOf(clips[4]) == ClipCheck.Fine }
             check(vm.player == null) { "the tap opened the clip as well" }
-            check(lib.dislikes.now().kinds.single().wrong.map { it.clip } == listOf("online4")) { "showing it doesn't count as wrong: ${lib.dislikes.now().kinds.single().wrong.map { it.clip }}" }
+            check(device.wait(Until.hasObject(By.text("Wrong")), 7_000)) { "the message doesn't ask whether it was wrong; on screen: ${onScreen()}" }
+            check(lib.dislikes.now().kinds.single().wrong.isEmpty() && lib.judged.now().told("online4") == null) { "showing it counts as wrong: ${lib.judged.now().told("online4")}" }
+            scenario.onActivity { vm.openOnlinePlayer(vm.discover.items, 0) }
+            check(device.wait(Until.gone(By.text("Wrong")), 3_000)) { "the message about another clip stays over the one that is open; on screen: ${onScreen()}" }
+            // The clip itself asks too. Wrong: it is something else, and the description learns that.
+            scenario.onActivity { vm.openOnlinePlayer(vm.discover.items, vm.discover.items.indexOfFirst { it.id == "online4" }) }
+            (look(By.text("Wrong")) ?: error("the clip that was blurred doesn't ask whether that was right; on screen: ${onScreen()}")).let { check(look(By.text("Right")) != null) { "no Right; on screen: ${onScreen()}" }; shot("v16-wrong-or-right"); tab("Wrong") }
+            await("What is it really?"); await("Something else"); check(!device.hasObject(By.text("Black man"))) { "the kind it was taken for is offered" }
+            tab("Drawn"); within("the kind wasn't ticked") { vm.correcting?.kinds == setOf(JudgeKind.Drawn) }
+            shot("v16-what-is-it")
+            tab("Done")
+            within("it wasn't noted") { vm.correcting == null && lib.judged.now().told("online4")?.let { it.right == false && it.kinds == setOf(JudgeKind.Drawn) } == true }
+            check(lib.dislikes.now().kinds.single().wrong.map { it.clip } == listOf("online4") && 4 in ids()) { "it wasn't learned: ${lib.dislikes.now().kinds.single().wrong.map { it.clip }}, list ${ids()}" }
+            scenario.onActivity { vm.closePlayer() }
 
             // What was hidden, and why; one of them back.
             fresh()
@@ -4553,8 +4566,14 @@ class ScreenshotsTest {
             bar("Settings")
             scenario.onActivity { vm.settingsQuery = ""; vm.settingsPage = SettingsGroup.Browsing }
             scrollTo("Dislikes"); tab("Dislikes")
-            await("Black men"); await(Creators.by(first)!!.label); await("Picture check")
+            await("Black men"); await("Drawn or animated")
             shot("v14-dislike-settings")
+            // (Below the eight kinds: further down than the screen goes.)
+            scrollTo(Creators.by(first)!!.label); scrollTo("Picture check"); scrollTo("Corrections")
+            lib.judged.now().toldLine().let { check(it.startsWith("1 wrong")) { "collected: $it" }; await(it) }
+            shot("v16-dislike-corrections")
+            device.pressBack(); device.waitForIdle()
+            scrollTo("Dislikes"); tab("Dislikes"); await("Black men")
             val had = vm.discover.hidden
             (look(By.desc("Hide Black men")) ?: error("no switch; on screen: ${onScreen()}")).click()
             within("switched off, it still hides") { vm.dislikes.kinds.isEmpty() && vm.discover.hidden < had && !vm.gate.on }
@@ -4573,8 +4592,8 @@ class ScreenshotsTest {
             device.pressBack(); device.waitForIdle()
         } finally {
             scenario.onActivity {
-                vm.closePlayer(); vm.disliking = null; vm.hidingShown = null; vm.settingsPage = null; vm.onlinePicked = emptySet()
-                lib.dislikes.change { rulesBefore }; vm.takeDislikes(); vm.hiddenTags.forEach(vm::unhideTag); tagsBefore.forEach(vm::hideTag)
+                vm.closePlayer(); vm.disliking = null; vm.correcting = null; vm.hidingShown = null; vm.settingsPage = null; vm.onlinePicked = emptySet()
+                lib.dislikes.change { rulesBefore }; lib.judged.change { it.copy(told = toldBefore) }; vm.takeDislikes(); vm.hiddenTags.forEach(vm::unhideTag); tagsBefore.forEach(vm::hideTag)
             }
             PictureCheck.forTests = null
         }

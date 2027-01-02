@@ -29,7 +29,7 @@ fun MainViewModel.changeSfw(v: Boolean) {
         // Nothing to go back to either: a remembered clip view would open again without the unlock that turning SFW off asks for.
         returnStack = emptyList()
         onlinePicked = emptySet()
-        disliking = null; hidingShown = null; stopJudging()
+        disliking = null; correcting = null; hidingShown = null; stopJudging()
         // Drop what was loaded online so no thumbnails stay in memory or on screen, and no list of them on the phone.
         pageCache.clear()
         discoverJob?.cancel()
@@ -232,7 +232,7 @@ internal fun MainViewModel.labelFor(uri: Uri): String = runCatching {
     if (path.isEmpty()) volName else "$volName/$path"
 }.getOrElse { DocumentFile.fromTreeUri(getApplication(), uri)?.name ?: uri.toString() }
 
-internal fun MainViewModel.say(msg: String, action: String? = null, millis: Long? = null, onAction: (() -> Unit)? = null) { _messages.trySend(Message(msg, action, onAction, millis)) }
+internal fun MainViewModel.say(msg: String, action: String? = null, millis: Long? = null, clip: String? = null, onAction: (() -> Unit)? = null) { _messages.trySend(Message(msg, action, onAction, millis, clip)) }
 fun MainViewModel.changeSexGif(v: Boolean) { prefs.sexGif = v; sexGif = v }
 
 internal fun MainViewModel.friendly(e: Throwable, source: OnlineSource = OnlineSource.RedGifs): String = when (e) {

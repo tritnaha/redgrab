@@ -148,8 +148,10 @@ class MainActivity : ComponentActivity() {
                 var dotSeen by rememberSaveable { mutableIntStateOf(0) }
 
                 // One message at a time: a newer one takes the place of the one on screen.
+                var about by remember { mutableStateOf<String?>(null) }
                 LaunchedEffect(Unit) {
                     vm.messages.collectLatest { m ->
+                        about = m.clip
                         // Timed here, not by the bar: a message with something to tap stays a little longer than a plain one, and no longer than that.
                         val r = kotlinx.coroutines.withTimeoutOrNull(m.millis ?: if (m.action != null) MESSAGE_WITH_ACTION_MS else MESSAGE_MS) {
                             snack.showSnackbar(m.text, actionLabel = m.action, duration = androidx.compose.material3.SnackbarDuration.Indefinite)
@@ -157,6 +159,8 @@ class MainActivity : ComponentActivity() {
                         if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) m.onAction?.invoke()
                     }
                 }
+                val openClip = vm.player?.run { ids.getOrNull(index) }
+                LaunchedEffect(openClip) { if (openClip != null && about != null && openClip != about) snack.currentSnackbarData?.dismiss() }
                 LaunchedEffect(tab, errorCount) { if (tab == 2) seenErrors = errorCount; if (tab == 2 || tab == 3) dotSeen = errorCount }
 
                 val openSignIn = {
@@ -269,8 +273,9 @@ class MainActivity : ComponentActivity() {
                 if (unlocked) app.redgrab.ui.OffloadDialogs(vm)
                 if (unlocked) { app.redgrab.ui.CloudOnlyDialogs(vm); app.redgrab.ui.AutoCollectDialog(vm) }
                 if (unlocked) app.redgrab.ui.SmallerDialogs(vm)
-                // "What don't you want to see?", and the lists of what is hidden.
+                // "What don't you want to see?", "What is it really?", and the lists of what is hidden.
                 vm.disliking?.takeIf { unlocked }?.let { app.redgrab.ui.DislikeSheet(vm, it) }
+                vm.correcting?.takeIf { unlocked }?.let { app.redgrab.ui.WrongSheet(vm, it) }
                 vm.hidingShown?.takeIf { unlocked }?.let { app.redgrab.ui.HidingSheet(vm, it) }
                 vm.judging?.takeIf { unlocked }?.let { app.redgrab.ui.JudgeScreen(vm, it, openSignIn) }
 

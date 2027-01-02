@@ -105,6 +105,24 @@ class DislikesTest {
         assertTrue(Backup.isFollow("hiddenTags") && !Backup.isFollow("hiddenTagsAgreed") && !Backup.isFollow("hiddenTagsAt"))
     }
 
+    /** What was typed before the app knew it as a kind is that kind from now on, with what it has learned, and once. What is typed since is left as it is read. */
+    @Test fun wordsThatHaveBecomeAKindAreThatKind() {
+        val pegging = Disliked.Kind(DislikeWords.of(DislikeWords.PEGGING)); fun words(t: String) = Disliked.Kind(Want(null, t))
+        val old = Dislikes(listOf(Dislike(words("strap ons"), 9, on = false, switched = 9, disliked = listOf(ex("a", 9)), said = "AAAA"), Dislike(hats, 8), Dislike(words("pegging"), 7, switched = 7, disliked = listOf(ex("b", 7)))))
+        val d = Dislikes.read(old.json().put("format", 1)); assertEquals(listOf(pegging.key, hats.key), d.list.map { it.key })
+        assertEquals(listOf("a", "b"), d.list[0].disliked.map { it.clip }); assertTrue("one of them hid such clips", d.list[0].on); assertEquals(listOf(7L, 7L), listOf(d.list[0].made, d.list[0].switched)); assertEquals("Pegging", d.list[0].label)
+        assertEquals(old, Dislikes.read(old.json()))
+    }
+
+    /** Up to 13.129 a clip you opened stood there as wrong. It stays shown, also when a backup from before that is put back; one from after it hides it. */
+    @Test fun whatWasOpenedInAnOlderVersionStaysShown() {
+        fun old(d: Dislike) = Dislikes.read(Dislikes(listOf(d)).json().put("format", 1))
+        val mine = old(Dislike(blackMen, 1, wrong = listOf(ex("x", 9)))); val m = mine.list.single(); assertEquals(0, m.toldWrong); assertEquals(0, m.learned); assertEquals(setOf("x"), mine.shown)
+        assertEquals(setOf("x"), Dislikes.merge(mine, old(Dislike(blackMen, 1, disliked = listOf(ex("x", 5))))).shown)
+        assertEquals(setOf("x"), Dislikes.merge(mine, old(Dislike(blackMen, 1, disliked = listOf(ex("x", 12))))).clips.keys)
+        assertEquals(mine, Dislikes.read(mine.json()))
+    }
+
     @Test fun someWordsWouldLeaveNothing() {
         for (t in listOf("women", "girls", "people", "couple", "sex", "Hot women", "a girl", "the", "x", "sexy girls and women", "!!")) assertTrue(t, Dislikes.tooWide(Want(null, t)))
         for (t in listOf("feet", "women with tattoos", "tall hats", "pregnant women", "vr", "old men")) assertFalse(t, Dislikes.tooWide(Want(null, t)))

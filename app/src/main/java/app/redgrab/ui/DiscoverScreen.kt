@@ -755,7 +755,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                     band = mine?.let { look.band(s.sorted(it), shelfOrder, it.liked) }, number = i + 1,
                     preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                     spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
-                ) { if (picking) vm.toggleOnlinePick(c.id) else if (check.why != null) vm.showAnyway(c) else tap(c, d.items) }
+                ) { if (picking) vm.toggleOnlinePick(c.id) else if (check.why != null) vm.showBlurred(c) else tap(c, d.items) }
             }
             // Nothing is left of what was loaded: how much was hidden, and the way to what and why.
             val allHidden: @Composable () -> Unit = { if (d.items.isEmpty() && d.hidden > 0) TextButton(onClick = { showHidden = true }) { Text("%,d hidden".format(d.hidden)) } }
@@ -804,7 +804,7 @@ fun DiscoverScreen(vm: MainViewModel, onSignIn: () -> Unit, onOpenSettings: () -
                             band = mine?.let { look.band(s.sorted(it), shelfOrder, it.liked) }, number = d.items.size + i + 1,
                             preview = if (isPreviewing(moving, c.id)) ({ VideoPreview(vm, mine ?: c, streamOk, Modifier.fillMaxSize()) }) else null,
                             spot = c.id == spot, picked = c.id in vm.onlinePicked, sharpMode = vm.chanSharp, onLong = { vm.toggleOnlinePick(c.id) },
-                        ) { if (picking) vm.toggleOnlinePick(c.id) else if (check.why != null) vm.showAnyway(c) else tap(c, picks) }
+                        ) { if (picking) vm.toggleOnlinePick(c.id) else if (check.why != null) vm.showBlurred(c) else tap(c, picks) }
                     }
                 }
             }

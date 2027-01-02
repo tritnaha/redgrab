@@ -84,6 +84,11 @@ import app.redgrab.Dislikes
 import app.redgrab.Evidence
 import app.redgrab.Format
 import app.redgrab.HiddenTags
+import app.redgrab.stillShown
+import app.redgrab.isHiddenTag
+import app.redgrab.filterHere
+import app.redgrab.Want
+import app.redgrab.ContentPrefs
 import app.redgrab.Known
 import app.redgrab.LeftOut
 import app.redgrab.LookHalf
@@ -113,7 +118,7 @@ import kotlinx.coroutines.withContext
 
 /** The two lists of what is hidden online: what was disliked, and the tags. */
 enum class Hides(val title: String, internal val icon: ImageVector, internal val find: String) {
-    Dislikes("Dislikes", Icons.Default.ThumbDown, "dislikes disliked hidden hide hiding kinds of clips creators black men women interracial men only own words blur blurred not checked wrong picture check model download remove file judge clips results"),
+    Dislikes("Dislikes", Icons.Default.ThumbDown, "dislikes disliked hidden hide hiding kinds of clips creators black men women interracial men only pegging femdom women in charge cuckold drawn animated own words blur blurred not checked picture check model download remove file corrections wrong right missed copy for training judge clips results"),
     Tags("Hidden tags", Icons.Default.Tag, "hidden tags hide tag block blocked tags redgifs"),
 }
 
@@ -171,20 +176,22 @@ private fun DislikesSheet(vm: MainViewModel) {
             DislikeWords.MAIN.forEach { w ->
                 val new = Dislike(Disliked.Kind(w), 0, on = false); val had = vm.dislikes[new.key]
                 if (had == null && !can) return@forEach
-                val d = had ?: new; val learned = d.disliked.size + d.wrong.size
-                DislikeRow(d, waits = d.key in vm.dislikesWaiting, onSwitch = { vm.switchKind(w, it) }, forget = "Forget what ${d.label} learned", onForget = if (learned == 0) null else ({
+                val d = had ?: new; val learned = d.learned
+                DislikeRow(d, waits = d.key in vm.dislikesWaiting, onSwitch = { vm.switchKind(w, it) }, forget = "Forget what ${d.label} learned", onForget = if (d.disliked.isEmpty() && d.wrong.isEmpty()) null else ({
                     if (learned > 1) asked = Question("Forget what \"${d.label}\" learned?", "From ${counted(learned, "clip")}.", "Forget") { vm.unlearnDislike(d.key) }
                     else once { vm.unlearnDislike(d.key) }
                 }))
+                if (d.on) Besides(vm, w)
             }
             val others = all.filter { it.what !is Disliked.One && (it.what as? Disliked.Kind)?.want !in DislikeWords.MAIN }
             if (others.isEmpty()) Quiet(if (can) "Own words and creators: dislike an online clip." else "Creators: dislike an online clip.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             others.forEach { d ->
                 DislikeRow(d, waits = d.key in vm.dislikesWaiting, onSwitch = { vm.switchDislike(d.key, it) }, forget = "Delete ${d.label}") {
                     // What it has learned is gone with it: that is asked about. A creator is hidden again with a tap.
-                    if (d.disliked.size + d.wrong.size > 1) asked = Question("Delete \"${d.label}\"?", "What it learned from ${counted(d.disliked.size + d.wrong.size, "clip")} goes too.", "Delete") { vm.deleteDislike(d.key) }
+                    if (d.learned > 1) asked = Question("Delete \"${d.label}\"?", "What it learned from ${counted(d.learned, "clip")} goes too.", "Delete") { vm.deleteDislike(d.key) }
                     else once { vm.deleteDislike(d.key) }
                 }
+                if (d.on) (d.what as? Disliked.Kind)?.let { Besides(vm, it.want) }
             }
             // Clips hidden for themselves have no name to list them by.
             val ones = all.count { it.what is Disliked.One }
@@ -197,6 +204,7 @@ private fun DislikesSheet(vm: MainViewModel) {
             )
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             PictureCheckRow(own = all.any { it.on && (it.what as? Disliked.Kind)?.want?.let { w -> w.concept == null } == true }) { asked = it }
+            CorrectionsRow(vm) { title, delete -> asked = Question(title, "What was learned from them stays.", "Delete", delete) }
             JudgeRow(vm)
         }
     }
@@ -212,12 +220,29 @@ private class Question(val title: String, val text: String?, val verb: String, v
 /** Lets the clips that were hidden for themselves show again. */
 private fun MainViewModel.forgetSingles() { library.dislikes.change { all -> Dislikes(all.list.filter { it.what !is Disliked.One }) }; takeDislikes() }
 
+/** What finds a kind of clip besides its picture, under its switch: RedGifs' own tags for it, and its label in the content filter. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Besides(vm: MainViewModel, w: Want) {
+    val tags = DislikeWords.TAGS[w.concept].orEmpty(); val label = DislikeWords.LABELS[w.concept]
+    if (tags.isEmpty() && label == null) return
+    CompactTouch { FlowRow(Modifier.fillMaxWidth().padding(start = 56.dp, end = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        tags.forEach { t -> val on = vm.isHiddenTag(t); Pick("#$t", on) { if (on) vm.unhideTag(t) else vm.hideTag(t) } }
+        // (Not offered where nothing would be left of the filter.)
+        label?.let { l -> val on = l !in vm.contentPrefs; if (on || vm.stillShown(listOf(l)).isNotEmpty()) Pick("Filter: ${ContentPrefs.label(l)} off", on) { vm.filterHere(if (on) vm.contentPrefs + l else vm.contentPrefs - l) } }
+    } }
+}
+
 /** What a description hides that hasn't learned anything yet, in a few words. */
 private fun covers(what: Disliked): String = when ((what as? Disliked.Kind)?.want?.concept) {
     DislikeWords.BLACK_MAN -> "Clips with a black man"
     DislikeWords.BLACK_WOMAN -> "Clips with a black woman"
     DislikeWords.INTERRACIAL -> "Black and white together"
     DislikeWords.MEN_ONLY -> "One man or more, no woman"
+    DislikeWords.PEGGING -> "A man and a strap-on"
+    DislikeWords.FEMDOM -> "A woman dominates a man"
+    DislikeWords.CUCKOLD -> "A partner watches"
+    DislikeWords.DRAWN -> "Hentai, 3D, cartoons"
     else -> "By the picture"
 }
 
@@ -229,7 +254,7 @@ private fun DislikeRow(d: Dislike, waits: Boolean, onSwitch: (Boolean) -> Unit, 
     supportingContent = {
         Text(when (val w = d.what) {
             is Disliked.By -> w.creator.source.label
-            else -> if (waits) "Waiting for the picture check" else listOfNotNull("${counted(d.disliked.size, "clip")} disliked".takeIf { d.disliked.isNotEmpty() }, "%,d wrong".format(d.wrong.size).takeIf { d.wrong.isNotEmpty() }).joinToString(", ").ifEmpty { covers(w) }
+            else -> if (waits) "Waiting for the picture check" else listOfNotNull("${counted(d.disliked.size, "clip")} disliked".takeIf { d.disliked.isNotEmpty() }, "%,d wrong".format(d.toldWrong).takeIf { d.toldWrong > 0 }).joinToString(", ").ifEmpty { covers(w) }
         })
     },
     trailingContent = {

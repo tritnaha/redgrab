@@ -10,6 +10,8 @@ fun MainViewModel.changeAutoUpdate(v: Boolean) { prefs.autoUpdate = v; autoUpdat
 
 fun MainViewModel.checkForUpdate() { viewModelScope.launch { Updater.check(getApplication()) } }
 
+private const val INSTALL_SHOWN_MS = 15_000L
+
 /** Downloads the newer release (if that isn't done yet) and hands it to Android's installer. */
 fun MainViewModel.installUpdate() {
     viewModelScope.launch {
@@ -19,7 +21,10 @@ fun MainViewModel.installUpdate() {
             is Updater.State.Ready -> s.release
             else -> Updater.check(app)
         } ?: return@launch
-        if (Updater.download(app, release)) Updater.install(app, release)
+        if (!Updater.download(app, release)) return@launch
+        // (It may wait for the RedGifs sign-in first, a minute at most.)
+        say("Installing ${release.version}. The app restarts.", millis = INSTALL_SHOWN_MS)
+        Updater.install(app, release)
     }
 }
 

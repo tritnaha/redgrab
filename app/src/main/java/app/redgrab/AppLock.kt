@@ -59,7 +59,11 @@ object AppLock {
     }
 
     /** Watches every screen of the app coming into and going out of view. Call once from the application. */
+    /** Pages of the app's own that exist beside the main one: sign-ins, and a site's check that you are no robot. */
+    var pages = 0; private set
+
     fun install(app: Application, prefs: Prefs) {
+        pages = 0
         // A fresh start is locked from the very first frame, not from the moment the screen reports itself shown.
         if (prefs.appLock && available(app)) locked = true
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
@@ -86,13 +90,14 @@ object AppLock {
                 if (a.isChangingConfigurations) rebuilding = true else hiddenAt = SystemClock.elapsedRealtime()
             }
             override fun onActivityCreated(a: Activity, b: Bundle?) {
+                if (a !is MainActivity) pages++
                 // While the lock is on, the app's content isn't shown in the list of recent apps either.
                 if (prefs.appLock) hideFromRecents(a, true)
             }
             override fun onActivityResumed(a: Activity) {}
             override fun onActivityPaused(a: Activity) {}
             override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
-            override fun onActivityDestroyed(a: Activity) {}
+            override fun onActivityDestroyed(a: Activity) { if (a !is MainActivity) pages = (pages - 1).coerceAtLeast(0) }
         })
     }
 

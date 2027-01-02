@@ -54,7 +54,7 @@ object SessionRenewer {
     @Volatile private var leaving: kotlinx.coroutines.Job? = null
 
     /** Forgets what was tried a moment ago (tests start each case from nothing). */
-    internal fun forget() { renewedAt = 0; failedAt = 0; siteSignedOut = false }
+    internal fun forget() { renewedAt = 0; failedAt = 0; siteSignedOut = false; leaving = null }
 
     /**
      * Waits until the last visit's page is closed and the site's cookies are on disk. WebView writes cookies to disk a
@@ -64,6 +64,26 @@ object SessionRenewer {
      */
     suspend fun settled() { withTimeoutOrNull(15_000) { leaving?.join() } }
 
+    /**
+     * Before the app is replaced: waits for a renewal that is going on and for what it wrote, and lets none begin. In the app's log
+     * (2026-12, 11 updates) the site was signed out after 3 of the 4 that began while the session was being renewed, and after none of the
+     * others: the renewed login was gone with the page. [letGo] when the app isn't replaced after all; after [HOLD_MS] it is over by itself.
+     */
+    internal suspend fun hold() {
+        val mine = Any()
+        // (Nothing waits between the lock and the clock that ends it: cut short here, it isn't held for good.)
+        val got = withTimeoutOrNull(HOLD_WAIT_MS) { lock.lock(mine); held.set(mine); closing.launch { delay(HOLD_MS); if (held.compareAndSet(mine, null)) lock.unlock(mine) }; true }
+        if (got != true) AppLog.w("A renewal of the RedGifs session is still going on; the update doesn't wait for it any longer")
+        try { settled() } catch (e: kotlinx.coroutines.CancellationException) { letGo(); throw e }
+    }
+    internal fun letGo() { held.getAndSet(null)?.let(lock::unlock) }
+    private val held = java.util.concurrent.atomic.AtomicReference<Any?>(null)
+    /** From the installer's start until the app is replaced took 2 to 9 seconds in the log; the first time Android asks, which takes as long as you do. */
+    private const val HOLD_MS = 90_000L
+    /** Longer than any renewal takes: the site has 40 seconds, and the check of its token ends within [CHECK_MS]. */
+    private const val HOLD_WAIT_MS = 60_000L
+    private const val CHECK_MS = 10_000L
+
     /** Writes the site's cookies to disk now. */
     internal suspend fun store() { withContext(Dispatchers.IO) { runCatching { CookieManager.getInstance().flush() } } }
 
@@ -71,7 +91,7 @@ object SessionRenewer {
     internal fun storeSoon() = afterwards { store() }
 
     /** One after the other, so that [settled] waits for all of it. */
-    private fun afterwards(block: suspend () -> Unit) {
+    internal fun afterwards(block: suspend () -> Unit) {
         val before = leaving
         leaving = closing.launch { before?.join(); block() }
     }
@@ -396,6 +416,8 @@ object SessionRenewer {
             }
             val tried = HashSet<String>()
             val counted = HashSet<String>()
+            // (An answer that doesn't come would keep this going past its time.)
+            val checker = redGifsClientForTests ?: RedGifsApi.clientFor(ua).newBuilder().callTimeout(CHECK_MS, java.util.concurrent.TimeUnit.MILLISECONDS).build()
             while (true) {
                 kotlinx.coroutines.delay(1000)
                 val w = web ?: return null
@@ -425,7 +447,7 @@ object SessionRenewer {
                     // Skip one that is about to run out (the old one, if the site still had it).
                     if (exp > 0 && exp - System.currentTimeMillis() / 1000 < Session.RENEW_MARGIN_S) { tried += token; seen.stale++; continue }
                     // Before its own login is restored the site uses a visitor token; that one fails this check.
-                    val answer = withContext(Dispatchers.IO) { runCatching { RedGifsApi(token, ua, redGifsClientForTests).checkSignedIn() } }
+                    val answer = withContext(Dispatchers.IO) { runCatching { RedGifsApi(token, ua, checker).checkSignedIn() } }
                     if (answer.isSuccess) { found = true; return token }
                     // Refused: not a signed-in token. No answer (no connection for a moment): asked again on the next look.
                     if (answer.exceptionOrNull() is AuthException) { tried += token; seen.refused++ } else seen.unanswered++

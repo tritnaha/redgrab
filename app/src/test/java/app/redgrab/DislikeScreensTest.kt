@@ -29,6 +29,7 @@ import app.redgrab.ui.RedGrabTheme
 import app.redgrab.ui.SettingsGroup
 import app.redgrab.ui.SettingsScreen
 import app.redgrab.ui.askDislike
+import app.redgrab.ui.WrongSheet
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -111,6 +112,7 @@ class DislikeScreensTest {
                 if (settings) SettingsScreen(vm, {}, {}, false) else DiscoverScreen(vm, {}, {})
                 vm.player?.let { PlayerScreen(vm, it) }
                 vm.disliking?.let { DislikeSheet(vm, it) }
+                vm.correcting?.let { WrongSheet(vm, it) }
                 vm.hidingShown?.let { HidingSheet(vm, it) }
             } } }
         })
@@ -118,7 +120,7 @@ class DislikeScreensTest {
         until("the list isn't there") { ids() == (0..8).toList() && saying("quiet hills") != null }
     }
     @After fun close() {
-        vm.disliking = null; vm.hidingShown = null; vm.player = null; pass(100)
+        vm.disliking = null; vm.correcting = null; vm.hidingShown = null; vm.player = null; pass(100)
         PictureCheck.forTests = null; picture.value = LookModel.State.Missing; words.value = LookModel.State.Missing
         vm.gate.stop(); vm.learnJob?.cancel(); vm.viewJob?.cancel(); vm.modelJob?.cancel(); vm.tagsJob?.cancel(); job.cancel()
     }
@@ -171,7 +173,7 @@ class DislikeScreensTest {
         until("not judged") { ids() == listOf(1, 2, 4, 6, 7, 8) && vm.checkOf(clips[4]) is ClipCheck.Doubtful && vm.checkOf(clips[8]) == ClipCheck.Fine }
         assertEquals(3, vm.discover.hidden)
         press("Blurred: Black men")
-        assertEquals(ClipCheck.Fine, vm.checkOf(clips[4])); assertNull("opened as well", vm.player); assertEquals(listOf("er-4"), vm.dislikes.kinds.single().wrong.map { it.clip })
+        assertEquals(ClipCheck.Fine, vm.checkOf(clips[4])); assertNull("opened as well", vm.player); assertTrue("looking at it says nothing", vm.dislikes.kinds.single().wrong.isEmpty())
         // What was hidden, and one of them back.
         press(" · 3 hidden"); assertNotNull(saying("Hidden · 3")); assertEquals(3, all().count { "Show" in it.words() })
         press("Show"); until("not back") { vm.discover.hidden == 2 }
@@ -191,10 +193,33 @@ class DislikeScreensTest {
         // Doubtful: covered, and shown when asked for.
         vm.closePlayer(); vm.dislike(clips[0], listOf(men)); until("not judged") { vm.checkOf(clips[4]) is ClipCheck.Doubtful }
         vm.player = PlayerSession(vm.discover.items.map { it.id }, vm.discover.items.indexOfFirst { it.id == "er-4" }, vm.discover.items.associateBy { it.id }, browsed = true); pass(400)
-        press("Show it"); assertEquals(ClipCheck.Fine, vm.checkOpen(clips[4])); assertNull(saying("Show it"))
+        assertNull("asked before it is there to see", saying("Wrong")); press("Show it"); assertEquals(ClipCheck.Fine, vm.checkOpen(clips[4])); assertNull(saying("Show it"))
+        // Whether that was right is asked now. Wrong: every other kind is offered, and a line for anything else.
+        assertNotNull(saying("Black men")); assertNotNull(saying("Blurred")); press("Wrong"); assertNotNull(saying("What is it really?")); assertNotNull(saying("Something else")); assertNull("the kind it was taken for", saying("Black man"))
+        for (k in JudgeKind.entries - JudgeKind.BlackMan) assertNotNull(k.label, saying(k.label))
+        press("Cancel"); assertNull(vm.correcting); assertTrue(vm.library.judged.now().told("er-4") == null && vm.dislikes.kinds.single().wrong.isEmpty())
+        press("Wrong"); assertNotNull(saying("None of these")); press("Trans"); assertNull(saying("None of these")); vm.correcting!!.type("a tattoo"); pass(100); press("Done")
+        assertNull(vm.correcting); assertEquals("er-4", vm.player!!.run { ids[index] }); assertEquals("er-4 w b m t \"a tattoo\"", vm.library.judged.now().text().lines()[1]); assertEquals(listOf("er-4"), vm.dislikes.kinds.single().wrong.map { it.clip })
+        // It is marked, and opens with what was said. Changed to right it goes.
+        assertEquals(listOf(true, false), listOf("Wrong", "Right").map { saying(it)!!.config.getOrNull(SemanticsProperties.Selected) }); press("Wrong"); assertEquals(setOf(JudgeKind.Trans) to "a tattoo", vm.correcting!!.run { kinds to words }); press("Cancel")
+        press("Right"); assertFalse(4 in ids()); assertFalse("er-4" in vm.player!!.ids); assertEquals("er-4 r b m m", vm.library.judged.now().text().lines()[1])
+        // A clip there is nothing against isn't asked about.
+        assertNull(saying("Wrong")); assertNull(saying("Right"))
         // A clip that isn't from an online list isn't asked about.
         vm.player = PlayerSession(listOf("er-1"), 0, mapOf("er-1" to clips[1])); pass(400)
         assertNotNull(saying("Close")); vm.discover.items.first().let { assertNull(all().firstOrNull { n -> "Dislike" in n.words() }) }
+    }
+
+    /** What you said is collected under "Dislikes", to be copied or deleted; before there is anything, nothing of it is there. */
+    @Test fun whatWasSaidIsCollectedWithTheDislikes() {
+        PictureCheck.forTests = eye; picture.value = LookModel.State.Ready
+        vm.dislike(clips[0], listOf(men)); vm.library.judged.change { Judgements() }; until("not judged") { vm.checkOf(clips[3]) is ClipCheck.Hidden && vm.checkOf(clips[4]) is ClipCheck.Doubtful }
+        settings = true; vm.hidingShown = Hides.Dislikes; pass(600); assertNull(saying("Corrections")); vm.hidingShown = null
+        vm.callWrong(clips[4], emptySet(), ""); vm.callRight(clips[3])
+        vm.hidingShown = Hides.Dislikes; pass(600); assertNotNull(saying("Corrections")); assertNotNull(saying("1 wrong, 1 right"))
+        press("Copy"); val clip = app.getSystemService(android.content.ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString(); assertEquals("RedGrab judged 2\ner-3 r h m m\ner-4 w b m -", clip)
+        press("Delete corrections"); assertNotNull(saying("Delete 2 corrections?")); press("Delete"); assertTrue(vm.library.judged.now().told.isEmpty()); assertNull(saying("Corrections"))
+        assertEquals("what was learned is gone too", 1, vm.dislikes.kinds.single().toldWrong)
     }
 
     /** What a covered clip would show stays in the player until the next one is loaded: not a glimpse of it, on the way there or by itself. */
@@ -350,13 +375,13 @@ class DislikeScreensTest {
         press("Hidden tags"); assertNull(vm.hidingShown); assertNotNull(vm.identityAsk); vm.identityAsk = null
     }
 
-    /** The four kinds are switched on in Settings as they are, without a clip to start from, and off again. */
-    @Test fun theFourKindsNeedNoClip() {
+    /** The kinds that are offered are switched on in Settings as they are, without a clip to start from, and off again. */
+    @Test fun theOfferedKindsNeedNoClip() {
         PictureCheck.forTests = eye
         until("nothing is listed") { ids().isNotEmpty() }
         val all = ids(); settings = true; vm.settingsPage = SettingsGroup.Browsing; pass(600)
         assertTrue(vm.dislikes.isEmpty); press("Dislikes")
-        for (k in listOf("Black men", "Black women", "Interracial", "Men only")) { assertNotNull(k, saying(k)); assertNull(saying("Forget what $k learned")) }
+        for (k in listOf("Black men", "Black women", "Interracial", "Men only", "Pegging", "Women in charge", "Cuckold", "Drawn or animated")) { assertNotNull(k, saying(k)); assertNull(saying("Forget what $k learned")) }
         press("Hide Black men")
         assertEquals(listOf("Black men"), vm.dislikes.kinds.map { it.label }); assertTrue("a clip was needed", vm.dislikes.list.single().disliked.isEmpty())
         // Back at the list, from its start.
@@ -368,6 +393,17 @@ class DislikeScreensTest {
         vm.hidingShown = null; pass(600); assertNull("what is off is counted", saying("2 kinds"))
         // Kept, and there again when the app starts.
         assertEquals(listOf(false, false), vm.library.dislikes.now().list.map { it.on })
+    }
+
+    /** RedGifs' own tags and its label for a kind are offered under its switch, and only once it is on: each is hidden and shown again by its own tap. */
+    @Test fun tagsAndTheLabelAreOfferedUnderTheSwitch() {
+        PictureCheck.forTests = eye; settings = true; vm.settingsPage = SettingsGroup.Browsing; pass(600); press("Dislikes")
+        for (t in listOf("#Femdom", "#Pegging", "#Cuckold", "Filter: Animated off", "Filter: Gay off")) assertNull(t, saying(t))
+        press("Hide Women in charge"); for (t in listOf("#Femdom", "#Dominatrix", "#Mistress", "#Ballbusting")) assertNotNull(t, saying(t)); assertNull(saying("#Pegging"))
+        assertTrue("nothing is hidden by itself", vm.hiddenTags.isEmpty()); press("#Femdom"); press("#Mistress"); assertEquals(listOf("Femdom", "Mistress"), vm.hiddenTags); press("#Mistress"); assertEquals(listOf("Femdom"), vm.hiddenTags)
+        press("Hide Drawn or animated"); assertTrue("animated" in vm.contentPrefs); press("Filter: Animated off"); assertFalse("animated" in vm.contentPrefs); press("Filter: Animated off"); assertTrue("animated" in vm.contentPrefs)
+        // Off again: the chips go, what you hid stays.
+        press("Hide Women in charge"); assertNull(saying("#Femdom")); assertEquals(listOf("Femdom"), vm.hiddenTags)
     }
 
     @Test fun bothListsAreReachedFromSettings() {

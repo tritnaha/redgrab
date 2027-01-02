@@ -18,12 +18,14 @@ import app.redgrab.ui.ContentPrefsDialog
 import app.redgrab.ui.DiscoverScreen
 import app.redgrab.ui.DislikeDraft
 import app.redgrab.ui.DislikeSheet
+import app.redgrab.ui.askWrong
 import app.redgrab.ui.HiddenHereSheet
 import app.redgrab.ui.Hides
 import app.redgrab.ui.HidingSheet
 import app.redgrab.ui.PlayerScreen
 import app.redgrab.ui.SettingsGroup
 import app.redgrab.ui.SettingsScreen
+import app.redgrab.ui.WrongSheet
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -112,6 +114,7 @@ class DislikeLookTest {
             phone = LookPhone(LookPhone.UPRIGHT, font).also { p -> p.show(vm) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 content()
                 vm.disliking?.let { DislikeSheet(vm, it) }
+                vm.correcting?.let { WrongSheet(vm, it) }
                 vm.hidingShown?.let { HidingSheet(vm, it) }
             } } }
         }
@@ -153,6 +156,7 @@ class DislikeLookTest {
         val d = DislikeDraft(clips[0])
         var over by mutableStateOf<(@androidx.compose.runtime.Composable () -> Unit)?>(null)
         draw("sheet") { vm.disliking = d }
+        draw("sheet-women") { d.toggle(DislikeWords.of(DislikeWords.FEMDOM)) }; d.toggle(DislikeWords.of(DislikeWords.FEMDOM))
         draw("sheet-words") { d.toggle(want); d.type("men with beards, tattoos"); d.toggleTag("Walking") }
         draw("sheet-label-hidden") { d.type("trans") }
         draw("sheet-label") { vm.filterHere(ContentPrefs.ALL.toSet()) }
@@ -182,8 +186,10 @@ class DislikeLookTest {
 
         // The lists, and the way to them.
         vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(DislikeWords.read("men with beards").first()), 2)).with(Dislike(Disliked.By(Creators.by(clips[2])!!), 3)).with(Dislike(Disliked.One("er-look9"), 4)) }
+        for (k in listOf(DislikeWords.FEMDOM, DislikeWords.CUCKOLD, DislikeWords.DRAWN)) vm.switchKind(DislikeWords.of(k), true)
         vm.takeDislikes(); picture.value = LookModel.State.Missing
-        listOf("Rain", "Umbrella hats", "Long walks").forEach { vm.hideTag(it) }
+        listOf("Rain", "Umbrella hats", "Long walks", "Femdom").forEach { vm.hideTag(it) }
+        vm.library.judged.change { j -> (1..23).fold(j) { l, i -> l.with(Told("x$i", i.toLong(), if (i % 5 == 0) Saw.How.Shown else Saw.How.Blurred, "m", if (i % 5 == 0) null else i % 4 != 0, emptySet())) } }
         for (font in listOf(1f, 2f)) {
             val at = if (font > 1) "-large-font" else ""
             show(font) { SettingsScreen(vm, {}, {}, false) }
@@ -194,12 +200,14 @@ class DislikeLookTest {
                 draw("list-newer") { words.value = LookModel.State.Ready; LookModel.of(LookHalf.Picture).newer.value = LookModel.State.Missing }
                 words.value = was; LookModel.of(LookHalf.Picture).newer.value = null
             }
+            vm.hidingShown = Hides.Dislikes; phone!!.pass(1000); phone!!.toEnd(); draw("list-end$at")
             draw("tags$at") { vm.hidingShown = Hides.Tags }
             vm.hidingShown = null
         }
         draw("list-coming") { picture.value = LookModel.State.Fetching(41_000_000, LookHalf.Picture.bytes); vm.hidingShown = Hides.Dislikes }
         vm.hidingShown = null
 
+        for (k in listOf(DislikeWords.FEMDOM, DislikeWords.CUCKOLD, DislikeWords.DRAWN)) vm.switchKind(DislikeWords.of(k), false)
         // The clip view: open, looked at, doubtful.
         PictureCheck.forTests = eye; vm.relearn()
         until("nothing is doubtful") { vm.checkOf(clips[1]) is ClipCheck.Doubtful }
@@ -207,11 +215,22 @@ class DislikeLookTest {
             show(font) { vm.player?.let { PlayerScreen(vm, it) } }
             draw(if (font > 1) "clip-large-font" else "clip") { vm.openOnlinePlayer(vm.discover.items, 0) }
         }
-        draw("clip-blurred") { vm.player = vm.player?.let { p -> p.copy(index = p.ids.indexOf(clips[1].id).coerceAtLeast(0)) } }
+        // (As a picture: the made-up video can't be played, and the row makes way for the word of that.)
+        fun asPicture() { vm.player = vm.player?.let { p -> p.copy(online = p.online + (clips[1].id to clips[1].copy(hd = clips[1].thumb))) } }
+        draw("clip-blurred") { vm.player = vm.player?.let { p -> p.copy(index = p.ids.indexOf(clips[1].id).coerceAtLeast(0)) }; asPicture() }
+        // Opened all the same: whether it was right, and what it is.
+        draw("clip-wrong") { vm.showAnyway(clips[1]) }
+        for (t in listOf("spines", "contact", "house", "atlas", "paper")) draw("clip-wrong-$t") { vm.changeTheme(t) }
+        vm.changeTheme("redgrab")
+        draw("wrong-sheet") { vm.askWrong(clips[1]) }
+        draw("wrong-sheet-said") { vm.correcting!!.run { toggle(JudgeKind.Drawn); type("a statue in a garden") } }
+        draw("clip-wrong-said") { vm.correcting = null; vm.callWrong(clips[1], setOf(JudgeKind.Trans), "a statue in a garden") }
         // The fullest row of buttons with the largest letters. (One that is still being looked at is drawn by DislikeScreensTest.)
         show(2f) { vm.player?.let { PlayerScreen(vm, it) } }
         draw("clip-largest-font") { clips[0].copy(id = "quiethills").let { c -> vm.player = PlayerSession(listOf(c.id), 0, mapOf(c.id to c), browsed = true) } }
-        vm.player = null
+        draw("clip-wrong-largest-font") { vm.openOnlinePlayer(vm.discover.items, vm.discover.items.indexOfFirst { it.id == clips[1].id }); asPicture() }
+        draw("wrong-sheet-largest-font") { vm.askWrong(clips[1]) }
+        vm.correcting = null; vm.player = null
         // Nothing disliked yet.
         vm.library.dislikes.change { Dislikes() }; vm.takeDislikes()
         show(2f) { SettingsScreen(vm, {}, {}, false) }

@@ -16,15 +16,25 @@ import kotlin.random.Random
 
 // "Judge clips": how good the picture check is, by your own eyes. What is picked, what is kept and what comes of it, all of it to be
 // tested without a screen. What runs the page is [Judging]. The answers teach the check nothing and change nothing in the lists.
+// What you say of its verdicts in the lists ([Told]) is kept beside them, and copied with them.
 
-/** What you can say a clip is. [concept]: the kind of the picture check it stands for (it has none for Trans); [letter]: how it is written down. */
-enum class JudgeKind(val label: String, internal val letter: Char, internal val concept: String?) {
+/**
+ * What you can say a clip is. [concept]: the kind of the picture check it stands for (it has none for Trans); [letter]: how it is written
+ * down. [since]: the round of questions it came with: an answer from an earlier one says nothing about it ([Judged.asked]).
+ */
+enum class JudgeKind(val label: String, internal val letter: Char, internal val concept: String?, internal val since: Int = 1) {
     BlackMan("Black man", 'm', DislikeWords.BLACK_MAN), BlackWoman("Black woman", 'w', DislikeWords.BLACK_WOMAN), Interracial("Interracial", 'i', DislikeWords.INTERRACIAL),
-    MenOnly("Men only", 'o', DislikeWords.MEN_ONLY), Trans("Trans", 't', null);
+    MenOnly("Men only", 'o', DislikeWords.MEN_ONLY), Trans("Trans", 't', null),
+    Pegging("Pegging", 'p', DislikeWords.PEGGING, 2), Femdom("Women in charge", 'f', DislikeWords.FEMDOM, 2), Cuckold("Cuckold", 'k', DislikeWords.CUCKOLD, 2), Drawn("Drawn", 'd', DislikeWords.DRAWN, 2);
+
+    /** The name of the rule it is among your dislikes: Trans has one there too. */
+    internal val rule: String get() = concept ?: "trans"
 
     companion object {
         /** The ones the picture check looks for. */
         val CHECKED: List<JudgeKind> = entries.filter { it.concept != null }
+        /** The round of questions that is asked now. */
+        internal val ROUND = entries.maxOf { it.since }
         internal fun of(letter: Char): JudgeKind = entries.first { it.letter == letter }
     }
 }
@@ -44,9 +54,34 @@ data class Saw(val how: How, val by: JudgeKind? = null) {
 /**
  * A clip you were shown. [near]: it was picked because the check was unsure whether it is of this kind; null = by chance. [kinds]: what
  * you said it is, empty = none of these, null = skipped. [words]: a hidden tag or the content filter keeps it out of the lists.
- * [saw]: null as long as the check hasn't looked at it.
+ * [saw]: null as long as the check hasn't looked at it. [asked]: which kinds you were asked about, those up to this round.
  */
-data class Judged(val clip: String, val near: JudgeKind?, val kinds: Set<JudgeKind>?, val words: Boolean = false, val saw: Saw? = null)
+data class Judged(val clip: String, val near: JudgeKind?, val kinds: Set<JudgeKind>?, val words: Boolean = false, val saw: Saw? = null, val asked: Int = JudgeKind.ROUND) {
+    /** Whether the answer says if it is a [k]. */
+    fun says(k: JudgeKind) = kinds != null && (k.since <= asked || k in kinds)
+}
+
+/**
+ * What you said of a clip in the lists. [how]: what the check had done with it, null = it wasn't looking for that; [by]: what it took it
+ * for, a letter of [JudgeKind] or a description in your own words. [right]: what you said to that, null = nothing: you disliked it, and
+ * said what it is. [kinds] and [words]: what it is.
+ */
+data class Told(val clip: String, val at: Long, val how: Saw.How?, val by: String?, val right: Boolean?, val kinds: Set<JudgeKind>, val words: String = "") {
+    /** The check had looked for it and let it through. */
+    val missed get() = right == null && how == Saw.How.Shown
+
+    companion object {
+        /** So many are kept, the newest. */
+        const val MOST = 2000
+        /** What a rule of this [want] is written down as. */
+        internal fun by(want: Want): String = JudgeKind.CHECKED.firstOrNull { it.concept == want.concept }?.letter?.toString() ?: want.text
+        /** The kinds among [wants], and the rest in words. */
+        internal fun split(wants: List<Want>): Pair<Set<JudgeKind>, String> = wants.partition { kind(it) != null }.let { (k, w) -> k.mapNotNullTo(LinkedHashSet(), ::kind) to w.joinToString(", ") { it.text } }
+        /** What was said in words at different times, each once. */
+        internal fun join(vararg words: String?): String = words.flatMap { it.orEmpty().split(", ") }.filter { it.isNotBlank() }.distinct().joinToString(", ")
+        private fun kind(w: Want) = w.concept?.let { c -> JudgeKind.entries.firstOrNull { it.rule == c } }
+    }
+}
 
 /** Of [all] clips the check hides [hidden] and blurs [blurred]. */
 data class Share(val all: Int, val hidden: Int, val blurred: Int) {
@@ -61,11 +96,18 @@ data class Share(val all: Int, val hidden: Int, val blurred: Int) {
     }
 }
 
-/** How the check did on the [clips] picked by chance that have an answer and that it has looked at. [four]: those that are of one of its kinds, by [each] kind too, and for Trans on its own; [none]: those that are none of these. */
-data class Figures(val clips: Int, val four: Share, val each: Map<JudgeKind, Share>, val none: Share)
+/**
+ * How the check did on the [clips] picked by chance that have an answer and that it has looked at. [any]: those that are of one of its
+ * kinds, by [each] kind too, and for Trans on its own; [none]: those that are none of these, of all that you were asked about.
+ * [open]: so many more have an answer and are still to be looked at, after an update all of them.
+ */
+data class Figures(val clips: Int, val any: Share, val each: Map<JudgeKind, Share>, val none: Share, val open: Int = 0)
 
-/** Everything you judged, in that order, skipped ones too, and how many pages of the site's lists were taken for it. A list that is never changed in place. */
-data class Judgements(val list: List<Judged> = emptyList(), val pages: Int = 0) {
+/**
+ * Everything you judged, in that order, skipped ones too, and how many pages of the site's lists were taken for it; and what you said of
+ * clips in the lists ([told]), newest first, each clip once. Lists that are never changed in place.
+ */
+data class Judgements(val list: List<Judged> = emptyList(), val pages: Int = 0, val told: List<Told> = emptyList()) {
     /** How many have an answer. */
     val done: Int by lazy { list.count { it.kinds != null } }
     val finished get() = done >= ALL
@@ -75,53 +117,77 @@ data class Judgements(val list: List<Judged> = emptyList(), val pages: Int = 0) 
     /** What the check made of [clip], for those it hadn't looked at. */
     fun saw(clip: String, s: Saw) = if (list.none { it.clip == clip && it.saw == null }) this else copy(list = list.map { if (it.clip == clip && it.saw == null) it.copy(saw = s) else it })
 
+    fun told(clip: String): Told? = told.firstOrNull { it.clip == clip }
+    /** [t] in place of what was said of that clip before. */
+    fun with(t: Told) = copy(told = (listOf(t) + told.filter { it.clip != t.clip }).take(Told.MOST))
+    /** What was said of [clip] taken back: it is as it [was]. */
+    fun without(clip: String, was: Told?) = copy(told = (told.filter { it.clip != clip } + listOfNotNull(was)).sortedByDescending { it.at })
+    /** How many of each sort, in one line. */
+    fun toldLine(): String = listOf("wrong" to told.count { it.right == false }, "right" to told.count { it.right == true }, "missed" to told.count { it.missed }, "disliked" to told.count { it.right == null && !it.missed })
+        .filter { it.second > 0 }.joinToString(", ") { (what, n) -> "%,d $what".format(n) }
+
     /** Null as long as fewer than [ENOUGH] by chance have an answer. The others were picked to be hard, and would make it look worse than it is. */
     fun figures(): Figures? {
         val said = list.filter { it.near == null && it.kinds != null }
         if (said.size < ENOUGH) return null
         val seen = said.filter { it.saw != null && it.saw.how != Saw.How.Gone }
-        fun share(which: (Set<JudgeKind>) -> Boolean) = Share.of(seen.filter { which(it.kinds!!) })
-        return Figures(seen.size, share { k -> k.any { it.concept != null } }, JudgeKind.entries.associateWith { share { k -> it in k } }, share { it.isEmpty() })
+        fun share(which: (Judged) -> Boolean) = Share.of(seen.filter(which))
+        return Figures(seen.size, share { j -> j.kinds!!.any { it.concept != null } }, JudgeKind.entries.associateWith { k -> share { k in it.kinds!! } }, share { j -> j.kinds!!.isEmpty() && JudgeKind.entries.all(j::says) }, said.count { it.saw == null })
     }
 
     /** One line for the list it is opened from. */
     fun line(): String {
         if (done == 0) return "Not started"
         val f = figures()
-        return listOfNotNull("${minOf(done, ALL)} of $ALL", listOfNotNull(f?.four?.percent?.let { "$it% hidden" }, f?.none?.percent?.let { "$it% wrongly" }).joinToString(", ").ifEmpty { null }).joinToString(" · ")
+        return listOfNotNull("${minOf(done, ALL)} of $ALL", listOfNotNull(f?.any?.percent?.let { "$it% hidden" }, f?.none?.percent?.let { "$it% wrongly" }).joinToString(", ").ifEmpty { null }).joinToString(" · ")
     }
 
-    /** What is copied for training: the clips' names on RedGifs, how each was picked, and your answers. Skipped ones say nothing. */
-    fun text(): String = (listOf(HEAD) + list.filter { it.kinds != null }.map { "${it.clip} ${if (it.near == null) 'c' else 'n'} ${letters(it.kinds!!)}" }).joinToString("\n")
+    /**
+     * What is copied for training: the clips' names on RedGifs, how each was picked (c, n), your answers, and the round they are from when it
+     * isn't the last one; skipped ones say nothing. Then what you said in the lists: w, r or d (wrong, right, disliked), what the check had
+     * done (h, b or s: hidden, blurred, shown; - when it wasn't looking for that), what it took it for, what it is, and that in your words.
+     */
+    fun text(): String = (listOf(HEAD) + list.filter { it.kinds != null }.map { "${it.clip} ${if (it.near == null) 'c' else 'n'} ${letters(it.kinds!!)}${if (it.asked < JudgeKind.ROUND) " ${it.asked}" else ""}" } +
+        told.map { t -> listOfNotNull(t.clip, when (t.right) { false -> "w"; true -> "r"; null -> "d" }, when (t.how) { Saw.How.Hidden -> "h"; Saw.How.Blurred -> "b"; Saw.How.Shown -> "s"; else -> "-" },
+            t.by?.let { if (it.length == 1) it else JSONObject.quote(it) } ?: "-", letters(t.kinds), t.words.ifEmpty { null }?.let(JSONObject::quote)).joinToString(" ") }).joinToString("\n")
 
-    fun json(): JSONObject = JSONObject().put("format", 1).put("model", Dislikes.MODEL).put("pages", pages).put("clips", JSONArray().also { a -> list.forEach { a.put(json(it)) } })
+    fun json(): JSONObject = JSONObject().put("format", 2).put("model", Dislikes.MODEL).put("lines", LINES).put("pages", pages).put("clips", JSONArray().also { a -> list.forEach { a.put(json(it)) } })
+        .also { o -> if (told.isNotEmpty()) o.put("told", JSONArray().also { a -> told.forEach { a.put(json(it)) } }) }
 
     companion object {
-        const val CHANCE = 250
-        const val NEAR = 150
+        const val CHANCE = 350
+        const val NEAR = 250
         const val ALL = CHANCE + NEAR
         /** So many by chance before there are figures. */
         const val ENOUGH = 100
-        const val HEAD = "RedGrab judged 1"
+        const val HEAD = "RedGrab judged 2"
+        /** Counts up with the kinds' lines and limits (look/heads.bin, heads.json): what earlier ones made of a clip is not what these do. */
+        const val LINES = 2
 
         private fun letters(k: Set<JudgeKind>) = k.sorted().joinToString("") { it.letter.toString() }.ifEmpty { "-" }
         private fun kinds(s: String): Set<JudgeKind> = if (s == "-") emptySet() else s.mapTo(LinkedHashSet(), JudgeKind::of).also { require(it.isNotEmpty()) }
 
         private fun json(j: Judged) = JSONObject().put("id", j.clip).putOpt("near", j.near?.letter?.toString()).putOpt("is", j.kinds?.let(::letters)).also { o ->
             if (j.words) o.put("words", true)
+            o.put("asked", j.asked)
             j.saw?.let { o.put("saw", it.how.name).putOpt("by", it.by?.letter?.toString()) }
         }
 
-        /** An entry that can't be read is left out. What another model made of the pictures says nothing about this one: they are looked at again. */
+        private fun json(t: Told) = JSONObject().put("id", t.clip).put("at", t.at).putOpt("how", t.how?.name).putOpt("by", t.by).putOpt("right", t.right).put("is", letters(t.kinds)).putOpt("words", t.words.ifEmpty { null })
+        private fun told(o: JSONObject) = Told(o.getString("id").also { require(Clip.validId(it)) }, o.optLong("at"), if (o.has("how")) Saw.How.valueOf(o.getString("how")) else null,
+            if (o.has("by")) o.getString("by") else null, if (o.has("right")) o.getBoolean("right") else null, kinds(o.getString("is")), o.optString("words"))
+
+        /** An entry that can't be read is left out. What another model, or the same one with other lines, made of the pictures says nothing about this one: they are looked at again. */
         fun read(o: JSONObject): Judgements {
-            val a = o.getJSONArray("clips"); val same = o.optString("model") == Dislikes.MODEL
-            return Judgements((0 until a.length()).mapNotNull { i -> runCatching { one(a.getJSONObject(i), same) }.getOrNull() }.distinctBy { it.clip }, o.optInt("pages").coerceAtLeast(0))
+            val a = o.getJSONArray("clips"); val same = o.optString("model") == Dislikes.MODEL && o.optInt("lines", 1) == LINES
+            return Judgements((0 until a.length()).mapNotNull { i -> runCatching { one(a.getJSONObject(i), same) }.getOrNull() }.distinctBy { it.clip }, o.optInt("pages").coerceAtLeast(0),
+                o.optJSONArray("told")?.let { t -> (0 until t.length()).mapNotNull { i -> runCatching { told(t.getJSONObject(i)) }.getOrNull() } }.orEmpty().distinctBy { it.clip })
         }
 
         private fun one(o: JSONObject, same: Boolean): Judged {
             fun kind(k: String) = if (o.has(k)) JudgeKind.of(o.getString(k).single()) else null
             return Judged(o.getString("id").also { require(Clip.validId(it)) }, kind("near"), if (o.has("is")) kinds(o.getString("is")) else null, o.optBoolean("words"),
-                if (same && o.has("saw")) Saw(Saw.How.valueOf(o.getString("saw")), kind("by")) else null)
+                if (o.has("saw")) Saw(Saw.How.valueOf(o.getString("saw")), kind("by")).takeIf { same || it.how == Saw.How.Gone } else null, o.optInt("asked", 1).coerceIn(1, JudgeKind.ROUND))
         }
     }
 }
@@ -186,8 +252,8 @@ class JudgeStore(private val file: File, private val later: (() -> Unit) -> Unit
         if (changed) later(::save)
     }
 
-    /** Forgets all of it, also what was set aside because it couldn't be read. */
-    fun clear() { change { Judgements() }; later { synchronized(writing) { damaged.delete() } } }
+    /** Forgets every answer, also what was set aside because it couldn't be read. What was said in the lists stays. */
+    fun clear() { change { Judgements(told = it.told) }; later { synchronized(writing) { damaged.delete() } } }
 
     private fun save() { synchronized(writing) {
         val f = AtomicFile(file); val j = held.value ?: return

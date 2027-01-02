@@ -175,7 +175,7 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
     private fun give(answer: Set<JudgeKind>?) {
         val p = past
         if (p != null) {
-            store.change { j -> j.copy(list = j.list.mapIndexed { i, it -> if (i == p) it.copy(kinds = answer) else it }) }
+            store.change { j -> j.copy(list = j.list.mapIndexed { i, it -> if (i == p) it.copy(kinds = answer, asked = JudgeKind.ROUND) else it }) }
             past = (p + 1).takeIf { it < store.now().list.size }
         } else {
             val n = next.removeFirstOrNull() ?: return
@@ -233,7 +233,8 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
     private fun fill() {
         if (open && wantsPage()) load()
         while (looking.size < LOOKS) look(toLook() ?: break)
-        if (open && !fetching && missed < TRIES) owed().firstOrNull { it !in clips && tryable(it) }?.let(::fetch)
+        // (Not further ahead than they are looked at: closed, no more than these are left, and the lists have the check to themselves.)
+        if (open && !fetching && missed < TRIES) owed().filter(::tryable).let { l -> if (l.count { it in clips } < LOOKS) l.firstOrNull { it !in clips }?.let(::fetch) }
         // Nothing to show, and nothing on its way that could change that.
         if (open && past == null && clip == null && error == null && !finished && store.flow.value != null && !loading && !wantsPage() && (silent || pool.none { tryable(it.id) }))
             error = if (silent && store.now().left(false) <= 0) "The picture check doesn't answer" else "No more clips for now"
@@ -241,8 +242,8 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
 
     private fun tryable(id: String) = id !in seen && (vain[id] ?: 0) < TRIES
     private fun ready(c: Clip) = tryable(c.id) && c.id !in looking && now() >= (rest[c.id] ?: 0)
-    /** Judged, and not looked at yet. */
-    private fun owed(): List<String> = store.flow.value?.list.orEmpty().filter { it.kinds != null && it.saw == null }.map { it.clip }
+    /** Judged, and not looked at yet. (Those by chance: what it makes of the others isn't counted.) */
+    private fun owed(): List<String> = store.flow.value?.list.orEmpty().filter { it.near == null && it.kinds != null && it.saw == null }.map { it.clip }
 
     /**
      * What is looked at next: what is shown soon, and beside it the ones the near ones are picked from as long as none is there (the two
@@ -298,7 +299,7 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
     private fun fetch(id: String) {
         fetching = true
         run {
-            delay(PAUSE_MS)
+            delay(AGAIN_MS)
             val c = try { from.clip(id) } catch (e: CancellationException) { throw e } catch (e: Exception) { fetching = false; vain[id] = TRIES; missed++; pump(); return@run }
             fetching = false; missed = 0
             if (c?.thumb != null) clips[id] = c else store.change { it.saw(id, Saw(Saw.How.Gone)) }
@@ -346,12 +347,14 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
         const val AHEAD = 2
         const val LOW = 8
         const val LOOKS = 2
-        /** So many are looked at for each one near the line: about 750 for the 150. And of so many at least one is picked. */
+        /** So many are looked at for each one near the line: about 1,250 for the 250. And of so many at least one is picked. */
         const val EACH = 5
         const val ENOUGH = 20
         /** So many pages at most without an answer. */
         const val PAGES = 4
         const val PAUSE_MS = 250L
+        /** Between two that are asked for by their names: after an update with other lines that is every one judged so far. */
+        const val AGAIN_MS = 1_500L
         const val TRIES = 3
         /** So many looks in a row without an answer, and it is said. */
         const val SILENT = 6

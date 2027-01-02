@@ -46,6 +46,15 @@ class DislikeDraftTest {
         d.type(""); assertFalse(d.vague)
     }
 
+    /** The kinds a picture often doesn't show bring RedGifs' tags for them along; what was picked with a kind goes with it. */
+    @Test fun aKindBringsItsTags() {
+        val women = DislikeWords.of(DislikeWords.FEMDOM); val d = DislikeDraft(clip.copy(tags = listOf("Rain", "femdom")))
+        assertEquals(listOf("Rain", "femdom"), d.offered); d.toggle(women); assertEquals("each once, as the clip has it", listOf("Rain", "femdom", "Dominatrix", "Mistress", "Ballbusting"), d.offered)
+        assertTrue("nothing is ticked by itself", d.tagsOn.isEmpty()); d.toggleTag("Mistress"); d.toggleTag("Rain"); assertEquals(listOf("Rain", "Mistress"), d.tagsOn)
+        d.toggle(women); assertEquals(listOf("Rain"), d.tagsOn); d.toggleTag("Rain"); assertFalse("nothing that can't be seen is hidden", d.any)
+        d.type("pegging"); assertEquals(listOf("Rain", "femdom", "Pegging"), d.offered)
+    }
+
     @Test fun theSameThingTwiceIsOne() {
         val d = DislikeDraft(clip); d.toggle(men); d.type("black men")
         assertEquals(listOf(DislikeWords.label(men)), d.labels()); assertFalse(d.ownWords)

@@ -21,13 +21,26 @@ object DislikeWords {
     const val INTERRACIAL = "interracial"
     /** Men having sex with men, or a man on his own. Never a clip with a woman in it. */
     const val MEN_ONLY = "men only"
+    const val PEGGING = "pegging"
+    /** A woman in charge of a man. Not a woman who is the one below. */
+    const val FEMDOM = "femdom"
+    const val CUCKOLD = "cuckold"
+    /** Drawn or made on a computer. */
+    const val DRAWN = "cartoon"
 
-    private val WRITTEN = linkedMapOf(BLACK_MAN to "black men", BLACK_WOMAN to "black women", INTERRACIAL to INTERRACIAL, MEN_ONLY to MEN_ONLY)
+    private val WRITTEN = linkedMapOf(BLACK_MAN to "black men", BLACK_WOMAN to "black women", INTERRACIAL to INTERRACIAL, MEN_ONLY to MEN_ONLY,
+        PEGGING to PEGGING, FEMDOM to "women in charge", CUCKOLD to CUCKOLD, DRAWN to "drawn or animated")
 
     fun of(concept: String) = Want(concept, WRITTEN[concept] ?: concept)
 
-    /** The four offered first. */
+    /** The ones offered by name, each with its switch. */
     val MAIN: List<Want> = WRITTEN.keys.map(::of)
+
+    /** RedGifs' own tags for kinds a picture shows only now and then: offered beside them, as hidden tags like any other. */
+    val TAGS: Map<String, List<String>> = mapOf(PEGGING to listOf("Pegging"), FEMDOM to listOf("Femdom", "Dominatrix", "Mistress", "Ballbusting"), CUCKOLD to listOf("Cuckold"))
+
+    /** The labels of the content filter that stand for just a kind: [ContentPrefs]. */
+    val LABELS: Map<String, String> = mapOf(MEN_ONLY to "gay", "trans" to "trans", DRAWN to "animated")
 
     /** For a chip: "Black men", "Men only", "Women with glasses". */
     fun label(w: Want): String = w.text.replaceFirstChar { it.uppercase() }
@@ -119,7 +132,7 @@ object DislikeWords {
         """(?<=\w)\.(?:com|net|org|tv)\b|\be\.g\.?|\bi\.e\.?""" to " ", """\s[-–—]+\s|^\s*[-–—*•]+|\n\s*[-–—*•]+""" to "\n", """(?<=^|\s)\d{1,2}[.)](?=\s)""" to "\n",
         // "Male(s)", "#BBC #Black": one word, and a list.
         """(?<=[a-z])\((e?s|[aeo])\)""" to "$1", """(?<=\S)\s+#(?=\S)""" to ", ", """\bb ?[/&] ?w\b""" to "black and white",
-        """[-_()\[\]"“”„«»*#~<>]""" to " ", """\bw/o\b""" to "without", """\bw/""" to "with ", """\bwith (?:or|and|/) ?without\b""" to "with",
+        """[-_()\[\]"“”„«»*#~<>]""" to " ", """\b(?:cbt\s+)?cock\s*(?:and|&|n)\s*balls?\s+torture\b(?:\s+cbt\b)?""" to "cbt", """\bw/o\b""" to "without", """\bw/""" to "with ", """\bwith (?:or|and|/) ?without\b""" to "with",
         """\b(do|does|did|is|are|was|were|could|would|should|ca|wo)(?:n | )?not\b""" to "$1nt", """\bcan ?not\b""" to "cant", """\b(?:i ?a?m|as) (?:totally |very |just )?(?:a )?(?:straight|hetero)(?: (?:man|guy|dude|male))?\b""" to " , ",
         """\bmore than (?:one|two|1|2)\b""" to "several", """\b(?:can|could|would) (?:do|live|be fine) without\b""" to " ", """\bmake ?up\b""" to "makeup",
         // "Only straight" is said of what may stay: without the gay part.
@@ -436,7 +449,12 @@ object DislikeWords {
         put("hairy", "hairy, hairy pussy, hairy pussies, hairy women, hairy woman, hairy girls, hairy armpits, armpit hair, pubic hair, pubes, body hair, bush, hairy bush")
         who("tattoos", "tattooed"); put("tattoos", "tattoo, tats, women with tattoos, girls with tattoos, people with tattoos")
         put("feet", "feet, foot, foot fetish, footjob, foot job, toes, soles, barefoot, bare feet, foot worship, feet worship")
-        put("cartoon", "cartoon, hentai, anime, animated, animation, 3d, cgi, sfm, rule34, rule 34, drawing, drawn")
+        put(DRAWN, "cartoon, hentai, anime, animated, animation, 3d, cgi, sfm, rule34, rule 34, drawing, drawn, manga, toon, 3d animation, 3d hentai, 3d animated, computer animated, computer animation, drawn or animated")
+        put(PEGGING, "pegging, pegged, men getting pegged, guys getting pegged, women pegging men, girls pegging guys, strap on, women with strap ons, girls with strap ons, strap ons, women with strap on, girls with strap on")
+        // (The owner says "femsub" for a woman in charge.)
+        put(FEMDOM, "femdom, fem dom, femsub, fem sub, female domination, female dominance, female dom, female led, dominatrix, dominatrixes, mistress, mistresses, domme, goddess worship, findom, ballbusting, ball busting, cbt, " +
+            "women in charge, girls in charge, dominant women, dominating women, dom women, women dominating men, girls dominating guys, women who dominate")
+        put(CUCKOLD, "cuckold, cuckolding, cuck, cuckold husband, cuck husband")
         put("toys", "toy, sex toy, dildo, vibrator"); put("bondage", "bondage, bdsm, tied up, being tied up, rope, ropes"); put("group", "group, group sex, gangbang, orgy, orgies")
         put("pee", "pee, peeing, piss, pissing, golden shower, watersport, urine"); put("outdoors", "outdoor, outside, public, public sex, in public, outdoor sex, sex outside")
         who("pregnant", "pregnant"); put("pregnant", "pregnancy, preggo")

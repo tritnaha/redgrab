@@ -38,7 +38,8 @@ sealed interface Disliked {
 
 /**
  * A clip a description learns from. [v]: what the picture check made of its picture ([Vec]); null as long as nobody has looked, and
- * again when another model comes. [thumb] is where its picture is, so that it can be looked at then.
+ * again when another model comes. [thumb] is where its picture is, so that it can be looked at then. [at] below 0: among the wrong ones
+ * only because it was opened then, which up to 13.129 was taken for that: it stays shown, and nothing is learned from it.
  */
 data class Example(val clip: String, val at: Long, val v: String? = null, val thumb: String? = null)
 
@@ -52,6 +53,10 @@ data class Dislike(
 ) {
     val key get() = what.key
     val label get() = what.label
+    /** So many clips it has learned from. */
+    val learned get() = disliked.size + toldWrong
+    /** Those you said it was wrong about. */
+    val toldWrong get() = wrong.count { it.at > 0 }
 
     /** With [e] among the disliked, or among the wrong ones: a clip is in one of the two, as you said last. */
     fun with(e: Example, wrong: Boolean): Dislike {
@@ -63,9 +68,12 @@ data class Dislike(
             wrong = Dislikes.kept(if (wrong) listOf(full) + others(this.wrong) else others(this.wrong)))
     }
 
+    /** Without [clip] among the disliked. */
+    fun notOf(clip: String) = if (disliked.none { it.clip == clip }) this else copy(disliked = disliked.filter { it.clip != clip })
+
     /** What was said of [clip] taken back: that, and whether it is on, is as it [was]. What was said of other clips since, and learned, stays. */
     fun without(clip: String, was: Dislike): Dislike {
-        fun back(now: List<Example>, then: List<Example>) = Dislikes.kept((now.filter { it.clip != clip } + then.filter { it.clip == clip }).sortedByDescending { it.at })
+        fun back(now: List<Example>, then: List<Example>) = Dislikes.kept((now.filter { it.clip != clip } + then.filter { it.clip == clip }).sortedByDescending { abs(it.at) })
         return copy(on = was.on, switched = was.switched, disliked = back(disliked, was.disliked), wrong = back(wrong, was.wrong))
     }
 
@@ -118,7 +126,7 @@ data class Dislikes(val list: List<Dislike> = emptyList()) {
     fun with(d: Dislike) = Dislikes(if (this[d.key] != null) list.map { if (it.key == d.key) d else it } else listOf(d) + list)
     fun without(key: String) = if (this[key] == null) this else Dislikes(list.filter { it.key != key })
 
-    fun json(): JSONObject = JSONObject().put("format", 1).put("model", MODEL).put("rules", JSONArray().also { a -> list.forEach { a.put(json(it)) } })
+    fun json(): JSONObject = JSONObject().put("format", 2).put("model", MODEL).put("rules", JSONArray().also { a -> list.forEach { a.put(json(it)) } })
 
     companion object {
         /** The model the vectors are of ([LookModel]): those of another one say nothing to it. (The file "look-2" is the same one, rounded otherwise.) */
@@ -151,14 +159,21 @@ data class Dislikes(val list: List<Dislike> = emptyList()) {
          * made of pictures and words is dropped, and the pictures are looked at again. Throws only when it is no list of rules at all.
          */
         fun read(o: JSONObject): Dislikes {
-            val a = o.getJSONArray("rules"); val same = o.optString("model") == MODEL
-            return Dislikes((0 until a.length()).mapNotNull { i -> runCatching { one(a.getJSONObject(i), same) }.getOrNull() }.distinctBy { it.key })
+            val a = o.getJSONArray("rules"); val same = o.optString("model") == MODEL; val said = o.optInt("format", 1) >= 2
+            return Dislikes((0 until a.length()).mapNotNull { i -> runCatching { one(a.getJSONObject(i), same, said) }.getOrNull() }.groupBy { it.key }.values.map(::one))
         }
 
-        private fun one(o: JSONObject, same: Boolean): Dislike {
+        /** What was typed twice in other words, and is one kind by now: it hides as long as one of them did. */
+        private fun one(same: List<Dislike>): Dislike = same.reduce(::both).let { d -> same.filter { it.on }.maxByOrNull { it.switched }?.let { d.copy(on = true, switched = it.switched) } ?: d }
+
+        /** [said]: what stands there as wrong was called so, not only opened. */
+        private fun one(o: JSONObject, same: Boolean, said: Boolean): Dislike {
             fun word(k: String, most: Int) = o.getString(k).also { require(it.isNotBlank() && it.length <= most) }
             val what = when {
-                o.has("text") -> Disliked.Kind(Want(if (o.has("concept")) word("concept", 60) else null, word("text", 600)))
+                // (A known kind is called what it is called now: "cartoon" was its name here once.)
+                o.has("concept") -> Disliked.Kind(DislikeWords.of(word("concept", 60)))
+                // (What was typed up to 13.129 may be a kind of its own by now: "pegging" was only words then.)
+                o.has("text") -> word("text", 600).let { t -> Disliked.Kind((if (said) null else DislikeWords.read(t).singleOrNull()?.takeIf { it.concept != null }) ?: Want(null, t)) }
                 o.has("site") -> Disliked.By(Creators.Creator(OnlineSource.valueOf(o.getString("site")), word("name", 200)))
                 else -> Disliked.One(word("clip", 80).also { require(Clip.validId(it)) })
             }
@@ -166,20 +181,22 @@ data class Dislikes(val list: List<Dislike> = emptyList()) {
                 Example(e.optString("clip").takeIf(Clip::validId) ?: return@mapNotNull null, e.optLong("at"), if (same && e.has("v")) e.getString("v") else null,
                     e.optString("thumb").takeIf { it.startsWith("http") && it.length < 2000 }) }.distinctBy { it.clip }
             val made = o.optLong("made")
-            val wrong = examples("wrong"); val not = wrong.mapTo(HashSet()) { it.clip }
+            val wrong = examples("wrong").map { if (said) it else Example(it.clip, -it.at) }; val not = wrong.mapTo(HashSet()) { it.clip }
             return Dislike(what, made, o.optBoolean("on", true), o.optLong("switched", made), kept(examples("disliked").filter { it.clip !in not }), kept(wrong), if (same && o.has("said")) o.getString("said") else null)
+        }
+
+        /** One of two of the same kind: it learns from the clips of both, and is on or off as it was switched last. */
+        private fun both(a: Dislike, b: Dislike): Dislike {
+            // A clip that is an example here and a mistake there: whichever was said last.
+            val all = (a.disliked.map { it to false } + a.wrong.map { it to true } + b.disliked.map { it to false } + b.wrong.map { it to true })
+                .groupBy { it.first.clip }.values.map { same -> same.maxBy { abs(it.first.at) }.let { (e, w) -> e.copy(v = same.firstNotNullOfOrNull { it.first.v }, thumb = same.firstNotNullOfOrNull { it.first.thumb }) to w } }
+                .sortedByDescending { abs(it.first.at) }
+            val last = if (b.switched > a.switched) b else a
+            return a.copy(made = minOf(a.made, b.made), on = last.on, switched = last.switched, disliked = kept(all.filter { !it.second }.map { it.first }), wrong = kept(all.filter { it.second }.map { it.first }), said = a.said ?: b.said)
         }
 
         /** A backup's rules added to yours: what both have learns from the clips of both, and is on or off as it was switched last. */
         fun merge(mine: Dislikes, theirs: Dislikes): Dislikes {
-            fun both(a: Dislike, b: Dislike): Dislike {
-                // A clip that is an example here and a mistake there: whichever was said last.
-                val all = (a.disliked.map { it to false } + a.wrong.map { it to true } + b.disliked.map { it to false } + b.wrong.map { it to true })
-                    .groupBy { it.first.clip }.values.map { same -> same.maxBy { it.first.at }.let { (e, w) -> e.copy(v = same.firstNotNullOfOrNull { it.first.v }, thumb = same.firstNotNullOfOrNull { it.first.thumb }) to w } }
-                    .sortedByDescending { it.first.at }
-                val last = if (b.switched > a.switched) b else a
-                return a.copy(made = minOf(a.made, b.made), on = last.on, switched = last.switched, disliked = kept(all.filter { !it.second }.map { it.first }), wrong = kept(all.filter { it.second }.map { it.first }), said = a.said ?: b.said)
-            }
             return Dislikes(mine.list.map { m -> theirs[m.key]?.let { both(m, it) } ?: m } + theirs.list.filter { mine[it.key] == null })
         }
     }
