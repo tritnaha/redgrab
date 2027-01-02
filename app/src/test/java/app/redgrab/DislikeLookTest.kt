@@ -18,14 +18,14 @@ import app.redgrab.ui.ContentPrefsDialog
 import app.redgrab.ui.DiscoverScreen
 import app.redgrab.ui.DislikeDraft
 import app.redgrab.ui.DislikeSheet
-import app.redgrab.ui.askWrong
+import app.redgrab.ui.askDislike
+import app.redgrab.ui.wrongDraft
 import app.redgrab.ui.HiddenHereSheet
 import app.redgrab.ui.Hides
 import app.redgrab.ui.HidingSheet
 import app.redgrab.ui.PlayerScreen
 import app.redgrab.ui.SettingsGroup
 import app.redgrab.ui.SettingsScreen
-import app.redgrab.ui.WrongSheet
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -114,7 +114,6 @@ class DislikeLookTest {
             phone = LookPhone(LookPhone.UPRIGHT, font).also { p -> p.show(vm) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 content()
                 vm.disliking?.let { DislikeSheet(vm, it) }
-                vm.correcting?.let { WrongSheet(vm, it) }
                 vm.hidingShown?.let { HidingSheet(vm, it) }
             } } }
         }
@@ -218,19 +217,22 @@ class DislikeLookTest {
         // (As a picture: the made-up video can't be played, and the row makes way for the word of that.)
         fun asPicture() { vm.player = vm.player?.let { p -> p.copy(online = p.online + (clips[1].id to clips[1].copy(hd = clips[1].thumb))) } }
         draw("clip-blurred") { vm.player = vm.player?.let { p -> p.copy(index = p.ids.indexOf(clips[1].id).coerceAtLeast(0)) }; asPicture() }
-        // Opened all the same: whether it was right, and what it is.
-        draw("clip-wrong") { vm.showAnyway(clips[1]) }
-        for (t in listOf("spines", "contact", "house", "atlas", "paper")) draw("clip-wrong-$t") { vm.changeTheme(t) }
+        // Opened all the same, and the thumbs-down: what it was blurred for, whether that was wrong, and what it is.
+        draw("clip-shown") { vm.showAnyway(clips[1]) }
+        draw("wrong") { vm.askDislike(clips[1]) }
+        for (t in listOf("spines", "contact", "house", "atlas", "paper")) draw("wrong-$t") { vm.changeTheme(t) }
         vm.changeTheme("redgrab")
-        draw("wrong-sheet") { vm.askWrong(clips[1]) }
-        draw("wrong-sheet-said") { vm.correcting!!.run { toggle(JudgeKind.Drawn); type("a statue in a garden") } }
-        draw("clip-wrong-said") { vm.correcting = null; vm.callWrong(clips[1], setOf(JudgeKind.Trans), "a statue in a garden") }
+        draw("wrong-sheet") { vm.disliking!!.wrong = vm.wrongDraft(clips[1]) }
+        draw("wrong-sheet-said") { vm.disliking!!.wrong!!.run { toggle(JudgeKind.Drawn); type("a statue in a garden") } }
+        draw("wrong-said") { vm.callWrong(clips[1], setOf(JudgeKind.Trans), "a statue in a garden"); vm.askDislike(clips[1]) }
+        vm.disliking = null
         // The fullest row of buttons with the largest letters. (One that is still being looked at is drawn by DislikeScreensTest.)
         show(2f) { vm.player?.let { PlayerScreen(vm, it) } }
         draw("clip-largest-font") { clips[0].copy(id = "quiethills").let { c -> vm.player = PlayerSession(listOf(c.id), 0, mapOf(c.id to c), browsed = true) } }
-        draw("clip-wrong-largest-font") { vm.openOnlinePlayer(vm.discover.items, vm.discover.items.indexOfFirst { it.id == clips[1].id }); asPicture() }
-        draw("wrong-sheet-largest-font") { vm.askWrong(clips[1]) }
-        vm.correcting = null; vm.player = null
+        draw("clip-shown-largest-font") { vm.openOnlinePlayer(vm.discover.items, vm.discover.items.indexOfFirst { it.id == clips[1].id }); asPicture() }
+        draw("wrong-largest-font") { vm.askDislike(clips[1]) }
+        draw("wrong-sheet-largest-font") { vm.disliking!!.wrong = vm.wrongDraft(clips[1]) }
+        vm.disliking = null; vm.player = null
         // Nothing disliked yet.
         vm.library.dislikes.change { Dislikes() }; vm.takeDislikes()
         show(2f) { SettingsScreen(vm, {}, {}, false) }

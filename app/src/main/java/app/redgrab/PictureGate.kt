@@ -33,7 +33,7 @@ sealed interface ClipCheck {
 /** What is against it, if anything is. */
 internal val ClipCheck.why: Why? get() = (this as? ClipCheck.Doubtful)?.why ?: (this as? ClipCheck.Hidden)?.why
 
-/** One description, ready to judge by: its [line] with what it has learned, and the clips you said it was [wrong] about. */
+/** One description, ready to judge by: its [line], and the clips you said it was [wrong] about. */
 class KindLine(val rule: Dislike, val line: LookLine) {
     private val want = (rule.what as Disliked.Kind).want
     private val wrong = rule.wrong.mapTo(HashSet()) { it.clip }
@@ -81,10 +81,11 @@ class KindLine(val rule: Dislike, val line: LookLine) {
 /**
  * Looks at the pictures of the list on screen by your descriptions, ahead of the scroll, and says of each clip how it stands
  * ([check]). A clip that clearly is of a kind you don't want is handed to [takeOut]; one that is on screen already is only shut.
+ * What there is something against is told to [caught], however it is shown.
  * Nothing is shown before it was looked at. Without a description it does nothing at all. Everything here runs on the main
  * thread; the looking itself doesn't ([Looker]).
  */
-class PictureGate(private val scope: CoroutineScope, private val looker: () -> Looker, private val now: () -> Long = SystemClock::elapsedRealtime, private val pace: LookPace = LookPace(), private val takeOut: (Map<String, Why>) -> Unit) {
+class PictureGate(private val scope: CoroutineScope, private val looker: () -> Looker, private val now: () -> Long = SystemClock::elapsedRealtime, private val pace: LookPace = LookPace(), private val caught: (Clip, ClipCheck) -> Unit = { _, _ -> }, private val takeOut: (Map<String, Why>) -> Unit) {
     /**
      * What is on screen. [open]: the clip that is open, then the ones after it, whether the list still has them or not. [exempt]:
      * descriptions the list was opened for; they do count for [picks], the clips where it ends. [drawn]: false while another screen or
@@ -152,12 +153,15 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
         // Something more to judge by, or something learned.
         val more = lines.any { l -> this.lines.none { it.key == l.key && it.line === l.line } }
         val here = all().mapTo(HashSet()) { it.id }; val open = view.visible.filter { view.drawn && it in here && check(it) == ClipCheck.Fine } + listOfNotNull(view.open.firstOrNull()?.id)
+        // (Called wrong or asked for until now, and not any more: it was never looked at by these.)
+        val shut = this.shown - shown
         this.lines = lines; this.shown = shown; round++; going.clear()
         for (m in marks.values) {
             m.anew()
             // (The others may have something against it as well: they are asked first.)
             if (m.check.why?.rule?.let { r -> lines.none { it.key == r } } == true) m.check = ClipCheck.Waiting
         }
+        for (id in shut) if (id !in open) marks[id]?.let { if (it.check == ClipCheck.Fine) it.check = ClipCheck.Waiting }
         on = true
         if (more) {
             val stays = shown + open
@@ -290,6 +294,7 @@ class PictureGate(private val scope: CoroutineScope, private val looker: () -> L
         // (Shown by you while it was being looked at.)
         val verdict = if (c.id in shown) ClipCheck.Fine else found
         m.round = round
+        if (verdict.why != null) caught(c, verdict)
         if (verdict !is ClipCheck.Hidden || !mayGo(c.id, m)) {
             going -= c.id
             if (verdict is ClipCheck.Hidden) shut(c.id, m, verdict)

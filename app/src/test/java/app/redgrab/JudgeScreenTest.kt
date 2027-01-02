@@ -63,7 +63,8 @@ class JudgeScreenTest {
     private fun signIn() {
         redGifsClientForTests = OkHttpClient.Builder().addInterceptor { c ->
             val u = c.request().url; asked += "${u.encodedPath}?${u.query.orEmpty()}"; slow?.await()
-            val body = if (code == 429) """{"error":{"subject":"x"}}""" else if (u.encodedPath != "/v2/gifs/search") "{}" else JSONObject().put("page", 1).put("pages", 99).put("gifs", JSONArray((0 until 40).map { i -> gif("${u.queryParameter("order")}${u.queryParameter("page")}x$i", i) })).toString()
+            val one = u.encodedPath.removePrefix("/v2/gifs/").takeIf { it != u.encodedPath && it != "search" }
+            val body = if (one != null) JSONObject().put("gif", gif(one, 0)).toString() else if (code == 429) """{"error":{"subject":"x"}}""" else if (u.encodedPath != "/v2/gifs/search") "{}" else JSONObject().put("page", 1).put("pages", 99).put("gifs", JSONArray((0 until 40).map { i -> gif("${u.queryParameter("order")}${u.queryParameter("page")}x$i", i) })).toString()
             Response.Builder().request(c.request()).protocol(Protocol.HTTP_1_1).code(code).message("x").body(body.toResponseBody("application/json".toMediaType())).build()
         }.build()
         vm.prefs.token = "h." + java.util.Base64.getUrlEncoder().encodeToString("""{"sub":"u1"}""".toByteArray()) + ".s"
@@ -119,7 +120,7 @@ class JudgeScreenTest {
         until("the row isn't there") { saying("Judge clips") != null }; assertNotNull(saying("Not started"))
         press("Start"); assertNull("the list lies over it", vm.hidingShown)
         until("no clip came") { saying("The clip") != null }
-        for (t in listOf("0 of 600", "Shows everything, also what is hidden.", "Black man", "Black woman", "Interracial", "Men only", "Trans", "Pegging", "Women in charge", "Cuckold", "Drawn", "None of these", "Skip", "Close")) assertNotNull(t, saying(t))
+        for (t in listOf("0 of 600", "Shows everything, also what is hidden.", "Black man", "Black woman", "Interracial", "Men only", "Trans", "Pegging", "Women in charge", "Cuckold", "Drawn", "Toy", "None of these", "Skip", "Close")) assertNotNull(t, saying(t))
         assertEquals(Unit, saying("Back")!!.config.getOrNull(SemanticsProperties.Disabled)); assertNull("nothing to copy yet", saying("More"))
         // All that is new on RedGifs, in no way narrowed.
         assertEquals(listOf("/v2/gifs/search?type=g&count=40&page=1&order=latest"), asked.toList())
@@ -145,6 +146,21 @@ class JudgeScreenTest {
         // Nothing else has changed by it: no dislike, no list, nothing that counts as seen; and it is kept where no backup looks.
         assertEquals(rules, vm.dislikes); assertEquals(online.items, vm.discover.items); assertEquals(0, vm.library.seen.size); assertTrue(vm.shownAnyway.isEmpty())
         until("not stored") { File(app.noBackupFilesDir, "judged.json").exists() }; assertTrue(app.filesDir.walk().none { "judged" in it.name })
+    }
+
+    /** First what the lists had hidden or blurred, with what for: that is ticked, and a tap more says it was wrong. Then the others, as ever. */
+    @Test fun itBeginsWithWhatWasHidden() {
+        signIn(); settle(); asked.clear(); vm.library.judged.change { it.with(listOf(Caught("hida", Saw(Saw.How.Hidden, JudgeKind.Interracial)), Caught("hidb", Saw(Saw.How.Blurred, JudgeKind.BlackMan)))) }
+        vm.switchKind(DislikeWords.of(DislikeWords.INTERRACIAL), true); vm.hidingShown = Hides.Dislikes; show(); until("the row isn't there") { saying("2 hidden or blurred") != null }; press("Start"); until("no clip came") { saying("The clip") != null }
+        for (t in listOf("0 of 2", "What your lists hid or blurred.", "Hidden as: Interracial", "Next", "Skip")) assertNotNull(t, saying(t)); assertTrue(ticked("Interracial")); assertNull(saying("None of these")); assertNull(saying("More"))
+        assertEquals(listOf("/v2/gifs/hida", "/v2/gifs/hidb"), asked.map { it.substringBefore('?') })
+        press("Interracial"); assertFalse(ticked("Interracial")); press("Toy"); press("Next"); assertEquals(listOf("hida"), vm.dislikes["kind:interracial"]!!.wrong.map { it.clip }); assertTrue("hida" in vm.dislikes.shown)
+        for (t in listOf("1 of 2", "Blurred as: Black man")) assertNotNull(t, saying(t)); press("Next"); until("no clip came") { saying("The clip") != null && saying("0 of 600") != null }
+        assertNotNull(saying("Shows everything, also what is hidden.")); assertNull(saying("Blurred as: Black man")); assertFalse(JudgeKind.entries.any { ticked(it.label) })
+        // Only these were answered: they can be copied, and there is nothing to delete.
+        press("More"); assertNull(saying("Delete answers")); press("Copy for training"); assertEquals("RedGrab judged 2\nhidb r b m m\nhida w h i y", app.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString())
+        repeat(2) { press("Back") }; assertNotNull(saying("Hidden as: Interracial")); assertTrue(ticked("Toy") && !ticked("Interracial")); assertNotNull(saying("2 of 2"))
+        press("Close"); until("the row isn't there") { saying("Go on") != null }; assertNotNull(saying("0 of 600")); assertNotNull(saying("1 wrong, 1 right"))
     }
 
     @Test fun sfwModeClosesItAndWithoutThePictureCheckThereIsNoWayToIt() {
@@ -204,7 +220,7 @@ class JudgeScreenTest {
     @Test fun whenAllAreJudgedItSaysHowTheCheckDid() {
         signIn(); vm.library.judged.change { all600() }; asked.clear()
         vm.hidingShown = Hides.Dislikes; show(); until("the row isn't there") { saying("600 of 600 · 40% hidden, 3% wrongly") != null }; press("Open")
-        for (t in listOf("600 of 600", "Of 350 picked by chance", "Any but Trans ·\u00A050", "40%", "Trans ·\u00A00", "too few", "None of these ·\u00A0300", "3%", "8%", "Copy for training")) assertNotNull(t, saying(t))
+        for (t in listOf("600 of 600", "Of 350 picked by chance", "Any but Trans ·\u00A050", "40%", "Trans ·\u00A00", "too few", "None, or a toy ·\u00A0300", "3%", "8%", "Copy for training")) assertNotNull(t, saying(t))
         assertNull(saying("Skip")); assertTrue("nothing more is fetched", asked.isEmpty())
         // Read out line by line, each with its name.
         assertEquals(listOf("Any but Trans ·\u00A050", "40%", "40%"), saying("Any but Trans ·\u00A050")!!.words())
@@ -239,7 +255,10 @@ class JudgeScreenTest {
             val at = if (font > 1) "-font2" else ""
             show(font = font); anew(720, 1280); vm.judging!!.toggle(JudgeKind.BlackMan)
             for (t in listOf("redgrab", light, "spines", "contact", "house", "atlas")) { vm.changeTheme(t); draw("judge-$t$at") }
-            vm.changeTheme("redgrab"); vm.judging!!.toggle(JudgeKind.BlackMan); vm.judging!!.skip(); vm.judging!!.back(); draw("judge-skipped$at"); anew(1280, 720); draw("judge-wide$at")
+            vm.changeTheme("redgrab")
+            // What was hidden, with what for: put there by hand, the next one in line.
+            vm.stopJudging(); vm.library.judged.change { j -> j.with(listOf(Caught("lookhid", Saw(Saw.How.Hidden, JudgeKind.Interracial)))) }; vm.openJudging(); until("no clip came") { vm.judging?.saw != null }; for (t in listOf("redgrab", light, "contact")) { vm.changeTheme(t); draw("judge-hidden-$t$at") }; vm.changeTheme("redgrab")
+            anew(720, 1280); vm.judging!!.skip(); vm.judging!!.back(); draw("judge-skipped$at"); anew(1280, 720); draw("judge-wide$at")
             show(LookPhone.SIDEWAYS, font); draw("judge-sideways$at"); anew(720, 1280); draw("judge-sideways-tall$at")
             show(font = font); vm.library.judged.change { all600() }; vm.judge.again(); draw("judge-done$at"); vm.changeTheme(light); draw("judge-done-$light$at"); vm.changeTheme("redgrab")
             vm.library.judged.change { j -> j.copy(list = j.list.take(355)) }; vm.closeJudging(); draw("judge-row$at"); vm.hidingShown = null

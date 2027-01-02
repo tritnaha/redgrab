@@ -21,12 +21,14 @@ import kotlin.random.Random
 fun MainViewModel.openJudging() {
     if (sfw) return
     hidingShown = null
+    keepCaught()
     judging = judge.also { it.open() }
 }
 
 fun MainViewModel.closeJudging() {
     if (judging == null) return
     judge.close(); judging = null
+    keepCaught()
     hidingShown = app.redgrab.ui.Hides.Dislikes
 }
 
@@ -48,6 +50,8 @@ interface JudgeFrom {
     fun hidden(c: Clip): Boolean
     /** What to say of [e]. */
     fun failed(e: Exception): String
+    /** What was said of a clip the lists had hidden or blurred: see [judgedCaught]. */
+    fun said(c: Caught, thumb: String?, kinds: Set<JudgeKind>?)
 }
 
 internal class JudgeClips(private val vm: MainViewModel) : JudgeFrom {
@@ -64,7 +68,7 @@ internal class JudgeClips(private val vm: MainViewModel) : JudgeFrom {
         try { withRedGifs(app) { it.clip(id) }?.let(vm.library::resolveNiches) } catch (e: HttpException) { if (e.code == 404 || e.code == 410) null else throw e }
     }
     override suspend fun lines(): List<KindLine> {
-        // With what a dislike of that kind has learned, whether or not it is on.
+        // Whether or not it is on.
         val rules = JudgeKind.CHECKED.map { k -> Disliked.Kind(DislikeWords.of(k.concept!!)).let { vm.dislikes[it.key] ?: Dislike(it, 0) } }
         return withContext(Dispatchers.Default) { rules.map { KindLine(it, vm.learner.line(app, it)!!) } }
     }
@@ -77,17 +81,20 @@ internal class JudgeClips(private val vm: MainViewModel) : JudgeFrom {
         vm.needsSignIn = true
         return NO_SIGN_IN
     }
+    override fun said(c: Caught, thumb: String?, kinds: Set<JudgeKind>?) = vm.judgedCaught(c, thumb, kinds)
 }
 /** What is said when it is the sign-in that is missing, and nothing else. */
 internal const val NO_SIGN_IN = "Needs the RedGifs sign-in"
 
 /**
- * Shows clips one at a time and takes the answers ([store]). A few are ready ahead of the one on screen, and the picture check looks
- * at them meanwhile, two at a time, by the same two steps as in the lists; a clip it hasn't got to when it is judged is looked at
- * afterwards. Of the site's lists no more is asked for than is judged. Everything here runs on the main thread; the looking doesn't ([Looker]).
+ * Shows clips one at a time and takes the answers ([store]). First those the lists had hidden or blurred ([Judgements.open]), with what
+ * for, which is ticked from the start: they are asked for by their names, one after the other. Then clips of the site's lists: a few are
+ * ready ahead of the one on screen, and the picture check looks at them meanwhile, two at a time, by the same two steps as in the lists; a
+ * clip it hasn't got to when it is judged is looked at afterwards. Of the site's lists no more is asked for than is judged. Everything
+ * here runs on the main thread; the looking doesn't ([Looker]).
  */
 class Judging(private val scope: CoroutineScope, private val store: JudgeStore, private val from: JudgeFrom, private val random: Random = Random.Default, private val now: () -> Long = SystemClock::elapsedRealtime) {
-    private class Pick(val clip: Clip, val near: JudgeKind?)
+    private class Pick(val clip: Clip, val near: JudgeKind?, val caught: Caught? = null)
     /** What the check made of a clip, and how far it is from the line of each kind. */
     private class Seen(val saw: Saw, val far: Map<JudgeKind, Float>)
 
@@ -96,6 +103,9 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
         private set
     /** What is ticked for it. */
     var kinds by mutableStateOf(emptySet<JudgeKind>())
+        private set
+    /** What the lists had made of it, when they had hidden or blurred it. */
+    var saw by mutableStateOf<Saw?>(null)
         private set
     /** Why there is no clip. */
     var error by mutableStateOf<String?>(null)
@@ -106,8 +116,13 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
     val judged get() = store.flow
     /** An answer can be given: also to one shown again that can't be loaded any more. */
     val asks get() = clip != null || past != null
+    /** Clips the lists had hidden or blurred are what it is about now: one is on screen, or the next one is on its way. */
+    var hidden by mutableStateOf(false)
+        private set
+    /** Those RedGifs refuses to give, as long as the page is open: the others come without them. */
+    private var refused by mutableStateOf(emptySet<String>())
     /** All are judged, and none of them is shown again. */
-    val finished: Boolean get() = past == null && store.flow.value?.finished == true
+    val finished: Boolean get() = past == null && store.flow.value?.let { j -> j.finished && j.open.all { it.clip in refused } } == true
     fun canGoBack(j: Judgements) = (past ?: j.list.size) > 0
     /** The one on screen was skipped before. */
     fun skipped(j: Judgements) = past?.let(j.list::getOrNull)?.let { it.kinds == null } == true
@@ -119,19 +134,19 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
     private val clips = HashMap<String, Clip>(); private val seen = HashMap<String, Seen>()
     private val looking = HashSet<String>(); private val vain = HashMap<String, Int>(); private val rest = HashMap<String, Long>()
     private var jobs = HashSet<Job>()
-    private var loading = false; private var fetching = false
+    private var loading = false; private var fetching = false; private var bringing = false
     /** Pages taken since the last answer, and when the last one came. */
     private var loads = 0; private var cameAt = 0L
     /** Of the [pool], looked at so far. */
     private var looked = 0
-    /** Looks in a row that nothing came of, and clips asked for by their names that didn't come. */
-    private var mute = 0; private var missed = 0
+    /** Looks in a row that nothing came of, and clips asked for by their names that didn't come: hidden or blurred ones, and ones judged earlier. */
+    private var mute = 0; private var missed = 0; private var lost = 0
     /** The check goes by nothing, or doesn't answer: none near the line can be picked for now. */
     private val silent get() = lines.isEmpty() || mute >= SILENT
 
     fun open() {
         if (open) return
-        open = true
+        open = true; refused = emptySet()
         if (old()) forgetClips()
         run {
             withContext(Dispatchers.IO) { store.now() }
@@ -141,16 +156,19 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
     }
 
     /** The app is back on screen: clips that were fetched long ago make way for new ones, their addresses don't last. */
-    fun fresh() { if (open && store.flow.value != null && clip != null && old()) { forgetClips(); if (past == null) kinds = emptySet(); again() } }
+    fun fresh() { if (open && store.flow.value != null && clip != null && old()) { forgetClips(); again() } }
     private fun old() = now() - cameAt > KEEP_MS
+
+    /** More clips were hidden or blurred by the lists. */
+    fun more() { if (open && store.flow.value != null) { if (past == null && clip == null && error == null) show() else pump() } }
 
     /** What is judged and not looked at yet is still looked at; nothing more is fetched. */
     fun close() { shut(); pump() }
 
     fun stop() { shut(); forgetClips() }
 
-    private fun shut() { open = false; past = null; kinds = emptySet(); clip = null; error = null; halt() }
-    private fun halt() { jobs.toList().forEach { it.cancel() }; jobs.clear(); looking.clear(); loading = false; fetching = false }
+    private fun shut() { open = false; past = null; kinds = emptySet(); saw = null; clip = null; hidden = false; on = NOTHING; error = null; halt() }
+    private fun halt() { jobs.toList().forEach { it.cancel() }; jobs.clear(); looking.clear(); loading = false; fetching = false; bringing = false }
     private fun forgetClips() { next.clear(); chance.clear(); near.clear(); pool.clear(); clips.clear(); seen.clear(); looked = 0 }
 
     fun toggle(k: JudgeKind) { kinds = if (k in kinds) kinds - k else kinds + k }
@@ -163,28 +181,41 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
     fun back() {
         val l = store.now().list; val p = (past ?: l.size) - 1
         if (p < 0) return
-        past = p; kinds = l[p].kinds.orEmpty(); error = null; show()
+        past = p; error = null; show()
     }
 
     /** Tries again what didn't come. */
-    fun again() { loads = 0; mute = 0; missed = 0; vain.clear(); rest.clear(); error = null; show() }
+    fun again() { loads = 0; mute = 0; missed = 0; lost = 0; vain.clear(); rest.clear(); error = null; show() }
 
     /** Forgets every answer and begins anew, with the first pages: what was shown may come again. */
-    fun forget() { past = null; kinds = emptySet(); halt(); forgetClips(); store.clear(); again() }
+    fun forget() { past = null; halt(); forgetClips(); store.clear(); again() }
 
     private fun give(answer: Set<JudgeKind>?) {
         val p = past
         if (p != null) {
+            val was = store.now().list[p]
             store.change { j -> j.copy(list = j.list.mapIndexed { i, it -> if (i == p) it.copy(kinds = answer, asked = JudgeKind.ROUND) else it }) }
+            if (was.caught) corrected(was, answer)
             past = (p + 1).takeIf { it < store.now().list.size }
         } else {
             val n = next.removeFirstOrNull() ?: return
-            store.change { it.copy(list = it.list + Judged(n.clip.id, n.near, answer, from.hidden(n.clip), seen[n.clip.id]?.saw)) }
+            if (n.caught != null) { store.change { it.answered(n.caught, told(n.caught, answer)) }; from.said(n.caught, n.clip.thumb, answer) }
+            else store.change { it.copy(list = it.list + Judged(n.clip.id, n.near, answer, from.hidden(n.clip), seen[n.clip.id]?.saw)) }
         }
-        kinds = past?.let { store.now().list[it].kinds }.orEmpty()
-        loads = 0; error = null
+        loads = 0; missed = 0; lost = 0; error = null; on = NOTHING
         show()
     }
+    /** Another answer about a clip the lists had hidden or blurred. What was said of it under the thumbs-down since stays, unless this says something else. */
+    private fun corrected(was: Judged, answer: Set<JudgeKind>?) {
+        val t = store.now().told(was.clip)
+        if (if (answer != null) answer == t?.kinds else was.kinds == null || was.kinds != t?.kinds) return
+        val c = Caught(was.clip, was.saw!!)
+        store.change { j -> told(c, answer)?.let { j.with(it.copy(words = t?.words.orEmpty())) } ?: j.without(c.clip, null) }
+        from.said(c, clips[c.clip]?.thumb, answer)
+    }
+    private fun told(c: Caught, answer: Set<JudgeKind>?): Told? = answer?.let { Told(c.clip, System.currentTimeMillis(), c.saw.how, c.saw.by!!.letter.toString(), c.saw.by in it, it) }
+    /** What [kinds] and [saw] stand for: a place in the list, or the name of a new clip; null as long as that is on its way. */
+    private var on: Any? = NOTHING
 
     /** Puts on screen what belongs there, and gets on with what comes after it. */
     private fun show() {
@@ -192,6 +223,13 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
         if (p == null) lineUp()
         val id = if (p == null) next.firstOrNull()?.clip?.id else store.now().list[p].clip
         clip = id?.let(clips::get)
+        if (on != (p ?: id)) {
+            on = p ?: id; val j = p?.let { store.now().list[it] }
+            saw = if (j != null) j.saw.takeIf { j.caught } else next.firstOrNull()?.caught?.saw
+            // (What it was taken for is ticked: left so, that was right. Or what was said of it last, here or under the thumbs-down.)
+            kinds = j?.takeIf { it.caught }?.let { store.now().told(it.clip) }?.kinds ?: j?.kinds ?: setOfNotNull(saw?.by)
+        }
+        hidden = saw != null || p == null && id == null && waiting().isNotEmpty()
         if (clip != null) error = null else if (p != null && id != null) bring(id)
         pump()
     }
@@ -207,18 +245,28 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
 
     private fun lineUp() {
         val j = store.now()
-        while (next.size < AHEAD && j.done + next.size < Judgements.ALL) {
-            val c = j.left(false) - next.count { it.near == null }; val n = j.left(true) - next.count { it.near != null }
-            val byChance = chance.isNotEmpty() && c > 0
+        // (Said under the thumbs-down since it was lined up: it isn't asked about again.)
+        next.removeAll { n -> n.caught != null && (j.told(n.clip.id) != null || j.list.any { it.clip == n.clip.id }) }
+        for (c in waiting()) {
+            if (next.size >= AHEAD) return
+            next += Pick(clips[c.clip] ?: return, null, c)
+            chance.removeAll { it.id == c.clip }; near.removeAll { it.clip.id == c.clip }; pool.removeAll { it.id == c.clip }
+        }
+        while (next.size < AHEAD && j.done + next.count { it.caught == null } < Judgements.ALL) {
+            val c = j.left(false) - byChance(); val n = j.left(true) - next.count { it.near != null }
+            val some = chance.isNotEmpty() && c > 0
             // Nothing else at hand: out of what the check has seen so far, rather than waiting for it to see more.
-            if (!byChance && near.isEmpty() && wantsNear() > 0 && pool.count { it.id in seen } >= ENOUGH) pickNear(JudgeKind.CHECKED.size)
+            if (!some && near.isEmpty() && wantsNear() > 0 && pool.count { it.id in seen } >= ENOUGH) pickNear(JudgeKind.CHECKED.size)
             next += when {
-                near.isNotEmpty() && n > 0 && (!byChance || JudgePick.near(c, n, random)) -> near.removeAt(0)
-                byChance -> Pick(chance.removeAt(0), null)
+                near.isNotEmpty() && n > 0 && (!some || JudgePick.near(c, n, random)) -> near.removeAt(0)
+                some -> Pick(chance.removeAt(0), null)
                 else -> return
             }
         }
     }
+
+    /** So many by chance are in line. */
+    private fun byChance() = next.count { it.near == null && it.caught == null }
 
     // ---- ahead of the clip on screen -------------------------------------------------------------------------------
 
@@ -231,13 +279,43 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
     private var pumping = false; private var more = false
 
     private fun fill() {
-        if (open && wantsPage()) load()
+        // The hidden or blurred ones first, and no list beside them: until the last of them is in line, the others can wait.
+        val w = if (open && store.flow.value != null) waiting() else emptyList()
+        if (w.isNotEmpty()) bringCaught(w) else if (open && wantsPage()) load()
         while (looking.size < LOOKS) look(toLook() ?: break)
         // (Not further ahead than they are looked at: closed, no more than these are left, and the lists have the check to themselves.)
-        if (open && !fetching && missed < TRIES) owed().filter(::tryable).let { l -> if (l.count { it in clips } < LOOKS) l.firstOrNull { it !in clips }?.let(::fetch) }
+        if (open && !fetching && !bringing && lost < TRIES) owed().filter(::tryable).let { l -> if (l.count { it in clips } < LOOKS) l.firstOrNull { it !in clips }?.let(::fetch) }
         // Nothing to show, and nothing on its way that could change that.
-        if (open && past == null && clip == null && error == null && !finished && store.flow.value != null && !loading && !wantsPage() && (silent || pool.none { tryable(it.id) }))
+        if (open && past == null && clip == null && error == null && !finished && store.flow.value != null && waiting().isEmpty() && !loading && !wantsPage() && (silent || pool.none { tryable(it.id) }))
             error = if (silent && store.now().left(false) <= 0) "The picture check doesn't answer" else "No more clips for now"
+    }
+
+    /**
+     * Hidden or blurred by the lists, to be asked about, and not in line yet; without those that just don't come. One that came by chance
+     * as well is asked about like the others that did, without what it was hidden for, as long as some by chance are still to be judged.
+     */
+    private fun waiting(): List<Caught> {
+        val j = store.now(); if (j.open.isEmpty()) return emptyList()
+        val lined = next.mapTo(HashSet()) { it.clip.id }; if (j.left(false) > byChance()) chance.mapTo(lined) { it.id }
+        return j.open.filter { c -> c.clip !in lined && c.clip !in refused && (vain[c.clip] ?: 0) < TRIES }
+    }
+
+    /** The next ones of them, by their names. */
+    private fun bringCaught(all: List<Caught>) {
+        if (bringing || missed >= TRIES || all.take(READY).none { it.clip !in clips }) return
+        val id = all.first { it.clip !in clips }.clip; bringing = true
+        run {
+            val c = try { from.clip(id) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                AppLog.w("Judging: ${e.javaClass.simpleName}"); bringing = false; vain[id] = TRIES; missed++
+                if (e is HttpException && e.code != 429) refused = refused + id
+                // (The lists come after the last of them, and say for themselves what is wrong: with all judged there are none to come.)
+                if (past != null || clip != null) pump() else if (e is AuthException || e is VerificationRequiredException || missed >= TRIES || store.now().finished && !finished && waiting().isEmpty()) error = from.failed(e) else show()
+                return@run
+            }
+            bringing = false; missed = 0; cameAt = now()
+            if (c?.thumb == null || JudgePick.young(c)) store.change { it.gone(id) } else clips[id] = c
+            if (past == null && clip == null) show() else pump()
+        }
     }
 
     private fun tryable(id: String) = id !in seen && (vain[id] ?: 0) < TRIES
@@ -255,7 +333,7 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
         if (!open) return owes()
         val from = if (wantsNear() > 0) pool.firstOrNull(::ready) else null
         val short = near.isEmpty()
-        return from?.takeIf { short && pool.none { it.id in looking } } ?: next.firstOrNull { ready(it.clip) }?.clip ?: from?.takeIf { short } ?: chance.firstOrNull(::ready) ?: owes() ?: from
+        return from?.takeIf { short && pool.none { it.id in looking } } ?: next.firstOrNull { it.caught == null && ready(it.clip) }?.clip ?: from?.takeIf { short } ?: chance.firstOrNull(::ready) ?: owes() ?: from
     }
 
     private fun wantsNear(): Int = (store.flow.value ?: return 0).left(true) - near.size - next.count { it.near != null }
@@ -263,7 +341,7 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
         val j = store.flow.value ?: return false
         if (loading || loads >= PAGES || j.finished) return false
         // Pages come for the ones by chance; once those are all there, for the ones to pick from.
-        if (j.left(false) - next.count { it.near == null } > chance.size) return chance.size + next.size < LOW
+        if (j.left(false) - byChance() > chance.size) return chance.size + next.size < LOW
         return wantsNear() > 0 && near.size + next.size < LOW && !silent && pool.none { tryable(it.id) }
     }
 
@@ -286,10 +364,14 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
             currentCoroutineContext().ensureActive()
             loading = false; cameAt = now()
             store.change { it.copy(pages = if (page.isEmpty()) 0 else k + 1) }
-            val had = store.now().list.mapTo(HashSet()) { it.clip }.also { h -> h += clips.keys; h += from.mine() }
+            // (Those the lists had hidden or blurred are in it when it is split: without them the ones by chance would all be clips the check has nothing against.)
+            val j = store.now(); val asked = j.list.filter { it.caught }.mapTo(HashSet()) { it.clip }; val hid = j.open.mapTo(HashSet(asked)) { it.clip }
+            val had = j.list.mapTo(HashSet()) { it.clip }.also { h -> h += clips.keys; h -= hid; h += from.mine() }; for (n in next + near) had += n.clip.id; for (o in chance + pool) had += o.id
             val new = page.filter { it.thumb != null && !it.isImage && it.id !in had && !JudgePick.young(it) }.distinctBy { it.id }
-            val (c, others) = if (store.now().left(false) > chance.size + next.count { it.near == null }) JudgePick.split(new, random) else emptyList<Clip>() to new
-            new.forEach { clips[it.id] = it }; chance += c; pool += others
+            val (c, others) = if (j.left(false) > chance.size + byChance()) JudgePick.split(new, random) else emptyList<Clip>() to new
+            new.forEach { clips[it.id] = it }; chance += c.filter { it.id !in asked }; pool += others.filter { it.id !in hid }
+            val again = c.filter { it.id in asked }.take((j.left(false) - byChance()).coerceAtLeast(0)).associateBy { it.id }
+            if (again.isNotEmpty()) store.change { it.byChance(again.keys) { id -> from.hidden(again.getValue(id)) } }
             AppLog.i("Judging: ${page.size} clips came, ${new.size} new, ${c.size} by chance")
             if (past == null && clip == null) show() else pump()
         }
@@ -300,8 +382,8 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
         fetching = true
         run {
             delay(AGAIN_MS)
-            val c = try { from.clip(id) } catch (e: CancellationException) { throw e } catch (e: Exception) { fetching = false; vain[id] = TRIES; missed++; pump(); return@run }
-            fetching = false; missed = 0
+            val c = try { from.clip(id) } catch (e: CancellationException) { throw e } catch (e: Exception) { fetching = false; vain[id] = TRIES; lost++; pump(); return@run }
+            fetching = false; lost = 0
             if (c?.thumb != null) clips[id] = c else store.change { it.saw(id, Saw(Saw.How.Gone)) }
             pump()
         }
@@ -343,8 +425,11 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
     }
 
     companion object {
+        private val NOTHING = Any()
         /** So many have their place, the one on screen among them: no more, or the first ones of every sitting would all be by chance. And with fewer than so many left another page is asked for. */
         const val AHEAD = 2
+        /** So many of those the lists had hidden or blurred are there before they are in line. */
+        const val READY = 3
         const val LOW = 8
         const val LOOKS = 2
         /** So many are looked at for each one near the line: about 1,250 for the 250. And of so many at least one is picked. */

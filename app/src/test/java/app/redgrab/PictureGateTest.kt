@@ -357,6 +357,24 @@ class PictureGateTest {
         eye.held = CompletableDeferred(); gate.judgeBy(listOf(line()), emptySet()); assertEquals("doubt: Black men", of("c1"))
     }
 
+    /** Called wrong, and that taken back or forgotten: nobody has looked at it by these lines, which are the same as before. Only what is openly on screen stays until then. */
+    @Test fun whatIsNoLongerCalledWrongIsShutUntilItIsLookedAt() {
+        eye.score += mapOf("c0" to 5f, "c20" to 5f, "c30" to 5f); val one = line(); visible = listOf("c0", "c2"); look(); gate.judgeBy(listOf(one), setOf("c0", "c20", "c30")); look(); pass(1_000)
+        assertEquals(listOf("fine", "fine", "fine"), listOf("c0", "c20", "c30").map(::of)); assertTrue(gone.isEmpty())
+        eye.held = CompletableDeferred(); gate.judgeBy(listOf(one), setOf("c30")); assertEquals(listOf("fine", "waiting", "fine"), listOf("c0", "c20", "c30").map(::of)); assertEquals("nothing else is shut", "fine", of("c2"))
+        eye.held!!.complete(Unit); eye.held = null; pass(2_000); assertTrue("c20" in gone); assertEquals("hidden: Black men", of("c0")); assertEquals("fine", of("c30"))
+        // With Settings over the list, nothing is on screen.
+        val k = eye.score.keys.toList(); gone.clear(); items = (0 until 100).map { clip("d$it") }; eye.score.clear(); eye.score["d0"] = 5f; check(k.isNotEmpty())
+        gate.reset(); gate.judgeBy(listOf(one), setOf("d0")); gate.expect(items); visible = listOf("d0"); look(); pass(1_000); assertEquals("fine", of("d0")); drawn = false; look(); eye.held = CompletableDeferred(); gate.judgeBy(listOf(one), emptySet()); assertEquals("waiting", of("d0"))
+    }
+
+    /** What to judge by is being worked out anew: nothing is looked at, or settled by how it was, until it is there. */
+    @Test fun nothingIsSettledWhileItIsHeld() {
+        eye.score["c5"] = 5f; begin(line()); pass(500); gate.hold(); val n = eye.asked.size; items = listOf(clip("n0"), clip("n1")); eye.score["n1"] = 2.5f; gate.expect(items); visible = listOf("n0", "n1"); look(); pass(5_000)
+        assertEquals("looked at by the old lines", n, eye.asked.size); assertEquals(listOf("waiting", "waiting"), listOf("n0", "n1").map(::of))
+        gate.judgeBy(listOf(line()), emptySet()); pass(1_000); assertEquals(listOf("fine", "doubt: Black men"), listOf("n0", "n1").map(::of))
+    }
+
     @Test fun anotherListForgetsWhatWasAskedFor() {
         eye.held = CompletableDeferred(); eye.score += mapOf("c0" to 5f, "c1" to 5f)
         begin(line()); gate.reset(); eye.held!!.complete(Unit); eye.held = null; items = listOf(clip("n0"), clip("n1")); gate.expect(items); visible = emptyList(); look(); pass(5_000)

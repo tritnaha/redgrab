@@ -36,8 +36,13 @@ data class Cuts(val no: Float, val doubt: Float, val sure: Float, val doubt2: Fl
     private fun two(z: Float, moments: List<Float>): Float? = moments.filter { it.isFinite() }.let { seen -> if (seen.isEmpty()) null else (seen + z).sortedDescending().let { (it[0] + it[1]) / 2 } }
 }
 
-/** One description as it is measured on a picture: 0 is the ordinary clip, 1 the usual distance from it. [early]: see [Cuts.settled]. */
-class LookLine(val w: FloatArray, val offset: Float, val cuts: Cuts, private val early: Float = 0f) {
+/** A toy, told from a man of its colour: above [limit], on average over what was looked at, it is one. Each kind has a limit of its own. Right only about clips one of its kinds has something against. */
+class ToyLine(private val line: LookLine, private val limit: Float) {
+    fun there(still: FloatArray, moments: List<FloatArray>): Boolean = (moments + still).map(line::score).filter { it.isFinite() }.let { it.isNotEmpty() && it.average() > limit }
+}
+
+/** One description as it is measured on a picture: 0 is the ordinary clip, 1 the usual distance from it. [early]: see [Cuts.settled]. [toy]: what it is taken for by mistake, which clears a clip. */
+class LookLine(val w: FloatArray, val offset: Float, val cuts: Cuts, private val early: Float = 0f, private val toy: ToyLine? = null) {
     /** [picture]: what the model made of a picture, brought to length 1. */
     fun score(picture: FloatArray): Float {
         require(picture.size == w.size) { "${picture.size} numbers" }
@@ -45,14 +50,16 @@ class LookLine(val w: FloatArray, val offset: Float, val cuts: Cuts, private val
         return z.toFloat()
     }
 
-    fun judge(still: FloatArray, moments: List<FloatArray>?) = cuts.judge(score(still), moments?.map { score(it) })
+    fun judge(still: FloatArray, moments: List<FloatArray>?): Verdict = cuts.judge(score(still), moments?.map { score(it) }).let { v ->
+        if (toy != null && (v == Verdict.SURE || v == Verdict.DOUBT) && toy.there(still, moments.orEmpty())) Verdict.NO else v
+    }
     fun settled(still: FloatArray, moments: List<FloatArray>) = cuts.settled(score(still), moments.map { score(it) }, early)
 }
 
 /**
- * The lines the descriptions start from, and how they learn. A known kind (the ids in [concepts]) has a line trained beforehand;
- * anything else starts from what the model makes of the words. Every clip disliked or marked wrong moves the line, by one closed
- * sum (no training), so it is simply done anew each time. What ordinary clips look like, needed to give all lines the same
+ * The lines the descriptions start from, and how they learn. A known kind (the ids in [concepts]) has a line trained beforehand, and
+ * that stays as it is; anything else starts from what the model makes of the words, and every clip disliked for it moves the line, by
+ * one closed sum (no training), so it is simply done anew each time. What ordinary clips look like, needed to give all lines the same
  * scale, is in the file as their mean, the [rank] directions they differ in most, and one number for all other directions.
  */
 class LookHeads private constructor(
@@ -83,15 +90,15 @@ class LookHeads private constructor(
     }
 
     /**
-     * [start] moved towards the pictures [disliked] and half as much away from those marked [wrong]. [start] is always the line of
-     * [trained] or [described], never one that has learned already: all the examples are given each time.
+     * [start] moved towards the pictures [disliked]. [start] is always the line of [described], never one that has learned already: all
+     * the examples are given each time. Away from the clips it was wrong about it isn't moved: they look so much like the right ones
+     * that 20 of them cost half of what is found.
      */
-    fun learned(start: LookLine, disliked: List<FloatArray>, wrong: List<FloatArray>): LookLine {
-        val good = disliked.filter(::usable); val bad = wrong.filter(::usable); val n = good.size + bad.size
-        val ex = DoubleArray(size)
-        for ((of, much) in listOf(good to 1.0, bad to -.5)) mean(of)?.let { m -> for (i in ex.indices) ex[i] += much * (m[i] - mu[i]) }
-        val w1 = inverse(ex); val wide = spread(w1); if (n == 0 || wide < TINY) return start
-        // A trained line keeps its own scale, the one its cut-offs were measured on; the first example must not shift them.
+    fun learned(start: LookLine, disliked: List<FloatArray>): LookLine {
+        val good = disliked.filter(::usable); val n = good.size
+        val ex = mean(good)?.let { m -> DoubleArray(size) { m[it] - mu[it] } } ?: return start
+        val w1 = inverse(ex); val wide = spread(w1); if (wide < TINY) return start
+        // The line keeps its own scale, the one its cut-offs were measured on; the first example must not shift them.
         val w0 = DoubleArray(size) { start.w[it].toDouble() }; val unit = spread(w0); val a = n / (n + half) * unit / wide
         return line(DoubleArray(size) { w0[it] + a * w1[it] }, start.offset + a * dot(w1, mu), unit, start.cuts)
     }
@@ -143,15 +150,17 @@ class LookHeads private constructor(
         const val NUMBERS = "look/heads.bin"
         const val ABOUT = "look/heads.json"
 
-        /** [numbers] is a row of 32-bit floats, lowest byte first: mean, star, spreads, directions, then a line per kind in [about]'s order. */
+        /** [numbers] is a row of 32-bit floats, lowest byte first: mean, star, spreads, directions, a line per kind in [about]'s order, and the toy line. */
         fun read(numbers: ByteArray, about: String): LookHeads {
             val j = JSONObject(about); val size = j.getInt("size"); val rank = j.getInt("rank"); val heads = j.getJSONArray("heads")
             val f = ByteBuffer.wrap(numbers).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
-            require(numbers.size == 4 * (2 * size + rank + (rank + heads.length()) * size)) { "${numbers.size} bytes of numbers" }
+            require(numbers.size == 4 * (2 * size + rank + (rank + heads.length() + 1) * size)) { "${numbers.size} bytes of numbers" }
             fun next(n: Int) = FloatArray(n).also { f.get(it) }
             val mu = next(size); val star = next(size); val v = next(rank); val u = Array(rank) { next(size) }
+            val lines = List(heads.length()) { next(size) }; val t1 = j.getJSONObject("toy"); val limits = t1.getJSONObject("limits")
+            val toy = LookLine(next(size), t1.getDouble("offset").toFloat(), Cuts(0f, 0f, 0f, 0f, 0f))
             val known = LinkedHashMap<String, LookLine>()
-            for (i in 0 until heads.length()) heads.getJSONObject(i).let { val id = it.getString("id"); known[id] = LookLine(next(size), it.getDouble("offset").toFloat(), cuts(it), if (id in COUNTED) EARLY else 0f) }
+            for ((i, w) in lines.withIndex()) heads.getJSONObject(i).let { val id = it.getString("id"); known[id] = LookLine(w, it.getDouble("offset").toFloat(), cuts(it), if (id in COUNTED) EARLY else 0f, if (limits.has(id)) ToyLine(toy, limits.getDouble(id).toFloat()) else null) }
             val t = j.getJSONArray("templates")
             return LookHeads(mu, star, v, u, j.getDouble("rest"), j.getDouble("lift"), j.getDouble("half"), known, List(t.length()) { t.getString(it) }, cuts(j.getJSONObject("sentence")))
         }

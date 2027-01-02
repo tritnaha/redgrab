@@ -13,11 +13,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
-/**
- * A message at the foot of the screen, with at most one thing to tap. [millis]: how long it stays, when that isn't the usual time (an
- * "Undo" is given longer). [clip]: what it offers is about this clip, so it goes when another one is opened.
- */
-class Message(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null, val millis: Long? = null, val clip: String? = null)
+/** A message at the foot of the screen, with at most one thing to tap. [millis]: how long it stays, when that isn't the usual time (an "Undo" is given longer). */
+class Message(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null, val millis: Long? = null)
 
 /** Where a RedGifs video that could stay online is saved: asked every time, or the answer that was remembered. */
 object SaveWhere {
@@ -514,8 +511,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal var dislikeUndo: DislikeUndo? = null
     /** "What don't you want to see?" is open for a clip; null = it isn't. */
     var disliking by mutableStateOf<app.redgrab.ui.DislikeDraft?>(null)
-    /** "What is it really?" is open for a clip the picture check was wrong about; null = it isn't. */
-    var correcting by mutableStateOf<app.redgrab.ui.WrongDraft?>(null)
     /** Which list of what is hidden is open: the dislikes, or the hidden tags. */
     var hidingShown by mutableStateOf<app.redgrab.ui.Hides?>(null)
     /** "Judge clips" is open (VmJudging.kt); null = it isn't. */
@@ -524,7 +519,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal val judge by lazy { Judging(viewModelScope, library.judged, JudgeClips(this)) }
     @Volatile internal var bars: Pair<Triple<List<String>, Dislikes, Set<String>>, Bars>? = null
     @Volatile internal var exemptFor: Pair<Feed, Exempt>? = null
-    internal val gate = PictureGate(viewModelScope, { PictureCheck.of(getApplication()) }, pace = PictureCheck.pace) { takeOut(it) }
+    internal val gate = PictureGate(viewModelScope, { PictureCheck.of(getApplication()) }, pace = PictureCheck.pace, caught = ::noteCaught) { takeOut(it) }
+    /** What the picture check hid or blurred just now, the last first, and is about to be noted with the others ([noteCaught]). */
+    internal val caughtNow = ArrayDeque<Caught>()
+    internal var caughtJob: kotlinx.coroutines.Job? = null
     internal val learner = Learner()
     internal var learnJob: kotlinx.coroutines.Job? = null
     /** Done as soon as it is known what pictures are judged by, or that there is nothing to judge by. */
@@ -616,7 +614,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // What was opened online longer ago than it is kept for is let go.
         pruneHistory()
         // What you disliked is read from its file before the first list is filtered ([loadPage] waits for it), and every change of it is followed.
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { library.dislikes.now() } }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { library.dislikes.now() }; runCatching { library.judged.now() } }
         viewModelScope.launch { library.dislikes.flow.collect { takeDislikes() } }
         // What was shown long ago is new again. (This is also what reads the record, off the main thread.)
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { library.seen.prune(); seenCount = library.seen.size } }

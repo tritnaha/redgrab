@@ -55,8 +55,8 @@ class DislikeSeenTest {
     private val words get() = LookModel.of(LookHalf.Words).now
     private val heads by lazy { LookHeads.read(app.assets.open(LookHeads.NUMBERS).readBytes(), app.assets.open(LookHeads.ABOUT).reader().readText()) }
 
-    private fun scoring(z: (Cuts) -> Float): FloatArray {
-        val l = heads.trained(DislikeWords.BLACK_MAN)!!; val long = sqrt(l.w.sumOf { it.toDouble() * it })
+    private fun scoring(l: LookLine = heads.trained(DislikeWords.BLACK_MAN)!!, z: (Cuts) -> Float): FloatArray {
+        val long = sqrt(l.w.sumOf { it.toDouble() * it })
         val a = DoubleArray(512) { l.w[it] / long }
         val b = DoubleArray(512) { ((it * 7919) % 13 - 6).toDouble() }; val along = b.indices.sumOf { b[it] * a[it] }; for (i in b.indices) b[i] -= along * a[i]
         val wide = sqrt(b.sumOf { it * it }); val c = ((z(l.cuts) + l.offset) / long).coerceIn(-1.0, 1.0); val s = sqrt(1 - c * c)
@@ -168,10 +168,17 @@ class DislikeSeenTest {
     }
 
     private val men = DislikeWords.of(DislikeWords.BLACK_MAN)
+    /** In your own words: that learns from what is disliked for it. The model answers every sentence with [said]. */
+    private val hats = Want(null, "men with tall hats"); private val said = FloatArray(512).also { it[3] = 1f }; private val hatsKey = Disliked.Kind(hats).key
     private fun quick(sure: Set<String>, like: Map<String, FloatArray> = emptyMap(), slowly: () -> Long = { 0 }) = object : Looker {
         override suspend fun picture(c: Clip): FloatArray { delay(slowly()); return like[c.id] ?: scoring { if (c.id in sure) it.sure + .5f else it.no - 1 } }
         override suspend fun moments(c: Clip): List<FloatArray> = emptyList()
-        override suspend fun sentence(s: String): FloatArray? = null
+        override suspend fun sentence(s: String): FloatArray? = said
+    }
+    /** The own words are there and answered, and [clips] were looked at by them. */
+    private fun withHats(clips: Set<String>) {
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(hats), 1)) }; vm.takeDislikes()
+        until("the words weren't answered") { hatsKey !in vm.dislikesWaiting && vm.gate.on && clips.all { vm.gate.judged(it) } }
     }
     private fun began(until: (String, () -> Boolean) -> Unit) {
         vm.switchKind(men, true); list(List(60, ::clip))
@@ -212,14 +219,14 @@ class DislikeSeenTest {
     /** What a kind only hid for what it had learned comes back when that is forgotten, and isn't shown before it was looked at. */
     @Test fun whatIsForgottenHidesNothing() {
         // (Alike, and just short of a doubt: the line goes over them once one of them is disliked.)
-        val like = scoring { it.no - .3f }; val alike = setOf("er-look20", "er-look30", "er-look50")
+        val like = scoring(heads.described(List(4) { said })!!) { it.no - .3f }; val alike = setOf("er-look20", "er-look30", "er-look50")
         PictureCheck.forTests = quick(setOf("er-look3"), alike.associateWith { like }); began(::until)
-        until("not judged") { "er-look3" in vm.discover.out && vm.gate.judged("er-look20") && vm.gate.judged("er-look30") }; assertTrue(vm.discover.items.map { it.id }.containsAll(alike))
-        vm.dislike(vm.discover.items.first { it.id == "er-look50" }, listOf(men)); until("nothing was learned") { vm.discover.out.keys.containsAll(alike) }
-        vm.unlearnDislike("kind:black man"); assertTrue("not back", vm.discover.items.map { it.id }.containsAll(alike)); assertTrue("shown before it was looked at", alike.none { vm.gate.check(it) == ClipCheck.Fine && !vm.gate.judged(it) })
+        until("not judged") { "er-look3" in vm.discover.out && vm.gate.judged("er-look20") && vm.gate.judged("er-look30") }; withHats(setOf("er-look20", "er-look30")); assertTrue(vm.discover.items.map { it.id }.containsAll(alike))
+        vm.dislike(vm.discover.items.first { it.id == "er-look50" }, listOf(hats)); until("nothing was learned") { vm.discover.out.keys.containsAll(alike) }
+        vm.unlearnDislike(hatsKey); assertTrue("not back", vm.discover.items.map { it.id }.containsAll(alike)); assertTrue("shown before it was looked at", alike.none { vm.gate.check(it) == ClipCheck.Fine && !vm.gate.judged(it) })
         // (What it is still sure of is in view now, among clips that are shown: it stays there, blurred.)
         until("not judged by the line as it was") { alike.minus("er-look50").all { vm.gate.judged(it) && vm.gate.check(it) == ClipCheck.Fine } && ("er-look3" in vm.discover.out || vm.gate.check("er-look3") is ClipCheck.Hidden) }
-        assertEquals(listOf(true to 0), vm.dislikes.list.map { it.on to it.disliked.size })
+        assertEquals(listOf(true to 0), listOf(vm.dislikes[hatsKey]!!).map { it.on to it.disliked.size })
     }
 
     // ---- what was there to see, and what wasn't ----
@@ -318,20 +325,20 @@ class DislikeSeenTest {
 
     /** Forgotten while another list is open: the one before has what was only hidden for that, too. */
     @Test fun whatIsForgottenComesBackInTheListBefore() {
-        val like = scoring { it.no - .3f }; val alike = setOf("er-look20", "er-look30")
+        val like = scoring(heads.described(List(4) { said })!!) { it.no - .3f }; val alike = setOf("er-look20", "er-look30")
         PictureCheck.forTests = quick(emptySet(), (alike + "er-look50").associateWith { like }); started(true)
-        until("not judged") { alike.all { vm.gate.judged(it) } }
-        vm.dislike(vm.discover.items.first { it.id == "er-look50" }, listOf(men)); until("nothing was learned") { vm.discover.out.keys.containsAll(alike) }
+        withHats(alike)
+        vm.dislike(vm.discover.items.first { it.id == "er-look50" }, listOf(hats)); until("nothing was learned") { vm.discover.out.keys.containsAll(alike) }
         vm.openOnlinePlayer(vm.discover.items, 0); otherList()
-        vm.unlearnDislike("kind:black man"); phone!!.pass(300); vm.backToClip(); vm.closePlayer(); phone!!.pass(1_000)
+        vm.unlearnDislike(hatsKey); phone!!.pass(300); vm.backToClip(); vm.closePlayer(); phone!!.pass(1_000)
         assertEquals("still out for what was forgotten", emptySet<String>(), vm.discover.out.keys.intersect(alike))
     }
 
     /** Taken back, a dislike doesn't go on hiding what only it had taught to hide, here or in the list before. */
     @Test fun whatWasUndoneHidesNothingElse() {
-        val like = scoring { it.no - .3f }; val alike = setOf("er-look20", "er-look30")
-        PictureCheck.forTests = quick(emptySet(), (alike + "er-look50").associateWith { like }); started(true); until("not judged") { alike.all { vm.gate.judged(it) } }
-        vm.openOnlinePlayer(vm.discover.items, 0); val f = vm.discover.feed; vm.dislike(vm.discover.items.first { it.id == "er-look50" }, listOf(men)); until("nothing was learned") { vm.discover.out.keys.containsAll(alike) }
+        val like = scoring(heads.described(List(4) { said })!!) { it.no - .3f }; val alike = setOf("er-look20", "er-look30")
+        PictureCheck.forTests = quick(emptySet(), (alike + "er-look50").associateWith { like }); started(true); withHats(alike)
+        vm.openOnlinePlayer(vm.discover.items, 0); val f = vm.discover.feed; vm.dislike(vm.discover.items.first { it.id == "er-look50" }, listOf(hats)); until("nothing was learned") { vm.discover.out.keys.containsAll(alike) }
         otherList(); vm.undoDislike(); phone!!.pass(300); vm.backToClip(); vm.closePlayer(); phone!!.pass(1_000)
         assertEquals(f, vm.discover.feed); assertEquals("still out for what was taken back", emptySet<String>(), vm.discover.out.keys.intersect(alike + "er-look50"))
     }
@@ -350,8 +357,8 @@ class DislikeSeenTest {
         assertEquals("moved", was, was.keys.associateWith { at(it) }); assertTrue("${vm.gate.check(last)}", vm.gate.check(last) is ClipCheck.Hidden && vm.discover.out.isEmpty())
     }
 
-    /** Made milder by the clips it was wrong about, and that forgotten: nothing is shown by the line as it was. */
-    @Test fun nothingIsSettledWhileTheLinesAreWorkedOut() {
+    /** Wrong about some of them, and that forgotten: nothing else of the kind is shown for a moment by that. */
+    @Test fun whatIsForgottenShowsNothingOfTheKind() {
         val like = scoring { it.sure + .1f }; val alike = (0..9).map { "er-look${it + 2}" }.toSet()
         PictureCheck.forTests = quick(emptySet(), alike.associateWith { like }); started(true); until("not out") { vm.discover.out.keys.containsAll(alike) }
         for (id in alike.drop(2)) vm.callWrong(vm.discover.leftOut.first { it.clip.id == id }.clip, emptySet(), "")

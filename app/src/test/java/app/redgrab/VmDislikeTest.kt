@@ -1,8 +1,10 @@
 package app.redgrab
 
 import android.os.Looper
-import app.redgrab.ui.askWrong
+import app.redgrab.ui.askDislike
 import app.redgrab.ui.pageAt
+import app.redgrab.ui.saidWrong
+import app.redgrab.ui.wrongDraft
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.GlobalScope
@@ -20,6 +22,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -198,17 +201,17 @@ class VmDislikeTest {
         // Shown anyway: only that one is, and nothing is learned from it. Called wrong, something is.
         vm.showAnyway(on("d")); assertEquals(ClipCheck.Fine, vm.checkOf(on("d"))); assertTrue(vm.dislikes.list.single().wrong.isEmpty()); assertNull(vm.library.judged.now().told("er-d"))
         vm.callWrong(on("d"), emptySet(), ""); assertEquals(ClipCheck.Fine, vm.checkOf(on("d"))); assertEquals(listOf("er-d"), vm.dislikes.list.single().wrong.map { it.clip })
-        until("not learned") { vm.dislikes.list.single().wrong.single().v != null }; idle(1_000); assertEquals(ClipCheck.Fine, vm.checkOf(on("d")))
+        idle(1_000); assertEquals(ClipCheck.Fine, vm.checkOf(on("d"))); assertNull("its picture was fetched for that", vm.dislikes.list.single().wrong.single().v)
         // One that was taken out, too: it is back in its place.
         vm.showAnyway(on("c")); assertEquals("a c d f g", ids())
         // Off: everything is there again, and nothing is asked.
         vm.switchDislike(vm.dislikes.list.single().key, false); assertEquals("a b c d e f g", ids()); assertFalse(vm.gate.on)
         val n = eye.asked.size; vm.openFeed(feed); shown("a b c d e f g"); idle(5_000); assertEquals(n, eye.asked.size)
-        // On again, with what it had learned: the clip it was said of is out at once.
+        // On again, with its clips: the one it was said of is out at once.
         vm.switchDislike(vm.dislikes.list.single().key, true); assertFalse("er-b" in vm.discover.items.map { it.id })
         vm.deleteDislike(vm.dislikes.list.single().key); assertTrue(vm.dislikes.isEmpty && ids().contains("b"))
-        // What the picture of a disliked clip is like is kept with the rule, so that it can be learned from: also when it can only be looked at later.
-        vm.dislike(on("b"), wants = listOf(blackMen)); idle(500); assertNull(vm.dislikes.list.single().disliked.single().v)
+        // What the picture of a disliked clip is like is kept with your own words, so that they can learn from it: also when it can only be looked at later.
+        eye.words = true; vm.dislike(on("b"), wants = listOf(Want(null, "men with tall hats"))); idle(500); assertNull(vm.dislikes.list.single().disliked.single().v)
         eye.blind = emptySet(); vm.relearn(); until("no picture kept") { !stored().isEmpty && stored().list.single().disliked.single().let { it.clip == "er-b" && it.v != null } }
     }
 
@@ -532,10 +535,10 @@ class VmDislikeTest {
 
     /** In SFW mode nothing comes from any site: not the pictures of clips a description still has to learn from either. */
     @Test fun nothingIsLookedAtInSfwMode() {
-        PictureCheck.forTests = eye; vm.changeSfw(true)
-        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(blackMen), 1, disliked = listOf(Example("er-x", 1, thumb = "https://x.invalid/er-x.jpg")))) }
+        PictureCheck.forTests = eye; eye.words = true; vm.changeSfw(true)
+        vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(Want(null, "men with tall hats")), 1, disliked = listOf(Example("er-x", 1, thumb = "https://x.invalid/er-x.jpg")))) }
         until("not ready") { vm.gate.on }; idle(1_000); Thread.sleep(100); idle(1_000)
-        assertTrue("${eye.asked}", eye.asked.isEmpty())
+        assertTrue("${eye.asked}", eye.asked.none { it.startsWith("er-") })
         vm.changeSfw(false); until("not learned") { vm.dislikes.list.single().disliked.single().v != null }
     }
 
@@ -746,12 +749,12 @@ class VmDislikeTest {
         assertTrue("new again", seen.before("er-a", Long.MAX_VALUE))
     }
 
-    // ---- right or wrong ----
+    // ---- was it wrong? ----
 
     private fun told(id: String) = vm.library.judged.now().told("er-$id")
     private fun men() = vm.dislikes["kind:black man"]!!
 
-    /** Opened to have a look: that alone says nothing. "Wrong" teaches the one it was blurred for, and is kept to be copied. */
+    /** Opened to have a look: that alone says nothing. "Wrong" shows the clip from now on, and is kept to be copied. */
     @Test fun whatTheCheckGotWrongIsSaidByYou() {
         PictureCheck.forTests = eye; eye.sees += mapOf("er-b" to unsure, "er-c" to sure); vm.switchKind(blackMen, true); until("not ready") { vm.gate.on }
         list(e("a"), e("b"), e("c"), e("d")); until("not looked at") { ids() == "a b d" && vm.checkOf(on("b")) is ClipCheck.Doubtful && vm.checkOf(on("d")) == ClipCheck.Fine }
@@ -772,21 +775,25 @@ class VmDislikeTest {
         assertEquals("1 wrong", vm.library.judged.now().toldLine())
     }
 
-    /** Right: hidden, learned from, and the clip view goes on. */
-    @Test fun whatTheCheckGotRightIsHidden() {
+    /** Hidden for what it was taken for, which the sheet has ticked: it was right, and the clip view goes on. */
+    @Test fun hidingItForThatSaysTheCheckWasRight() {
         PictureCheck.forTests = eye; eye.sees += mapOf("er-b" to unsure, "er-c" to sure); vm.switchKind(blackMen, true); until("not ready") { vm.gate.on }
         list(e("a"), e("b"), e("c"), e("d")); until("not looked at") { ids() == "a b d" && vm.checkOf(on("b")) is ClipCheck.Doubtful && vm.checkOf(on("d")) == ClipCheck.Fine }
-        vm.showAnyway(on("b")); vm.openOnlinePlayer(vm.discover.items, 1); vm.callRight(on("b"))
-        assertEquals("a d", ids()); assertEquals("er-d", vm.player!!.run { ids[index] }); assertEquals(listOf("er-b"), men().disliked.map { it.clip })
+        vm.showAnyway(on("b")); vm.openOnlinePlayer(vm.discover.items, 1)
+        fun right(c: Clip) { vm.askDislike(c); val d = vm.disliking!!; assertEquals(listOf(blackMen), d.wants.toList()); vm.dislike(c, d.wants); vm.disliking = null }
+        vm.askDislike(on("a")); assertTrue("nothing against it", vm.disliking!!.wants.isEmpty() && vm.wrongDraft(on("a")) == null)
+        right(on("b")); assertEquals("a d", ids()); assertEquals("er-d", vm.player!!.run { ids[index] }); assertEquals(listOf("er-b"), men().disliked.map { it.clip })
         assertEquals("RedGrab judged 2\ner-b r b m m", vm.library.judged.now().text())
         vm.undoDislike(); assertTrue("er-b" in vm.discover.items.map { it.id }); assertEquals("er-b", vm.player!!.run { ids[index] }); assertEquals("shown, as it was", ClipCheck.Fine, vm.checkOf(on("b"))); assertNull(told("b")); assertTrue(men().disliked.isEmpty())
         // Opened from what was hidden it stays open, and out of the list; and what was said can be changed.
         // (What the description had hidden is looked at once more after that.)
         until("not hidden again") { ids() == "a b d" }
-        vm.closePlayer(); vm.openHidden(on("c")); vm.callRight(on("c")); idle(500); assertEquals("a b d", ids()); assertEquals(listOf("er-c"), vm.player!!.ids); assertEquals(true, told("c")!!.right)
+        vm.closePlayer(); vm.openHidden(on("c")); right(on("c")); idle(500); assertEquals("a b d", ids()); assertEquals(listOf("er-c"), vm.player!!.ids); assertEquals(true, told("c")!!.right)
         assertEquals("Black men", vm.calledFor(on("c"))!!.why.text)
         vm.callWrong(on("c"), emptySet(), ""); assertEquals("a b c d", ids()); assertTrue(men().disliked.isEmpty()); assertEquals(listOf("er-c"), men().wrong.map { it.clip }); assertEquals(false, told("c")!!.right)
-        vm.callRight(on("c")); assertEquals("a b d", ids()); assertTrue(men().wrong.isEmpty())
+        // (Called wrong, it isn't ticked any more: that was said.)
+        vm.askDislike(on("c")); assertTrue(vm.disliking!!.wants.isEmpty()); assertTrue(vm.saidWrong(on("c"))); vm.disliking = null
+        vm.dislike(on("c"), listOf(blackMen)); assertEquals("a b d", ids()); assertTrue(men().wrong.isEmpty()); assertFalse(vm.saidWrong(on("c")))
         // "Show" takes back what was said of that clip itself, also of what is kept for training.
         vm.closePlayer(); vm.showAnyway(on("c")); assertEquals("a b c d", ids()); assertTrue(men().disliked.isEmpty()); assertNull(told("c"))
     }
@@ -840,7 +847,7 @@ class VmDislikeTest {
         vm.showAnyway(on("c")); vm.against = emptyMap(); vm.dislike(on("c"), wants = listOf(blackMen)); assertEquals("er-c d - - m", vm.library.judged.now().text().lines()[1]); assertFalse(told("c")!!.missed)
     }
 
-    /** It is Trans, which has no line in "Judge clips" but is a dislike like the others; and a kind that is off learns it for when it is on. */
+    /** It is Trans, which "Judge clips" has no clips near the line of but is a dislike like the others; and a kind that is off keeps it for when it is on. */
     @Test fun wrongCanBeTransOrAKindThatIsOff() {
         PictureCheck.forTests = eye
         fun like(z: (Cuts) -> Float) = scoring(DislikeWords.BLACK_MAN, "trans", z)
@@ -853,12 +860,12 @@ class VmDislikeTest {
         vm.switchDislike("kind:cartoon", true); assertTrue("er-c" in vm.dislikes.clips)
     }
 
-    /** "Right" about one kind says nothing of another it was disliked for; and "Wrong" about its picture leaves a hidden tag as it is. */
+    /** Hidden for one kind says nothing of another it was disliked for; and "Wrong" about its picture leaves a hidden tag as it is. */
     @Test fun rightAndWrongTouchNothingElse() {
         PictureCheck.forTests = eye; eye.sees += mapOf("er-b" to unsure, "er-c" to sure); val hats = Want(null, "men with tall hats")
         vm.dislike(e("b"), wants = listOf(hats)); vm.switchDislike("words:men with tall hats", false); vm.switchKind(blackMen, true); until("not ready") { vm.gate.on }
         list(e("a"), e("b"), e("c", "", "Rain")); until("not looked at") { ids() == "a b" && vm.checkOf(on("b")) is ClipCheck.Doubtful }
-        vm.callRight(on("b")); assertEquals("a", ids()); assertEquals(listOf("er-b"), vm.dislikes["words:men with tall hats"]!!.disliked.map { it.clip }); assertEquals(listOf("er-b"), men().disliked.map { it.clip }); vm.undoDislike()
+        vm.dislike(on("b"), listOf(blackMen)); assertEquals("a", ids()); assertEquals(listOf("er-b"), vm.dislikes["words:men with tall hats"]!!.disliked.map { it.clip }); assertEquals(listOf("er-b"), men().disliked.map { it.clip }); vm.undoDislike()
         until("not looked at again") { vm.calledFor(on("c")) != null }; val against = vm.calledFor(on("c"))!!; vm.hideTag("rain"); vm.against = mapOf("er-c" to against); assertEquals(Why.Kind.Tag, vm.discover.out["er-c"]!!.kind)
         vm.callWrong(on("c"), emptySet(), ""); assertFalse("the tag is hidden still", "er-c" in vm.discover.items.map { it.id }); assertEquals(listOf("er-c"), men().wrong.map { it.clip })
         vm.unhideTag("rain"); until("still hidden") { "er-c" in vm.discover.items.map { it.id } && vm.checkOf(on("c")) == ClipCheck.Fine }
@@ -869,10 +876,10 @@ class VmDislikeTest {
         PictureCheck.forTests = eye; eye.sees += mapOf("er-b" to unsure, "er-c" to unsure); val hats = Want(null, "men with tall hats")
         vm.switchKind(blackMen, true); until("not ready") { vm.gate.on }; list(e("a"), e("b"), e("c")); shown("a b c"); until("not looked at") { "bc".all { vm.calledFor(on("$it"))?.why?.rule == "kind:black man" } }
         vm.showAnyway(on("b")); vm.dislike(on("b"), wants = listOf(hats)); assertEquals("er-b d b m - \"men with tall hats\"", vm.library.judged.now().text().lines()[1]); assertFalse("er-b" in vm.discover.items.map { it.id })
-        vm.askWrong(on("b")); assertEquals("men with tall hats", vm.correcting!!.words); vm.callWrong(on("b"), vm.correcting!!.kinds, vm.correcting!!.words); vm.correcting = null
+        vm.wrongDraft(on("b"))!!.let { d -> assertEquals("men with tall hats", d.words); assertEquals(JudgeKind.entries - JudgeKind.BlackMan, d.offered); vm.callWrong(on("b"), d.kinds, d.words) }
         assertEquals(listOf("er-b"), vm.dislikes["words:men with tall hats"]!!.disliked.map { it.clip }); assertEquals(listOf("er-b"), men().wrong.map { it.clip }); assertFalse("it is disliked for the hats still", "er-b" in vm.discover.items.map { it.id })
         assertEquals("er-b w b m - \"men with tall hats\"", vm.library.judged.now().text().lines()[1]); vm.undoDislike()
-        vm.callRight(on("b")); assertEquals("er-b r b m m \"men with tall hats\"", vm.library.judged.now().text().lines()[1]); assertEquals(listOf("er-b"), men().disliked.map { it.clip })
+        vm.dislike(on("b"), listOf(blackMen)); assertEquals("er-b r b m m \"men with tall hats\"", vm.library.judged.now().text().lines()[1]); assertEquals(listOf("er-b"), men().disliked.map { it.clip })
         // Right for one kind, and then disliked for another one: both are kept.
         vm.dislike(on("b"), wants = listOf(DislikeWords.of(DislikeWords.FEMDOM))); assertEquals("er-b r b m mf \"men with tall hats\"", vm.library.judged.now().text().lines()[1])
         // "Only this clip" is only taken back by "Show".
@@ -885,9 +892,88 @@ class VmDislikeTest {
         val old = JSONObject("""{"format":1,"model":"${Dislikes.MODEL}","rules":[{"concept":"black man","text":"black men","made":5,"on":true,"switched":5,"wrong":[{"clip":"er-b","at":7,"v":"${Vec.small(unsure)}","thumb":"https://x.invalid/er-b.jpg"}]}]}""")
         PictureCheck.forTests = eye; eye.sees += mapOf("er-b" to unsure, "er-c" to unsure); vm.library.dislikes.change { Dislikes.read(old) }; until("not ready") { vm.gate.on }
         list(e("a"), e("b"), e("c")); shown("a b c"); until("not looked at") { vm.checkOf(on("c")) is ClipCheck.Doubtful && vm.gate.judged("er-b") }
-        assertEquals(ClipCheck.Fine, vm.checkOf(on("b"))); idle(2_000); assertNull("learned from it", men().wrong.single().v); assertEquals(0, men().learned); assertFalse("er-b" in eye.asked)
+        assertEquals(ClipCheck.Fine, vm.checkOf(on("b"))); idle(2_000); assertEquals("said of it", 0, men().clips); assertFalse("er-b" in eye.asked)
         // And so after the next start.
-        assertEquals(0, Dislikes.read(vm.dislikes.json())["kind:black man"]!!.learned); assertEquals(setOf("er-b"), Dislikes.read(vm.dislikes.json()).shown)
+        assertEquals(0, Dislikes.read(vm.dislikes.json())["kind:black man"]!!.clips); assertEquals(setOf("er-b"), Dislikes.read(vm.dislikes.json()).shown)
+    }
+
+    /** A known kind is judged by the line it came with, whatever was said of it; own words learn from what was disliked for them, and only that. No picture is fetched for anything else. */
+    @Test fun onlyOwnWordsLearn() {
+        PictureCheck.forTests = eye; eye.words = true; val hats = Want(null, "men with tall hats"); val h = Disliked.Kind(hats).key
+        vm.switchKind(blackMen, true); vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(hats), 1)) }; vm.takeDislikes(); until("not ready") { vm.gate.on && vm.learner.line(app, vm.dislikes[h]!!) != null }
+        fun line(k: String) = vm.learner.line(app, vm.dislikes[k]!!)!!
+        val known = line("kind:black man"); val own = line(h); assertFalse(vm.dislikes["kind:black man"]!!.learns); assertTrue(vm.dislikes[h]!!.learns)
+        list(e("a"), e("b"), e("c"), e("d")); shown("a b c d"); eye.sees["er-a"] = unsure; eye.asked.clear()
+        vm.dislike(on("a"), listOf(blackMen)); vm.library.dislikes.change { l -> l.with(l[h]!!.with(Example("er-b", 5, thumb = "https://x.invalid/b.jpg"), wrong = true)) }; vm.takeDislikes(); idle(2_000)
+        assertSame(known, line("kind:black man")); assertSame("learned from a wrong one", own, line(h)); assertNull(men().disliked.single().v)
+        vm.dislike(on("c"), listOf(hats)); until("nothing was learned") { vm.dislikes[h]!!.disliked.single().v != null }; assertTrue(line(h).let { it !== own && it.score(plain) > own.score(plain) })
+        vm.unlearnDislike(h); until("not as before") { vm.dislikes[h]!!.disliked.isEmpty() && vm.learner.line(app, vm.dislikes[h]!!) != null }; assertEquals(own.score(plain), line(h).score(plain), 1e-4f)
+    }
+
+    // ---- "Judge clips" begins with what was hidden or blurred ----
+
+    /** RedGifs' clips only, noted with what for, the newest first; what is said there is as if it were said in the list. */
+    @Test fun whatWasHiddenIsAskedAboutInJudgeClips() {
+        PictureCheck.forTests = eye; eye.sees += mapOf("b" to unsure, "c" to sure, "d" to sure, "er-e" to sure); vm.switchKind(blackMen, true); until("not ready") { vm.gate.on }
+        fun r(id: String, vararg tags: String) = e(id, "", *tags).copy(id = id)
+        list(r("a"), r("b"), r("c"), r("d", "Teen"), e("e")); until("not looked at") { ids() == "a b" && vm.checkOf(vm.discover.items[1]) is ClipCheck.Doubtful }
+        // (Written now and then, not at every clip.)
+        assertTrue(vm.library.judged.now().caught.isEmpty()); idle(11_000); assertEquals(setOf(Caught("b", Saw(Saw.How.Blurred, JudgeKind.BlackMan)), Caught("c", Saw(Saw.How.Hidden, JudgeKind.BlackMan))), vm.library.judged.now().caught.toSet())
+        fun c(id: String) = vm.library.judged.now().caught.first { it.clip == id }
+        // Wrong: back in the list, and from now on shown.
+        vm.judgedCaught(c("c"), "https://x.invalid/c.jpg", setOf(JudgeKind.Toy)); until("not back") { ids() == "a b c" }; assertEquals(listOf("c"), men().wrong.map { it.clip }); assertNull("a toy is no dislike", vm.dislikes["kind:toys"]); idle(1_000); assertEquals(ClipCheck.Fine, vm.checkOf(vm.discover.items.first { it.id == "c" }))
+        // Thought better of: right. It is looked at again, and goes.
+        vm.judgedCaught(c("c"), null, setOf(JudgeKind.BlackMan, JudgeKind.Toy)); until("still there") { ids() == "a b" || vm.gate.check("c") is ClipCheck.Hidden }; assertTrue(men().wrong.isEmpty() && men().disliked.isEmpty())
+        // Something else you hide: hidden for that.
+        vm.switchKind(DislikeWords.of("trans"), true); vm.judgedCaught(c("b"), null, setOf(JudgeKind.Trans)); until("still there") { "b" !in vm.discover.items.map { it.id } }; assertEquals("Trans", vm.discover.out["b"]!!.text); assertEquals(listOf("b"), men().wrong.map { it.clip })
+        vm.judgedCaught(c("b"), null, null); assertTrue(men().wrong.isEmpty() && vm.dislikes["kind:trans"]!!.disliked.isEmpty())
+    }
+
+    /** What you say in "Judge clips" is about the picture: a creator, a tag or a filter that hides the clip goes on doing so, and what you said of it elsewhere stays. */
+    @Test fun judgingTakesNothingElseBack() {
+        PictureCheck.forTests = eye; eye.sees += mapOf("a" to sure, "b" to sure, "c" to sure, "d" to unsure); vm.switchKind(blackMen, true); until("not ready") { vm.gate.on }
+        fun r(id: String, user: String = "", vararg tags: String) = e(id, user, *tags).copy(id = id)
+        fun hid(id: String) = Caught(id, Saw(Saw.How.Hidden, JudgeKind.BlackMan))
+        list(r("a", "ann"), r("b", "", "Rain"), r("c"), r("d"), r("z")); until("not looked at") { ids() == "d z" && vm.checkOf(vm.discover.items[0]) is ClipCheck.Doubtful }
+        // (A clip of another list: this one doesn't get it.)
+        vm.dislike(r("x", "ann"), creator = true); vm.hideTag("rain"); for (id in listOf("a", "b", "nowhere")) vm.judgedCaught(hid(id), null, emptySet()); idle(1_000)
+        assertEquals("d z", ids()); assertEquals(setOf("a", "b", "nowhere"), men().wrong.map { it.clip }.toSet()); assertTrue(vm.shownAnyway.isEmpty())
+        vm.unhideTag("rain"); until("not back") { ids() == "b d z" }; idle(1_000); assertEquals("called wrong", ClipCheck.Fine, vm.checkOf(vm.discover.items[0]))
+        // Right, or skipped: a clip you had opened stays open, and one you disliked stays disliked.
+        vm.showAnyway(vm.discover.items.first { it.id == "d" }); assertEquals(ClipCheck.Fine, vm.gate.check("d")); vm.judgedCaught(Caught("d", Saw(Saw.How.Blurred, JudgeKind.BlackMan)), null, setOf(JudgeKind.BlackMan)); idle(1_000); assertEquals(ClipCheck.Fine, vm.gate.check("d")); assertTrue("d" in vm.shownAnyway)
+        vm.dislike(vm.discover.out.let { vm.discover.leftOut.first { l -> l.clip.id == "c" }.clip }, listOf(blackMen)); assertEquals(listOf("c"), men().disliked.map { it.clip }); for (k in listOf(setOf(JudgeKind.BlackMan), null)) vm.judgedCaught(hid("c"), null, k); assertEquals(listOf("c"), men().disliked.map { it.clip })
+    }
+
+    /** Kept a moment later, and at once when the app is left; not while "Judge clips" is open, which has its clips from it. */
+    @Test fun whatWasHiddenIsKeptWhenTheAppIsLeft() {
+        PictureCheck.forTests = eye; eye.sees += mapOf("b" to sure, "c" to sure); vm.switchKind(blackMen, true); until("not ready") { vm.gate.on }
+        fun r(id: String) = e(id).copy(id = id)
+        fun caught() = vm.library.judged.now().caught.map { it.clip }
+        list(r("a"), r("b")); until("not looked at") { ids() == "a" }; assertEquals(emptyList<String>(), caught()); vm.keepCaught(); assertEquals(listOf("b"), caught())
+        vm.openJudging(); list(r("a"), r("c")); until("not looked at") { ids() == "a" }; idle(12_000); assertEquals(listOf("b"), caught()); vm.closeJudging(); assertEquals(listOf("c", "b"), caught())
+    }
+
+    /** A kind that is off: "Hide" in the thumbs-down's sheet would switch it on, so it isn't ticked. */
+    @Test fun whatIsSwitchedOffIsNotTicked() {
+        PictureCheck.forTests = eye; eye.sees["er-b"] = unsure; vm.switchKind(blackMen, true); vm.switchKind(DislikeWords.of(DislikeWords.INTERRACIAL), true); until("not ready") { vm.gate.on }
+        list(e("a"), e("b")); until("not looked at") { vm.discover.items.size == 2 && vm.checkOf(on("b")) is ClipCheck.Doubtful }
+        vm.askDislike(on("b")); assertEquals(setOf(blackMen), vm.disliking!!.kinds); vm.disliking = null
+        vm.showAnyway(on("b")); vm.switchKind(blackMen, false); idle(500); assertNotNull("it can still be called wrong", vm.calledFor(on("b"))); vm.askDislike(on("b")); assertTrue(vm.disliking!!.kinds.isEmpty()); vm.disliking = null
+    }
+
+    /** "Wrong" on a clip you had hidden yourself, and "Undo": it is gone again, not there as a blurred tile. */
+    @Test fun undoHidesAgainWhatYouHadHidden() {
+        PictureCheck.forTests = eye; eye.sees["er-b"] = unsure; vm.switchKind(blackMen, true); until("not ready") { vm.gate.on }
+        list(e("a"), e("b")); until("not looked at") { vm.discover.items.size == 2 && vm.checkOf(on("b")) is ClipCheck.Doubtful }
+        vm.dislike(on("b"), listOf(blackMen)); assertEquals("a", ids()); vm.callWrong(on("b"), emptySet(), ""); assertEquals("a b", ids()); vm.undoDislike(); idle(500); assertEquals("a", ids()); assertEquals(listOf("er-b"), men().disliked.map { it.clip }); assertTrue(men().wrong.isEmpty())
+    }
+
+    /** What is forgotten of a kind the check knows by itself changes nothing of what it hides: only the clips it was said of come back, and are looked at first. */
+    @Test fun forgettingBringsBackOnlyWhatWasSaid() {
+        PictureCheck.forTests = eye; eye.sees += mapOf("er-b" to sure, "er-c" to sure); vm.switchKind(blackMen, true); until("not ready") { vm.gate.on }
+        list(e("a"), e("b"), e("c"), e("d")); until("not looked at") { ids() == "a d" }; vm.dislike(on("d"), listOf(blackMen)); assertEquals("a", ids()); vm.callWrong(on("c"), emptySet(), ""); until("not back") { ids() == "a c" }; idle(500)
+        // (As after a restart: shown because you said so, no longer because you had it opened.)
+        vm.shownAnyway = emptySet(); vm.unlearnDislike("kind:black man"); assertEquals("b is hidden as before", "a c d", ids()); until("still there") { ids() == "a d" }
     }
 
     /** Hidden before and shown for now: disliking it again hides it again, also when nothing new is said. */

@@ -36,6 +36,144 @@ class JudgingTest {
     private fun clip(id: String, vararg tags: String, niche: String = "", text: String = "") = Clip(id = id, hd = "https://x.invalid/$id.mp4", sd = null, thumb = "https://x.invalid/$id.jpg", duration = 5.0, width = 9, height = 16,
         hasAudio = false, user = "", created = 0, sources = emptySet(), tags = tags.toList(), niches = listOf(niche).filter { it.isNotEmpty() }, description = text)
 
+    // ---- what the lists had hidden or blurred comes first ------------------------------------------------------------
+
+    private fun hid(id: String, k: JudgeKind = man, how: Saw.How = Saw.How.Hidden): Caught = Caught(id, Saw(how, k))
+
+    /** Of RedGifs, a video, of a known kind: no other clip is kept to be asked about. And only the newest, each once. */
+    @Test fun whatTheListsHideIsKeptToBeAskedAbout() {
+        fun why(rule: String) = Why(Why.Kind.Picture, "x", rule)
+        val sure = ClipCheck.Hidden(why(man.key)); val maybe = ClipCheck.Doubtful(why(JudgeKind.Toy.key))
+        assertEquals(hid("quiethills"), Caught.of(clip("quiethills"), sure)); assertEquals(hid("quiethills", JudgeKind.Toy, Saw.How.Blurred), Caught.of(clip("quiethills"), maybe)); assertEquals(trans, Caught.of(clip("a"), ClipCheck.Hidden(why(trans.key)))!!.saw.by)
+        for (c in listOf(clip("er-a"), clip("a", "Teen"), clip("a").copy(thumb = null), clip("a").copy(hd = "https://x.invalid/a.jpg"))) assertNull("$c", Caught.of(c, sure))
+        for (v in listOf(ClipCheck.Fine, ClipCheck.Waiting, ClipCheck.NotChecked, ClipCheck.Hidden(why("words:men with beards")), ClipCheck.Hidden(why("kind:fat")))) assertNull("$v", Caught.of(clip("a"), v))
+        val j = Judgements().with((0 until Caught.MOST).map { hid("c$it") }).with(listOf(hid("new"), hid("c5", woman)))
+        assertEquals(listOf("new", "c5", "c0", "c1"), j.caught.take(4).map { it.clip }); assertEquals(Caught.MOST, j.caught.size); assertEquals(woman, j.caught[1].saw.by); assertEquals(Caught.MOST, j.caught.distinctBy { it.clip }.size)
+        // What was judged by chance, or said of in a list, isn't asked about again.
+        val k = Judgements(listOf(Judged("a", null, emptySet()), Judged("b", null, null)), told = listOf(Told("c", 1, Saw.How.Hidden, "m", false, emptySet())), caught = listOf(hid("a"), hid("b"), hid("c"), hid("d"))); assertEquals(listOf("d"), k.open.map { it.clip })
+        assertEquals("1 hidden or blurred", Judgements(caught = listOf(hid("d"))).line()); assertEquals("1 hidden or blurred · 1 of 600", k.line())
+    }
+
+    /** They come before any other, one after the other; what each was taken for is ticked. Left so it was right, unticked it was wrong, and both are copied as if said in the list. */
+    @Test fun thoseComeFirstWithWhatTheyWereTakenForTicked() {
+        val j = begin(); store.change { it.with(listOf(hid("a"), hid("b", mixed, Saw.How.Blurred), hid("c", men), hid("d", woman), hid("e", trans))) }
+        j.open(); j.ready(); assertEquals("a", j.clip!!.id); assertEquals(hidden, j.saw); assertEquals(setOf(man), j.kinds); pass(5_000)
+        assertEquals("no more at once than are shown soon", 4, site.again.size); assertTrue("a list was asked for as well", site.asked.isEmpty()); assertTrue("looked at again", site.eye.looked.isEmpty())
+        j.answer(); assertEquals("b", j.clip!!.id); assertEquals(Saw(Saw.How.Blurred, mixed), j.saw); assertEquals(setOf(mixed), j.kinds)
+        j.toggle(mixed); j.toggle(JudgeKind.Toy); j.answer(); assertEquals(setOf(men), j.kinds); j.skip(); j.toggle(trans); j.answer()
+        assertEquals("RedGrab judged 2\nd r h w wt\nb w b i y\na r h m m", store.now().text()); assertEquals(listOf("a" to setOf(man), "b" to setOf(JudgeKind.Toy), "c" to null, "d" to setOf(woman, trans)), site.told.map { (c, k) -> c to k?.toSet() })
+        assertEquals(3, store.now().checked); assertEquals(0, store.now().done); assertNull(store.now().figures()); assertEquals(listOf("e"), store.now().open.map { it.clip })
+        // Back, through them: what was said, and what of.
+        j.back(); assertEquals("d", j.clip!!.id); assertEquals(setOf(woman, trans), j.kinds); assertEquals(Saw(Saw.How.Hidden, woman), j.saw); j.back(); assertTrue(j.skipped(store.now())); assertEquals("as at first", setOf(men), j.kinds); j.back(); assertEquals("b", j.clip!!.id)
+        j.toggle(mixed); j.answer(); assertEquals("b" to setOf(JudgeKind.Toy, mixed), site.told.last()); assertEquals("b r b i iy", store.now().text().lines()[1]); j.answer(); assertEquals("c r h o o", store.now().text().lines()[1]); j.skip(); assertEquals("d" to null, site.told.last()); assertNull(store.now().told("d"))
+        // The last of them, and then the others, by chance and near the line, with nothing ticked.
+        assertEquals("e", j.clip!!.id); j.answer(); j.ready(); assertNull(j.saw); assertTrue(j.kinds.isEmpty()); assertEquals("New 1", site.asked.first()); assertEquals(0, store.now().done); j.answer(); assertEquals(1, store.now().done); assertEquals("1 of 600", store.now().line())
+        j.back(); j.back(); assertEquals("e", j.clip!!.id); assertEquals(setOf(trans), j.kinds)
+        // New ones that come meanwhile are next.
+        j.answer(); j.answer(); j.ready(); val now = j.clip!!.id; store.change { it.with(listOf(hid("f"))) }; repeat(4) { j.answer(); pass(500); j.ready() }; assertTrue(now != "f"); assertTrue("f is not asked about", store.now().list.any { it.clip == "f" && it.caught })
+        assertEquals("nothing of them is looked at", emptyList<String>(), site.eye.looked.filter { it.length == 1 }); assertEquals(store.now(), JudgeStore(file) { it() }.now())
+    }
+
+    /** Gone from RedGifs, or young by its words: it isn't asked about. What just doesn't come holds nothing up, and is asked for again the next time. */
+    @Test fun whatCannotBeShownOfThoseIsPassedOver() {
+        site.gone = setOf("a"); site.broken = setOf("b"); val j = begin(); store.change { it.with(listOf(hid("a"), hid("b"), hid("c"))) }
+        j.open(); j.ready(); assertEquals("c", j.clip!!.id); assertEquals(listOf("b", "c"), store.now().open.map { it.clip }); j.answer(); j.ready(); assertNull("the others", j.saw); assertEquals(1, site.again.count { it == "b" })
+        j.close(); site.broken = emptySet(); site.again.clear(); j.open(); until("not asked again") { "b" in site.again }; until("it isn't asked about") { j.answer(); j.saw != null }; assertEquals("b", j.clip!!.id)
+        // Without a connection it is said, and "Try again" goes on.
+        val k = begin(); store.change { Judgements(caught = listOf(hid("x"), hid("y"))) }; site.fails = true; k.open(); until("it says nothing") { k.error != null }; assertEquals("No internet connection.", k.error); assertFalse(k.asks)
+        site.fails = false; k.again(); k.ready(); assertEquals("x", k.clip!!.id); assertNull(k.error)
+    }
+
+    /** With all 600 judged they are asked about all the same, and only without any is it finished. */
+    @Test fun afterSixHundredTheyAreStillAskedAbout() {
+        val all = Judgements(List(600) { Judged("j$it", if (it < 350) null else man, emptySet(), saw = shown) }); val j = begin(); store.change { all.with(listOf(hid("a"))) }; val f = store.now().figures()
+        j.open(); assertFalse(j.finished); j.ready(); assertEquals("a", j.clip!!.id); j.toggle(man); j.answer(); assertTrue(j.finished); assertNull(j.clip); assertEquals(f, store.now().figures()); pass(5_000); assertTrue(site.asked.isEmpty()); assertNull(j.error)
+        // (Nothing of it stays: "1 of 1" and "What your lists hid or blurred." would stand over the results.)
+        assertNull(j.saw); assertTrue(j.kinds.isEmpty()); assertFalse(j.hidden)
+        j.back(); assertEquals("a", j.clip!!.id); assertTrue(j.hidden); assertFalse(j.finished); j.answer(); assertTrue(j.finished)
+        // More of them while the results are on screen: on with those, not a page that waits for nothing.
+        store.change { it.with(listOf(hid("n"))) }; j.more(); j.ready(); assertEquals("n", j.clip!!.id); j.answer(); assertTrue(j.finished)
+        // One that RedGifs refuses doesn't stand before the results; it is asked for again the next time.
+        site.broken = setOf("r"); store.change { it.with(listOf(hid("r"))) }; j.more(); until("it waits for it") { j.finished }; assertNull(j.error); j.close(); site.again.clear(); j.open(); until("not asked again") { "r" in site.again && j.finished }; assertNull(j.error)
+        site.broken = emptySet(); j.close(); j.open(); j.ready(); assertEquals("r", j.clip!!.id); j.answer(); assertTrue(j.finished)
+        // Without a connection that is said.
+        store.change { it.with(listOf(hid("o"))) }; site.fails = true; j.more(); until("it says nothing") { j.error != null }; site.fails = false; j.again(); j.ready(); assertEquals("o", j.clip!!.id); j.answer()
+        // "Delete answers" leaves what was said of the lists' clips, and what is still to be asked.
+        store.change { it.with(listOf(hid("b"))) }; store.clear(); assertEquals(listOf("o", "r", "n", "a"), store.now().told.map { it.clip }); assertEquals(listOf("b"), store.now().open.map { it.clip }); assertEquals(0, store.now().done)
+    }
+
+    /** RedGifs refuses three of them, one after the other: that is said, and "Try again" goes on with what is left. The lists come after them. */
+    @Test fun whatIsRefusedHoldsNothingUp() {
+        site.broken = setOf("a", "b", "c", "d"); val j = begin(); store.change { it.with(listOf("a", "b", "c", "d").map(::hid)) }
+        j.open(); until("it says nothing") { j.error != null }; assertEquals(listOf("a", "b", "c"), site.again); assertTrue(site.asked.isEmpty())
+        j.again(); j.ready(); assertEquals(listOf("a", "b", "c", "d"), site.again); assertNull(j.error); assertNull(j.saw); assertFalse(j.hidden); assertEquals(listOf("New 1"), site.asked)
+    }
+
+    /** Lined up, and then said of under the thumbs-down: what was said there stays. Also when it is gone back to. */
+    @Test fun whatWasSaidInTheListsMeanwhileStays() {
+        val j = begin(); store.change { it.with(listOf(hid("a"), hid("b"), hid("c"))) }; j.open(); j.ready(); pass(1_000); assertEquals("a", j.clip!!.id); j.close()
+        val wrong = Told("a", 5, Saw.How.Hidden, "m", false, setOf(trans), "a hat"); store.change { it.with(wrong) }
+        j.open(); j.ready(); assertEquals("it is asked about again", "b", j.clip!!.id); assertEquals(wrong, store.now().told("a")); assertEquals(0, store.now().checked)
+        j.answer(); j.close(); val later = wrong.copy(clip = "b"); store.change { it.with(later) }; site.told.clear()
+        j.open(); j.ready(); assertEquals("c", j.clip!!.id); j.back(); assertEquals("b", j.clip!!.id); assertEquals("as it was said last", setOf(trans), j.kinds); j.skip(); assertEquals(later, store.now().told("b"))
+        // Something else said here counts, with the words.
+        j.back(); j.answer(); assertEquals(later, store.now().told("b")); assertTrue(site.told.isEmpty()); j.back(); assertEquals(setOf(trans), j.kinds); j.toggle(woman); j.answer(); assertEquals(listOf("b" to setOf(trans, woman)), site.told.map { (c, k) -> c to k?.toSet() })
+        store.now().told("b")!!.let { assertEquals(setOf(trans, woman), it.kinds); assertEquals("a hat", it.words); assertEquals(false, it.right) }
+        // And what was said here is taken back by "Skip".
+        j.back(); j.skip(); assertNull(store.now().told("b")); assertEquals("b" to null, site.told.last())
+    }
+
+    /** One that is there already for the lists' part is asked about once, as what it is: by chance, or as hidden. */
+    @Test fun noneIsAskedAboutTwice() {
+        val j = begin(); j.begun(); j.ready(); pass(5_000); store.change { it.with((0 until 40).map { i -> hid("new1-$i") }) }; j.close(); j.open()
+        val seen = ArrayList<String>(); while (store.now().open.isNotEmpty()) { j.ready(); seen += j.clip!!.id; j.answer(); pass(200) }; repeat(40) { j.ready(); seen += j.clip!!.id; j.answer(); pass(200) }
+        assertEquals(seen, seen.distinct()); assertEquals(seen, store.now().list.map { it.clip }); val first = store.now().list.filter { it.clip.startsWith("new1-") }
+        assertTrue("${first.count { it.caught }} as hidden", first.count { it.caught } in 25..32); assertTrue(first.filter { !it.caught }.all { it.near == null }); assertEquals(store.now(), JudgeStore(file) { it() }.now())
+    }
+
+    /** All that the lists had hidden is answered first, and comes again by chance: the figures are the same as without that. */
+    @Test fun whatWasHiddenCountsAmongTheOnesByChance() {
+        fun truth(id: String) = JudgeKind.CHECKED.filterIndexedTo(HashSet()) { i, _ -> score(id)[i] > 2.4f }
+        fun run(before: Boolean): Judgements {
+            val j = begin(); store.change { Judgements() }; site.asked.clear()
+            // (Every page the two lists will give has been scrolled through.)
+            if (before) { val l = (1..12).flatMap { n -> (0 until 40).filter { it != 7 }.flatMap { i -> listOf("new$n-$i", "latest$n-$i", "trending$n-$i") } }.distinct()
+                fun saw(id: String) = Saw.of(KindLine.judge(kindLines, clip(id), score(id), null) ?: KindLine.judge(kindLines, clip(id), score(id), if (id.hashCode() % 9 == 0) emptyList() else List(3) { score(id + it) })!!)
+                store.change { all -> l.map { Caught(it, saw(it)) }.filter { it.saw.by != null }.fold(all) { a, c -> a.answered(c, Told(c.clip, 1, c.saw.how, c.saw.by!!.letter.toString(), c.saw.by in truth(c.clip), truth(c.clip))) } } }
+            val checked = store.now().checked; j.begun()
+            while (store.now().list.count { it.near == null && it.kinds != null && !it.caught } < 250) { j.ready(); if (!before) j.kinds.forEach(j::toggle); truth(j.clip!!.id).forEach(j::toggle); j.answer(); pass(300) }
+            assertTrue("$checked, ${store.now().checked}", store.now().checked >= checked); j.close(); j.open(); var n = 0; while (store.now().figures()!!.open > 0 && n++ < 600) pass(Judging.AGAIN_MS); j.stop(); return store.now()
+        }
+        val plain = run(false).figures()!!; val all = run(true); val f = all.figures()!!; assertEquals(0, f.open)
+        assertTrue("${all.list.count { it.near == null && !it.caught && all.told(it.clip) != null }} of them by chance", all.list.any { !it.caught && all.told(it.clip) != null })
+        assertTrue("$plain, $f", kotlin.math.abs(plain.any.percent!! - f.any.percent!!) <= 12 && kotlin.math.abs(plain.none.percent!! - f.none.percent!!) <= 12)
+    }
+
+    /** While they come, the ones judged earlier are looked at as well: after an update that is every one of them. */
+    @Test fun whileTheyComeTheOldOnesAreLookedAt() {
+        val j = begin(); store.change { Judgements(List(5) { Judged("old$it", null, emptySet()) }).with((0 until 20).map { i -> hid("h$i") }) }
+        j.open(); j.ready(); pass(10 * Judging.AGAIN_MS); assertEquals("h0", j.clip!!.id); until("not looked at") { store.now().list.none { it.saw == null } }; assertTrue(site.asked.isEmpty())
+    }
+
+    /** More of them than can be gone back to: the number of those that were answered goes on. */
+    @Test fun theNumberOfThemGoesOn() {
+        val n = Caught.MOST + 20; val many = (0 until n).fold(Judgements(listOf(Judged("z", null, emptySet())))) { k, i -> k.answered(hid("n$i"), if (i == 3) null else Told("n$i", 1, Saw.How.Hidden, "m", true, setOf(man))) }
+        assertEquals(n - 1, many.checked); assertEquals(Caught.MOST, many.list.count { it.caught }); assertEquals(many.checked, Judgements.read(JSONObject(many.json().toString())).checked)
+        val b = many.byChance(setOf("n50", "n3", "z", "x")) { true }; assertEquals(n - 1, b.checked); assertEquals(Judged("n50", null, setOf(man), words = true), b.list.first { it.clip == "n50" }); assertEquals(2, b.done); assertEquals(many.told, b.told)
+        assertEquals("0 of 600", many.copy(list = many.list.drop(1)).line()); assertEquals("1 of 600", many.line())
+    }
+
+    /** Kept with the answers; by other lines or another model it isn't asked about any more, but what was said stays. */
+    @Test fun whatTheListsHadHiddenIsKept() {
+        val f = File(tmp.root, "judged.json"); val store = JudgeStore(f) { it() }
+        store.change { it.with(listOf(hid("a"), hid("b", JudgeKind.Toy, Saw.How.Blurred), hid("c"))).let { j -> j.answered(j.caught[0], Told("a", 5, Saw.How.Hidden, "m", false, emptySet())) } }
+        val j = store.now(); assertEquals(j, JudgeStore(f) { it() }.now()); assertEquals(Judged("a", null, emptySet(), saw = hidden, caught = true), j.list.single())
+        val o = JSONObject(f.readText()); for (w in listOf(JSONObject(o.toString()).put("lines", 1), JSONObject(o.toString()).put("model", "look-0"))) { val k = Judgements.read(w); assertTrue(k.caught.isEmpty()); assertEquals(j.list, k.list); assertEquals(j.told, k.told) }
+        o.getJSONArray("caught").getJSONObject(0).put("by", "?"); assertEquals(listOf("c"), Judgements.read(o).caught.map { it.clip })
+        // So many of those that were shown can be gone back to, and the file doesn't grow with them for ever.
+        val many = (0 until Caught.MOST + 20).fold(Judgements(listOf(Judged("z", null, emptySet())))) { k, i -> k.answered(hid("n$i"), null) }; assertEquals(Caught.MOST, many.list.count { it.caught }); assertEquals("z", many.list.first().clip); assertEquals("n20", many.list[1].clip)
+    }
+
     // ---- what comes of the answers ----------------------------------------------------------------------------------
 
     private var number = 0
@@ -49,7 +187,7 @@ class JudgingTest {
             some(60, shown, man, near = man) + some(60, hidden, near = men) + List(20) { Judged("s$it", null, null, saw = hidden) } + some(9, null, man) + some(9, Saw(Saw.How.Gone))
         val f = Judgements(all).figures()!!
         assertEquals(Share(50, 40, 5), f.any); assertEquals(80, f.any.percent); assertEquals(90, f.any.withBlurred)
-        assertEquals(Share(100, 3, 7), f.none); assertEquals(3, f.none.percent); assertEquals(10, f.none.withBlurred)
+        assertEquals(Share(100, 3, 7), f.none); assertEquals(3, f.none.percent); assertEquals("a toy is nothing to hide", f.none, Judgements(all.map { if (it.kinds?.isEmpty() == true) it.copy(kinds = setOf(JudgeKind.Toy)) else it }).figures()!!.none); assertEquals(10, f.none.withBlurred)
         assertEquals(Share(40, 4, 6), f.each[trans]); assertEquals(10, f.each[trans]!!.percent)
         assertEquals(Share(40, 31, 4), f.each[man]); assertEquals(78, f.each[man]!!.percent)
         assertEquals(Share(9, 9, 0), f.each[woman]); assertNull("nine are too few", f.each[woman]!!.percent); assertNull(f.each[men]!!.withBlurred)
@@ -93,7 +231,7 @@ class JudgingTest {
         val sum = java.security.MessageDigest.getInstance("SHA-256"); for (n in listOf("heads.bin", "heads.json")) sum.update(File("src/main/assets/look/$n").readBytes())
         assertEquals(LINES_ARE, "${Judgements.LINES} ${sum.digest().joinToString("") { "%02x".format(it) }.take(16)}")
     }
-    private val LINES_ARE = "2 e8979c160ba1b2ac"
+    private val LINES_ARE = "2 cc5ac5c5f43ec2f5"
 
     @Test fun whatIsCopiedIsNamesAndAnswersOnly() {
         val j = Judgements(listOf(Judged("quiethills", null, setOf(trans, man), words = true, saw = hidden), Judged("tallhat", mixed, emptySet(), saw = blurred), Judged("skipped", null, null), Judged("rain", men, setOf(mixed, woman, men))))
@@ -201,6 +339,9 @@ class JudgingTest {
         override fun mine() = library
         override fun hidden(c: Clip) = c.id.endsWith("3")
         override fun failed(e: Exception) = "No internet connection."
+        /** What the lists are told of those they had hidden or blurred. */
+        val told = ArrayList<Pair<String, Set<JudgeKind>?>>()
+        override fun said(c: Caught, thumb: String?, kinds: Set<JudgeKind>?) { assertEquals("https://x.invalid/${c.clip}.jpg", thumb); told += c.clip to kinds }
     }
     /** One number a kind: its score. Most clips are clearly nothing. */
     private fun score(id: String): FloatArray = Random(id.hashCode()).let { r -> FloatArray(8) { r.nextFloat() * 6 - 2.6f } }

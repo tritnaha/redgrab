@@ -58,7 +58,6 @@ import app.redgrab.Clip
 import app.redgrab.ContentPrefs
 import app.redgrab.Creators
 import app.redgrab.DislikeWords
-import app.redgrab.Disliked
 import app.redgrab.Dislikes
 import app.redgrab.HiddenTags
 import app.redgrab.LookHalf
@@ -66,11 +65,12 @@ import app.redgrab.LookModel
 import app.redgrab.MainViewModel
 import app.redgrab.PictureCheck
 import app.redgrab.Want
-import app.redgrab.checkOf
+import app.redgrab.calledFor
 import app.redgrab.dislike
 import app.redgrab.isHiddenTag
 import app.redgrab.stillShown
 import app.redgrab.undoDislike
+import app.redgrab.wantOf
 import app.redgrab.why
 import kotlin.math.roundToInt
 
@@ -96,6 +96,8 @@ class DislikeDraft(val clip: Clip, because: Want? = null) {
         private set
     /** Hidden, and the picture check is on its way: its progress stands in the sheet's place. */
     var sent by mutableStateOf(false)
+    /** The picture check was wrong about the clip: what it is really is asked in the sheet's place. */
+    var wrong by mutableStateOf<WrongDraft?>(null)
 
     private val said by derivedStateOf { DislikeWords.read(text) }
     /** What was understood of the text: chips that can be taken off. */
@@ -128,10 +130,10 @@ class DislikeDraft(val clip: Clip, because: Want? = null) {
     private companion object { const val MOST = 300 }
 }
 
-/** Opens the question about [clip]. For a blurred one, with what it is blurred for ticked: to say that it is right. */
+/** Opens the question about [clip]. For one the picture check had blurred or hidden, with what for ticked; unless you said that was wrong, or have switched that kind off since, which "Hide" would switch on again. */
 fun MainViewModel.askDislike(clip: Clip) {
     if (sfw) return
-    disliking = DislikeDraft(clip, (dislikes[checkOf(clip).why?.rule.orEmpty()]?.what as? Disliked.Kind)?.want)
+    disliking = DislikeDraft(clip, calledFor(clip)?.takeIf { dislikes[it.why.rule.orEmpty()]?.on == true && !saidWrong(clip) }?.let(::wantOf))
 }
 
 /** "123 MB": how large a file is, without decimals. */
@@ -150,6 +152,7 @@ fun DislikeSheet(vm: MainViewModel, d: DislikeDraft) {
     val close = { vm.disliking = null }
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         if (d.sent) { CheckOnItsWay(vm, d, picture, words, close); return@ModalBottomSheet }
+        d.wrong?.let { WrongAnswer(vm, it, close); return@ModalBottomSheet }
         val keyboard = LocalSoftwareKeyboardController.current
         // No library for this phone's processor: descriptions can't be judged here. Tags, creators and single clips can.
         val can = picture != LookModel.State.Unsupported || PictureCheck.forTests != null
@@ -157,6 +160,7 @@ fun DislikeSheet(vm: MainViewModel, d: DislikeDraft) {
             Text("What don't you want to see?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 20.dp))
             // (The buttons keep their place under what scrolls, at any size of the font and with the keyboard up.)
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 8.dp)) {
+                WrongRow(vm, d)
                 if (can) {
                     CompactTouch { FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         DislikeWords.MAIN.forEach { w -> Pick(DislikeWords.label(w), w in d.kinds) { d.toggle(w) } }

@@ -910,15 +910,17 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                                 .clickable(enabled = !on) { vm.showVersion(v.id) }.padding(horizontal = 12.dp, vertical = 5.dp))
                     }
                 }
-                // The picture check had something against it: whether that was right. Once it is there to be seen, and where an online list goes by that.
-                if (!shut && error == null && (session.leftOut || session.browsed && vm.canDislike(clip))) RightOrWrong(vm, clip, Modifier.padding(bottom = 6.dp))
+                // From an online list: what about it you don't want to see. A clip you saved is yours, and one from what was hidden is hidden
+                // already: they are asked about only when that was the picture check's doing, which may have been wrong.
+                val asks = !clip.isCopy && if (session.browsed && !s.has(clip.id)) vm.canDislike(clip) else (session.leftOut || session.browsed && vm.canDislike(clip)) && vm.calledFor(clip) != null
+                val large = LocalDensity.current.fontScale > 1.2f
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     // Save → ring with the progress → "Saved". A saved video then offers Edit; pictures can't be trimmed.
                     // "Saved" stays and opens where the clip belongs; holding Save asks first, whatever the setting.
                     SaveButton(saveProgress, saved, waits = saveWaits, kept = OnlineSource.of(clip.id).label.takeIf { clip.id in s.keptOnline }, cloud = clip.id in s.cloudOnly, toCloud = vm.goesToCloud(clip.id), onWaits = { vm.queuedTapped(clip.id) }, onDone = { vm.organise(clip) }, onLong = if (online) ({ vm.saveOnline(clip, ask = true) }) else null) {
                         if (online) vm.saveOnline(clip) else vm.downloadShown(clip.id)
                     }
-                    PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else if (vm.subtracktThere) "Send" else "WhatsApp", Color.White.copy(alpha = 0.15f), bare = LocalDensity.current.fontScale > 1.2f && !vm.sharing) {
+                    PillButton(Icons.AutoMirrored.Filled.Send, if (vm.sharing) "Preparing…" else if (vm.subtracktThere) "Send" else "WhatsApp", Color.White.copy(alpha = 0.15f), bare = (large || saved && asks) && !vm.sharing) {
                         vm.shareToWhatsApp(clip)
                     }
                     // The others share the room that is left, so that none of them falls off a narrow screen.
@@ -929,8 +931,7 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                     if (clip.isCopy) {
                         IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.DeleteOutline, "Delete edited copy", tint = Color.White) }
                     } else {
-                        // From an online list: what about it you don't want to see. A clip you saved is yours; it isn't asked about.
-                        if (session.browsed && !s.has(clip.id) && vm.canDislike(clip)) IconButton(onClick = { vm.askDislike(clip) }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {
+                        if (asks) IconButton(onClick = { vm.askDislike(clip) }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {
                             Icon(Icons.Default.ThumbDown, "Dislike", tint = Color.White)
                         }
                         // Opened from what was hidden ([openHidden]): it was wrong about this one.
@@ -941,7 +942,8 @@ fun PlayerScreen(vm: MainViewModel, session: PlayerSession) {
                         if (!clip.imported && !clip.isImage && OnlineSource.of(clip.id) == OnlineSource.RedGifs) IconButton(onClick = { vm.fromPlayer { vm.openRelated(clip) } }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {
                             Icon(Icons.Default.DynamicFeed, "Related clips", tint = Color.White)
                         }
-                        if (!online) IconButton(onClick = { vm.editInfo(listOf(clip.id)) }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {
+                        // (Where there is no room for it: it is there in the Saved tab.)
+                        if (!online && !(large && session.leftOut)) IconButton(onClick = { vm.editInfo(listOf(clip.id)) }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {
                             Icon(Icons.Default.EditNote, "Edit info", tint = Color.White)
                         }
                         if (saved) IconButton(onClick = { vm.requestDelete(listOf(clip.id)) }, modifier = Modifier.weight(1f, fill = false).size(42.dp)) {

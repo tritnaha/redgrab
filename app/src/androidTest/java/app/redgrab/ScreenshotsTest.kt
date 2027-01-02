@@ -4512,23 +4512,21 @@ class ScreenshotsTest {
             fresh()
             val blurred = look(By.descContains("Blurred: Black men")) ?: error("no tile says what it is blurred for; on screen: ${onScreen()}")
             shot("v14-dislike-tiles")
-            // A tap shows it and does no more: nothing is learned from that. Whether it was wrong can be said from the message, which goes when another clip is opened.
+            // A tap shows it and does no more: that you look at it says nothing.
             blurred.click()
             within("the tap didn't show it") { vm.checkOf(clips[4]) == ClipCheck.Fine }
             check(vm.player == null) { "the tap opened the clip as well" }
-            check(device.wait(Until.hasObject(By.text("Wrong")), 7_000)) { "the message doesn't ask whether it was wrong; on screen: ${onScreen()}" }
             check(lib.dislikes.now().kinds.single().wrong.isEmpty() && lib.judged.now().told("online4") == null) { "showing it counts as wrong: ${lib.judged.now().told("online4")}" }
-            scenario.onActivity { vm.openOnlinePlayer(vm.discover.items, 0) }
-            check(device.wait(Until.gone(By.text("Wrong")), 3_000)) { "the message about another clip stays over the one that is open; on screen: ${onScreen()}" }
-            // The clip itself asks too. Wrong: it is something else, and the description learns that.
+            // Its thumbs-down says what it was blurred for. Wrong: it is something else, and stays shown.
             scenario.onActivity { vm.openOnlinePlayer(vm.discover.items, vm.discover.items.indexOfFirst { it.id == "online4" }) }
-            (look(By.text("Wrong")) ?: error("the clip that was blurred doesn't ask whether that was right; on screen: ${onScreen()}")).let { check(look(By.text("Right")) != null) { "no Right; on screen: ${onScreen()}" }; shot("v16-wrong-or-right"); tab("Wrong") }
+            (look(By.desc("Dislike")) ?: error("no Dislike in the clip view; on screen: ${onScreen()}")).click()
+            await("Blurred: black men"); check(vm.disliking?.wants?.map { it.concept } == listOf(DislikeWords.BLACK_MAN)) { "what it was blurred for isn't ticked" }; shot("v16-wrong"); tab("Wrong")
             await("What is it really?"); await("Something else"); check(!device.hasObject(By.text("Black man"))) { "the kind it was taken for is offered" }
-            tab("Drawn"); within("the kind wasn't ticked") { vm.correcting?.kinds == setOf(JudgeKind.Drawn) }
+            tab("Drawn"); within("the kind wasn't ticked") { vm.disliking?.wrong?.kinds == setOf(JudgeKind.Drawn) }
             shot("v16-what-is-it")
             tab("Done")
-            within("it wasn't noted") { vm.correcting == null && lib.judged.now().told("online4")?.let { it.right == false && it.kinds == setOf(JudgeKind.Drawn) } == true }
-            check(lib.dislikes.now().kinds.single().wrong.map { it.clip } == listOf("online4") && 4 in ids()) { "it wasn't learned: ${lib.dislikes.now().kinds.single().wrong.map { it.clip }}, list ${ids()}" }
+            within("it wasn't noted") { vm.disliking == null && lib.judged.now().told("online4")?.let { it.right == false && it.kinds == setOf(JudgeKind.Drawn) } == true }
+            check(lib.dislikes.now().kinds.single().wrong.map { it.clip } == listOf("online4") && 4 in ids()) { "it isn't kept as wrong: ${lib.dislikes.now().kinds.single().wrong.map { it.clip }}, list ${ids()}" }
             scenario.onActivity { vm.closePlayer() }
 
             // What was hidden, and why; one of them back.
@@ -4592,7 +4590,7 @@ class ScreenshotsTest {
             device.pressBack(); device.waitForIdle()
         } finally {
             scenario.onActivity {
-                vm.closePlayer(); vm.disliking = null; vm.correcting = null; vm.hidingShown = null; vm.settingsPage = null; vm.onlinePicked = emptySet()
+                vm.closePlayer(); vm.disliking = null; vm.hidingShown = null; vm.settingsPage = null; vm.onlinePicked = emptySet()
                 lib.dislikes.change { rulesBefore }; lib.judged.change { it.copy(told = toldBefore) }; vm.takeDislikes(); vm.hiddenTags.forEach(vm::unhideTag); tagsBefore.forEach(vm::hideTag)
             }
             PictureCheck.forTests = null

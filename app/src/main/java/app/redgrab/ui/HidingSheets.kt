@@ -176,9 +176,9 @@ private fun DislikesSheet(vm: MainViewModel) {
             DislikeWords.MAIN.forEach { w ->
                 val new = Dislike(Disliked.Kind(w), 0, on = false); val had = vm.dislikes[new.key]
                 if (had == null && !can) return@forEach
-                val d = had ?: new; val learned = d.learned
-                DislikeRow(d, waits = d.key in vm.dislikesWaiting, onSwitch = { vm.switchKind(w, it) }, forget = "Forget what ${d.label} learned", onForget = if (d.disliked.isEmpty() && d.wrong.isEmpty()) null else ({
-                    if (learned > 1) asked = Question("Forget what \"${d.label}\" learned?", "From ${counted(learned, "clip")}.", "Forget") { vm.unlearnDislike(d.key) }
+                val d = had ?: new
+                DislikeRow(d, waits = d.key in vm.dislikesWaiting, onSwitch = { vm.switchKind(w, it) }, forget = "Forget the clips of ${d.label}", onForget = if (d.disliked.isEmpty() && d.wrong.isEmpty()) null else ({
+                    if (d.clips > 1) asked = Question("Forget the clips of \"${d.label}\"?", d.sorts(), "Forget") { vm.unlearnDislike(d.key) }
                     else once { vm.unlearnDislike(d.key) }
                 }))
                 if (d.on) Besides(vm, w)
@@ -187,8 +187,8 @@ private fun DislikesSheet(vm: MainViewModel) {
             if (others.isEmpty()) Quiet(if (can) "Own words and creators: dislike an online clip." else "Creators: dislike an online clip.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             others.forEach { d ->
                 DislikeRow(d, waits = d.key in vm.dislikesWaiting, onSwitch = { vm.switchDislike(d.key, it) }, forget = "Delete ${d.label}") {
-                    // What it has learned is gone with it: that is asked about. A creator is hidden again with a tap.
-                    if (d.learned > 1) asked = Question("Delete \"${d.label}\"?", "What it learned from ${counted(d.learned, "clip")} goes too.", "Delete") { vm.deleteDislike(d.key) }
+                    // Its clips are gone with it: that is asked about. A creator is hidden again with a tap.
+                    if (d.clips > 1) asked = Question("Delete \"${d.label}\"?", "What you said of ${counted(d.clips, "clip")} goes too.", "Delete") { vm.deleteDislike(d.key) }
                     else once { vm.deleteDislike(d.key) }
                 }
                 if (d.on) (d.what as? Disliked.Kind)?.let { Besides(vm, it.want) }
@@ -204,7 +204,7 @@ private fun DislikesSheet(vm: MainViewModel) {
             )
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             PictureCheckRow(own = all.any { it.on && (it.what as? Disliked.Kind)?.want?.let { w -> w.concept == null } == true }) { asked = it }
-            CorrectionsRow(vm) { title, delete -> asked = Question(title, "What was learned from them stays.", "Delete", delete) }
+            CorrectionsRow(vm) { title, delete -> asked = Question(title, "The clips stay hidden or shown.", "Delete", delete) }
             JudgeRow(vm)
         }
     }
@@ -233,7 +233,10 @@ private fun Besides(vm: MainViewModel, w: Want) {
     } }
 }
 
-/** What a description hides that hasn't learned anything yet, in a few words. */
+/** What was said of its clips: "3 clips disliked, 2 wrong". */
+private fun Dislike.sorts(): String = listOfNotNull("${counted(disliked.size, "clip")} disliked".takeIf { disliked.isNotEmpty() }, "%,d wrong".format(toldWrong).takeIf { toldWrong > 0 }).joinToString(", ")
+
+/** What a description hides as long as nothing was said of a clip for it, in a few words. */
 private fun covers(what: Disliked): String = when ((what as? Disliked.Kind)?.want?.concept) {
     DislikeWords.BLACK_MAN -> "Clips with a black man"
     DislikeWords.BLACK_WOMAN -> "Clips with a black woman"
@@ -254,7 +257,7 @@ private fun DislikeRow(d: Dislike, waits: Boolean, onSwitch: (Boolean) -> Unit, 
     supportingContent = {
         Text(when (val w = d.what) {
             is Disliked.By -> w.creator.source.label
-            else -> if (waits) "Waiting for the picture check" else listOfNotNull("${counted(d.disliked.size, "clip")} disliked".takeIf { d.disliked.isNotEmpty() }, "%,d wrong".format(d.toldWrong).takeIf { d.toldWrong > 0 }).joinToString(", ").ifEmpty { covers(w) }
+            else -> if (waits) "Waiting for the picture check" else d.sorts().ifEmpty { covers(w) }
         })
     },
     trailingContent = {

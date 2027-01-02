@@ -16,7 +16,7 @@ import kotlinx.coroutines.withContext
 // is saved. Part of MainViewModel, kept in a file of its own.
 
 /**
- * How it was before the last dislike, or the last "Wrong" or "Right": what it touched ([before]: null = wasn't there), the tags it hid, the
+ * How it was before the last dislike, or the last "Wrong": what it touched ([before]: null = wasn't there), the tags it hid, the
  * [labels] it took out of the content filter, the clip that was open, whether the clip was [shown] although something was against it, and
  * what had been [told] of it.
  */
@@ -71,7 +71,8 @@ fun MainViewModel.undoDislike() {
     bringBack(u.before.keys)
     takeDislikes()
     if (u.tags.isNotEmpty()) u.tags.mapTo(HashSet(), Evidence::key).let { gone -> changeHiddenTags { l -> l.filter { Evidence.key(it) !in gone } } }
-    if (u.shown) refilter()
+    // (A clip that was shown, or is hidden again, may be all that changes.)
+    refilter()
     if (u.labels.isNotEmpty()) filterHere(contentPrefs + u.labels)
     val p = u.player
     val now = player
@@ -80,7 +81,7 @@ fun MainViewModel.undoDislike() {
 
 /**
  * Shows a clip that is blurred, or that was taken out of the list, and leaves it alone while the app is open. That you look at it says
- * nothing of the description it was hidden by: you do ([callWrong], [callRight]). What you had said of this very clip is taken back.
+ * nothing of the description it was hidden by: you do ([callWrong]). What you had said of this very clip is taken back.
  */
 fun MainViewModel.showAnyway(clip: Clip) {
     // (What the list says first: the picture check doesn't hear of what you disliked yourself.)
@@ -96,12 +97,12 @@ fun MainViewModel.showAnyway(clip: Clip) {
     refilter()
 }
 
-// ---- right or wrong ---------------------------------------------------------------------------------------------------
+// ---- was it wrong? ----------------------------------------------------------------------------------------------------
 
 /** What the picture check took a clip for, and what it did with it. */
 data class Against(val why: Why, val how: Saw.How)
 
-/** What the picture check has against [clip], or had when you had it shown: what can be called right or wrong. Null: nothing. */
+/** What the picture check has against [clip], or had when you had it shown: what can be called wrong. Null: nothing. */
 fun MainViewModel.calledFor(clip: Clip): Against? {
     if (sfw) return null
     fun of(w: Why?, how: Saw.How) = w?.takeIf { it.kind == Why.Kind.Picture && ruleOf(it) != null }?.let { Against(it, how) }
@@ -112,43 +113,29 @@ private fun MainViewModel.ruleOf(w: Why): Dislike? = w.rule?.let { dislikes[it] 
 internal fun MainViewModel.wantOf(a: Against): Want? = (ruleOf(a.why)?.what as? Disliked.Kind)?.want
 
 /**
- * The picture check was wrong about [clip]: it is none of what it was taken for, but of these [kinds], or what [words] say. The description
- * learns that, and the clip is shown from now on; unless it is of another kind you hide, which learns it too. (One that is switched off
- * learns it as well, and hides the clip once it is on.)
+ * The picture check was wrong about [clip]: it is none of what it was taken for, but of these [kinds], or what [words] say. The clip is
+ * shown from now on; unless it is of another kind you hide, which has it among its clips then. (One that is switched off as well, and
+ * hides the clip once it is on.)
  */
 fun MainViewModel.callWrong(clip: Clip, kinds: Set<JudgeKind>, words: String) {
     val a = calledFor(clip) ?: return
     val now = System.currentTimeMillis(); val rule = a.why.rule!!
-    val of = kinds.mapNotNull { dislikes[ruleKey(it)] }.filter { it.key != rule }; val hides = of.filter { it.on }
-    tell(clip, a, Told(clip.id, now, a.how, Told.by(wantOf(a)!!), false, kinds, words.trim()), of.mapTo(HashSet()) { it.key }, wrong = rule)
+    val of = kinds.mapNotNull { dislikes[it.key] }.filter { it.key != rule }; val hides = of.filter { it.on }
+    tell(clip, a, Told(clip.id, now, a.how, Told.by(wantOf(a)!!), false, kinds, words.trim()), of.mapTo(HashSet()) { it.key }, rule)
     say(if (hides.isEmpty()) "Noted: wrong" else "Hidden: " + hides.joinToString(", ") { it.label.replaceFirstChar(Char::lowercase) }, "Undo", UNDO_SHOWN_MS) { undoDislike() }
 }
 
-/** The picture check was right about [clip]: its description learns from it, and it is hidden like one you disliked. */
-fun MainViewModel.callRight(clip: Clip) {
-    val a = calledFor(clip) ?: return
-    val want = wantOf(a)!!; val (kinds, words) = Told.split(listOf(want)); val on = ruleOf(a.why)!!.on; val by = Told.by(want)
-    // (What it is besides, said before, holds; not what you had called it in this one's place.)
-    val more = library.judged.now().told(clip.id)?.takeUnless { it.right == false && it.by == by }
-    tell(clip, a, Told(clip.id, System.currentTimeMillis(), a.how, by, true, kinds + more?.kinds.orEmpty(), Told.join(words, more?.words)), setOf(a.why.rule!!), wrong = null)
-    say(if (on) "Hidden: ${a.why.text.replaceFirstChar(Char::lowercase)}" else "Noted: right", "Undo", UNDO_SHOWN_MS) { undoDislike() }
-}
-
-private fun ruleKey(k: JudgeKind) = Disliked.Kind(DislikeWords.of(k.rule)).key
-
-/** [t] in place of whatever was said of [clip]: [wrong] is the description that was wrong about it, [of] are those it is an example of. */
-private fun MainViewModel.tell(clip: Clip, a: Against, t: Told, of: Set<String>, wrong: String?) {
+/** [t] in place of whatever was said of [clip]: [wrong] is the description that was wrong about it, [of] are those it is one of. */
+private fun MainViewModel.tell(clip: Clip, a: Against, t: Told, of: Set<String>, wrong: String) {
     val rules = library.dislikes.now(); val id = clip.id; val before = library.judged.now().told(id)
-    // "Wrong" says of each kind it offers whether the clip is one. "Right" says nothing of other kinds: only what "Wrong" had made it an
-    // example of is taken back. Neither says anything of a description in your own words that it was disliked for.
-    val not = (if (wrong != null) JudgeKind.entries else before?.takeIf { it.right == false && it.by == t.by }?.kinds.orEmpty()).mapTo(HashSet(), ::ruleKey)
+    // (It says of each kind that was offered whether the clip is one, and nothing of a description in your own words that it was disliked for.)
+    val not = JudgeKind.entries.mapTo(HashSet()) { it.key }
     val touched = rules.list.filter { d -> d.what is Disliked.Kind && (d.key == wrong || d.key in of || d.key in not && d.disliked.any { it.clip == id }) }
     // (The clip view goes back to it only from where it was open.)
     dislikeUndo = DislikeUndo(clip, touched.associateBy { it.key }, emptyList(), player?.takeIf { it.ids.getOrNull(it.index) == id }, id in shownAnyway, told = before)
     library.judged.change { it.with(t) }
     against = against + (id to a)
-    // (What was made of its picture is known to the description it was an example of: it needn't be looked at again.)
-    val e = Example(id, t.at, touched.firstNotNullOfOrNull { d -> (d.disliked + d.wrong).firstOrNull { it.clip == id }?.v }, clip.thumb)
+    val e = Example(id, t.at, thumb = clip.thumb)
     library.dislikes.change { all -> touched.fold(all) { l, d -> l[d.key]?.let { l.with(if (d.key == wrong) it.with(e, wrong = true) else if (d.key in of) it.with(e, wrong = false) else it.notOf(id)) } ?: l } }
     // (What else it was disliked for, or "Only this clip", goes on hiding it.)
     if (library.dislikes.now().clips[id] != null) { if (id in shownAnyway) { shownAnyway = shownAnyway - id; gate.unshow(id) } }
@@ -160,8 +147,41 @@ private fun MainViewModel.tell(clip: Clip, a: Against, t: Told, of: Set<String>,
     }
     takeDislikes(asked = true)
     refilter(asked = true)
-    AppLog.i("The picture check was ${if (t.right == true) "right" else "wrong"} about a clip (${t.how?.name?.lowercase()}), which is of ${t.kinds.size} kind(s)" + if (t.words.isEmpty()) "" else ", with words")
+    AppLog.i("The picture check was wrong about a clip (${t.how?.name?.lowercase()}), which is of ${t.kinds.size} kind(s)" + if (t.words.isEmpty()) "" else ", with words")
 }
+
+/**
+ * What you said in "Judge clips" of a clip the lists had hidden or blurred, and what comes of it there: called wrong it is shown from
+ * now on, unless it is of another kind you hide. Called right, or skipped ([kinds] null), it only takes an earlier "wrong" of it back:
+ * what else you said of it, or that you had it shown, stays.
+ */
+internal fun MainViewModel.judgedCaught(c: Caught, thumb: String?, kinds: Set<JudgeKind>?) {
+    val by = c.saw.by ?: return; val id = c.clip; val wrong = kinds != null && by !in kinds
+    val of = if (wrong) kinds.mapTo(HashSet()) { it.key } else emptySet(); val all = JudgeKind.entries.mapTo(HashSet()) { it.key }
+    val e = Example(id, System.currentTimeMillis(), thumb = thumb)
+    if (!wrong && library.dislikes.now()[by.key]?.wrong?.any { it.clip == id } != true) return
+    // (A creator, a hidden tag or a filter that keeps it out has nothing to do with its picture.)
+    val out = (discover.out[id] ?: endPicks?.out?.get(id))?.kind
+    val now = library.dislikes.change { rules -> rules.list.filter { it.key in all }.fold(rules) { l, d -> l.with(if (!wrong) d.forget(id) else if (d.key == by.key) d.with(e, wrong = true) else if (d.key in of) d.with(e, wrong = false) else d.notOf(id)) } }
+    if (wrong && now.clips[id] == null) { if (out == Why.Kind.Picture) shownAnyway = shownAnyway + id; gate.show(id) }
+    else { shownAnyway = shownAnyway - id; gate.unshow(id) }
+    takeDislikes(); refilter()
+}
+
+/** The picture check has something against [clip]: noted, to be asked about in "Judge clips". Several at once: the file is written now and then, not at every clip. */
+internal fun MainViewModel.noteCaught(clip: Clip, check: ClipCheck) {
+    val c = Caught.of(clip, check) ?: return
+    caughtNow.removeAll { it.clip == c.clip }; caughtNow.addFirst(c)
+    if (caughtJob?.isActive != true) caughtJob = viewModelScope.launch { delay(CAUGHT_MS); if (judging == null) keepCaught() }
+}
+/** Writes them down: now and then, when "Judge clips" opens or closes, and when the app is left. (Not while it is open: nothing changes there but by your answers.) */
+internal fun MainViewModel.keepCaught() {
+    if (caughtNow.isEmpty()) return
+    val new = caughtNow.toList(); caughtNow.clear()
+    library.judged.change { it.with(new) }
+    judging?.more()
+}
+private const val CAUGHT_MS = 10_000L
 
 /** You disliked [clip] for what it is: whether the picture check had seen that, or had let it through. What you had said of it before holds as well. */
 private fun MainViewModel.noteDisliked(clip: Clip, kinds: List<Disliked.Kind>, now: Long) {
@@ -171,6 +191,8 @@ private fun MainViewModel.noteDisliked(clip: Clip, kinds: List<Disliked.Kind>, n
     val right = if (by == null) null else if (kinds.any { Told.by(it.want) == by }) true else before?.takeIf { it.by == by }?.right
     val t = Told(clip.id, now, how ?: if (before?.missed == true || letThrough(clip, kinds)) Saw.How.Shown else null, by, right, of + before?.kinds.orEmpty(), Told.join(before?.words, words))
     library.judged.change { it.with(t) }
+    // (Hidden by you now, it is asked about as before: it can still be called wrong.)
+    if (a != null) against = against + (clip.id to a)
 }
 
 /** The picture check looked at [clip] for one of [kinds] and had nothing against it. (Shown because you wanted that, it wasn't looked at.) */
@@ -180,7 +202,7 @@ private fun MainViewModel.letThrough(clip: Clip, kinds: List<Disliked.Kind>): Bo
     return kinds.any { k -> dislikes[k.key]?.on == true && k.key !in dislikesWaiting && k.key !in except }
 }
 
-/** Switches something disliked off, or on again. What it has learned stays. */
+/** Switches something disliked off, or on again. Its clips stay. */
 fun MainViewModel.switchDislike(key: String, on: Boolean) {
     library.dislikes.change { all -> all[key]?.let { all.with(it.switch(on, System.currentTimeMillis())) } ?: all }
     takeDislikes()
@@ -193,21 +215,23 @@ fun MainViewModel.switchKind(want: Want, on: Boolean) {
     takeDislikes()
 }
 
-/** Forgets what a description has learned, and the clips it was said of. It stays as it is otherwise: on, or off. */
+/** Forgets the clips a description was said of, and those it was wrong about. It stays as it is otherwise: on, or off. */
 fun MainViewModel.unlearnDislike(key: String) {
     library.dislikes.change { all -> all[key]?.let { all.with(Dislike(it.what, it.made, it.on, it.switched)) } ?: all }
     bringBack(setOf(key))
     takeDislikes(); refilter()
 }
 
-/** What the descriptions [keys] are against by its picture may only have gone for something they no longer know: back it comes, in every list, and is looked at before it is shown. */
-private fun MainViewModel.bringBack(keys: Set<String>) {
+/** What those of the descriptions [all] that learn are against by its picture may only have gone for something they no longer know: back it comes, in every list, and is looked at before it is shown. */
+private fun MainViewModel.bringBack(all: Set<String>) {
+    val rules = library.dislikes.now(); val keys = all.filterTo(HashSet()) { rules[it]?.learns == true }
+    if (keys.isEmpty()) return
     fun rest(out: Map<String, Why>) = out.filterValues { it.rule !in keys || it.kind != Why.Kind.Picture }
     discover = discover.leaving(rest(discover.out)); endPicks = endPicks?.let { it.leaving(rest(it.out)) }
     returnStack = returnStack.map { it.copy(discover = it.discover.leaving(rest(it.discover.out))) }
 }
 
-/** Forgets something disliked, with what it has learned. */
+/** Forgets something disliked, with its clips. */
 fun MainViewModel.deleteDislike(key: String) {
     library.dislikes.change { it.without(key) }
     takeDislikes()
@@ -423,7 +447,7 @@ internal fun MainViewModel.takeDislikes(asked: Boolean = false) {
     relearn()
 }
 
-/** Works out what each description is judged by, with what it has learned, and has the list on screen judged by that. Without descriptions it all stops. */
+/** Works out what each description is judged by, with what own words have learned, and has the list on screen judged by that. Without descriptions it all stops. */
 internal fun MainViewModel.relearn() {
     learnJob?.cancel()
     val kinds = dislikes.kinds
@@ -480,13 +504,13 @@ private suspend fun MainViewModel.lookUp(kinds: List<Dislike>) {
             val v = learner.sentences(d).map { looker.sentence(it) ?: return@map null }
             if (v.isNotEmpty() && v.none { it == null }) said[d.key] = Vec.whole(v.filterNotNull())
         }
-        // (In SFW mode no picture is fetched; they are asked for when it goes off.)
-        for (e in (d.disliked.take(Dislikes.LEARN) + d.wrong.take(Dislikes.LEARN))) if (!sfw && e.v == null && e.thumb != null && e.clip !in seen)
+        // (Only own words learn. In SFW mode no picture is fetched; they are asked for when it goes off.)
+        if (d.learns) for (e in d.disliked.take(Dislikes.LEARN)) if (!sfw && e.v == null && e.thumb != null && e.clip !in seen)
             looker.picture(Clip(id = e.clip, hd = null, sd = null, thumb = e.thumb, duration = 0.0, width = 0, height = 0, hasAudio = false, user = "", created = 0, sources = emptySet()))?.let(Vec::small)?.let { seen[e.clip] = it }
     }
     if (said.isEmpty() && seen.isEmpty()) return
     fun full(l: List<Example>) = l.map { e -> if (e.v == null) seen[e.clip]?.let { e.copy(v = it) } ?: e else e }
-    library.dislikes.change { all -> Dislikes(all.list.map { d -> if (d.what is Disliked.Kind) d.copy(said = d.said ?: said[d.key], disliked = Dislikes.kept(full(d.disliked)), wrong = Dislikes.kept(full(d.wrong))) else d }) }
+    library.dislikes.change { all -> Dislikes(all.list.map { d -> if (d.learns) d.copy(said = d.said ?: said[d.key], disliked = Dislikes.kept(full(d.disliked))) else d }) }
     takeDislikes()
 }
 
@@ -503,7 +527,7 @@ private fun MainViewModel.onScreen(): PictureGate.View {
 
 internal fun MainViewModel.lookAgain() { if (gate.on) gate.look(onScreen()) }
 
-/** The line a description is judged by, worked out from its start and its clips, and kept until one of them changes. */
+/** The line a description is judged by: the one trained for its kind; for own words worked out from them and the clips disliked for them, and kept until one of these changes. */
 internal class Learner {
     private val lines = HashMap<String, Pair<Dislike, LookLine>>()
     @Volatile private var heads: LookHeads? = null
@@ -511,12 +535,11 @@ internal class Learner {
 
     /** Null as long as own words weren't put to the model. */
     @Synchronized fun line(app: RedGrabApp, d: Dislike): LookLine? {
-        lines[d.key]?.let { (of, line) -> if (of.disliked == d.disliked && of.wrong == d.wrong && of.said == d.said) return line }
         val h = heads(app)
-        val start = (d.what as Disliked.Kind).want.concept?.let(h::trained) ?: d.said?.let { Vec.whole(it, h.size) }?.let(h::described) ?: return null
-        fun learnt(l: List<Example>) = l.take(Dislikes.LEARN).mapNotNull { it.v?.let(Vec::small) }.filter { it.size == h.size }
-        val dis = learnt(d.disliked); val wrong = learnt(d.wrong)
-        return (if (dis.isEmpty() && wrong.isEmpty()) start else h.learned(start, dis, wrong)).also { lines[d.key] = d to it }
+        (d.what as Disliked.Kind).want.concept?.let(h::trained)?.let { return it }
+        lines[d.key]?.let { (of, line) -> if (of.disliked == d.disliked && of.said == d.said) return line }
+        val start = d.said?.let { Vec.whole(it, h.size) }?.let(h::described) ?: return null
+        return h.learned(start, d.disliked.take(Dislikes.LEARN).mapNotNull { it.v?.let(Vec::small) }).also { lines[d.key] = d to it }
     }
 
     /** What the model is asked about for own words. */

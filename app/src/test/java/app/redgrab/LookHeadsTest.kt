@@ -36,11 +36,11 @@ class LookHeadsTest {
     @Test
     fun theScoresAreThoseOfTheFormulas() {
         for (o in cases()) {
-            val line = start(o).let { s -> val good = o.getJSONArray("disliked").pick(); val bad = o.getJSONArray("wrong").pick(); if (good.isEmpty() && bad.isEmpty()) s else heads.learned(s, good, bad) }
+            val line = start(o).let { s -> o.getJSONArray("disliked").pick().let { if (it.isEmpty()) s else heads.learned(s, it) } }
             val want = o.getJSONArray("scores"); assertEquals(pictures.size, want.length())
             for ((i, p) in pictures.withIndex()) assertEquals("${o.getString("case")}, picture $i", want.getDouble(i).toFloat(), line.score(p), 1e-3f)
         }
-        assertEquals(setOf("start", "sentence", "learned", "with wrong ones", "only wrong ones", "the same clip twice"), cases().map { it.getString("case") }.toSet())
+        assertEquals(setOf("start", "sentence", "learned", "the same clip twice"), cases().map { it.getString("case") }.toSet())
     }
 
     /** Lines trained on one model say nothing about another one's pictures: with the wrong file every clip was a sure match. */
@@ -65,7 +65,7 @@ class LookHeadsTest {
         mark(j.getJSONObject("sentence"), 0); for (i in 0 until kinds.length()) mark(kinds.getJSONObject(i), i + 1)
         val h = LookHeads.read(numbers, j.toString())
         val lines = (0 until kinds.length()).associate { i -> i + 1 to h.trained(kinds.getJSONObject(i).getString("id"))!! } + (0 to h.described(vectors.take(4))!!)
-        for ((n, line) in lines) { assertEquals(want(n), line.cuts); assertEquals(want(n), h.learned(line, vectors.takeLast(2), vectors.take(1)).cuts) }
+        for ((n, line) in lines) { assertEquals(want(n), line.cuts); assertEquals(want(n), h.learned(line, vectors.takeLast(2)).cuts) }
     }
 
     @Test
@@ -87,32 +87,56 @@ class LookHeadsTest {
     }
 
     @Test
-    fun aDislikedClipCountsMoreAndAWrongOneLess() {
-        val s = heads.trained("black man")!!; val clip = vectors.last()
-        assertTrue(heads.learned(s, listOf(clip), emptyList()).score(clip) > s.score(clip))
-        assertTrue(heads.learned(s, emptyList(), listOf(clip)).score(clip) < s.score(clip))
+    fun aDislikedClipCountsMore() {
+        val s = heads.described(vectors.take(4))!!; val clip = vectors.last()
+        assertTrue(heads.learned(s, listOf(clip)).score(clip) > s.score(clip))
+    }
+
+    /** A toy of that colour is what two of the kinds were taken in by: the line for it clears what they have against a clip, the sure ones too, and nothing else. */
+    @Test
+    fun aToyIsNotTakenForAMan() {
+        val j = JSONObject(about).getJSONObject("toy"); val limits = j.getJSONObject("limits"); val on = limits.keys().asSequence().toSet(); assertEquals(setOf("black man", "interracial"), on)
+        val n = heads.size; val toy = ByteBuffer.wrap(numbers).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().let { f -> f.position(f.capacity() - n); FloatArray(n).also { f.get(it) } }
+        val line = LookLine(toy, j.getDouble("offset").toFloat(), Cuts(0f, 0f, 0f, 0f, 0f))
+        // A picture that scores [z] for the kind and [t] for the toy, by the two lines alone.
+        fun seen(k: LookLine, z: Float, t: Float): FloatArray {
+            fun dot(a: FloatArray, b: FloatArray) = a.indices.sumOf { a[it].toDouble() * b[it] }
+            val aa = dot(k.w, k.w); val ab = dot(k.w, toy); val bb = dot(toy, toy); val x = (z + k.offset).toDouble(); val y = (t + line.offset).toDouble(); val d = aa * bb - ab * ab
+            return FloatArray(n) { ((x * bb - y * ab) / d * k.w[it] + (y * aa - x * ab) / d * toy[it]).toFloat() }
+        }
+        for (c in heads.concepts) {
+            val k = heads.trained(c)!!; val sure = k.cuts.sure + .2f; val some = (k.cuts.no + k.cuts.sure) / 2; val doubt = (k.cuts.doubt2 + k.cuts.sure2) / 2; val cleared = c in on; val limit = if (cleared) limits.getDouble(c).toFloat() else 0f
+            seen(k, sure, limit + .3f).let { assertEquals(sure, k.score(it), 1e-3f); assertEquals(limit + .3f, line.score(it), 1e-3f) }
+            fun says(want: Verdict, z: Float, t: Float, film: List<FloatArray>?) = assertEquals("$c, $z, toy $t", want, k.judge(seen(k, z, t), film))
+            // By the picture alone, and with the video: on average over all that was looked at.
+            says(if (cleared) Verdict.NO else Verdict.SURE, sure, limit + .1f, null); says(Verdict.SURE, sure, limit - .1f, null)
+            if (k.cuts.doubt2 < k.cuts.sure2) { says(if (cleared) Verdict.NO else Verdict.DOUBT, doubt, limit + .1f, listOf(seen(k, doubt, limit + .1f))); says(Verdict.DOUBT, doubt, limit - .1f, listOf(seen(k, doubt, limit - .1f))) }
+            says(Verdict.SURE, some, limit - 1f, List(3) { seen(k, k.cuts.sure2 + 1, limit + .2f) }); says(if (cleared) Verdict.NO else Verdict.SURE, some, limit - .1f, List(3) { seen(k, k.cuts.sure2 + 1, limit + .2f) })
+            // One that isn't settled stays so: the video may still tell.
+            says(Verdict.LOOK_AGAIN, some, limit + 1f, null); says(Verdict.NO, k.cuts.no - .1f, limit + 1f, null)
+        }
     }
 
     @Test
     fun nothingToLearnFromLeavesTheLineAsItIs() {
-        val s = heads.trained("men only")!!
-        assertSame(s, heads.learned(s, emptyList(), emptyList()))
-        assertSame(s, heads.learned(s, listOf(FloatArray(heads.size), FloatArray(3), FloatArray(heads.size) { Float.NaN }), emptyList()))
+        val s = heads.described(vectors.take(4))!!
+        assertSame(s, heads.learned(s, emptyList()))
+        assertSame(s, heads.learned(s, listOf(FloatArray(heads.size), FloatArray(3), FloatArray(heads.size) { Float.NaN })))
     }
 
     @Test
     fun examplesKeptInEightBitsTeachTheSame() {
-        val s = heads.trained("black man")!!; val good = vectors.takeLast(9)
+        val s = heads.described(vectors.take(4))!!; val good = vectors.takeLast(9)
         val kept = good.map { v -> val top = v.maxOf { abs(it) }; FloatArray(v.size) { (v[it] / top * 127).roundToInt().toFloat() } }
-        val a = heads.learned(s, good, emptyList()); val b = heads.learned(s, kept, emptyList())
+        val a = heads.learned(s, good); val b = heads.learned(s, kept)
         for (p in pictures) assertEquals(a.score(p), b.score(p), .1f)
     }
 
     @Test
     fun learningIsQuickEnoughToRedoEachTime() {
         val s = heads.described(vectors.take(4))!!; val good = List(100) { vectors[it % vectors.size] }
-        val t = System.nanoTime(); repeat(100) { heads.learned(s, good, good.take(20)) }; val ms = (System.nanoTime() - t) / 1e8
-        println("learning from 120 examples: %.2f ms".format(ms)); assertTrue("$ms ms", ms < 50)
+        val t = System.nanoTime(); repeat(100) { heads.learned(s, good) }; val ms = (System.nanoTime() - t) / 1e8
+        println("learning from 100 examples: %.2f ms".format(ms)); assertTrue("$ms ms", ms < 50)
     }
 
     @Test
@@ -164,7 +188,7 @@ class LookHeadsTest {
         // The four that were counted go further than any other line; one that has learned is another line.
         fun early(l: LookLine): Boolean { val k = l.cuts; val at = k.no + .1f * (k.sure - k.no); val long = l.w.sumOf { it.toDouble() * it }; val x = FloatArray(l.w.size) { ((at + l.offset) / long * l.w[it]).toFloat() }; return l.settled(x, listOf(x)) }
         for (k in heads.concepts) assertEquals(k, k in setOf("black man", "black woman", "interracial", "men only"), early(heads.trained(k)!!))
-        val men = heads.trained("black man")!!; assertFalse(early(heads.learned(men, listOf(FloatArray(512) { if (it == 7) 1f else 0f }), emptyList())))
+        val men = heads.trained("black man")!!; assertFalse(early(heads.learned(men, listOf(FloatArray(512) { if (it == 7) 1f else 0f }))))
     }
 
     @Test

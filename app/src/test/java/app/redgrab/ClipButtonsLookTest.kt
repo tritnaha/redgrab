@@ -106,6 +106,18 @@ class ClipButtonsLookTest {
         }
     }
 
+    /** The most buttons there can be: a saved clip the picture check has something against, opened from what was hidden. */
+    @Test fun theMostButtons() {
+        val app = RuntimeEnvironment.getApplication() as RedGrabApp
+        val vm = Vms.of(app); LookPhone.library(vm, app); val want = DislikeWords.of(DislikeWords.BLACK_MAN); vm.switchKind(want, true)
+        for (font in listOf(1f, 1.3f, 2f)) {
+            val phone = LookPhone(LookPhone.UPRIGHT, font); phone.clip(vm, "tall"); vm.changePlayerInfo(true); phone.bars(true)
+            val why = Why(Why.Kind.Picture, "Black men", Disliked.Kind(want).key); val c = vm.library.state.value.clips.first { it.id == "tall" }
+            vm.player = vm.player!!.copy(leftOut = true); vm.discover = vm.discover.copy(loaded = listOf(c), items = emptyList(), out = mapOf("tall" to why)); phone.pass(200)
+            phone.draw("clip-most-buttons-font$font"); vm.player = null; phone.pass(50); phone.close()
+        }
+    }
+
     /** Android's bar or not, the name and tags or not, the details open or closed; upright and turned. */
     @Test fun theForms() {
         val app = RuntimeEnvironment.getApplication() as RedGrabApp

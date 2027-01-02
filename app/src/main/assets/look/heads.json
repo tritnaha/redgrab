@@ -271,5 +271,12 @@
    "doubt2": 2.5,
    "sure2": 2.8
   }
- ]
+ ],
+ "toy": {
+  "offset": 0.158613,
+  "limits": {
+   "black man": -0.1,
+   "interracial": -0.2
+  }
+ }
 }

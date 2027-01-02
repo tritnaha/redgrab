@@ -69,6 +69,7 @@ import app.redgrab.Judging
 import app.redgrab.LookModel
 import app.redgrab.MainViewModel
 import app.redgrab.NO_SIGN_IN
+import app.redgrab.Saw
 import app.redgrab.Share
 import app.redgrab.closeJudging
 import app.redgrab.counted
@@ -91,13 +92,14 @@ internal fun JudgeRow(vm: MainViewModel) {
         leadingContent = { Icon(Icons.Default.Checklist, null) },
         headlineContent = { Text("Judge clips") },
         supportingContent = { Text(j.line()) },
-        trailingContent = { TextButton(onClick = vm::openJudging) { Text(if (j.done == 0) "Start" else if (j.finished) "Open" else "Go on") } },
+        trailingContent = { TextButton(onClick = vm::openJudging) { Text(if (j.done == 0 && j.checked == 0) "Start" else if (j.finished && j.open.isEmpty()) "Open" else "Go on") } },
     )
 }
 
 /**
  * One clip after the other, moving and without sound, and what you say it is. Whatever is hidden or blurred elsewhere is shown here as it
- * is; what the picture check makes of a clip is said nowhere, it would steer the answer.
+ * is. Of the clips your lists had hidden or blurred, which come first, it is said what for; of the others what the picture check makes of
+ * them is said nowhere, it would steer the answer.
  */
 @Composable
 fun JudgeScreen(vm: MainViewModel, j: Judging, onSignIn: () -> Unit) {
@@ -115,14 +117,14 @@ fun JudgeScreen(vm: MainViewModel, j: Judging, onSignIn: () -> Unit) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = vm::closeJudging) { Icon(Icons.Default.Close, "Close") }
-                Text("${minOf(all.done, Judgements.ALL)} of ${Judgements.ALL}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                if (all.done > 0 && !j.finished) Box {
+                Text(if (j.hidden) "%,d of %,d".format(all.checked, all.checked + all.open.size) else "${minOf(all.done, Judgements.ALL)} of ${Judgements.ALL}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                if ((all.done > 0 || all.told.isNotEmpty()) && !j.finished) Box {
                     var menu by remember { mutableStateOf(false) }
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
                     DropdownMenu(menu, { menu = false }) {
                         if (figures != null) DropdownMenuItem({ Text("Results") }, { menu = false; results = true }, leadingIcon = { Icon(Icons.Default.Percent, null) })
                         DropdownMenuItem({ Text("Copy for training") }, { menu = false; copy() }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) })
-                        DropdownMenuItem({ Text("Delete answers") }, { menu = false; asked = true }, leadingIcon = { Icon(Icons.Default.DeleteOutline, null) })
+                        if (all.done > 0) DropdownMenuItem({ Text("Delete answers") }, { menu = false; asked = true }, leadingIcon = { Icon(Icons.Default.DeleteOutline, null) })
                     }
                 }
             }
@@ -138,7 +140,7 @@ fun JudgeScreen(vm: MainViewModel, j: Judging, onSignIn: () -> Unit) {
                 Wrong(vm, j, onSignIn, Modifier.weight(1f))
                 if (j.canGoBack(all)) TextButton(onClick = j::back, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Text("Back") }
             } else {
-                Quiet("Shows everything, also what is hidden.", Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp))
+                Quiet(if (j.hidden) "What your lists hid or blurred." else "Shows everything, also what is hidden.", Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp))
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     // The clip keeps most of the room, whichever way the phone is held and however large the letters are.
                     if (maxWidth > maxHeight) Row(Modifier.fillMaxSize()) {
@@ -191,6 +193,7 @@ private fun Answers(j: Judging, all: Judgements, modifier: Modifier) {
     val since = remember(j.clip?.id) { SystemClock.uptimeMillis() }
     val seen = { answer: () -> Unit -> { if (SystemClock.uptimeMillis() - since >= GLANCE_MS) answer() } }
     Column(modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.Bottom) {
+        j.saw?.let { s -> Text("${if (s.how == Saw.How.Hidden) "Hidden" else "Blurred"} as: ${s.by?.label}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(bottom = 4.dp)) }
         FlowRow(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { JudgeKind.entries.forEach { k -> Pick(k.label, k in j.kinds) { if (j.asks) j.toggle(k) } } }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = j::back, enabled = j.canGoBack(all)) { Text("Back") }
@@ -209,7 +212,7 @@ private fun Results(f: Figures) {
     ResultLine("", "Hidden", "With blurred", head = true)
     ResultLine("Any but Trans", f.any)
     JudgeKind.entries.forEach { ResultLine(it.label, f.each.getValue(it)) }
-    ResultLine("None of these", f.none)
+    ResultLine("None, or a toy", f.none)
 }
 
 @Composable

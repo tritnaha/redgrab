@@ -37,9 +37,9 @@ sealed interface Disliked {
 }
 
 /**
- * A clip a description learns from. [v]: what the picture check made of its picture ([Vec]); null as long as nobody has looked, and
- * again when another model comes. [thumb] is where its picture is, so that it can be looked at then. [at] below 0: among the wrong ones
- * only because it was opened then, which up to 13.129 was taken for that: it stays shown, and nothing is learned from it.
+ * A clip a description was said of. [v]: what the picture check made of its picture ([Vec]), for own words, which learn from it; null as
+ * long as nobody has looked, and again when another model comes. [thumb] is where its picture is, so that it can be looked at then. [at]
+ * below 0: among the wrong ones only because it was opened then, which up to 13.129 was taken for that: it stays shown.
  */
 data class Example(val clip: String, val at: Long, val v: String? = null, val thumb: String? = null)
 
@@ -53,8 +53,10 @@ data class Dislike(
 ) {
     val key get() = what.key
     val label get() = what.label
-    /** So many clips it has learned from. */
-    val learned get() = disliked.size + toldWrong
+    /** In your own words: it learns from the clips disliked for it. A known kind doesn't, it only got worse by that. */
+    val learns get() = (what as? Disliked.Kind)?.want?.let { it.concept == null } == true
+    /** So many clips you have said something of it for. */
+    val clips get() = disliked.size + toldWrong
     /** Those you said it was wrong about. */
     val toldWrong get() = wrong.count { it.at > 0 }
 
@@ -70,6 +72,9 @@ data class Dislike(
 
     /** Without [clip] among the disliked. */
     fun notOf(clip: String) = if (disliked.none { it.clip == clip }) this else copy(disliked = disliked.filter { it.clip != clip })
+
+    /** With nothing said of [clip], neither that it is one nor that it isn't. */
+    fun forget(clip: String) = notOf(clip).let { d -> if (d.wrong.none { it.clip == clip }) d else d.copy(wrong = d.wrong.filter { it.clip != clip }) }
 
     /** What was said of [clip] taken back: that, and whether it is on, is as it [was]. What was said of other clips since, and learned, stays. */
     fun without(clip: String, was: Dislike): Dislike {
