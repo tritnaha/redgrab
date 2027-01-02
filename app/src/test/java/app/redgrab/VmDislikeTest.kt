@@ -1033,6 +1033,9 @@ class VmDislikeTest {
         vm.dislike(on("b"), listOf(drawn)); vm.switchKind(drawn, false); vm.switchKind(blackMen, true); until("not blurred") { ids() == "a b c d" && vm.checkOf(on("b")) is ClipCheck.Doubtful }
         vm.showAnyway(on("b")); assertEquals(ClipCheck.Fine, vm.checkOf(on("b"))); assertEquals("said to be of it still", listOf("er-b"), vm.dislikes["kind:cartoon"]!!.disliked.map { it.clip })
         vm.dislike(on("c"), listOf(drawn)); assertEquals("a d", ids()); vm.undoDislike(); assertEquals("a b c d", ids()); idle(1_000); assertEquals(ClipCheck.Fine, vm.checkOf(on("b"))); assertEquals("a b c d", ids())
+        // Not when it was said to be of another kind too, and that one went on before "Undo".
+        val peg = DislikeWords.of(DislikeWords.PEGGING); vm.library.dislikes.change { it.with(Dislike(Disliked.Kind(peg), 1, on = false).with(Example("er-b", 2), wrong = false)) }; vm.takeDislikes(); assertEquals("a b c d", ids())
+        vm.dislike(on("c"), listOf(drawn)); assertEquals("a d", ids()); vm.switchKind(peg, true); vm.undoDislike(); assertEquals("a c d", ids()); assertEquals("Pegging", vm.discover.out["er-b"]!!.text); assertFalse("er-b" in vm.shownAnyway)
     }
 
     /** "Wrong" said twice, and the second taken back: the first holds, whatever other kind is on. */

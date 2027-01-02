@@ -74,10 +74,14 @@ fun MainViewModel.undoDislike() {
     // (Only where it had learned from the clip: what own words hide is the same after "Wrong", which teaches them nothing.)
     library.dislikes.now().let { now -> bringBack(u.before.keys.filterTo(HashSet()) { was[it]?.disliked != now[it]?.disliked }) }
     takeDislikes()
-    shownAnyway = shownAnyway + u.swept; u.swept.forEach(gate::show)
+    // (Unless another kind that has them among its clips was switched on meanwhile.)
+    (u.swept - library.dislikes.now().clips.keys).let { l -> shownAnyway = shownAnyway + l; l.forEach(gate::show) }
     if (u.tags.isNotEmpty()) u.tags.mapTo(HashSet(), Evidence::key).let { gone -> changeHiddenTags { l -> l.filter { Evidence.key(it) !in gone } } }
     // What was out of the list by its picture is out again, also those of its creator or with its tag: above what is on screen they would come back as blurred tiles. (If that still holds: [refilter] looks.)
-    if (u.out.isNotEmpty()) { discover = discover.whole().let { d -> d.leaving(d.out + u.out) }; endPicks = endPicks?.let { it.leaving(it.out + u.out) } }
+    if (u.out.isNotEmpty()) {
+        fun back(now: Map<String, Why>) = now + u.out.filterKeys { now[it]?.kind != Why.Kind.Picture }
+        discover = discover.whole().let { it.leaving(back(it.out)) }; endPicks = endPicks?.let { it.leaving(back(it.out)) }
+    }
     // (A clip that was shown, or is hidden again, may be all that changes.)
     refilter()
     if (u.labels.isNotEmpty()) filterHere(contentPrefs + u.labels)
