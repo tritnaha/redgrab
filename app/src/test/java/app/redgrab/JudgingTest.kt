@@ -137,7 +137,7 @@ class JudgingTest {
     /** Counted among the ones by chance by now: gone back to, another answer still reaches the lists and what is copied. */
     @Test fun anotherAnswerCountsForOneThatCameByChanceToo() {
         val j = begin(); store.change { it.with((0 until 40).filter { i -> i != 7 }.map { i -> hid("new1-$i") }) }; j.open()
-        repeat(39) { j.ready(); j.answer(); pass(200) }; j.ready(); pass(5_000); val i = store.now().list.indexOfLast { !it.caught }; assertTrue("none came by chance", i >= 0); val id = store.now().list[i].clip
+        repeat(39) { j.ready(); j.answer(); pass(200) }; j.ready(); pass(5_000); assertTrue("counted before the next one has", store.now().list.all { it.caught }); j.answer(); pass(1_000); val i = store.now().list.indexOfLast { !it.caught && store.now().told(it.clip) != null }; assertTrue("none came by chance", i >= 0); val id = store.now().list[i].clip
         assertEquals(setOf(man), store.now().list[i].kinds); assertEquals("it was looked at already, or is now", true, store.now().list[i].saw != null); site.told.clear()
         repeat(store.now().list.size - i) { j.back() }; assertEquals(id, j.clip!!.id); assertNull(j.saw); j.toggle(man); j.toggle(JudgeKind.Toy); j.answer()
         assertEquals(listOf(id to setOf(JudgeKind.Toy)), site.told.map { (c, k) -> c to k?.toSet() }); store.now().told(id)!!.let { assertEquals(false, it.right); assertEquals(setOf(JudgeKind.Toy), it.kinds); assertEquals("m", it.by) }
@@ -147,18 +147,27 @@ class JudgingTest {
         site.told.clear(); j.toggle(woman); j.answer(); assertTrue(site.told.isEmpty()); assertNull(store.now().told("quiethills"))
     }
 
+    /** So many as are wanted, not one more, and it ends: also when there is no other clip by chance any more that those answered before could count with. */
+    @Test fun withThemTheNumberIsReachedExactly() {
+        for (all in listOf(false, true)) for (missing in listOf(1, 6)) {
+            val l = (1..60).flatMap { n -> (0 until 40).flatMap { i -> listOf("new$n-$i", "latest$n-$i", "trending$n-$i") } }.filter { all || it.hashCode() % 2 == 0 }
+            val j = begin(); store.change { Judgements(List(600 - missing) { Judged("j$it", if (it < 350 - missing) null else man, emptySet(), saw = shown) } + l.map { Judged(it, null, emptySet(), saw = hidden, caught = true) }, told = l.map { Told(it, 1, Saw.How.Hidden, "m", false, emptySet()) }) }
+            j.open(); var n = 0; until("it doesn't end") { if (!j.finished && j.clip != null) { j.answer(); n++ }; j.finished }; assertEquals("$all, $missing", 600, store.now().done); assertEquals(0, store.now().left(false)); assertTrue("$n answers", if (all) n == 0 else n <= missing); assertNull(j.error); j.stop()
+        }
+    }
+
     /** In sittings of a few answers, and with lists that have moved on between two pages: what was hidden and answered before counts as often as it is there, not more. */
     @Test fun whatWasHiddenCountsNoMoreThanItIsThere() {
         fun saw(id: String) = Saw.of(KindLine.judge(kindLines, clip(id), score(id), null) ?: KindLine.judge(kindLines, clip(id), score(id), if (id.hashCode() % 9 == 0) emptyList() else List(3) { score(id + it) })!!)
-        // (Few are: that is where too many of them show most.)
+        // (Few are: that is where too many of them show most. First each page goes on where the last one ended, then most of it is the one before again.)
         rare = true
-        for (moves in listOf(40, 20)) {
+        for (moves in listOf(40, 8)) {
             site.moves = moves; val l = (0 until 4_000).flatMap { listOf("new$it", "latest$it", "trending$it") }; val there = l.count { saw(it).by != null } * 100f / l.size
             val j = begin(); store.change { l.map { Caught(it, saw(it)) }.filter { it.saw.by != null }.fold(Judgements()) { a, c -> a.copy(list = a.list + Judged(c.clip, null, emptySet(), saw = c.saw, caught = true), told = a.told + Told(c.clip, 1, c.saw.how, c.saw.by!!.letter.toString(), false, emptySet())) } }
             fun said() = store.now().list.filter { it.near == null && !it.caught && it.kinds != null }
             while (said().size < 200) { j.open(); repeat(8) { if (said().size < 200) { j.ready(); j.answer(); pass(300) } }; if (moves == 40) { j.stop() } }
             j.open(); var n = 0; while (said().any { it.saw == null } && n++ < 400) pass(Judging.AGAIN_MS); j.stop()
-            val got = said().count { it.saw!!.by != null } * 100f / said().size; assertTrue("$moves: $got % of them hidden or blurred, $there % in the lists", kotlin.math.abs(got - there) < 7)
+            val got = said().count { it.saw!!.by != null } * 100f / said().size; assertTrue("$moves: $got % of them hidden or blurred, $there % in the lists", kotlin.math.abs(got - there) < 4)
         }
     }
 

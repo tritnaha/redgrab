@@ -96,7 +96,8 @@ internal const val NO_SIGN_IN = "Needs the RedGifs sign-in"
  * here runs on the main thread; the looking doesn't ([Looker]).
  */
 class Judging(private val scope: CoroutineScope, private val store: JudgeStore, private val from: JudgeFrom, private val random: Random = Random.Default, private val now: () -> Long = SystemClock::elapsedRealtime) {
-    private class Pick(val clip: Clip, val near: JudgeKind?, val caught: Caught? = null)
+    /** [before]: those that came by chance between the last one and this and have their answer already ([passed]). */
+    private class Pick(val clip: Clip, val near: JudgeKind?, val caught: Caught? = null, val before: List<Clip> = emptyList())
     /** What the check made of a clip, and how far it is from the line of each kind. */
     private class Seen(val saw: Saw, val far: Map<JudgeKind, Float>)
 
@@ -136,6 +137,11 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
     private var lines = emptyList<KindLine>()
     /** The next ones in their order; what is there by chance; what is there near the line; and what the latter are picked from. */
     private val next = ArrayList<Pick>(); private val chance = ArrayList<Clip>(); private val near = ArrayList<Pick>(); private val pool = ArrayList<Clip>()
+    /**
+     * Came by chance, and were asked about as hidden or blurred before. They count with the answer to the next one that came by chance: what
+     * is in line and not judged is dropped when the app is closed, and if these had counted by then, there would be too many of them.
+     */
+    private val passed = ArrayList<Clip>()
     /** All that were in a page of which a quarter was picked by chance: none of them is drawn a second time when the next page has it again. */
     private val drawn = HashSet<String>()
     private val clips = HashMap<String, Clip>(); private val seen = HashMap<String, Seen>()
@@ -158,7 +164,7 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
         run {
             withContext(Dispatchers.IO) { store.now() }
             // (Two others may be in line since the last time: after those the lists had hidden or blurred.)
-            vain.clear(); if (waiting().isNotEmpty()) { val (c, n) = next.partition { it.caught != null }; next.clear(); next += c; near.addAll(0, n.filter { it.near != null }); chance.addAll(0, n.filter { it.near == null }.map { it.clip }) }
+            vain.clear(); if (waiting().isNotEmpty()) { val (c, n) = next.partition { it.caught != null }; next.clear(); next += c; near.addAll(0, n.filter { it.near != null }); chance.addAll(0, n.filter { it.near == null }.flatMap { it.before + it.clip } + passed); passed.clear() }
             lines = try { from.lines() } catch (e: CancellationException) { throw e } catch (e: Exception) { AppLog.e("Judging: the kinds couldn't be read", e); lines }
             again()
         }
@@ -178,7 +184,7 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
 
     private fun shut() { open = false; past = null; kinds = emptySet(); saw = null; clip = null; hidden = false; on = NOTHING; error = null; halt() }
     private fun halt() { jobs.toList().forEach { it.cancel() }; jobs.clear(); looking.clear(); loading = false; fetching = false; bringing = false }
-    private fun forgetClips() { next.clear(); chance.clear(); near.clear(); pool.clear(); clips.clear(); seen.clear(); drawn.clear(); looked = 0 }
+    private fun forgetClips() { next.clear(); chance.clear(); passed.clear(); near.clear(); pool.clear(); clips.clear(); seen.clear(); drawn.clear(); looked = 0 }
 
     fun toggle(k: JudgeKind) { kinds = if (k in kinds) kinds - k else kinds + k }
     /** What is ticked is the answer: nothing ticked, none of these. */
@@ -210,6 +216,7 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
             val n = next.removeFirstOrNull() ?: return
             if (n.caught != null) { store.change { it.answered(n.caught, told(n.caught, answer)) }; from.said(n.caught, n.clip.thumb, answer) }
             else store.change { it.copy(list = it.list + Judged(n.clip.id, n.near, answer, from.hidden(n.clip), seen[n.clip.id]?.saw)) }
+            count(n.before)
         }
         loads = 0; missed = 0; lost = 0; error = null; on = NOTHING
         show()
@@ -264,7 +271,10 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
             next += Pick(clips[c.clip] ?: return, null, c)
             chance.removeAll { it.id == c.clip }; near.removeAll { it.clip.id == c.clip }; pool.removeAll { it.id == c.clip }
         }
-        while (next.size < AHEAD && j.done + next.count { it.caught == null } < Judgements.ALL) {
+        // (With these the number is reached: no other one is judged that they could wait for.)
+        fun full() { if (passed.isNotEmpty() && j.left(false) <= byChance()) { count(passed); passed.clear(); j = store.now() } }
+        full()
+        while (next.size < AHEAD && j.done + byChance() + next.count { it.near != null } < Judgements.ALL) {
             val c = j.left(false) - byChance(); val n = j.left(true) - next.count { it.near != null }
             val some = chance.isNotEmpty() && c > 0
             // Nothing else at hand: out of what the check has seen so far, rather than waiting for it to see more.
@@ -273,15 +283,16 @@ class Judging(private val scope: CoroutineScope, private val store: JudgeStore, 
                 near.isNotEmpty() && n > 0 && (!some || JudgePick.near(c, n, random)) -> near.removeAt(0)
                 some -> { val o = chance.removeAt(0); val was = j.list.firstOrNull { it.clip == o.id }
                     // It was asked about as hidden or blurred: with that it has its answer. (Skipped then, another takes its place.)
-                    if (was != null) { store.change { it.byChance(o.id, from.hidden(o), seen[o.id]?.saw) }; j = store.now(); continue }
-                    Pick(o, null) }
+                    if (was != null) { if (was.caught && was.kinds != null) { passed += o; full() }; continue }
+                    Pick(o, null, before = passed.toList()).also { passed.clear() } }
                 else -> return
             }
         }
     }
 
-    /** So many by chance are in line. */
-    private fun byChance() = next.count { it.near == null && it.caught == null }
+    /** So many by chance are in line, or have their answer and are about to count. */
+    private fun byChance() = next.sumOf { if (it.near == null && it.caught == null) 1 + it.before.size else 0 } + passed.size
+    private fun count(l: List<Clip>) = l.forEach { o -> if (store.now().left(false) > 0) store.change { it.byChance(o.id, from.hidden(o), seen[o.id]?.saw) } }
 
     // ---- ahead of the clip on screen -------------------------------------------------------------------------------
 
